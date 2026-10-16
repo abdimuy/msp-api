@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
 	desempenoapp "github.com/abdimuy/msp-api/internal/desempeno/app"
@@ -424,4 +425,56 @@ func TestMedirLoteParalelo(t *testing.T) {
 	_, err := cr.UniversoZonas(ctx, uni)
 	require.NoError(t, err)
 	t.Logf("sentencia universo (%d zonas): %v", len(uni), time.Since(t0).Round(time.Millisecond))
+}
+
+// TestMedirCobradoContraRutas (plan desempeno-pulido-2, Tarea 2; E-INF-021)
+// pone, por usuario, el cobro del tablero de desempeño junto al de rutas
+// calculado por OTRO camino (CobranzaDeUsuario, una zona a la vez, el que
+// sirve /v2/rutas/usuarios/{uid}/cobranza) y exige que coincidan: el cobrado
+// de desempeño ES el de Cobranza semanal (D-API-1), así que un arreglo sólo en
+// desempeño divergiría de lo que oficina ve ahí. Con MEDIR_UNO_VIEJO=1 la
+// fila med-00 tiene la semana de hace 30 días.
+func TestMedirCobradoContraRutas(t *testing.T) {
+	e := armarEscenarioMed(t)
+	ctx := context.Background()
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	rutasSvc := rutasapp.NewService(rutasfb.NewRutasRepo(pool), rutasfb.NewCobranzaRepo(pool), nil)
+	tab, err := e.svc.Tablero(ctx, desempenoapp.TableroInput{Periodo: "semana"})
+	require.NoError(t, err)
+	filas := make([]string, 0, len(tab.Filas))
+	for _, f := range tab.Filas {
+		u := f.Usuario
+		cu, err := rutasSvc.CobranzaDeUsuario(ctx, rutas.UsuarioCobrador{
+			UID: u.UID, Nombre: u.Nombre, Email: u.Email, CobradorID: u.CobradorID,
+			ZonaID: u.ZonaID, ZonaNombre: u.ZonaNombre, InicioSemana: u.InicioSemana,
+		})
+		require.NoError(t, err)
+		abono, esperado := decimal.Zero, decimal.Zero
+		for _, v := range cu.Ventas {
+			abono = abono.Add(v.AbonoSemana)
+			if v.AplicaPonderado {
+				esperado = esperado.Add(v.Parcialidad)
+			}
+		}
+		require.True(t, abono.Equal(f.Cobro.Cobrado), "%s: cobrado desempeño %s ≠ rutas %s", u.UID, f.Cobro.Cobrado, abono)
+		require.True(t, esperado.Equal(f.Cobro.Esperado), "%s: esperado desempeño %s ≠ rutas %s", u.UID, f.Cobro.Esperado, esperado)
+		require.Equal(t, pctTexto(cu.PctPonderado), pctTexto(f.Cobro.Pct), "%s: pct", u.UID)
+		razon := "—"
+		if f.Cobro.Esperado.IsPositive() {
+			razon = f.Cobro.Cobrado.Div(f.Cobro.Esperado).Mul(decimal.NewFromInt(100)).StringFixed(0) + " %"
+		}
+		filas = append(filas, fmt.Sprintf("%s zona=%d dias=%.1f ventas=%d desempeno(cobrado=%s esperado=%s falta=%s pct=%s) rutas(abono=%s esperado=%s pct=%s) cobrado/esperado=%s",
+			u.UID, u.ZonaID, medAhora.Sub(*u.InicioSemana).Hours()/24, len(cu.Ventas),
+			f.Cobro.Cobrado.StringFixed(2), f.Cobro.Esperado.StringFixed(2), f.Cobro.Falta.StringFixed(2), pctTexto(f.Cobro.Pct),
+			abono.StringFixed(2), esperado.StringFixed(2), pctTexto(cu.PctPonderado), razon))
+	}
+	sort.Strings(filas)
+	t.Log("\n" + strings.Join(filas, "\n"))
+}
+
+func pctTexto(p *decimal.Decimal) string {
+	if p == nil {
+		return "null"
+	}
+	return p.StringFixed(2)
 }
