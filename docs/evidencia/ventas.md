@@ -41,7 +41,7 @@ Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
 refutado **no se borra**: cambia de estado a REFUTADA y se queda, con la fecha y
 con la condición que lo volvería cierto.
 
-**Siguiente identificador libre: `E-VEN-007`.** (001–004 no se usaron; la
+**Siguiente identificador libre: `E-VEN-008`.** (001–004 no se usaron; la
 serie empezó en 005 por instrucción, para no chocar con ramas en curso.)
 
 ---
@@ -122,3 +122,74 @@ serie empezó en 005 por instrucción, para no chocar con ramas en curso.)
   propiedad. Restaurado: verde.
 - **Lo que NO se midió:** que la app aplique la misma regla (hoy no la aplica,
   LEÍDO en el spec).
+- **Version 2 (2026-10-16):** 39 casos; cambian 009, 011, 019 y 027 y se
+  agregan 031–039 por E-VEN-007. msp-app-kt debe volver a copiar el archivo.
+
+### E-VEN-007 · En CRÉDITO, cada producto suelto y cada combo exige precio anual > 0
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **El hueco (MEDIDO por otro agente, dev, 2026-10-16; reportado por el
+  coordinador):** una venta a crédito con una línea suelta o combo con
+  `precio_anual = 0` (D4: líneas 1600/1200/1000 + 0/0/100; D5: combo 0/0/50 +
+  producto) se aceptaba **y se aplicaba** con esa línea a $0: el artículo salía
+  del inventario sin cobrarse. Una venta a crédito cuya única línea era 0/0/1000
+  se aceptaba al crear y fallaba al aplicar (`DOCTOS_PV_COBROS.IMPORTE 0.00`).
+  Causa (LEÍDO): en crédito Microsip se aplica al precio anual
+  (`infra/microsip/venta_writer.go` `unitPrice`/`comboUnitPrice`), y la regla de
+  orden salta los escalones en 0.
+- **Arreglo:** `domain.lineasCreditoConAnual` en `venta.go` (`instalarLineas`),
+  error `precio_anual_credito_requerido` (`errors.go`, 422) con el campo
+  `articulo` o `combo` que nombra la línea. Hijos de combo (`ComboID != nil`)
+  no se revisan: su valor vive en el combo.
+- **Caminos que arman líneas (enumerados con `grep -rn` de `CrearVenta(`,
+  `ReemplazarProductos`, `ReemplazarCombos`, `ReemplazarLineas`, `HydrateVenta`
+  en `internal/ventas`):** `app/crear_venta.go` y
+  `app/crear_venta_con_imagenes.go` → `domain.CrearVenta`; `app/reemplazar_*.go`
+  → `Venta.Reemplazar{Productos,Combos,Lineas}`. Los cuatro pasan por
+  `instalarLineas`. `TipoVenta` sólo se asigna en `CrearVenta` y `HydrateVenta`
+  (`venta.go`): ninguna edición cambia el tipo, así que el CONTADO no llega al
+  chequeo. `HydrateVenta` no lo pasa: una venta guardada sigue cargando; sólo
+  se rechaza si se reconstruyen sus líneas (consecuencia: editar una venta
+  vieja de crédito con una línea en anual 0 exige corregir esa línea).
+- **Intentos fallidos (LEÍDO):** la captura es por estado HTTP, no por código
+  (`platform/failedintent/failedintent.go` `shouldCapture` y `CaptureStatuses`
+  nil = todo ≥ 400 en `/v2/ventas` POST/PATCH/PUT); el error es
+  `KindValidation` → 422, igual que `precio_tier_order_invalid`, así que se
+  captura con `X-Intent-Captured` como hoy. Que es `KindValidation` lo fija
+  `requireAnualCredito` en las pruebas. No se corrió la cadena HTTP completa
+  (las E2E de venthttp contra dev fallan también en `main` por 2 filas de
+  `MSP_VENTAS` con `VERSION` NULL).
+- **Pruebas (MEDIDO 2026-10-16):** `TestE_VEN_007_CrearCredito_LineaSinAnual`
+  (D4), `TestE_VEN_007_CrearContado_SinCambio` (control: mismas líneas en
+  contado se aceptan), `TestE_VEN_007_EdicionCredito_RechazaYNoToca` (los tres
+  caminos de edición; el agregado queda intacto), casos 031–039 del archivo
+  compartido (version 2) y la propiedad `TestE_VEN_006_Propiedad_ReglaDeOrden`
+  ampliada: ninguna venta a crédito aceptada trae línea suelta o combo con anual
+  0. **Rojas al revertir:** chequeo anulado → las tres pruebas E-VEN-007, 9
+  casos compartidos y la propiedad; sólo el bucle de combos anulado → 4 casos,
+  2 caminos de edición y la propiedad; revisar también los hijos de combo → 5
+  pruebas rojas (prueba que los hijos 0/0/0 deben quedar fuera). Restaurado:
+  verde, y toda `./internal/ventas/...` en verde.
+- **Producción, sin consultar.** Consultas de sólo lectura (validadas en dev el
+  2026-10-16: corren; dan 0, con control positivo 15 ventas de crédito con
+  líneas sueltas):
+
+```sql
+SET TRANSACTION READ ONLY;
+SELECT COUNT(DISTINCT V.ID) AS VENTAS,
+       COUNT(DISTINCT CASE WHEN V.CANCELED_AT IS NULL THEN V.ID END) AS NO_CANCELADAS,
+       COUNT(DISTINCT CASE WHEN V.MICROSIP_DOCTO_PV_ID IS NOT NULL THEN V.ID END) AS APLICADAS
+FROM MSP_VENTAS V
+WHERE V.TIPO_VENTA = 'CREDITO'
+  AND (EXISTS (SELECT 1 FROM MSP_VENTAS_PRODUCTOS P
+               WHERE P.VENTA_ID = V.ID AND P.COMBO_ID IS NULL AND P.PRECIO_ANUAL = 0)
+    OR EXISTS (SELECT 1 FROM MSP_VENTAS_COMBOS C
+               WHERE C.VENTA_ID = V.ID AND C.PRECIO_ANUAL = 0));
+```
+
+  El detalle por línea está en el informe del cambio (mismo `WHERE`, con
+  `MICROSIP_DOCTO_PV_ID`, `MICROSIP_FOLIO`, `CANCELED_AT`, nombre, cantidad y
+  los tres precios). Del comentario de `monto_snapshot.go` (LEÍDO, sin
+  reverificar): las 889 líneas de crédito de prod traían los tres precios.
+- **Caduca si:** el dueño decide que una línea de crédito puede ir a $0 (regalo
+  o promoción); entonces la regla debe tener una excepción explícita, no un 0.

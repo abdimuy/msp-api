@@ -625,4 +625,16 @@ var (
 		"monto_tier_order_invalid",
 		"los totales de la venta son imposibles: los montos capturados deben ir de menor a mayor: contado, corto plazo y anual",
 	)
+	// ErrPrecioAnualCreditoRequerido rejects a CREDITO venta whose loose
+	// producto line or combo has precio_anual = 0. A crédito venta is applied
+	// to Microsip at the anual price (venta_writer.go unitPrice /
+	// comboUnitPrice), so a zero anual ships the article at $0: measured in
+	// dev, 2026-10-16, a crédito venta with a 0/0/100 line was accepted and
+	// applied with that line at $0, and one whose only line was 0/0/1000 was
+	// accepted and then failed at apply (E-VEN-007). Combo children are not
+	// checked: their value lives in the parent combo price.
+	ErrPrecioAnualCreditoRequerido = apperror.NewValidation(
+		"precio_anual_credito_requerido",
+		"en una venta a crédito cada producto y cada combo debe llevar precio anual mayor a cero",
+	)
 )

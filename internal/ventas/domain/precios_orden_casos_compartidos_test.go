@@ -26,8 +26,8 @@ import (
 // abajo; así ninguna edición pasa sin que el teléfono se entere.
 const (
 	rutaCasosPrecios    = "testdata/precios-orden/casos.json"
-	versionCasosPrecios = 1
-	sha256CasosPrecios  = "1e1f0d08c1653347c949cbbf1ca5d78b2e229409ac68d0b52a942a4d3759349f"
+	versionCasosPrecios = 2
+	sha256CasosPrecios  = "25e8589b0d4d06086f0a82e5df85da9900d22a84083599a8d19828f4e5fa1885"
 )
 
 type lineaCaso struct {

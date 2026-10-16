@@ -99,7 +99,7 @@ func codigoDe(err error) string {
 	return ""
 }
 
-// TestE_VEN_006_Propiedad_ReglaDeOrden: for any CONTADO or CREDITO venta with
+// TestE_VEN_006_Propiedad_ReglaDeOrden (and E-VEN-007): for any CONTADO or CREDITO venta with
 // any mix of productos and combos (tiers possibly zero, quantities 1..4,
 // centavos), CrearVenta accepts iff every line and the summed totals satisfy
 // the independent oracle; the error code says which one failed; and an
@@ -120,11 +120,23 @@ func TestE_VEN_006_Propiedad_ReglaDeOrden(t *testing.T) {
 			sa, sc, sk = sa.Add(l.anual.Mul(q)), sc.Add(l.corto.Mul(q)), sk.Add(l.contado.Mul(q))
 		}
 		totalesOK := oracleOrden(sk, sc, sa)
+		// E-VEN-007: in CREDITO every loose line (all generated lines are
+		// loose; combo children are added at 0/0/0) needs anual > 0.
+		anualOK := true
+		if tipo == domain.TipoVentaCredito {
+			for _, l := range ls {
+				if !l.anual.IsPositive() {
+					anualOK = false
+				}
+			}
+		}
 
 		v, err := domain.CrearVenta(paramsDeGen(t, tipo, ls))
 		switch {
 		case !lineasOK:
 			require.Equal(rt, "precio_tier_order_invalid", codigoDe(err), "%v", err)
+		case !anualOK:
+			require.Equal(rt, "precio_anual_credito_requerido", codigoDe(err), "%v", err)
 		case !totalesOK:
 			require.Equal(rt, "monto_tier_order_invalid", codigoDe(err), "%v", err)
 		default:
@@ -133,6 +145,17 @@ func TestE_VEN_006_Propiedad_ReglaDeOrden(t *testing.T) {
 			require.True(rt, m.Anual().Equal(sa), "anual %s != %s", m.Anual(), sa)
 			require.True(rt, m.CortoPlazo().Equal(sc), "corto %s != %s", m.CortoPlazo(), sc)
 			require.True(rt, m.Contado().Equal(sk), "contado %s != %s", m.Contado(), sk)
+			// No accepted CREDITO venta carries a loose line or combo at anual 0.
+			if tipo == domain.TipoVentaCredito {
+				for p := range v.Productos() {
+					if p.ComboID() == nil {
+						require.True(rt, p.Precios().Anual().IsPositive(), "crédito aceptado con producto anual 0")
+					}
+				}
+				for c := range v.Combos() {
+					require.True(rt, c.Precios().Anual().IsPositive(), "crédito aceptado con combo anual 0")
+				}
+			}
 		}
 	})
 }

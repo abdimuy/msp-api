@@ -1115,6 +1115,11 @@ func (v *Venta) recomputarMontos() {
 // testdata/precios-orden/casos.json). An earlier version of this comment said
 // it fired "only over lines that came from persistence"; that was false.
 func (v *Venta) instalarLineas(combos []*Combo, productos []*Producto) error {
+	if v.tipoVenta == TipoVentaCredito {
+		if err := lineasCreditoConAnual(combos, productos); err != nil {
+			return err
+		}
+	}
 	prevCombos, prevProductos, prevMontos := v.combos, v.productos, v.montos
 	v.combos, v.productos = combos, productos
 	v.recomputarMontos()
@@ -1122,6 +1127,32 @@ func (v *Venta) instalarLineas(combos []*Combo, productos []*Producto) error {
 		totales := v.montos
 		v.combos, v.productos, v.montos = prevCombos, prevProductos, prevMontos
 		return tierOrderFields(ErrMontoTierOrderInvalid, totales)
+	}
+	return nil
+}
+
+// lineasCreditoConAnual rejects a CREDITO venta with a loose producto or a
+// combo whose precio_anual is 0 (E-VEN-007). It runs in instalarLineas, the
+// single choke point of every path that builds or rebuilds lines: CrearVenta,
+// ReemplazarProductos, ReemplazarCombos and ReemplazarLineas. TipoVenta is
+// fixed at creation (no method changes it), so a CONTADO venta never reaches
+// this check and its behavior is unchanged. HydrateVenta does not pass here:
+// a stored venta still loads; it is rejected only if its lines are rebuilt.
+func lineasCreditoConAnual(combos []*Combo, productos []*Producto) error {
+	for _, p := range productos {
+		if p.ComboID() != nil {
+			continue // combo child: priced by the parent combo
+		}
+		if !p.Precios().Anual().IsPositive() {
+			return tierOrderFields(ErrPrecioAnualCreditoRequerido, p.Precios()).
+				WithField("articulo", p.Articulo())
+		}
+	}
+	for _, c := range combos {
+		if !c.Precios().Anual().IsPositive() {
+			return tierOrderFields(ErrPrecioAnualCreditoRequerido, c.Precios()).
+				WithField("combo", c.Nombre())
+		}
 	}
 	return nil
 }
