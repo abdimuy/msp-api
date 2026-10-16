@@ -24,7 +24,19 @@ type ArticuloAlmacenDTO struct {
 	Existencias     int64  `json:"existencias"      doc:"Unidades en stock para este artículo en el almacén"`
 	LineaArticuloID int    `json:"linea_articulo_id"`
 	LineaArticulo   string `json:"linea_articulo"`
-	Precios         string `json:"precios"          doc:"Cadena <lista>:<precio> separada por comas, p. ej. \"MUEBLERIAS:1234.56,CONTADO:1000.00\""`
+	Precios         string `json:"precios"          doc:"Cadena <lista>:<precio> separada por comas, siempre en orden contado, corto plazo, largo plazo (y al final cualquier otra lista configurada), p. ej. \"Precio 1 Meses:3485.000000,Precio 4 Meses:4100.000000,Precio de lista:6150.000000\". Se conserva para los APKs actuales; use precios_ordenados"`
+	// PreciosOrdenados is the structured form (E-INF-017): only the three
+	// tiers, classified by PRECIO_EMPRESA_ID, in canonical order. Never nil,
+	// so it serializes as [] for an article without prices.
+	PreciosOrdenados []PrecioOrdenadoDTO `json:"precios_ordenados" doc:"Precios del artículo, siempre en orden contado → corto plazo → largo plazo. Un tipo sin precio se omite"`
+}
+
+// PrecioOrdenadoDTO is one tier price of an article.
+type PrecioOrdenadoDTO struct {
+	Tipo            string `json:"tipo"              enum:"contado,corto_plazo,largo_plazo" doc:"Tipo de precio"`
+	PrecioEmpresaID int    `json:"precio_empresa_id" doc:"PRECIO_EMPRESA_ID de la lista en Microsip"`
+	Nombre          string `json:"nombre"            doc:"Nombre de la lista en Microsip"`
+	Precio          string `json:"precio"            doc:"Precio unitario, decimal exacto como lo guarda Microsip (p. ej. \"3485.000000\")"`
 }
 
 // ZonaClienteDTO is the public shape of a zona. Zona is the raw
@@ -111,13 +123,27 @@ func toAlmacenDTO(a domain.Almacen) AlmacenDTO {
 
 func toArticuloAlmacenDTO(a domain.ArticuloAlmacen) ArticuloAlmacenDTO {
 	return ArticuloAlmacenDTO{
-		ArticuloID:      a.ArticuloID,
-		Articulo:        a.Articulo,
-		Existencias:     a.Existencias,
-		LineaArticuloID: a.LineaArticuloID,
-		LineaArticulo:   a.LineaArticulo,
-		Precios:         a.Precios,
+		ArticuloID:       a.ArticuloID,
+		Articulo:         a.Articulo,
+		Existencias:      a.Existencias,
+		LineaArticuloID:  a.LineaArticuloID,
+		LineaArticulo:    a.LineaArticulo,
+		Precios:          a.Precios,
+		PreciosOrdenados: toPreciosOrdenadosDTO(a.PreciosOrdenados),
 	}
+}
+
+func toPreciosOrdenadosDTO(ps []domain.PrecioArticulo) []PrecioOrdenadoDTO {
+	out := make([]PrecioOrdenadoDTO, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, PrecioOrdenadoDTO{
+			Tipo:            string(p.Tipo),
+			PrecioEmpresaID: p.PrecioEmpresaID,
+			Nombre:          p.Nombre,
+			Precio:          p.Precio,
+		})
+	}
+	return out
 }
 
 func toZonaClienteDTO(z domain.ZonaCliente) ZonaClienteDTO {

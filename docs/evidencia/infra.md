@@ -802,3 +802,57 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 - **Caduca si:** el dueño revierte la decisión, o el teléfono adopta la misma
   regla (entonces deja de ser divergencia y el comentario de `SegmentoDe` debe
   decirlo).
+
+### E-INF-017 · Los precios de `GET /almacenes/{id}/articulos` salen siempre contado → corto plazo → largo plazo
+
+- **Nivel:** MEDIDO (dev) · **Estado:** VIGENTE
+- **Pedido del dueño, 2026-10-16:** la tarjeta de producto pinta los tres
+  precios en orden fijo contado → corto plazo (4 meses) → largo plazo.
+- **Causa (MEDIDO 2026-10-16, dev `MUEBLERA.FDB`, SELECT READ ONLY):** la
+  consulta armaba `precios` con `LIST(NOMBRE || ':' || PRECIO)`; Firebird no
+  garantiza el orden de `LIST()`. En dev 5,685 artículos llegaban
+  `42,6925,8437` (al revés) y otros en orden distinto. La app conserva el orden
+  de llegada (spec `docs/superpowers/specs/2026-10-16-orden-precios-design.md`).
+- **Arreglo:** la consulta (`microsipfb/queries.go`) ya no se usa para ordenar:
+  entrega cada precio con su `PRECIO_EMPRESA_ID` en formato de máquina
+  (separadores ASCII 30/31) y Go clasifica **por id, no por nombre**
+  (`domain.TiposPrecio`, config `MICROSIP_PRECIO_TIPO_CONTADO=8437`,
+  `..._CORTO_PLAZO=6925`, `..._LARGO_PLAZO=42`) y ordena
+  (`domain.OrdenarPrecios`). La cadena `precios` se conserva para los APKs
+  actuales, ahora en orden canónico y con cada entrada `NOMBRE:PRECIO` idéntica
+  byte a byte a la de antes; se agrega `precios_ordenados`
+  `[{tipo, precio_empresa_id, nombre, precio}]` (sólo los tres tipos; tipo sin
+  precio se omite; una lista configurada fuera de los tres va al final de la
+  cadena y no al arreglo). `precio` es el texto decimal exacto de Firebird
+  (`"3485.000000"`), sin redondeo.
+- **Prueba (MEDIDO 2026-10-16, dev):**
+  `TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico` (almacén 19: 940
+  artículos, 934 con tres precios) compara contra `PRECIOS_ARTICULOS` por
+  `(ARTICULO_ID, PRECIO_EMPRESA_ID)`: orden canónico, ningún precio perdido ni
+  inventado, entradas de la cadena idénticas a las del `LIST()` viejo.
+  **Control positivo:** la misma prueba exige que el `LIST()` viejo entregue
+  desordenados artículos de ese almacén (933 de 940). **Roja al revertir:**
+  con el comparador de `OrdenarPrecios` anulado, cientos de aserciones
+  "no está en orden canónico"; también rojas
+  `TestE_INF_017_OrdenarPrecios_*`, la propiedad
+  `TestE_INF_017_Propiedad_OrdenIndependienteDeLaLlegada` (rapid: salida es
+  permutación de la entrada, ordenada por tipo, igual para cualquier orden de
+  llegada) y `TestE_INF_017_ListarArticulos_JSONPreciosOrdenados`. Restaurado:
+  verdes.
+- **Consumidores enumerados (LEÍDO 2026-10-16, `grep -rn` de
+  `ListarArticulos|ListarEnStock|NewAlmacenRepo|\.Precios\[` en `*.go`):** el
+  handler HTTP (`microsiphttp`); `microsip.ServiceAdapter` →
+  `ArticuloCatalogoFromDomain` (`microsip_contracts_mapper.go`), que parsea la
+  cadena **por nombre** → reactivación `nbp_reader.go` lee
+  `Precios["Precio de lista"]`: no le afecta el orden
+  (`TestE_INF_017_CatalogoSigueLeyendoPorNombre`, y la smoke de reactivación
+  contra dev en verde). No hay otro consumidor Go.
+- **Lo que NO se midió:** producción; los APKs y el escritorio leyendo el
+  orden nuevo. Riesgo de dinero señalado en el spec y **sin medir**:
+  `ModernProductSelector.kt:282` y `SimpleProductSelector.kt:223` toman
+  `priceMap.values.lastOrNull()`; con el orden canónico el último es el de
+  largo plazo (antes, en la mayoría de artículos, era el de contado).
+  `CartItemCard.kt:309,337` invierte la lista. Hay que medir en la app antes de
+  desplegar este cambio.
+- **Caduca si:** cambian los `PRECIO_EMPRESA_ID` de los tres tipos sin
+  actualizar la config, o los clientes dejan de leer la cadena `precios`.

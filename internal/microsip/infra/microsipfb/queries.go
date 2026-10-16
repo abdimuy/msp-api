@@ -47,6 +47,15 @@ WHERE ALMACENES.OCULTO = 'N' AND ALMACENES.ALMACEN_ID = ?`
 // (config.Microsip.PriceListIDs), never from request input, so the inline
 // expansion is safe — see almacen_repo.go for the formatter. The two ?
 // placeholders bind the almacen ID and the CONTAINING substring.
+//
+// PRECIOS is a machine format, not the wire format: each entry is
+// PRECIO_EMPRESA_ID, NOMBRE and PRECIO joined by ASCII 31 (unit separator), and
+// entries are joined by ASCII 30 (record separator), so a list NOMBRE that
+// contains ':' or ',' cannot break the parse. LIST() does not guarantee any
+// order — measured in dev, 2026-10-16: 5,685 articles arrive 42,6925,8437 and
+// 8 in other orders — so the repo classifies each entry by PRECIO_EMPRESA_ID
+// and orders it in Go (domain.OrdenarPrecios, E-INF-017). Nothing in this SQL
+// is relied on for ordering.
 const selectArticulosByAlmacenTpl = `
 SELECT
     EXIS.ARTICULO_ID,
@@ -54,7 +63,11 @@ SELECT
     EXISTENCIAS,
     ARTICULOS.LINEA_ARTICULO_ID,
     LINEAS_ARTICULOS.NOMBRE AS LINEA_ARTICULO,
-    CAST(LIST(PRECIOS_EMPRESA.NOMBRE || ':' || PRECIOS_ARTICULOS.PRECIO) AS VARCHAR(500)) AS PRECIOS
+    CAST(LIST(
+        PRECIOS_ARTICULOS.PRECIO_EMPRESA_ID || ASCII_CHAR(31) ||
+        PRECIOS_EMPRESA.NOMBRE || ASCII_CHAR(31) ||
+        PRECIOS_ARTICULOS.PRECIO,
+        ASCII_CHAR(30)) AS VARCHAR(2000)) AS PRECIOS
 FROM (
     SELECT
         ARTICULO_ID,

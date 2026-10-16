@@ -96,3 +96,20 @@ func TestArticuloCatalogoFromDomain(t *testing.T) {
 	require.Contains(t, got.Precios, "MUEBLERIAS")
 	assert.True(t, got.Precios["MUEBLERIAS"].Equal(decimal.RequireFromString("8500")))
 }
+
+// TestE_INF_017_CatalogoSigueLeyendoPorNombre: reactivación (nbp_reader.go)
+// reads prices by list NAME from the legacy string. The canonical reordering
+// must not change any name→price it sees.
+func TestE_INF_017_CatalogoSigueLeyendoPorNombre(t *testing.T) {
+	t.Parallel()
+	a := domain.NuevoArticuloAlmacen(7, "SALA", 1, 2, "SALAS", []domain.PrecioLista{
+		{PrecioEmpresaID: 42, Nombre: "Precio de lista", Precio: "6150.000000"},
+		{PrecioEmpresaID: 6925, Nombre: "Precio 4 Meses", Precio: "4100.000000"},
+		{PrecioEmpresaID: 8437, Nombre: "Precio 1 Meses", Precio: "3485.000000"},
+	}, domain.TiposPrecio{Contado: 8437, CortoPlazo: 6925, LargoPlazo: 42})
+	got := ArticuloCatalogoFromDomain(a)
+	require.Len(t, got.Precios, 3)
+	assert.True(t, got.Precios["Precio de lista"].Equal(decimal.RequireFromString("6150")))
+	assert.True(t, got.Precios["Precio 4 Meses"].Equal(decimal.RequireFromString("4100")))
+	assert.True(t, got.Precios["Precio 1 Meses"].Equal(decimal.RequireFromString("3485")))
+}

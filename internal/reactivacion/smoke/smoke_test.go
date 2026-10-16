@@ -27,6 +27,7 @@ import (
 
 	"github.com/abdimuy/msp-api/internal/microsip"
 	microsipapp "github.com/abdimuy/msp-api/internal/microsip/app"
+	microsipdomain "github.com/abdimuy/msp-api/internal/microsip/domain"
 	"github.com/abdimuy/msp-api/internal/microsip/infra/microsipfb"
 	"github.com/abdimuy/msp-api/internal/platform/config"
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
@@ -93,7 +94,7 @@ func TestSmokeCopilotoEndToEnd(t *testing.T) {
 		// funds (legacy code nicknamed it "MUEBLERIAS").
 		catalogo := microsip.NewServiceAdapter(
 			microsipapp.NewService(
-				microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925}),
+				microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925}, microsipdomain.TiposPrecio{Contado: 8437, CortoPlazo: 6925, LargoPlazo: 42}),
 				microsipfb.NewZonaRepo(pool),
 				microsipfb.NewCiudadRepo(pool),
 			),
