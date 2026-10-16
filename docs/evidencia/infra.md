@@ -811,8 +811,17 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 - **Causa (MEDIDO 2026-10-16, dev `MUEBLERA.FDB`, SELECT READ ONLY):** la
   consulta armaba `precios` con `LIST(NOMBRE || ':' || PRECIO)`; Firebird no
   garantiza el orden de `LIST()`. En dev 5,685 artículos llegaban
-  `42,6925,8437` (al revés) y otros en orden distinto. La app conserva el orden
-  de llegada (spec `docs/superpowers/specs/2026-10-16-orden-precios-design.md`).
+  `42,6925,8437` (al revés) y otros en orden distinto.
+- **Quién llama a este endpoint (corrección de revisión, 2026-10-16, LEÍDO):**
+  los teléfonos **no** llaman a este endpoint de Go: piden el catálogo al API
+  Node heredado, `GET /almacenes/{id}`
+  (`sys_msp_backend/src/components/almacenes/querys.ts:58`, misma
+  `LIST(NOMBRE || ':' || PRECIO)` sin orden), y el orden en que la flota pinta
+  los precios lo fija el clasificador de la app, no esta respuesta. Este cambio
+  **no** arregla lo que ve el teléfono. Los consumidores reales de la respuesta
+  de Go son el escritorio y, dentro del API, reactivación (vía
+  `microsip.Catalogo`). Una versión anterior de esta entrada y del spec
+  suponía que los APKs leían este endpoint: era falso.
 - **Arreglo:** la consulta (`microsipfb/queries.go`) ya no se usa para ordenar:
   entrega cada precio con su `PRECIO_EMPRESA_ID` en formato de máquina
   (separadores ASCII 30/31) y Go clasifica **por id, no por nombre**
@@ -823,17 +832,30 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   corto → largo (sólo los tres tipos; tipo sin precio se omite), para el APK
   nuevo. `precio` es el texto decimal exacto de Firebird (`"3485.000000"`).
 - **La cadena `precios` NO va en orden canónico, a propósito (corrección del
-  coordinador, 2026-10-16):** toda la flota corre APKs viejos (2.20.0) cuyos
-  selectores toman `priceMap.values.lastOrNull()` como precio de contado
-  (`ModernProductSelector.kt:282`, `SimpleProductSelector.kt:223`). Pasar la
-  cadena a canónico habría puesto el precio de **largo plazo** como contado en
-  toda la flota. La cadena queda en orden fijo: listas configuradas fuera de
-  los tres (por id), luego largo (42) → corto (6925) → contado (8437), es decir,
-  el orden en que ya llegaban 5,685 artículos en dev, con el contado **siempre
-  al final**. Las entradas `NOMBRE:PRECIO` son idénticas byte a byte a las del
-  `LIST()` viejo. Esto además **arregla** para los APKs viejos los artículos que
-  `LIST()` no terminaba en contado: MEDIDO 2026-10-16 en dev, 7 en todo el
-  catálogo, 3 de ellos en el almacén 19.
+  coordinador, 2026-10-16):** los APKs 2.20.0 toman
+  `priceMap.values.lastOrNull()` como contado (`ModernProductSelector.kt:282`,
+  `SimpleProductSelector.kt:223`). Hoy no leen esta respuesta (ver arriba),
+  pero si un cliente con esa lógica llega a apuntar aquí, el orden canónico le
+  pondría el largo plazo como contado. La cadena queda en orden fijo: listas
+  configuradas fuera de los tres (por id), luego largo (42) → corto (6925) →
+  contado (8437) —el orden en que ya llegaban 5,685 artículos en dev—, con el
+  contado **siempre al final**, y entradas `NOMBRE:PRECIO` idénticas byte a byte
+  a las del `LIST()` viejo. Para el escritorio y reactivación el orden queda
+  determinista; reactivación lee por nombre y no depende de él. En dev, 7
+  artículos del catálogo (3 del almacén 19) tenían un `LIST()` que no terminaba
+  en contado (MEDIDO 2026-10-16).
+- **Avisos en el log (WARN):** al arrancar, si algún
+  `MICROSIP_PRECIO_TIPO_*` no está en `MICROSIP_PRICE_LIST_IDS`
+  (`microsip_precio_tipo_fuera_de_lista`: ese tipo nunca llegaría); y por
+  consulta, si un artículo trae precios pero `precios_ordenados` sale vacío
+  (`microsip_precios_sin_tipo`: los ids de la config no coinciden con los de la
+  base).
+  Una línea por consulta, no por artículo. **Pruebas (MEDIDO 2026-10-16,
+  dev):** `TestE_INF_017_AvisoAlArrancar_TipoFueraDeLista` (control: la config
+  por defecto no avisa) y `TestE_INF_017_AvisoPorConsulta_PreciosSinTipo`
+  (control: la config correcta no avisa; con ids que no existen, artículos con
+  `precios` y `precios_ordenados` vacío, y una sola línea). Rojas con los dos
+  avisos quitados; verdes restaurados.
 - **Prueba (MEDIDO 2026-10-16, dev):**
   `TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico` (almacén 19: 940
   artículos, 934 con tres precios) compara contra `PRECIOS_ARTICULOS` por
@@ -868,13 +890,13 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   `Precios["Precio de lista"]`: no le afecta el orden
   (`TestE_INF_017_CatalogoSigueLeyendoPorNombre`, y la smoke de reactivación
   contra dev en verde). No hay otro consumidor Go.
-- **Lo que NO se midió:** producción (ids y nombres de `PRECIOS_EMPRESA`); los
-  APKs viejos y el escritorio con la respuesta nueva; el APK nuevo leyendo
-  `precios_ordenados`. `CartItemCard.kt:309,337` invierte la lista y espera
-  justamente el orden viejo (contado al final), que se conserva. Con dos
+- **Lo que NO se midió:** producción (ids y nombres de `PRECIOS_EMPRESA`); el
+  escritorio con la respuesta nueva; si algún cliente además del escritorio
+  llama a este endpoint (el de los teléfonos es el de Node, LEÍDO). Con dos
   filas de contado duplicadas para un artículo, el desempate decide cuál queda
   última (las dos son contado). El tope `VARCHAR(2000)` no se probó con listas
   largas.
 - **Caduca si:** cambian los `PRECIO_EMPRESA_ID` de los tres tipos sin
-  actualizar la config, o ya ningún APK en la flota lee la cadena `precios`
-  (entonces se puede retirar).
+  actualizar la config, o ya ningún cliente lee la cadena `precios` (entonces
+  se puede retirar), o los teléfonos pasan a leer este endpoint (entonces hay
+  que medir su clasificador contra esta respuesta).

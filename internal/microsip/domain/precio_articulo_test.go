@@ -252,3 +252,11 @@ func TestE_INF_017_Propiedad_LegadoTerminaEnContado(t *testing.T) {
 		}
 	})
 }
+
+func TestE_INF_017_FueraDeLista(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, tipos.FueraDeLista([]int{42, 8437, 6925}))
+	assert.Equal(t, []TipoPrecio{TipoPrecioCortoPlazo}, tipos.FueraDeLista([]int{42, 8437}))
+	assert.Equal(t, []TipoPrecio{TipoPrecioContado, TipoPrecioCortoPlazo, TipoPrecioLargoPlazo},
+		tipos.FueraDeLista(nil))
+}

@@ -42,6 +42,26 @@ func (t TiposPrecio) Tipo(precioEmpresaID int) TipoPrecio {
 	}
 }
 
+// FueraDeLista returns the tiers whose PRECIO_EMPRESA_ID is not in the
+// configured price lists, in canonical order. Such a tier can never reach the
+// response, because the query only reads the configured lists.
+func (t TiposPrecio) FueraDeLista(priceListIDs []int) []TipoPrecio {
+	var out []TipoPrecio
+	for _, par := range []struct {
+		tipo TipoPrecio
+		id   int
+	}{
+		{TipoPrecioContado, t.Contado},
+		{TipoPrecioCortoPlazo, t.CortoPlazo},
+		{TipoPrecioLargoPlazo, t.LargoPlazo},
+	} {
+		if !slices.Contains(priceListIDs, par.id) {
+			out = append(out, par.tipo)
+		}
+	}
+	return out
+}
+
 // PrecioLista is one price of an article as read from Microsip, in whatever
 // order the database returned it. Precio is the exact decimal text Firebird
 // rendered (e.g. "3485.000000"): it is passed through untouched so the legacy

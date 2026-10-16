@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,17 @@ type AlmacenRepo struct {
 // each PRECIO_EMPRESA_ID to its tier so prices come out in canonical order
 // (E-INF-017).
 func NewAlmacenRepo(pool *firebird.Pool, priceListIDs []int, tipos domain.TiposPrecio) *AlmacenRepo {
+	if fuera := tipos.FueraDeLista(priceListIDs); len(fuera) > 0 {
+		// Not fatal: the phones' catalog does not depend on this endpoint and
+		// the API must boot. But that tier will be missing from every
+		// article's precios_ordenados (E-INF-017).
+		slog.Warn("microsip_precio_tipo_fuera_de_lista",
+			slog.Any("tipos", fuera),
+			slog.Any("price_list_ids", priceListIDs),
+			slog.Int("contado", tipos.Contado),
+			slog.Int("corto_plazo", tipos.CortoPlazo),
+			slog.Int("largo_plazo", tipos.LargoPlazo))
+	}
 	return &AlmacenRepo{
 		pool:             pool,
 		articulosByAlmcQ: fmt.Sprintf(selectArticulosByAlmacenTpl, intListToInClause(priceListIDs)),
@@ -109,7 +121,12 @@ func (r *AlmacenRepo) ListarArticulos(ctx context.Context, almacenID int, buscar
 	}
 	defer func() { _ = rows.Close() }()
 
-	var out []domain.ArticuloAlmacen
+	var (
+		out []domain.ArticuloAlmacen
+		// sinTipo counts articles that have prices but none of the three
+		// tiers: the configured ids do not match the database (E-INF-017).
+		sinTipo, primeroSinTipo int
+	)
 	for rows.Next() {
 		var (
 			articuloID, lineaID int
@@ -127,11 +144,25 @@ func (r *AlmacenRepo) ListarArticulos(ctx context.Context, almacenID int, buscar
 		if parseErr != nil {
 			return nil, fmt.Errorf("articulo %d: %w", articuloID, parseErr)
 		}
-		out = append(out, domain.NuevoArticuloAlmacen(
-			articuloID, articulo, existencias, lineaID, linea, lista, r.tipos))
+		a := domain.NuevoArticuloAlmacen(articuloID, articulo, existencias, lineaID, linea, lista, r.tipos)
+		if len(lista) > 0 && len(a.PreciosOrdenados) == 0 {
+			if sinTipo == 0 {
+				primeroSinTipo = articuloID
+			}
+			sinTipo++
+		}
+		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, firebird.MapError(err)
+	}
+	if sinTipo > 0 {
+		// One line per request, not per article, so a misconfiguration does
+		// not flood the log.
+		slog.WarnContext(ctx, "microsip_precios_sin_tipo",
+			slog.Int("almacen_id", almacenID),
+			slog.Int("articulos", sinTipo),
+			slog.Int("primer_articulo_id", primeroSinTipo))
 	}
 	return out, nil
 }
