@@ -39,12 +39,18 @@ func TestDiasNavegables_E_INF_020(t *testing.T) {
 	assert.Equal(t, "2026-10-02", dias[0].String())
 	assert.Equal(t, "2026-10-15", dias[13].String(), "el último es hoy de negocio, no el día UTC")
 
-	inicio := time.Date(2026, 10, 9, 13, 46, 0, 0, time.UTC) // jueves 9 08:46 CDMX
+	inicio := time.Date(2026, 10, 9, 13, 46, 0, 0, time.UTC) // viernes 9 07:46 CDMX
 	normal := usuarioConInicio(inicio)
 	dias = domain.DiasNavegables(normal, ahora, loc)
 	require.Len(t, dias, 7)
 	assert.Equal(t, "2026-10-09", dias[0].String())
 	assert.Equal(t, "2026-10-15", dias[6].String())
+
+	// Inicio en la noche de CDMX: 03:00Z del 10 es el 9 a las 21:00 allá.
+	noche := usuarioConInicio(time.Date(2026, 10, 10, 3, 0, 0, 0, time.UTC))
+	dias = domain.DiasNavegables(noche, ahora, loc)
+	require.Len(t, dias, 7, "el día de inicio se toma en la zona de negocio, no en UTC")
+	assert.Equal(t, "2026-10-09", dias[0].String())
 
 	assert.Nil(t, domain.DiasNavegables(domain.UsuarioCobranza{ZonaID: 1}, ahora, loc))
 }
