@@ -300,6 +300,28 @@ func TestErrores_503DeFirebirdRegistraElTimeout(t *testing.T) {
 	assert.Contains(t, buf.String(), "context deadline exceeded")
 }
 
+// D28: una petición que el cliente canceló llega como firebird_timeout (la
+// plataforma traduce context.Canceled a 503, firebird/errors.go:39-46). En
+// desempeño se registra como Info "cancelada_por_cliente", no como incidente.
+func TestErrores_CancelacionDelClienteNoEsNoDisponible(t *testing.T) {
+	t.Parallel()
+	buf := &bytes.Buffer{}
+	lg := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	u := &usuariosContados{fakeUsuarios: fakeUsuarios{err: firebird.MapError(context.Canceled)}}
+	cu := usuarioCon(auth.PermDesempenoVer)
+	h := routerOpts(&cu, servicioCon(t, u), desempenohttp.WithLogger(lg))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/desempeno/usuarios/abc123/cuentas", nil).WithContext(ctx)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	log := buf.String()
+	assert.Contains(t, log, "desempeno.http.cancelada_por_cliente")
+	assert.Contains(t, log, `"level":"INFO"`)
+	assert.NotContains(t, log, "desempeno.http.no_disponible")
+}
+
 // Control: un 4xx no es incidente del servidor y no ensucia el log.
 func TestErrores_4xxNoSeRegistraComoNoDisponible(t *testing.T) {
 	t.Parallel()

@@ -49,8 +49,16 @@ func (h *Handlers) mapAppError(ctx context.Context, err error) error {
 	}
 	status := ae.Kind.HTTPStatus()
 	if status >= http.StatusInternalServerError {
-		h.logger().WarnContext(ctx, "desempeno.http.no_disponible",
-			"code", ae.Code, "status", status, "error", err)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// D28: el cliente cerró la petición (cambió de pestaña, de periodo);
+			// no es un incidente del servidor. Sólo cambia el registro: la
+			// respuesta y la cancelación quedan como estaban.
+			h.logger().InfoContext(ctx, "desempeno.http.cancelada_por_cliente",
+				"code", ae.Code, "status", status)
+		} else {
+			h.logger().WarnContext(ctx, "desempeno.http.no_disponible",
+				"code", ae.Code, "status", status, "error", err)
+		}
 	}
 	detalle := &huma.ErrorDetail{Message: "code=" + ae.Code}
 	if p, ok := ae.Fields["parametro"].(string); ok {
