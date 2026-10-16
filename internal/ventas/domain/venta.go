@@ -1105,9 +1105,15 @@ func (v *Venta) recomputarMontos() {
 // a rejected mutation leaves the aggregate exactly as it was — the caller
 // gets an error, not a half-applied venta.
 //
-// Freshly built lines already passed the same rule in newProducto/newCombo,
-// so this fires only over lines that came from persistence unvalidated: a
-// venta captured before the rule existed and edited afterwards.
+// Every line already passed the same rule on its own in newProducto/newCombo,
+// but that does NOT make this check redundant: it fires on brand-new ventas
+// too (CrearVenta calls it once it has built the lines), because a line
+// with a zero tier is skipped in its own check yet still adds 0 to that tier's
+// total. A CONTADO venta with a combo 0/0/5000 and a producto 1600/1200/1000
+// totals contado 6000 > corto 1200 and is rejected here, at creation, with
+// monto_tier_order_invalid (E-VEN-005, measured; case 016 of
+// testdata/precios-orden/casos.json). An earlier version of this comment said
+// it fired "only over lines that came from persistence"; that was false.
 func (v *Venta) instalarLineas(combos []*Combo, productos []*Producto) error {
 	prevCombos, prevProductos, prevMontos := v.combos, v.productos, v.montos
 	v.combos, v.productos = combos, productos

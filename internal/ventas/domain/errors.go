@@ -615,10 +615,12 @@ var (
 		"los precios capturados de la línea deben ir de menor a mayor: contado, corto plazo y anual",
 	)
 	// ErrMontoTierOrderInvalid is the same rule applied to the venta header
-	// totals derived from the lines. Reachable when a venta captured before
-	// the rule existed is hydrated and edited: its stored lines skip
-	// validation, so the impossible order surfaces only in the recomputed
-	// totals.
+	// totals derived from the lines. Reachable on creation, not only on edit:
+	// a line with a zero tier passes its own check but drags that tier's
+	// total down, so a CONTADO venta mixing a combo 0/0/C with a producto
+	// that carries its three catalog prices is rejected here (E-VEN-005). It
+	// is also reachable when a venta captured before the rule existed is
+	// hydrated and edited, since its stored lines skip validation.
 	ErrMontoTierOrderInvalid = apperror.NewValidation(
 		"monto_tier_order_invalid",
 		"los totales de la venta son imposibles: los montos capturados deben ir de menor a mayor: contado, corto plazo y anual",
