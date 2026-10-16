@@ -26,12 +26,13 @@ import (
 // abajo; así ninguna edición pasa sin que el teléfono se entere.
 const (
 	rutaCasosPrecios    = "testdata/precios-orden/casos.json"
-	versionCasosPrecios = 2
-	sha256CasosPrecios  = "25e8589b0d4d06086f0a82e5df85da9900d22a84083599a8d19828f4e5fa1885"
+	versionCasosPrecios = 3
+	sha256CasosPrecios  = "c5b3d9bec30dbbb9985450a5acbd3315e89c1f2a57feea8a64b1b9ca70c27cbe"
 )
 
 type lineaCaso struct {
 	Tipo          string `json:"tipo"`
+	DentroDeCombo *bool  `json:"dentro_de_combo"`
 	Cantidad      string `json:"cantidad"`
 	PrecioContado string `json:"precio_contado"`
 	PrecioCorto   string `json:"precio_corto"`
@@ -92,36 +93,35 @@ func paramsDeCaso(t *testing.T, c casoPrecios) domain.CrearVentaParams {
 	}
 	plantilla := p.Productos[0]
 	p.Productos, p.Combos = nil, nil
+	var ultimoCombo *uuid.UUID
 	for i, l := range c.Lineas {
-		// NewMontoSnapshot validates scale and cap only; the tier rule is
+		require.NotNilf(t, l.DentroDeCombo, "%s línea %d: falta dentro_de_combo", c.Nombre, i)
+		// NewMontoSnapshot validates scale and cap only; the price rules are
 		// what the venta constructor applies, which is what we test.
 		m, err := domain.NewMontoSnapshot(dec(t, l.PrecioAnual), dec(t, l.PrecioCorto), dec(t, l.PrecioContado))
 		require.NoError(t, err)
-		switch l.Tipo {
-		case "producto":
-			pr := plantilla
-			pr.ID = uuid.New()
-			pr.ArticuloID = i + 1
-			pr.Precios = m
-			pr.Cantidad = dec(t, l.Cantidad)
-			p.Productos = append(p.Productos, pr)
-		case "combo":
-			comboID := uuid.New()
+		switch {
+		case l.Tipo == "combo":
+			require.Falsef(t, *l.DentroDeCombo, "%s línea %d: un combo no va dentro de otro", c.Nombre, i)
+			id := uuid.New()
+			ultimoCombo = &id
 			p.Combos = append(p.Combos, domain.CrearVentaComboInput{
-				ID: comboID, Nombre: "Combo " + c.Nombre, Precios: m,
+				ID: id, Nombre: "Combo " + c.Nombre, Precios: m,
 				Cantidad: dec(t, l.Cantidad), AlmacenOrigen: 1, AlmacenDestino: 2,
 			})
-			// Every combo carries one child producto (a venta needs at least
-			// one producto). Its prices are 0/0/0: a combo child is not
-			// summed into the totals (recomputarMontos) and an all-zero
-			// line passes the tier rule, so it cannot change any outcome.
+		case l.Tipo == "producto" && *l.DentroDeCombo:
+			// Child of the immediately preceding combo; children carry no
+			// almacén (the combo does) and do not add to the totals.
+			require.NotNilf(t, ultimoCombo, "%s línea %d: hijo sin combo anterior", c.Nombre, i)
 			hijo := plantilla
-			hijo.ID = uuid.New()
-			hijo.ArticuloID = 1000 + i
-			hijo.ComboID = &comboID
+			hijo.ID, hijo.ArticuloID, hijo.Precios, hijo.Cantidad = uuid.New(), 1000+i, m, dec(t, l.Cantidad)
+			hijo.ComboID = ultimoCombo
 			hijo.AlmacenOrigen, hijo.AlmacenDestino = nil, nil
-			hijo.Precios = domain.HydrateMontoSnapshot(decimal.Zero, decimal.Zero, decimal.Zero)
 			p.Productos = append(p.Productos, hijo)
+		case l.Tipo == "producto":
+			pr := plantilla
+			pr.ID, pr.ArticuloID, pr.Precios, pr.Cantidad = uuid.New(), i+1, m, dec(t, l.Cantidad)
+			p.Productos = append(p.Productos, pr)
 		default:
 			t.Fatalf("tipo de línea desconocido %q", l.Tipo)
 		}
