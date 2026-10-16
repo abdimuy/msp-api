@@ -52,6 +52,12 @@ func (f Fecha) Siguiente() Fecha {
 	return Fecha{anio: t.Year(), mes: t.Month(), dia: t.Day()}
 }
 
+// MasDias es el día calendario n días después (n negativo: antes).
+func (f Fecha) MasDias(n int) Fecha {
+	t := time.Date(f.anio, f.mes, f.dia+n, 0, 0, 0, 0, time.UTC)
+	return Fecha{anio: t.Year(), mes: t.Month(), dia: t.Day()}
+}
+
 // Anio del día.
 func (f Fecha) Anio() int { return f.anio }
 
