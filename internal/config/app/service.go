@@ -3,6 +3,8 @@
 package app
 
 import (
+	"time"
+
 	"github.com/abdimuy/msp-api/internal/config/ports/outbound"
 )
 
@@ -13,6 +15,8 @@ type Service struct {
 	usuarios          outbound.UsuariosReader
 	zonaCajaCatalogo  outbound.ZonaCajaCatalogoLister
 	zonaCajaExistente outbound.ZonaCajaCatalogoExistence
+	zonasExcluidas    outbound.ZonasExcluidasDesempenoRepo
+	ahora             func() time.Time
 }
 
 // NewService builds a Service wired against the given dependencies.
@@ -26,6 +30,8 @@ func NewService(
 	usuarios outbound.UsuariosReader,
 	zonaCajaCatalogo outbound.ZonaCajaCatalogoLister,
 	zonaCajaExistente outbound.ZonaCajaCatalogoExistence,
+	zonasExcluidas outbound.ZonasExcluidasDesempenoRepo,
+	ahora func() time.Time,
 ) *Service {
 	return &Service{
 		repo:              repo,
@@ -33,5 +39,7 @@ func NewService(
 		usuarios:          usuarios,
 		zonaCajaCatalogo:  zonaCajaCatalogo,
 		zonaCajaExistente: zonaCajaExistente,
+		zonasExcluidas:    zonasExcluidas,
+		ahora:             ahora,
 	}
 }

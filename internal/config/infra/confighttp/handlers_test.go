@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -181,7 +182,7 @@ func newSweepRequest(method, path string) *http.Request {
 
 func TestConfig_Security_NoCurrentUser_Returns401(t *testing.T) {
 	t.Parallel()
-	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{})
+	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{}, &fakeZonasExcluidas{}, time.Now)
 	r := buildRouter(svc, nil)
 
 	routes := []struct {
@@ -195,6 +196,9 @@ func TestConfig_Security_NoCurrentUser_Returns401(t *testing.T) {
 		{http.MethodGet, "/config/zonas-cajas"},
 		{http.MethodGet, "/config/zonas-cajas/opciones"},
 		{http.MethodPut, "/config/zonas-cajas/12271"},
+		{http.MethodGet, "/config/desempeno/zonas-excluidas"},
+		{http.MethodPut, "/config/desempeno/zonas-excluidas/23301"},
+		{http.MethodDelete, "/config/desempeno/zonas-excluidas/23301"},
 	}
 	for _, rt := range routes {
 		t.Run(rt.method+" "+rt.path, func(t *testing.T) {
@@ -208,7 +212,7 @@ func TestConfig_Security_NoCurrentUser_Returns401(t *testing.T) {
 
 func TestConfig_Security_MissingPerm_Returns403(t *testing.T) {
 	t.Parallel()
-	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{})
+	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{}, &fakeZonasExcluidas{}, time.Now)
 
 	cases := []struct {
 		method string
@@ -222,6 +226,9 @@ func TestConfig_Security_MissingPerm_Returns403(t *testing.T) {
 		{http.MethodGet, "/config/zonas-cajas", []string{string(auth.PermConfigAdministrar)}},
 		{http.MethodGet, "/config/zonas-cajas/opciones", []string{string(auth.PermConfigAdministrar)}},
 		{http.MethodPut, "/config/zonas-cajas/12271", []string{string(auth.PermConfigLeer)}},
+		{http.MethodGet, "/config/desempeno/zonas-excluidas", []string{string(auth.PermConfigAdministrar)}},
+		{http.MethodPut, "/config/desempeno/zonas-excluidas/23301", []string{string(auth.PermConfigLeer)}},
+		{http.MethodDelete, "/config/desempeno/zonas-excluidas/23301", []string{string(auth.PermConfigLeer)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -247,7 +254,7 @@ func TestListarVendedores_OK(t *testing.T) {
 	usuarios := &fakeUsuariosReader{usuarios: []configdomain.AppUsuario{
 		{ID: usuarioID, Nombre: "Rosa Martínez", Email: "rosa.martinez@muebleriamsp.mx"},
 	}}
-	svc := configapp.NewService(repo, catalogo, usuarios, catalogo, catalogo)
+	svc := configapp.NewService(repo, catalogo, usuarios, catalogo, catalogo, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -280,7 +287,7 @@ func TestListarOpciones_OK(t *testing.T) {
 	catalogo := &fakeCatalogoReader{identidades: []configdomain.IdentidadMicrosip{
 		{Nombre: "Daniel Hernández", MatchCount: 2},
 	}}
-	svc := configapp.NewService(newFakeConfigRepo(), catalogo, &fakeUsuariosReader{}, catalogo, catalogo)
+	svc := configapp.NewService(newFakeConfigRepo(), catalogo, &fakeUsuariosReader{}, catalogo, catalogo, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -306,7 +313,7 @@ func TestAsignarVendedor_OK(t *testing.T) {
 	usuarios := &fakeUsuariosReader{usuarios: []configdomain.AppUsuario{
 		{ID: usuarioID, Nombre: "Brenda López", Email: "brenda.lopez@muebleriamsp.mx"},
 	}}
-	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, usuarios, &fakeCatalogoReader{}, &fakeCatalogoReader{})
+	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, usuarios, &fakeCatalogoReader{}, &fakeCatalogoReader{}, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -330,7 +337,7 @@ func TestAsignarVendedor_OK(t *testing.T) {
 
 func TestAsignarVendedor_UsuarioIDInvalido_Retorna422(t *testing.T) {
 	t.Parallel()
-	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{})
+	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{}, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -346,7 +353,7 @@ func TestEliminarVendedor_OK(t *testing.T) {
 	usuarioID := uuid.New()
 	repo := newFakeConfigRepo()
 	repo.mappings[usuarioID] = configdomain.VendedorMapping{UsuarioID: usuarioID}
-	svc := configapp.NewService(repo, &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{})
+	svc := configapp.NewService(repo, &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{}, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -365,7 +372,7 @@ func TestEliminarVendedor_OK(t *testing.T) {
 
 func TestEliminarVendedor_UsuarioIDInvalido_Retorna422(t *testing.T) {
 	t.Parallel()
-	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{})
+	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{}, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -389,7 +396,7 @@ func TestListarZonasCajas_OK(t *testing.T) {
 		vendedoresCat: []configdomain.CatalogoRef{{ID: 88240, Nombre: "RUTA01"}},
 		cobradores:    []configdomain.CatalogoRef{{ID: 11294, Nombre: "RUTA 01 - JUAN CARLOS CASTRO"}},
 	}
-	svc := configapp.NewService(repo, catalogo, &fakeUsuariosReader{}, catalogo, catalogo)
+	svc := configapp.NewService(repo, catalogo, &fakeUsuariosReader{}, catalogo, catalogo, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -419,7 +426,7 @@ func TestListarOpcionesZonasCajas_OK(t *testing.T) {
 		zonas: []configdomain.CatalogoRef{{ID: 12271, Nombre: "R/01"}},
 		cajas: []configdomain.CatalogoRef{{ID: 12151, Nombre: "CAJA1"}},
 	}
-	svc := configapp.NewService(newFakeConfigRepo(), catalogo, &fakeUsuariosReader{}, catalogo, catalogo)
+	svc := configapp.NewService(newFakeConfigRepo(), catalogo, &fakeUsuariosReader{}, catalogo, catalogo, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -449,7 +456,7 @@ func TestAsignarZonaCaja_OK(t *testing.T) {
 	catalogo := &fakeCatalogoReader{
 		zonas: []configdomain.CatalogoRef{{ID: 12271, Nombre: "R/01"}},
 	}
-	svc := configapp.NewService(newFakeConfigRepo(), catalogo, &fakeUsuariosReader{}, catalogo, catalogo)
+	svc := configapp.NewService(newFakeConfigRepo(), catalogo, &fakeUsuariosReader{}, catalogo, catalogo, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
@@ -476,7 +483,7 @@ func TestAsignarZonaCaja_OK(t *testing.T) {
 
 func TestAsignarZonaCaja_ZonaClienteIDInvalido_Retorna422(t *testing.T) {
 	t.Parallel()
-	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{})
+	svc := configapp.NewService(newFakeConfigRepo(), &fakeCatalogoReader{}, &fakeUsuariosReader{}, &fakeCatalogoReader{}, &fakeCatalogoReader{}, &fakeZonasExcluidas{}, time.Now)
 	cu := fullPerms()
 	r := buildRouter(svc, &cu)
 
