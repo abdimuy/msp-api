@@ -72,6 +72,9 @@ func TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico(t *testing.T) {
 
 	// Positive control: how many articles the old LIST() returns out of order.
 	desordenadosLegado := map[int]bool{}
+	// Articles whose old LIST() did NOT end in contado: the old APKs showed a
+	// non-contado price as contado for them.
+	ultimoLegadoNoContado := map[int]bool{}
 	entradasLegado := map[int][]string{}
 	rows, err = q.QueryContext(ctx, legacyListSQL)
 	require.NoError(t, err)
@@ -82,6 +85,10 @@ func TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico(t *testing.T) {
 		e := strings.Split(raw, ",")
 		slices.Sort(e)
 		entradasLegado[art] = e
+		if strings.Contains(raw, "Precio 1 Meses:") &&
+			!strings.HasPrefix(raw[strings.LastIndex(raw, ",")+1:], "Precio 1 Meses:") {
+			ultimoLegadoNoContado[art] = true
+		}
 		if !strings.HasPrefix(raw, "Precio 1 Meses:") && strings.Contains(raw, "Precio 1 Meses:") {
 			desordenadosLegado[art] = true
 		}
@@ -102,7 +109,7 @@ func TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, arts)
 
-	conTres, cubiertosPorControl := 0, 0
+	conTres, cubiertosPorControl, conContado, arregladosParaAPKViejo := 0, 0, 0, 0
 	for _, a := range arts {
 		ultimo := -1
 		for _, p := range a.PreciosOrdenados {
@@ -126,12 +133,26 @@ func TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico(t *testing.T) {
 		}
 		assert.Lenf(t, a.PreciosOrdenados, n, "articulo %d: faltan precios", a.ArticuloID)
 
-		// Legacy string: same entries, same order.
+		// Legacy string: the same entries in REVERSE canonical order
+		// (largo → corto → contado), so the old APKs' lastOrNull() is contado.
 		partes := make([]string, 0, len(a.PreciosOrdenados))
-		for _, p := range a.PreciosOrdenados {
+		for i := len(a.PreciosOrdenados) - 1; i >= 0; i-- {
+			p := a.PreciosOrdenados[i]
 			partes = append(partes, p.Nombre+":"+p.Precio)
 		}
 		assert.Equal(t, strings.Join(partes, ","), a.Precios)
+		if c, ok := verdad[clave{a.ArticuloID, 8437}]; ok {
+			ultimo := a.Precios[strings.LastIndex(a.Precios, ",")+1:]
+			nombre, precio, _ := strings.Cut(ultimo, ":")
+			got, perr := decimal.NewFromString(precio)
+			require.NoError(t, perr)
+			assert.Truef(t, nombre == "Precio 1 Meses" && c.Equal(got),
+				"articulo %d: el último del legado (%q) no es el contado %s", a.ArticuloID, ultimo, c)
+			conContado++
+		}
+		if ultimoLegadoNoContado[a.ArticuloID] {
+			arregladosParaAPKViejo++
+		}
 		// Per entry, byte-identical to what the old LIST() produced: only the
 		// order changes (old APKs parse these exact "NOMBRE:PRECIO" texts).
 		slices.Sort(partes)
@@ -148,6 +169,9 @@ func TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico(t *testing.T) {
 	}
 	require.Positivef(t, cubiertosPorControl,
 		"ninguno de los %d artículos llega desordenado por LIST(); sin eso la prueba no prueba el orden", len(arts))
-	t.Logf("almacén %d: %d artículos, %d con tres precios, %d que LIST() entrega desordenados",
-		picked.ID, len(arts), conTres, cubiertosPorControl)
+	require.Positive(t, conContado, "ningún artículo con contado: la aserción del último no probó nada")
+	t.Logf("almacén %d: %d artículos, %d con tres precios, %d que LIST() entrega desordenados, "+
+		"%d con contado (último del legado verificado), %d que el LIST() viejo no terminaba en contado "+
+		"(en todo el catálogo: %d)",
+		picked.ID, len(arts), conTres, cubiertosPorControl, conContado, arregladosParaAPKViejo, len(ultimoLegadoNoContado))
 }

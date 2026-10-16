@@ -54,8 +54,8 @@ WHERE ALMACENES.OCULTO = 'N' AND ALMACENES.ALMACEN_ID = ?`
 // contains ':' or ',' cannot break the parse. LIST() does not guarantee any
 // order — measured in dev, 2026-10-16: 5,685 articles arrive 42,6925,8437 and
 // 8 in other orders — so the repo classifies each entry by PRECIO_EMPRESA_ID
-// and orders it in Go (domain.OrdenarPrecios, E-INF-017). Nothing in this SQL
-// is relied on for ordering.
+// and orders it in Go (domain.OrdenarPrecios / PreciosLegado, E-INF-017).
+// Nothing in this SQL is relied on for ordering.
 const selectArticulosByAlmacenTpl = `
 SELECT
     EXIS.ARTICULO_ID,

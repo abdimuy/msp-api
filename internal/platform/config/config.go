@@ -210,7 +210,8 @@ type Microsip struct {
 	PriceListIDs []int `env:"MICROSIP_PRICE_LIST_IDS" envSeparator:"," envDefault:"42,8437,6925"`
 	// PrecioTipo* map each commercial tier to its PRECIO_EMPRESA_ID so the
 	// article prices are classified by ID (stable) and not by NOMBRE (free
-	// text), and returned in the order contado → corto plazo → largo plazo
+	// text): precios_ordenados goes contado → corto plazo → largo plazo, and
+	// the legacy precios string keeps contado last for the old APKs
 	// (E-INF-017). Dev names: 8437 "Precio 1 Meses", 6925 "Precio 4 Meses",
 	// 42 "Precio de lista".
 	PrecioTipoContado    int `env:"MICROSIP_PRECIO_TIPO_CONTADO"     envDefault:"8437"`

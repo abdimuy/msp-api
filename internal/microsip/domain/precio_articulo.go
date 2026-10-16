@@ -108,15 +108,32 @@ func OrdenarPrecios(precios []PrecioLista, tipos TiposPrecio) []PrecioArticulo {
 	return out
 }
 
-// PreciosLegado renders ordered prices in the legacy wire format
-// "<NOMBRE>:<PRECIO>,<NOMBRE>:<PRECIO>" that the current APKs parse. The
-// order of the slice is preserved, which is why callers pass the output of
-// OrdenarPrecios. An empty slice yields "" — the same value the old query
-// produced for an article without prices (LIST over NULLs is NULL).
+// PreciosLegado renders prices in the legacy wire format
+// "<NOMBRE>:<PRECIO>,<NOMBRE>:<PRECIO>" that the APKs in the field (2.20.0 and
+// older) parse. Its order is NOT the canonical one, on purpose: those APKs
+// take priceMap.values.lastOrNull() as the CONTADO price
+// (ModernProductSelector.kt:282, SimpleProductSelector.kt:223), so the legacy
+// string keeps the order 5,685 of the dev articles already arrived in —
+// unclassified lists (ascending PRECIO_EMPRESA_ID), then largo plazo → corto
+// plazo → contado — and contado, when present, is ALWAYS last. That also fixes
+// the articles LIST() used to return in another order (E-INF-017). The
+// canonical order contado → corto → largo lives only in PreciosOrdenados,
+// for the new APK.
+//
+// precios must be the output of OrdenarPrecios (canonical order). An empty
+// slice yields "" — the same value the old query produced for an article
+// without prices (LIST over NULLs is NULL).
 func PreciosLegado(precios []PrecioArticulo) string {
 	parts := make([]string, 0, len(precios))
 	for _, p := range precios {
-		parts = append(parts, p.Nombre+":"+p.Precio)
+		if p.Tipo == TipoPrecioSinClasificar {
+			parts = append(parts, p.Nombre+":"+p.Precio)
+		}
+	}
+	for i := len(precios) - 1; i >= 0; i-- {
+		if p := precios[i]; p.Tipo != TipoPrecioSinClasificar {
+			parts = append(parts, p.Nombre+":"+p.Precio)
+		}
 	}
 	return strings.Join(parts, ",")
 }

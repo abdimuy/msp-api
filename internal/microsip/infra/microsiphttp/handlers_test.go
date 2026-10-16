@@ -263,7 +263,8 @@ func TestListarCiudades_RepoErrorIs500(t *testing.T) {
 }
 
 // TestE_INF_017_ListarArticulos_JSONPreciosOrdenados: the wire carries the
-// legacy string AND the structured array, both contado → corto → largo, and
+// legacy string (largo → corto → contado, contado last) AND the structured
+// array (contado → corto → largo), and
 // an article without prices serializes precios_ordenados as [] (not null).
 func TestE_INF_017_ListarArticulos_JSONPreciosOrdenados(t *testing.T) {
 	t.Parallel()
@@ -291,7 +292,8 @@ func TestE_INF_017_ListarArticulos_JSONPreciosOrdenados(t *testing.T) {
 	raw := rec.Body.String()
 	require.NoError(t, json.Unmarshal([]byte(raw), &body))
 	require.Len(t, body.Items, 2)
-	assert.Equal(t, "Precio 1 Meses:3485.000000,Precio 4 Meses:4100.000000,Precio de lista:6150.000000",
+	// Legacy string keeps contado LAST (old APKs: lastOrNull() = contado).
+	assert.Equal(t, "Precio de lista:6150.000000,Precio 4 Meses:4100.000000,Precio 1 Meses:3485.000000",
 		body.Items[0].Precios)
 	require.Len(t, body.Items[0].PreciosOrdenados, 3)
 	assert.JSONEq(t, `{"tipo":"contado","precio_empresa_id":8437,"nombre":"Precio 1 Meses","precio":"3485.000000"}`,

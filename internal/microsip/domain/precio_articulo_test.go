@@ -3,6 +3,7 @@ package domain
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,9 @@ var (
 	contado = PrecioLista{PrecioEmpresaID: 8941, Nombre: "Precio de Contado", Precio: "3000.000000"}
 )
 
-const canonico = "Precio 1 Meses:3485.000000,Precio 4 Meses:4100.000000,Precio de lista:6150.000000"
+// legado is the legacy string order: largo → corto → contado (contado last,
+// old APKs read lastOrNull() as contado).
+const legado = "Precio de lista:6150.000000,Precio 4 Meses:4100.000000,Precio 1 Meses:3485.000000"
 
 func tiposDe(ps []PrecioArticulo) []TipoPrecio {
 	out := make([]TipoPrecio, 0, len(ps))
@@ -44,7 +47,7 @@ func TestE_INF_017_OrdenarPrecios_TodasLasPermutaciones(t *testing.T) {
 	}
 	for i, in := range perms {
 		a := NuevoArticuloAlmacen(1, "ROPERO", 2, 3, "MUEBLES", in, tipos)
-		assert.Equal(t, canonico, a.Precios, "perm %d", i)
+		assert.Equal(t, legado, a.Precios, "perm %d", i)
 		assert.Equal(t, []TipoPrecio{
 			TipoPrecioContado, TipoPrecioCortoPlazo, TipoPrecioLargoPlazo,
 		}, tiposDe(a.PreciosOrdenados), "perm %d", i)
@@ -71,25 +74,25 @@ func TestE_INF_017_OrdenarPrecios_Casos(t *testing.T) {
 		{
 			"falta corto: se omite, no se inventa",
 			[]PrecioLista{lista, unMes},
-			"Precio 1 Meses:3485.000000,Precio de lista:6150.000000",
+			"Precio de lista:6150.000000,Precio 1 Meses:3485.000000",
 			[]TipoPrecio{TipoPrecioContado, TipoPrecioLargoPlazo},
 		},
 		{
-			"lista no clasificada va al final del legado y fuera del arreglo",
+			"lista no clasificada va al principio del legado y fuera del arreglo",
 			[]PrecioLista{contado, lista, cuatro, unMes},
-			canonico + ",Precio de Contado:3000.000000",
+			"Precio de Contado:3000.000000," + legado,
 			[]TipoPrecio{TipoPrecioContado, TipoPrecioCortoPlazo, TipoPrecioLargoPlazo},
 		},
 		{
 			"dos listas no clasificadas: por id ascendente, sin importar la llegada",
 			[]PrecioLista{{PrecioEmpresaID: 9000, Nombre: "Z", Precio: "1"}, contado, unMes},
-			"Precio 1 Meses:3485.000000,Precio de Contado:3000.000000,Z:1",
+			"Precio de Contado:3000.000000,Z:1,Precio 1 Meses:3485.000000",
 			[]TipoPrecio{TipoPrecioContado},
 		},
 		{
 			"clasifica por id, no por nombre: renombrar no cambia el tipo",
 			[]PrecioLista{{PrecioEmpresaID: 42, Nombre: "CONTADO", Precio: "9"}, {PrecioEmpresaID: 8437, Nombre: "CREDITO", Precio: "1"}},
-			"CREDITO:1,CONTADO:9",
+			"CONTADO:9,CREDITO:1",
 			[]TipoPrecio{TipoPrecioContado, TipoPrecioLargoPlazo},
 		},
 	}
@@ -193,5 +196,59 @@ func TestE_INF_017_Propiedad_OrdenIndependienteDeLaLlegada(t *testing.T) {
 			}
 		}
 		require.Len(rt, cls, len(out)-sin)
+	})
+}
+
+// TestE_INF_017_Propiedad_LegadoTerminaEnContado: the APKs in the field read
+// the LAST entry of the legacy string as contado. For any LIST() arrival
+// order, when the article has a contado price the last entry is exactly it;
+// the string never depends on arrival order; and its entries are exactly the
+// input's (same multiset, byte-identical "NOMBRE:PRECIO").
+func TestE_INF_017_Propiedad_LegadoTerminaEnContado(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(rt *rapid.T) {
+		in := genPrecios(rt)
+		legadoStr := PreciosLegado(OrdenarPrecios(in, tipos))
+
+		shuffled := slices.Clone(in)
+		for i := len(shuffled) - 1; i > 0; i-- {
+			j := rapid.IntRange(0, i).Draw(rt, "j"+strconv.Itoa(i))
+			shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+		}
+		require.Equal(rt, legadoStr, PreciosLegado(OrdenarPrecios(shuffled, tipos)))
+
+		want := make([]string, 0, len(in))
+		var contados []string
+		for _, p := range in {
+			want = append(want, p.Nombre+":"+p.Precio)
+			if p.PrecioEmpresaID == tipos.Contado {
+				contados = append(contados, p.Nombre+":"+p.Precio)
+			}
+		}
+		if len(in) == 0 {
+			require.Empty(rt, legadoStr)
+			return
+		}
+		// Same entries as the input. Some generated names contain ',' (to
+		// prove the parser does not care), which makes the string
+		// unsplittable; the multiset check runs when none does.
+		if !slices.ContainsFunc(in, func(p PrecioLista) bool { return strings.Contains(p.Nombre, ",") }) {
+			got := strings.Split(legadoStr, ",")
+			slices.Sort(want)
+			slices.Sort(got)
+			require.Equal(rt, want, got)
+		}
+
+		if len(contados) > 0 {
+			// With duplicated contado rows any of them may be last; what
+			// matters to the old APK is that the last entry is a contado.
+			ok := false
+			for _, c := range contados {
+				if strings.HasSuffix(legadoStr, c) && (legadoStr == c || strings.HasSuffix(legadoStr, ","+c)) {
+					ok = true
+				}
+			}
+			require.Truef(rt, ok, "el legado %q no termina en contado %v", legadoStr, contados)
+		}
 	})
 }

@@ -24,7 +24,7 @@ type ArticuloAlmacenDTO struct {
 	Existencias     int64  `json:"existencias"      doc:"Unidades en stock para este artículo en el almacén"`
 	LineaArticuloID int    `json:"linea_articulo_id"`
 	LineaArticulo   string `json:"linea_articulo"`
-	Precios         string `json:"precios"          doc:"Cadena <lista>:<precio> separada por comas, siempre en orden contado, corto plazo, largo plazo (y al final cualquier otra lista configurada), p. ej. \"Precio 1 Meses:3485.000000,Precio 4 Meses:4100.000000,Precio de lista:6150.000000\". Se conserva para los APKs actuales; use precios_ordenados"`
+	Precios         string `json:"precios"          doc:"Cadena <lista>:<precio> separada por comas, en orden fijo: otras listas configuradas, largo plazo, corto plazo y contado al final (los APKs actuales toman el último como contado), p. ej. \"Precio de lista:6150.000000,Precio 4 Meses:4100.000000,Precio 1 Meses:3485.000000\". Se conserva para los APKs actuales; los nuevos usan precios_ordenados"`
 	// PreciosOrdenados is the structured form (E-INF-017): only the three
 	// tiers, classified by PRECIO_EMPRESA_ID, in canonical order. Never nil,
 	// so it serializes as [] for an article without prices.
