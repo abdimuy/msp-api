@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -298,6 +299,9 @@ func TestErrores_503DeFirebirdRegistraElTimeout(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "deadline")
 	assert.Contains(t, buf.String(), "firebird_timeout")
 	assert.Contains(t, buf.String(), "context deadline exceeded")
+	assert.Contains(t, buf.String(), `"level":"WARN"`)
+	assert.Contains(t, buf.String(), `"msg":"desempeno.http.no_disponible"`)
+	assert.NotContains(t, buf.String(), "cancelada_por_cliente")
 }
 
 // D28: una petición que el cliente canceló llega como firebird_timeout (la
@@ -318,8 +322,51 @@ func TestErrores_CancelacionDelClienteNoEsNoDisponible(t *testing.T) {
 
 	log := buf.String()
 	assert.Contains(t, log, "desempeno.http.cancelada_por_cliente")
+	assert.Contains(t, log, "context canceled", "la causa va siempre en el log")
 	assert.Contains(t, log, `"level":"INFO"`)
 	assert.NotContains(t, log, "desempeno.http.no_disponible")
+}
+
+// La rama INFO depende de que errors.Is vea la cancelación a través de
+// apperror.WithError; si esto se rompe, la clasificación de D28 deja de valer.
+func TestErrores_ApperrorDejaVerLaCausaCancelada(t *testing.T) {
+	t.Parallel()
+	require.ErrorIs(t, firebird.MapError(context.Canceled), context.Canceled)
+	require.NotErrorIs(t, firebird.MapError(context.DeadlineExceeded), context.Canceled)
+	require.NotErrorIs(t, firebird.MapError(io.EOF), context.Canceled)
+}
+
+// D28: con el cliente ya cancelado, un error que NO es la cancelación sigue
+// siendo incidente: Warn no_disponible con su causa. Un DeadlineExceeded real
+// (la base tardó) con el cliente ya cancelado también se queda en Warn: la causa
+// no es la cancelación y no se puede probar que el cliente se fue primero.
+func TestErrores_ClienteCanceladoPeroLaCausaEsOtraSigueSiendoIncidente(t *testing.T) {
+	t.Parallel()
+	casos := map[string]error{
+		"500 conexion perdida": firebird.MapError(io.EOF),
+		"503 firestore caido":  domain.ErrFirestoreNoDisponible.WithError(errors.New("token expirado")),
+		"deadline real":        firebird.MapError(context.DeadlineExceeded),
+	}
+	for nombre, errCaso := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			t.Parallel()
+			buf := &bytes.Buffer{}
+			lg := slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+			u := &usuariosContados{fakeUsuarios: fakeUsuarios{err: errCaso}}
+			cu := usuarioCon(auth.PermDesempenoVer)
+			h := routerOpts(&cu, servicioCon(t, u), desempenohttp.WithLogger(lg))
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			req := httptest.NewRequest(http.MethodGet, "/desempeno/usuarios/abc123/cuentas", nil).WithContext(ctx)
+			h.ServeHTTP(httptest.NewRecorder(), req)
+
+			log := buf.String()
+			assert.Contains(t, log, `"level":"WARN"`)
+			assert.Contains(t, log, `"msg":"desempeno.http.no_disponible"`)
+			assert.NotContains(t, log, "cancelada_por_cliente")
+		})
+	}
 }
 
 // Control: un 4xx no es incidente del servidor y no ensucia el log.

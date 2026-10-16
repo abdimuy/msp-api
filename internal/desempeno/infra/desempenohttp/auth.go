@@ -49,12 +49,15 @@ func (h *Handlers) mapAppError(ctx context.Context, err error) error {
 	}
 	status := ae.Kind.HTTPStatus()
 	if status >= http.StatusInternalServerError {
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) {
 			// D28: el cliente cerró la petición (cambió de pestaña, de periodo);
-			// no es un incidente del servidor. Sólo cambia el registro: la
-			// respuesta y la cancelación quedan como estaban.
+			// no es un incidente del servidor. Se exige que la CAUSA sea la
+			// cancelación (no sólo que el cliente ya se fuera): un 500 de
+			// conexión perdida, un 503 de Firestore o un DeadlineExceeded real
+			// que coincidan con un cliente ido siguen siendo Warn. Sólo cambia
+			// el registro: la respuesta y la cancelación quedan como estaban.
 			h.logger().InfoContext(ctx, "desempeno.http.cancelada_por_cliente",
-				"code", ae.Code, "status", status)
+				"code", ae.Code, "status", status, "error", err)
 		} else {
 			h.logger().WarnContext(ctx, "desempeno.http.no_disponible",
 				"code", ae.Code, "status", status, "error", err)
