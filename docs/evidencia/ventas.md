@@ -41,7 +41,7 @@ Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
 refutado **no se borra**: cambia de estado a REFUTADA y se queda, con la fecha y
 con la condición que lo volvería cierto.
 
-**Siguiente identificador libre: `E-VEN-008`.** (001–004 no se usaron; la
+**Siguiente identificador libre: `E-VEN-010`.** (001–004 no se usaron; la
 serie empezó en 005 por instrucción, para no chocar con ramas en curso.)
 
 ---
@@ -124,6 +124,17 @@ serie empezó en 005 por instrucción, para no chocar con ramas en curso.)
   LEÍDO en el spec).
 - **Version 2 (2026-10-16):** 39 casos; cambian 009, 011, 019 y 027 y se
   agregan 031–039 por E-VEN-007. msp-app-kt debe volver a copiar el archivo.
+- **Version 3 (2026-10-16):** 49 casos. Cada línea trae `dentro_de_combo`; una
+  línea con `true` es hija del combo inmediatamente anterior (antes la prueba
+  agregaba un hijo 0/0/0 implícito; ahora va explícito en todos los casos con
+  combo). Casos 040–049: hijo 0/0/0 bajo combo con precio (pasa, en los dos
+  tipos), suelto 0/0/0 (rechazado en los dos tipos, cada uno con su código),
+  regla de contado (E-VEN-008), hijo con orden invertido
+  (`precio_tier_order_invalid`) y dos líneas malas. **Orden de reporte:** Go
+  revisa productos antes que combos, así que con un producto y un combo malos
+  nombra el producto; la app nombra primero los combos. El código es el mismo;
+  sólo cambia qué línea se nombra (caso 047). msp-app-kt debe volver a copiar
+  el archivo.
 
 ### E-VEN-007 · En CRÉDITO, cada producto suelto y cada combo exige precio anual > 0
 
@@ -193,3 +204,91 @@ WHERE V.TIPO_VENTA = 'CREDITO'
   reverificar): las 889 líneas de crédito de prod traían los tres precios.
 - **Caduca si:** el dueño decide que una línea de crédito puede ir a $0 (regalo
   o promoción); entonces la regla debe tener una excepción explícita, no un 0.
+
+### E-VEN-008 · En CONTADO, cada producto suelto y combo exige precio de contado > 0; y AplicarVenta revalida lo guardado
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **El hueco (MEDIDO por el revisor independiente, dev, 2026-10-16):** una
+  venta de CONTADO con una línea 0/0/0 se aceptaba; 102 artículos con
+  existencia en dev tienen catálogo 0/0/0. En contado Microsip aplica al
+  precio de contado (`venta_writer.go` `unitPrice`), así que la línea sale
+  gratis.
+- **Regla:** `lineasContadoConContado` (`venta.go`), espejo de
+  `lineasCreditoConAnual`, en el mismo punto (`instalarLineas` →
+  `lineasConPrecioDelTipo`). Código `precio_contado_requerido`. No toca
+  crédito (`TestE_VEN_008_CrearCredito_ContadoCeroSinCambio`). Cambió lo que
+  aceptaban tres pruebas viejas: `TestCrearVenta_AceptaTodosLosEscalonesEnCero`
+  (ahora fija que la regla de orden sola acepta 0/0/0 pero los dos tipos lo
+  rechazan), `TestCrearVenta_AceptaSoloAnual` (pasa a crédito) y los
+  generadores de `venta_property_test.go`, `venta_montos_test.go` y
+  `app/edit_property_test.go`, que producían contado en 0.
+- **Revalidación antes de aplicar:** `Venta.ValidarPreciosParaAplicar`
+  revisa sobre las líneas **guardadas** el orden por línea (también hijos), el
+  precio del tipo y el orden de los totales recalculados; `AplicarVenta` la
+  llama justo después del camino idempotente y **antes** de `ValidarCabe`,
+  del alta de cliente y de cualquier escritura. `HydrateVenta` no valida, así
+  que sin esto una venta vieja de crédito con anual 0 se aplicaba a $0.
+- **Cuerpo del 422:** `venthttp/auth.go` `mapAppError` agrega, después del
+  detalle `code=…` (que sigue primero; lo leen los clientes y el almacén de
+  intentos fallidos), un detalle `{message: "articulo=<nombre>", location:
+  "linea.articulo", value}` o `combo`. Sólo esas dos llaves de `Fields`.
+- **Pruebas (MEDIDO 2026-10-16):** dominio (`TestE_VEN_008_*`: creación,
+  combo, edición, y `ValidarPreciosParaAplicar` sobre ventas **hidratadas** con
+  7 formas: sana, crédito con línea o combo en anual 0, hijo 0/0/0 bajo combo
+  con precio, contado gratis, línea con orden invertido, totales imposibles);
+  app (`TestE_VEN_008_AplicarVenta_RechazaGuardadaSinPrecioDelTipo`: ni
+  `ValidarCabe` ni `Aplicar` del writer ni el writer de clientes corren, la
+  venta queda sin aplicar; control `..._GuardadaSanaSeAplica`); HTTP
+  (`TestE_VEN_008_Crear422_NombraLaLinea`); y **contra la base de dev en
+  transacción revertida**
+  `TestE2E_E_VEN_008_AplicarVenta_GuardadaConLineaGratis_NoTocaMicrosip`: venta
+  aprobada guardada con línea 0/0/0, cargada por ventfb → rechazo, mismo
+  número de `DOCTOS_PV` y de `DOCTOS_PV_DET` del artículo antes y después, venta
+  sin aplicar. Control positivo: el mismo armado sin la línea gratis aplica
+  (`TestE2E_AplicarVenta_Contado_SinZona_AplicaEnMicrosip`, verde).
+- **Rojas al revertir (MEDIDO):** regla de contado anulada → pruebas
+  E-VEN-008 de dominio y `TestCrearVenta_AceptaTodosLosEscalonesEnCero`;
+  guardia de AplicarVenta quitada → la de app, y en la e2e el rechazo llega
+  pero del writer (`linea_precio_cero_al_aplicar`, E-VEN-009); **con las dos
+  guardias quitadas la e2e aplica la venta con la línea gratis en Microsip**
+  (error nil; revertido por la transacción); sin la regla del tipo o sin el
+  orden por línea en `ValidarPreciosParaAplicar` → la de dominio; sin el
+  detalle en el cuerpo → la de HTTP. Restaurado: verde.
+- **Producción, sin consultar:** consulta 5 de
+  `prod_anual0.sql` (ventas de contado con suelto o combo en contado 0;
+  validada en dev: 0). Una venta así ya guardada y sin aplicar **ya no se
+  aplicará** hasta corregir la línea: hay que contarlas antes de desplegar.
+- **Caduca si:** el dueño admite regalos a $0; entonces con excepción
+  explícita, no con un 0.
+
+### E-VEN-009 · El writer de Microsip no escribe ninguna línea con precio 0
+
+- **Nivel:** MEDIDO (unitario y e2e en dev) · **Estado:** VIGENTE
+- **El hueco (LEÍDO, `infra/microsip/venta_writer.go` `insertDetalles`):** con
+  `MICROSIP_VENTA_JUEGOS_ENABLED=false` (el valor por defecto; `.env` de dev y
+  `.env.prod-backup` no lo definen, LEÍDO 2026-10-16) los hijos de un combo se
+  escriben como `ROL='N'` **con su propio precio** y el precio del combo nunca
+  se escribe. Un hijo con 0 en el escalón del tipo sale a $0, y las reglas de
+  dominio no lo ven (los hijos no se revisan). La app manda a los hijos sus
+  precios propios (`LocalSaleMappers.kt:275-283`, LEÍDO).
+- **Guardia:** `validarPreciosDeLineas` recorre exactamente las líneas con
+  precio que `insertDetalles` escribiría (sueltos + hijos de combos no
+  mapeados como `ROL='N'`; combos mapeados como `ROL='J'`) y rechaza con
+  `linea_precio_cero_al_aplicar` (campos `articulo`/`articulo_id` o `combo`,
+  y `rol`). Corre al inicio de `Aplicar`, antes de cualquier lectura o
+  escritura. Los componentes `ROL='C'` van a 0 por diseño y no se revisan.
+- **Pruebas (MEDIDO 2026-10-16):** `TestE_VEN_009_ValidarPreciosDeLineas`
+  con los dos estados de la bandera (apagada: hijo en anual 0 en crédito y en
+  contado 0 en contado se rechazan, control con precio pasa; encendida: hijo
+  0/0/0 pasa, combo padre en 0 se rechaza; suelto en 0 en los dos) y
+  `TestE_VEN_009_Aplicar_RechazaAntesDeTocarLaBase` (writer con pool nil:
+  llegar a una consulta reventaría). Rojas al revertir: guardia quitada, hijos
+  aplanados ignorados, combo `ROL='J'` sin revisar. En la e2e de E-VEN-008,
+  con la guardia de AplicarVenta quitada, ésta es la que rechaza.
+- **Riesgo sin medir:** dev **no tiene ningún combo guardado**
+  (`MSP_VENTAS_PRODUCTOS` con `COMBO_ID` = 0 filas, 2026-10-16), así que no sé
+  cuántas ventas reales con combo tienen un hijo en 0. Si en producción la
+  bandera está apagada y hay hijos así, esas ventas **dejarán de aplicarse**
+  (antes salían con esa línea a $0). Consultas 6–7 de `prod_anual0.sql`. Ojo
+  aparte, sin tocar: con la bandera apagada lo que se cobra en Microsip es la
+  suma de los hijos, no el precio del combo que guarda MSP.

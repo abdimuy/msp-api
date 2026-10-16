@@ -122,12 +122,14 @@ func TestE_VEN_006_Propiedad_ReglaDeOrden(t *testing.T) {
 		totalesOK := oracleOrden(sk, sc, sa)
 		// E-VEN-007: in CREDITO every loose line (all generated lines are
 		// loose; combo children are added at 0/0/0) needs anual > 0.
-		anualOK := true
-		if tipo == domain.TipoVentaCredito {
-			for _, l := range ls {
-				if !l.anual.IsPositive() {
-					anualOK = false
-				}
+		anualOK, contadoOK := true, true
+		for _, l := range ls {
+			if tipo == domain.TipoVentaCredito && !l.anual.IsPositive() {
+				anualOK = false
+			}
+			// E-VEN-008: in CONTADO every loose line needs contado > 0.
+			if tipo == domain.TipoVentaContado && !l.contado.IsPositive() {
+				contadoOK = false
 			}
 		}
 
@@ -137,6 +139,8 @@ func TestE_VEN_006_Propiedad_ReglaDeOrden(t *testing.T) {
 			require.Equal(rt, "precio_tier_order_invalid", codigoDe(err), "%v", err)
 		case !anualOK:
 			require.Equal(rt, "precio_anual_credito_requerido", codigoDe(err), "%v", err)
+		case !contadoOK:
+			require.Equal(rt, "precio_contado_requerido", codigoDe(err), "%v", err)
 		case !totalesOK:
 			require.Equal(rt, "monto_tier_order_invalid", codigoDe(err), "%v", err)
 		default:
@@ -145,6 +149,18 @@ func TestE_VEN_006_Propiedad_ReglaDeOrden(t *testing.T) {
 			require.True(rt, m.Anual().Equal(sa), "anual %s != %s", m.Anual(), sa)
 			require.True(rt, m.CortoPlazo().Equal(sc), "corto %s != %s", m.CortoPlazo(), sc)
 			require.True(rt, m.Contado().Equal(sk), "contado %s != %s", m.Contado(), sk)
+			// No accepted venta carries a loose line or combo at 0 in the
+			// tier it is applied at (anual for CREDITO, contado for CONTADO).
+			if tipo == domain.TipoVentaContado {
+				for p := range v.Productos() {
+					if p.ComboID() == nil {
+						require.True(rt, p.Precios().Contado().IsPositive(), "contado aceptado con producto contado 0")
+					}
+				}
+				for c := range v.Combos() {
+					require.True(rt, c.Precios().Contado().IsPositive(), "contado aceptado con combo contado 0")
+				}
+			}
 			// No accepted CREDITO venta carries a loose line or combo at anual 0.
 			if tipo == domain.TipoVentaCredito {
 				for p := range v.Productos() {

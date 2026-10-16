@@ -47,6 +47,15 @@ func (s *Service) AplicarVenta(ctx context.Context, ventaID, by uuid.UUID) (*dom
 			return nil
 		}
 
+		// Re-validate the STORED lines with today's price rules before
+		// anything is written (E-VEN-008). HydrateVenta does not validate, so
+		// a venta captured before a rule existed — e.g. a crédito venta with
+		// a line at anual 0 — would otherwise be applied at $0. Same codes as
+		// creation.
+		if err := v.ValidarPreciosParaAplicar(); err != nil {
+			return err
+		}
+
 		// Reject values Microsip's columns cannot hold BEFORE anything is
 		// written. This is the earliest point at which we know a write is
 		// coming: everything below it — auto-creating the cliente, the whole

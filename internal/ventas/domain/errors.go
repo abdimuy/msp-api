@@ -637,4 +637,20 @@ var (
 		"precio_anual_credito_requerido",
 		"en una venta a crédito cada producto y cada combo debe llevar precio anual mayor a cero",
 	)
+	// ErrPrecioContadoRequerido rejects a CONTADO venta whose loose producto
+	// line or combo has precio_contado = 0: Microsip applies a contado venta
+	// at the contado price, so the line would go out for free (E-VEN-008).
+	ErrPrecioContadoRequerido = apperror.NewValidation(
+		"precio_contado_requerido",
+		"en una venta de contado cada producto y cada combo debe llevar precio de contado mayor a cero",
+	)
+	// ErrLineaPrecioCeroAlAplicar is the writer-level last line of defense:
+	// no priced DOCTOS_PV_DET line (ROL='N' or ROL='J') may be written with
+	// price 0. It catches what the domain rules cannot see, e.g. a combo
+	// child flattened to ROL='N' with its own 0 price when juegos are off
+	// (E-VEN-009).
+	ErrLineaPrecioCeroAlAplicar = apperror.NewValidation(
+		"linea_precio_cero_al_aplicar",
+		"no se puede aplicar a microsip una línea con precio cero",
+	)
 )
