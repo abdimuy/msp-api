@@ -81,6 +81,12 @@ func TestE_INF_017_OrdenarPrecios_Casos(t *testing.T) {
 			[]TipoPrecio{TipoPrecioContado, TipoPrecioCortoPlazo, TipoPrecioLargoPlazo},
 		},
 		{
+			"dos listas no clasificadas: por id ascendente, sin importar la llegada",
+			[]PrecioLista{{PrecioEmpresaID: 9000, Nombre: "Z", Precio: "1"}, contado, unMes},
+			"Precio 1 Meses:3485.000000,Precio de Contado:3000.000000,Z:1",
+			[]TipoPrecio{TipoPrecioContado},
+		},
+		{
 			"clasifica por id, no por nombre: renombrar no cambia el tipo",
 			[]PrecioLista{{PrecioEmpresaID: 42, Nombre: "CONTADO", Precio: "9"}, {PrecioEmpresaID: 8437, Nombre: "CREDITO", Precio: "1"}},
 			"CREDITO:1,CONTADO:9",

@@ -839,6 +839,12 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   permutación de la entrada, ordenada por tipo, igual para cualquier orden de
   llegada) y `TestE_INF_017_ListarArticulos_JSONPreciosOrdenados`. Restaurado:
   verdes.
+- **Mutaciones dirigidas (MEDIDO 2026-10-16, con `FB_DATABASE` de dev, una a
+  la vez y revertida):** 19/19 muertas sobre clasificación por id, rangos,
+  comparador, desempate por id, formato de la cadena legado, filtro del
+  arreglo, parser, DTO, validación de config y separador SQL (la de desempate
+  por id sobrevivió la primera vez; se agregó el caso que la mata). gremlins
+  no se corrió: en paquetes de 0.3 s da TIMED OUT masivo.
 - **Consumidores enumerados (LEÍDO 2026-10-16, `grep -rn` de
   `ListarArticulos|ListarEnStock|NewAlmacenRepo|\.Precios\[` en `*.go`):** el
   handler HTTP (`microsiphttp`); `microsip.ServiceAdapter` →
