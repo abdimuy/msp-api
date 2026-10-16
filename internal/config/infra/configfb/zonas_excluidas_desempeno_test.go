@@ -47,7 +47,7 @@ func TestZonasExcluidasDesempeno_AgregarListarQuitar(t *testing.T) {
 		require.NoError(t, q.QueryRowContext(ctx,
 			`SELECT NOMBRE FROM ZONAS_CLIENTES WHERE ZONA_CLIENTE_ID = ?`, zonaID).Scan(&nombre))
 
-		por := uuid.New()
+		por := uuid.MustParse(existingUsuarioID(ctx, t, q)) // FK a MSP_USUARIOS
 		z, err := configdomain.NuevaZonaExcluidaDesempeno(zonaID, por, time.Date(2026, 10, 16, 15, 0, 0, 0, time.UTC))
 		require.NoError(t, err)
 		require.NoError(t, repo.AgregarZonaExcluidaDesempeno(ctx, z))

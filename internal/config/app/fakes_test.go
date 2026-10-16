@@ -247,6 +247,7 @@ type fakeZonasExcluidas struct {
 	filas        []configdomain.ZonaExcluidaDesempeno
 	agregarCalls []configdomain.ZonaExcluidaDesempeno
 	quitarCalls  []int
+	agregarErr   error
 }
 
 func newFakeZonasExcluidas() *fakeZonasExcluidas { return &fakeZonasExcluidas{} }
@@ -257,7 +258,7 @@ func (f *fakeZonasExcluidas) ListarZonasExcluidasDesempeno(_ context.Context) ([
 
 func (f *fakeZonasExcluidas) AgregarZonaExcluidaDesempeno(_ context.Context, z configdomain.ZonaExcluidaDesempeno) error {
 	f.agregarCalls = append(f.agregarCalls, z)
-	return nil
+	return f.agregarErr
 }
 
 func (f *fakeZonasExcluidas) QuitarZonaExcluidaDesempeno(_ context.Context, zonaID int) error {

@@ -82,7 +82,8 @@ func (h *Handlers) ExcluirZonaDesempeno(
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity("zona_id inválido")
 	}
-	if _, err := h.svc.ExcluirZonaDesempeno(ctx, zonaID, cu.ID); err != nil {
+	excluida, err := h.svc.ExcluirZonaDesempeno(ctx, zonaID, cu.ID)
+	if err != nil {
 		return nil, mapAppError(err)
 	}
 	// Se relee para devolver lo persistido (la fila previa si ya estaba
@@ -91,7 +92,10 @@ func (h *Handlers) ExcluirZonaDesempeno(
 	if err != nil {
 		return nil, mapAppError(err)
 	}
-	out := &ExcluirZonaDesempenoOutput{}
+	// Si la fila desapareció entre el insert y la relectura (DELETE
+	// concurrente) se responde con lo que se acaba de excluir, nunca con un
+	// cuerpo vacío.
+	out := &ExcluirZonaDesempenoOutput{Body: toZonaExcluidaDesempenoDTO(excluida)}
 	for _, z := range zonas {
 		if z.ZonaID == zonaID {
 			out.Body = toZonaExcluidaDesempenoDTO(z)

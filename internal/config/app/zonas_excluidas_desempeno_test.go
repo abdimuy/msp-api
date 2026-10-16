@@ -12,6 +12,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/config"
 	"github.com/abdimuy/msp-api/internal/config/app"
 	configdomain "github.com/abdimuy/msp-api/internal/config/domain"
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 )
 
 // El servicio satisface el contrato que consume desempeno.
@@ -48,6 +49,29 @@ func TestExcluirZonaDesempeno_UsaElRelojYElAdministrador(t *testing.T) {
 	assert.Equal(t, ahora, zonas.agregarCalls[0].CreatedAt)
 	assert.Equal(t, por, zonas.agregarCalls[0].CreatedBy)
 	assert.Equal(t, 23301, z.ZonaID)
+}
+
+// Dos PUT simultáneos pueden leer COUNT=0 los dos; el segundo insert choca con
+// la PK. Eso es éxito idempotente, no un 409.
+func TestExcluirZonaDesempeno_ViolacionDePKEsExitoIdempotente(t *testing.T) {
+	t.Parallel()
+	svc, zonas, catalogo := servicioZonasExcluidas(time.Now())
+	catalogo.zonasExistentes[23301] = true
+	zonas.agregarErr = apperror.NewConflict("firebird_unique_violation", "ya existe")
+
+	z, err := svc.ExcluirZonaDesempeno(context.Background(), 23301, uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, 23301, z.ZonaID)
+}
+
+func TestExcluirZonaDesempeno_OtroErrorDelRepoSePropaga(t *testing.T) {
+	t.Parallel()
+	svc, zonas, catalogo := servicioZonasExcluidas(time.Now())
+	catalogo.zonasExistentes[23301] = true
+	zonas.agregarErr = apperror.NewConflict("otro_conflicto", "no es la PK")
+
+	_, err := svc.ExcluirZonaDesempeno(context.Background(), 23301, uuid.New())
+	require.Error(t, err)
 }
 
 func TestZonasExcluidasDesempeno_AscendenteAunqueElRepoDesordene(t *testing.T) {

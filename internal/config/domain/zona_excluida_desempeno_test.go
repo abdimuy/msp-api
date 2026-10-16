@@ -27,4 +27,5 @@ func TestNuevaZonaExcluidaDesempeno(t *testing.T) {
 	}
 	_, err = configdomain.NuevaZonaExcluidaDesempeno(23301, uuid.Nil, ahora)
 	require.ErrorIs(t, err, configdomain.ErrZonaExcluidaInvalida)
+	assert.Equal(t, "zona_excluida_invalida", configdomain.ErrZonaExcluidaInvalida.Code, "sin prefijo del módulo")
 }

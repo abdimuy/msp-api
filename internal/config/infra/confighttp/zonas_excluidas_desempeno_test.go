@@ -150,3 +150,26 @@ func TestZonasExcluidasDesempeno_ZonaIdInvalido422(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, m+" "+rec.Body.String())
 	}
 }
+
+// listaVacia simula que la fila desaparece entre el insert y la relectura
+// (DELETE concurrente): el PUT no responde 200 con el cuerpo vacío.
+type listaVacia struct{ fakeZonasExcluidas }
+
+func (*listaVacia) ListarZonasExcluidasDesempeno(_ context.Context) ([]configdomain.ZonaExcluidaDesempeno, error) {
+	return nil, nil
+}
+
+func TestZonasExcluidasDesempeno_PutSiLaFilaDesapareceDevuelveElItem(t *testing.T) {
+	t.Parallel()
+	catalogo := &fakeCatalogoReader{}
+	reloj := time.Date(2026, 10, 16, 15, 0, 0, 0, time.UTC)
+	svc := configapp.NewService(newFakeConfigRepo(), catalogo, &fakeUsuariosReader{}, catalogo, catalogo,
+		&listaVacia{}, func() time.Time { return reloj })
+	cu := fullPerms()
+	rec := hacer(t, buildRouter(svc, &cu), http.MethodPut, "/config/desempeno/zonas-excluidas/23301")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var item itemZonaExcluida
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&item))
+	assert.Equal(t, 23301, item.ZonaID)
+	assert.Equal(t, "2026-10-16T15:00:00Z", item.CreatedAt)
+}

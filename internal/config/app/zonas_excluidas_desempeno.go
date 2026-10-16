@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	configdomain "github.com/abdimuy/msp-api/internal/config/domain"
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 )
 
 // ExcluirZonaDesempeno saca la zona de "Desempeño de cobradores" (D20).
@@ -23,8 +24,18 @@ func (s *Service) ExcluirZonaDesempeno(ctx context.Context, zonaID int, por uuid
 	if err != nil {
 		return configdomain.ZonaExcluidaDesempeno{}, err
 	}
-	return z, s.zonasExcluidas.AgregarZonaExcluidaDesempeno(ctx, z)
+	err = s.zonasExcluidas.AgregarZonaExcluidaDesempeno(ctx, z)
+	// Dos PUT simultáneos pueden leer COUNT=0 los dos (READ COMMITTED): el
+	// segundo choca con la PK. La zona ya está excluida, que es lo pedido.
+	if appErr, ok := apperror.As(err); ok && appErr.Code == codigoViolacionUnica {
+		return z, nil
+	}
+	return z, err
 }
+
+// codigoViolacionUnica es el código con que firebird.MapError traduce una
+// violación de PK/UNIQUE.
+const codigoViolacionUnica = "firebird_unique_violation"
 
 // QuitarZonaExcluidaDesempeno vuelve a incluir la zona. Idempotente.
 func (s *Service) QuitarZonaExcluidaDesempeno(ctx context.Context, zonaID int) error {

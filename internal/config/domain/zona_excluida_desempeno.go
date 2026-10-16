@@ -18,7 +18,7 @@ type ZonaExcluidaDesempeno struct {
 
 // ErrZonaExcluidaInvalida se devuelve cuando la zona ≤ 0 o el administrador no es válido.
 var ErrZonaExcluidaInvalida = apperror.NewValidation(
-	"config_zona_excluida_invalida",
+	"zona_excluida_invalida",
 	"la zona o el usuario de la exclusión no son válidos",
 )
 
