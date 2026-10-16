@@ -273,7 +273,7 @@ más `VERSION` con el SHA-256 de la concatenación ordenada de los `.json`.
 
 `GET /v2/desempeno/usuarios/{uid}/actividad?…&contrato=2.2`: misma forma; rango por omisión según el spec `2026-10-15-desempeno-pulido-2-design.md` §3.2 (semana vencida: `[hasta − 14 días, hasta]`).
 
-Errores nuevos: `desempeno_zona_excluida` (409). Si DA-2 se aprueba: `desempeno_semana_vencida` (409).
+Errores nuevos: `desempeno_zona_excluida` (409). `desempeno_semana_vencida` (409, DA-2 aprobado el 2026-10-15).
 
 Precisiones que las pruebas fijan:
 
