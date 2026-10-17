@@ -167,3 +167,15 @@ func router(t *testing.T, cu *auth.CurrentUser) http.Handler {
 	t.Helper()
 	return routerCon(cu, servicio(t))
 }
+
+type zonasExcluidasFake map[int]bool
+
+func (z zonasExcluidasFake) ZonasExcluidas(context.Context) (map[int]bool, error) { return z, nil }
+
+func nuevoServicioConZonas(t *testing.T, zonas map[int]bool) *desempenoapp.Service {
+	t.Helper()
+	loc, err := time.LoadLocation("America/Mexico_City")
+	require.NoError(t, err)
+	return desempenoapp.NewService(fakeUsuarios{us: usuariosEscenario()}, fakeActividades{actividadesEscenario()},
+		fakeCuentas{cuentasEscenario()}, reloj{ahora}, loc, desempenoapp.ConZonasExcluidas(zonasExcluidasFake(zonas)))
+}

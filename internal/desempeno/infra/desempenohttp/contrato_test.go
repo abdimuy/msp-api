@@ -354,6 +354,12 @@ func TestDTOs_SinOmitempty(t *testing.T) {
 	tipos := []any{
 		desempenohttp.TableroDTO{},
 		desempenohttp.UsuarioTableroDTO{},
+		desempenohttp.TableroV22DTO{},
+		desempenohttp.UsuarioTableroV22DTO{},
+		desempenohttp.EjeDTO{},
+		desempenohttp.CoberturaPorColumnaDTO{},
+		desempenohttp.MovimientoDTO{},
+		desempenohttp.PromedioDiarioDTO{},
 		desempenohttp.JornadaDTO{},
 		desempenohttp.ResumenJornadaDTO{},
 		desempenohttp.ActividadDTO{},

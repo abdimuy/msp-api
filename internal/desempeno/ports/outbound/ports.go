@@ -85,3 +85,10 @@ type ProductionClock struct{}
 
 // Now devuelve time.Now().UTC().
 func (ProductionClock) Now() time.Time { return time.Now().UTC() }
+
+// ZonasExcluidas entrega las zonas fuera de desempeño (D20), leídas de Configuración por
+// su contrato (internal/config). Un error tumba la consulta: nunca se lista a
+// medias.
+type ZonasExcluidas interface {
+	ZonasExcluidas(ctx context.Context) (map[int]bool, error)
+}

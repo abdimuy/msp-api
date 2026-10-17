@@ -72,10 +72,12 @@ type TableroInput struct {
 	PausaMin  string `query:"pausa_min"  doc:"umbral de pausa en minutos, 5–240 (por omisión 45)"`
 	DesdeHora string `query:"desde_hora" doc:"HH:MM, con hasta_hora"`
 	HastaHora string `query:"hasta_hora" doc:"HH:MM, con desde_hora"`
+	Contrato  string `query:"contrato"   doc:"2.1 (por omisión) | 2.2"`
 }
 
-// TableroOutput envuelve TableroDTO.
-type TableroOutput struct{ Body TableroDTO }
+// TableroOutput envuelve TableroDTO (v2.1) o TableroV22DTO (v2.2): el cuerpo
+// es del tipo que pida el parámetro contrato.
+type TableroOutput struct{ Body any }
 
 // JornadaInput — GET /desempeno/usuarios/{uid}/jornada.
 type JornadaInput struct {
@@ -135,7 +137,9 @@ type CatalogosOutput struct{ Body CatalogosDTO }
 // mismo para todo usuario con desempeno:ver (el permiso se valida antes, por
 // petición), así que el usuario no forma parte de la clave.
 func claveTablero(in *TableroInput) string {
-	return strings.Join([]string{in.Periodo, in.PausaMin, in.DesdeHora, in.HastaHora}, "\x1f")
+	// La versión cambia el cálculo y la forma de la respuesta: una petición
+	// v2.1 y una v2.2 simultáneas no pueden compartir resultado (E-INF-018).
+	return strings.Join([]string{in.Periodo, in.PausaMin, in.DesdeHora, in.HastaHora, in.Contrato}, "\x1f")
 }
 
 // Catalogos — formas de cobro y tipos de visita para armar los filtros: el
@@ -162,6 +166,7 @@ func (h *Handlers) Tablero(ctx context.Context, in *TableroInput) (*TableroOutpu
 		defer cancel()
 		return h.svc.Tablero(cctx, desempenoapp.TableroInput{
 			Periodo: in.Periodo, PausaMin: in.PausaMin, DesdeHora: in.DesdeHora, HastaHora: in.HastaHora,
+			Contrato: in.Contrato,
 		})
 	})
 	if err != nil {
@@ -169,6 +174,9 @@ func (h *Handlers) Tablero(ctx context.Context, in *TableroInput) (*TableroOutpu
 	}
 	t, _ := v.(desempenoapp.Tablero) //nolint:errcheck // Do solo devuelve lo que la función de arriba produce.
 	// Cada petición arma su propio DTO; t se comparte y solo se lee.
+	if t.Contrato == desempenoapp.Contrato22 {
+		return &TableroOutput{Body: aTableroV22DTO(t)}, nil
+	}
 	return &TableroOutput{Body: aTableroDTO(t)}, nil
 }
 
