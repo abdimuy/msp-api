@@ -1011,6 +1011,50 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
     de `visita_imagenes` con `SUBIDA_EN` nulo cuyo `URI` no existe.
   - **Tarea 17:** el historial Kotlin debe emitir esa falla y `estampadas=`.
     Si no lo hace, el verificador sigue exigiendo toda foto que tuvo archivo.
+- **Nota 2026-10-17, segunda (rama `feat/visitas-p1-t16b`): las dos defensas
+  contra la foto tardía.** Esta nota no borra la de la carrera de arriba; la
+  actualiza.
+  - **Relectura (LEÍDO en msp-app-kt `52625e4d`, `apareceFotoNueva`):** antes
+    de confirmar, en las dos ramas (2xx y existencia COMPLETA), el worker
+    relee las pendientes y reintenta si aparece una que no estaba en la
+    lectura inicial. En el modelo, `releerAntesDeConfirmar` vale true por
+    omisión. La semilla `foto-tardia-antes-de-la-marca` pasó a
+    `testdata/semillas` y exige `falla relectura_foto_nueva`.
+  - **Marca condicional (modelada, NO LEÍDA: la Tarea 11 aún no la tiene):**
+    el UPDATE de confirmación lleva `WHERE NOT EXISTS` (foto pendiente de la
+    visita fuera de las conocidas al empezar). Con 0 filas, el worker
+    reintenta. Cierra la ventana entre la relectura y el UPDATE (acción
+    `foto_tardia_tras_relectura`), que la relectura sola no cubre.
+  - **Controles, MEDIDOS en la simulación:**
+    - Sin las dos defensas, la semilla congelada rompe I3-foto, como pasaba
+      en `06f2d937`.
+    - Sin relectura, la cierra la marca condicional.
+    - Sin la condición, la foto tardía tras la relectura rompe I3-foto
+      (`TestSim_EVIS027_FotoTardiaTrasRelecturaLaCierraLaMarcaCondicional`).
+  - **Hallazgo (MEDIDO en la simulación, INFERIDO para el teléfono): el orden
+    importa.** Rapid encontró este contraejemplo, congelado como
+    `foto-tardia-tras-relectura-servidor-pierde-archivo`:
+    - una foto tardía hace que el UPDATE condicional dé 0 filas y la visita
+      sigue pendiente;
+    - después el servidor pierde el archivo de la foto que sí viajó;
+    - si el teléfono ya había estampado y borrado esa foto ANTES del UPDATE
+      (como hoy `markUploaded` antes de `confirmarTrasSubida`), ya no la
+      puede reenviar, y el siguiente envío confirma sin ella: I3-foto
+      (`TestSim_ControlPositivo_EstamparAntesDeLaMarcaCondicionalEsCazado`).
+
+    El modelo estampa solo si el UPDATE confirmó, y así queda verde.
+    **Pedido para la Tarea 11:** estampar y borrar las fotos solo después de
+    que la marca condicional cambie la fila, o en la misma transacción.
+  - **Rojo al revertir, comprobado:**
+    - quitar la condición pone rojos el caso fijo, el control y la semilla
+      congelada;
+    - apagar la relectura en `aplicar` deja la semilla sin
+      `relectura_foto_nueva`;
+    - estampar antes del UPDATE pone roja la semilla nueva.
+  - **Rapid:** la máquina de estados tiene `FotoTardia` y
+    `FotoTardiaTrasRelectura`. Los guiones deterministas las intercalan con
+    su propio RNG y la cobertura exige `relectura_foto_nueva` y
+    `marca_condicional_sin_filas`.
 - **Sin verificar:** el middleware real de captura y el tope de 413 (son las
   ramas 6b sin integrar; aquí van modelados); el worker Kotlin real (Tarea
   17); en la versión Firebird no hay retenidas, candados ni commits que

@@ -208,6 +208,13 @@ func (m *mundo) fotoTardia() {
 	m.tel.fotoTardiaProxima = true
 }
 
+// fotoTardiaTrasRelectura arma la misma carrera pero entre la relectura y el
+// UPDATE de la marca (E-VIS-027, nota 2026-10-17 de la marca condicional).
+func (m *mundo) fotoTardiaTrasRelectura() {
+	m.guion.Acciones = append(m.guion.Acciones, Accion{Nombre: "foto_tardia_tras_relectura"})
+	m.tel.fotoTardiaTrasRelectura = true
+}
+
 func (m *mundo) intentarUna(cual int, forzadas []string) {
 	m.guion.Acciones = append(m.guion.Acciones, Accion{Nombre: "intentar", N: cual, Fallas: forzadas})
 	pend := m.tel.pendientes()
@@ -559,9 +566,29 @@ func (m *mundo) intento(id string, forzadas []string) {
 		m.evento(evFalla, id, "proceso_muerto_antes_de_marcar")
 		return
 	}
-	if s == Confirmada && m.tel.releerAntesDeConfirmar && !slices.Equal(v.pendientes(), pend) {
+	if s == Confirmada && m.tel.releerAntesDeConfirmar && v.fotoFuera(pend) {
 		m.evento(evFalla, id, "relectura_foto_nueva")
-		return // REINTENTA: apareció una foto que este envío no llevó
+		return // REINTENTA: apareció una foto que este envío no llevó (apareceFotoNueva)
+	}
+	if s == Confirmada && m.tel.fotoTardiaTrasRelectura {
+		m.tel.fotoTardiaTrasRelectura = false
+		m.evento(evFalla, id, "foto_tardia_tras_relectura")
+		m.insertarFoto(v, true)
+	}
+	if s == Confirmada && m.tel.marcaCondicional && v.fotoFuera(pend) {
+		// UPDATE ... WHERE NOT EXISTS (pendiente fuera de pend): 0 filas,
+		// REINTENTA. Las que viajaron NO se estampan: el teléfono conserva su
+		// archivo mientras la visita no se confirme. estamparAntesDeLaMarca
+		// (solo control) las estampa antes del UPDATE, como hoy markUploaded
+		// antes de confirmarTrasSubida, y la simulación se pone roja
+		// (E-VIS-027, nota 2026-10-17).
+		if m.tel.estamparAntesDeLaMarca {
+			for _, f := range estampar {
+				v.Fotos[f].Subida, v.Fotos[f].Archivo = true, false
+			}
+		}
+		m.evento(evFalla, id, "marca_condicional_sin_filas")
+		return
 	}
 	m.marcar(v, s, estampar)
 }
@@ -716,6 +743,8 @@ func (m *mundo) aplicar(a Accion) {
 		m.agregarFoto(a.N, a.Si)
 	case "foto_tardia":
 		m.fotoTardia()
+	case "foto_tardia_tras_relectura":
+		m.fotoTardiaTrasRelectura()
 	case "perder_foto_local":
 		m.perderFotoLocal(a.N)
 	case "intentar":
@@ -771,6 +800,11 @@ func (q *maquina) ReconciliarPendientes(*rapid.T) { q.m.reconciliarPendientes() 
 
 // AgregarFoto inserta una foto (con o sin archivo) en una visita pendiente
 // entre intentos.
+// FotoTardia y FotoTardiaTrasRelectura arman la carrera de la foto tardía
+// para el próximo intento, en las dos ventanas (E-VIS-027).
+func (q *maquina) FotoTardia(*rapid.T)              { q.m.fotoTardia() }
+func (q *maquina) FotoTardiaTrasRelectura(*rapid.T) { q.m.fotoTardiaTrasRelectura() }
+
 func (q *maquina) PerderFotoLocal(t *rapid.T) {
 	q.m.perderFotoLocal(rapid.IntRange(0, 1000).Draw(t, "cual"))
 }
@@ -827,16 +861,22 @@ func probDe(t *rapid.T) [numFallas]float64 {
 // opcionesMundo permite a los controles positivos activar un defecto.
 type opcionesMundo struct {
 	defectoH1, sinOpcionA, cabeceraConCuerpoCortado bool
-	// releer activa la relectura de pendientes antes de confirmar (arreglo
-	// pendiente del worker real; ver Telefono.releerAntesDeConfirmar).
-	releer bool
+	// sinRelectura y sinMarcaCondicional apagan las dos defensas contra la
+	// foto tardía (Telefono.releerAntesDeConfirmar y marcaCondicional): solo
+	// para controles positivos.
+	sinRelectura, sinMarcaCondicional bool
+	// estamparAntes estampa (y borra) las fotos que viajaron antes del UPDATE
+	// condicional aunque este dé 0 filas (Telefono.estamparAntesDeLaMarca).
+	estamparAntes bool
 }
 
 func (o opcionesMundo) aplicar(m *mundo) {
 	m.tel.defectoH1 = o.defectoH1
 	m.tel.sinOpcionA = o.sinOpcionA
 	m.srv.cabeceraConCuerpoCortado = o.cabeceraConCuerpoCortado
-	m.tel.releerAntesDeConfirmar = o.releer
+	m.tel.releerAntesDeConfirmar = !o.sinRelectura
+	m.tel.marcaCondicional = !o.sinMarcaCondicional
+	m.tel.estamparAntesDeLaMarca = o.estamparAntes
 }
 
 // cobertura cuenta qué fallas y salidas alcanzó la simulación. Es el control
@@ -961,6 +1001,8 @@ func guionAleatorio(semilla uint64, pasos int, fallas []Falla, retener bool) Gui
 	// perder_foto_local sale de su propio RNG y se intercala: las acciones que
 	// sortea r son las mismas que antes de agregarla.
 	rp := rand.New(rand.NewPCG(semilla, 2027))
+	// Igual para las dos ventanas de la foto tardía.
+	rt := rand.New(rand.NewPCG(semilla, 2028))
 	g := Guion{Nombre: "aleatorio-" + strconv.FormatUint(semilla, 10), Semilla: semilla, Prob: map[string]float64{}}
 	for _, f := range fallas {
 		g.Prob[f.String()] = float64(r.IntN(25)) / 100
@@ -995,6 +1037,12 @@ func guionAleatorio(semilla uint64, pasos int, fallas []Falla, retener bool) Gui
 		if rp.IntN(12) == 0 {
 			g.Acciones = append(g.Acciones, Accion{Nombre: "perder_foto_local", N: rp.IntN(1000)})
 		}
+		switch rt.IntN(30) {
+		case 0:
+			g.Acciones = append(g.Acciones, Accion{Nombre: "foto_tardia"})
+		case 1:
+			g.Acciones = append(g.Acciones, Accion{Nombre: "foto_tardia_tras_relectura"})
+		}
 	}
 	return g
 }
@@ -1028,6 +1076,7 @@ func TestSim_Cobertura(t *testing.T) {
 		"falla:retenida_resuelta_por_candado", "falla:proceso_muerto_antes_de_marcar", "falla:archivo_borrado",
 		"servidor:foto_puesta_en_fila_existente", "salida:confirmada_con_foto_sin_archivo", "foto_agregada",
 		"falla:" + fallaFotoSinArchivo,
+		"falla:relectura_foto_nueva", "falla:marca_condicional_sin_filas",
 	}
 	for f := range numFallas {
 		req = append(req, "falla:"+f.String())
@@ -1243,43 +1292,94 @@ func TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda(t *testing.T) {
 	}
 }
 
-// TestSim_FotoTardia_SemillaPendiente corre las semillas de
-// testdata/semillas-pendientes: carreras que el worker real de hoy (msp-app-kt
-// 06f2d937) pierde. Cada una DEBE romper I3-foto con el teléfono de hoy y
-// DEBE quedar verde con la relectura de pendientes antes de confirmar. Cuando
-// la relectura entre en el worker, se pone releerAntesDeConfirmar por omisión
-// y la semilla pasa a testdata/semillas.
-func TestSim_FotoTardia_SemillaPendiente(t *testing.T) {
+// TestSim_ControlPositivo_FotoTardiaSinDefensasEsCazada corre la semilla
+// congelada foto-tardia-antes-de-la-marca (la foto entra después de leer las
+// pendientes y antes de la relectura). Con el worker real (relectura de
+// msp-app-kt 52625e4d y marca condicional) queda verde: lo comprueba
+// TestSim_SemillasCongeladas. Aquí: sin relectura la cierra todavía la marca
+// condicional; sin las dos DEBE romper I3-foto, como 06f2d937 (E-VIS-027).
+func TestSim_ControlPositivo_FotoTardiaSinDefensasEsCazada(t *testing.T) {
 	t.Parallel()
-	rutas, err := filepath.Glob(filepath.Join("testdata", "semillas-pendientes", "*.json"))
-	if err != nil || len(rutas) == 0 {
-		t.Fatalf("no hay semillas pendientes: %v", err)
-	}
-	for _, r := range rutas {
-		b, err := os.ReadFile(filepath.Clean(r))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var g Guion
-		if err := json.Unmarshal(b, &g); err != nil {
-			t.Fatalf("%s: %v", r, err)
-		}
-		m, err := correrGuion(g, opcionesMundo{}, nuevoMundo)
-		if err == nil || !strings.Contains(err.Error(), "I3-foto") {
-			t.Errorf("%s: hoy debe romper I3-foto; salió %v", g.Nombre, err)
-		} else {
-			t.Logf("%s, hoy (06f2d937): %v", g.Nombre, err)
-		}
-		if falta := faltantes(m.finales(), g.Exige); len(falta) > 0 {
-			t.Errorf("%s: no ejerció %q", g.Nombre, falta)
-		}
-		m2, err := correrGuion(g, opcionesMundo{releer: true}, nuevoMundo)
-		if err != nil {
-			t.Errorf("%s: con la relectura debe quedar verde: %v\n%s", g.Nombre, err, volcar(m2.finales()))
-		} else if falta := faltantes(m2.finales(), []string{"relectura_foto_nueva", "marca_confirmada"}); len(falta) > 0 {
-			t.Errorf("%s: con la relectura no ejerció %q", g.Nombre, falta)
+	var g *Guion
+	for _, c := range cargarGuiones(t) {
+		if c.Nombre == "foto-tardia-antes-de-la-marca" {
+			g = &c
 		}
 	}
+	if g == nil {
+		t.Fatal("no está la semilla foto-tardia-antes-de-la-marca en testdata/semillas")
+	}
+	m, err := correrGuion(*g, opcionesMundo{sinRelectura: true}, nuevoMundo)
+	if err != nil {
+		t.Fatalf("sin relectura la marca condicional debe cerrarla: %v\n%s", err, volcar(m.finales()))
+	}
+	if falta := faltantes(m.finales(), []string{"falla marca_condicional_sin_filas"}); len(falta) > 0 {
+		t.Fatalf("sin relectura la marca condicional no actuó:\n%s", volcar(m.finales()))
+	}
+	m, err = correrGuion(*g, opcionesMundo{sinRelectura: true, sinMarcaCondicional: true}, nuevoMundo)
+	var ei *InvarianteError
+	if err == nil || !asInv(err, &ei) || ei.Inv != "I3-foto" {
+		t.Fatalf("sin relectura ni marca condicional debe romper I3-foto; salió %v\n%s", err, volcar(m.finales()))
+	}
+	t.Logf("rojo como debe: %v", err)
+}
+
+// TestSim_EVIS027_FotoTardiaTrasRelecturaLaCierraLaMarcaCondicional: la foto
+// entra entre la relectura y el UPDATE. La relectura ya pasó; solo el UPDATE
+// condicional (WHERE NOT EXISTS una pendiente fuera de las conocidas) evita
+// confirmar sin ella. Con la marca condicional: no confirma en ese intento,
+// la foto viaja en el siguiente y la visita se confirma completa. Sin ella:
+// I3-foto.
+func TestSim_EVIS027_FotoTardiaTrasRelecturaLaCierraLaMarcaCondicional(t *testing.T) {
+	t.Parallel()
+	g := Guion{Nombre: "foto-tardia-tras-relectura", Semilla: 2002, Acciones: []Accion{
+		{Nombre: "capturar", M: 1},
+		{Nombre: "foto_tardia_tras_relectura"},
+		{Nombre: "intentar", Fallas: []string{"ninguna"}},
+	}}
+	m, err := correrGuion(g, opcionesMundo{}, nuevoMundo)
+	if err != nil {
+		t.Fatalf("con la marca condicional debe quedar verde: %v\n%s", err, volcar(m.finales()))
+	}
+	if falta := faltantes(m.finales(), []string{"falla foto_tardia_tras_relectura", "falla marca_condicional_sin_filas", "envio intento=2 multipart=1", "marca_confirmada"}); len(falta) > 0 {
+		t.Fatalf("no ejerció %v:\n%s", falta, volcar(m.finales()))
+	}
+	for _, id := range m.tel.orden {
+		if v := m.tel.salida[id]; v.estado() != "confirmada" || len(v.pendientes()) != 0 {
+			t.Fatalf("se esperaba confirmada sin pendientes: %s %v", v.estado(), v.pendientes())
+		}
+	}
+	m, err = correrGuion(g, opcionesMundo{sinMarcaCondicional: true}, nuevoMundo)
+	var ei *InvarianteError
+	if err == nil || !asInv(err, &ei) || ei.Inv != "I3-foto" {
+		t.Fatalf("sin la marca condicional debe romper I3-foto; salió %v\n%s", err, volcar(m.finales()))
+	}
+	t.Logf("rojo como debe sin la condición: %v", err)
+}
+
+// TestSim_ControlPositivo_EstamparAntesDeLaMarcaCondicionalEsCazado corre la
+// semilla congelada foto-tardia-tras-relectura-servidor-pierde-archivo (el
+// contraejemplo que rapid encontró el 2026-10-17): la marca condicional da 0
+// filas por una foto tardía, la visita sigue pendiente, y el servidor pierde
+// después el archivo de la que sí viajó. Si el teléfono estampó y borró esa
+// foto antes del UPDATE, ya no la puede reenviar y el siguiente envío
+// confirma sin ella: I3-foto. Estampando solo cuando el UPDATE confirma, el
+// reenvío la repara y queda verde (TestSim_SemillasCongeladas).
+func TestSim_ControlPositivo_EstamparAntesDeLaMarcaCondicionalEsCazado(t *testing.T) {
+	t.Parallel()
+	for _, g := range cargarGuiones(t) {
+		if g.Nombre != "foto-tardia-tras-relectura-servidor-pierde-archivo" {
+			continue
+		}
+		m, err := correrGuion(g, opcionesMundo{estamparAntes: true}, nuevoMundo)
+		var ei *InvarianteError
+		if err == nil || !asInv(err, &ei) || ei.Inv != "I3-foto" {
+			t.Fatalf("estampando antes del UPDATE debe romper I3-foto; salió %v\n%s", err, volcar(m.finales()))
+		}
+		t.Logf("rojo como debe: %v", err)
+		return
+	}
+	t.Fatal("no está la semilla foto-tardia-tras-relectura-servidor-pierde-archivo")
 }
 
 // guionFotoQueViajoYPierdeSuArchivo: una foto con archivo viaja, el servidor

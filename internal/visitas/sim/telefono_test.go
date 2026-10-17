@@ -637,20 +637,45 @@ type Telefono struct {
 	// (el plan antes de la desviación aprobada, E-VIS-022).
 	sinOpcionA bool
 	// releerAntesDeConfirmar vuelve a leer las pendientes justo antes de
-	// confirmar y reintenta si apareció una foto que no estaba en la lectura
-	// del envío. Es el arreglo PENDIENTE de entrar en el worker real; hoy
-	// (msp-app-kt 06f2d937) no existe y por eso vale false.
+	// confirmar y reintenta si apareció una que no estaba en la lectura del
+	// envío. Es el worker real desde msp-app-kt 52625e4d (apareceFotoNueva,
+	// LEÍDO 2026-10-17): true por omisión; false solo en controles positivos.
 	releerAntesDeConfirmar bool
+	// marcaCondicional: la marca de confirmación es un UPDATE ... WHERE NOT
+	// EXISTS (foto pendiente de la visita fuera de las conocidas al empezar);
+	// con 0 filas el worker reintenta. Modela el arreglo de la Tarea 11 que
+	// está por entrar (no LEÍDO todavía en msp-app-kt): true por omisión.
+	marcaCondicional bool
+	// estamparAntesDeLaMarca: solo para un control positivo. Estampa y borra
+	// las fotos que viajaron aunque el UPDATE condicional dé 0 filas.
+	estamparAntesDeLaMarca bool
 	// fotoTardiaProxima inserta una foto con archivo en la visita del próximo
 	// intento después de que el worker leyó sus pendientes y antes de la
-	// marca (la carrera de la foto tardía).
+	// relectura (la carrera de la foto tardía).
 	fotoTardiaProxima bool
+	// fotoTardiaTrasRelectura inserta la foto del próximo intento DESPUÉS de
+	// la relectura y antes del UPDATE de la marca: la ventana que solo cierra
+	// la marca condicional.
+	fotoTardiaTrasRelectura bool
 	// matarAntesDeMarcar mata el proceso entre la respuesta y la marca en el
 	// próximo intento (la visita sigue pendiente).
 	matarAntesDeMarcar bool
 }
 
-func nuevoTelefono() *Telefono { return &Telefono{salida: map[string]*VisitaLocal{}} }
+func nuevoTelefono() *Telefono {
+	return &Telefono{salida: map[string]*VisitaLocal{}, releerAntesDeConfirmar: true, marcaCondicional: true}
+}
+
+// fotoFuera dice si la visita tiene una foto pendiente que no está en
+// conocidas (las pendientes leídas al empezar el intento).
+func (v *VisitaLocal) fotoFuera(conocidas []string) bool {
+	for _, f := range v.pendientes() {
+		if !slices.Contains(conocidas, f) {
+			return true
+		}
+	}
+	return false
+}
 
 func (t *Telefono) pendientes() []string {
 	var out []string
