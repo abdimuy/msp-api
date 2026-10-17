@@ -47,7 +47,10 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 > checkout principal. Varias corrigen por unas líneas lo que decía
 > `msp-app-kt/docs/inicializar-semana.md`; donde eso pasa, se anota.
 
-**Siguiente identificador libre: `E-APP-058`.**
+**Siguiente identificador libre: `E-APP-076`** (reservado al plan de visitas
+P1; `E-APP-058 … E-APP-070` ya están tomados por trabajo sin fusionar aquí
+—precios, diagnóstico de envío, desempeño— en ramas de `msp-app-kt` y en los
+planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
 
 > **Tercera tanda (2026-09-24).** `E-APP-029 … E-APP-047`. Es la primera tanda
 > con **mediciones en un aparato**: el teléfono de `javier.gil.perez@msp.com`
@@ -1895,6 +1898,110 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
   - El arnés convierte los casos en entradas del dominio con un parseo
     estricto propio; no se comparó contra el arnés Go campo por campo, sólo
     el resultado (los dos verdes sobre el mismo `VERSION`).
+
+> **Tanda visitas P1 (2026-10-17).** `E-APP-071 … E-APP-075`, del plan
+> `docs/superpowers/plans/2026-10-16-visitas-p1-envio-blindado.md` (Tarea 2),
+> renumerados desde el spec de visitas (§9.2: E-APP-058…062 ya estaban
+> ocupados). Mediciones en JVM: `MedicionesEnvioVisitasTest` de `msp-app-kt`,
+> rama `feat/visitas-p1-t02` sobre `feat/diagnostico-envio` (`eaa87e5c`),
+> Robolectric en la Mac del desarrollador, `./gradlew --no-parallel
+> :app:testDevlocalDebugUnitTest --tests '*MedicionesEnvioVisitasTest*'
+> --rerun-tasks` → XML con **5 `testcase`, 0 fallas, 0 omitidas**. Las líneas
+> `MEDICION …` citadas abajo son el `system-out` de ese XML. Hechos de servidor
+> de la misma tanda en `visitas.md` (E-VIS-*).
+
+### E-APP-071 · El worker de visitas se encola sin `setBackoffCriteria`: backoff exponencial de 30 s, ~4.26 h hasta el intento 10 (H1b)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-17, Robolectric (Mac del desarrollador), prueba
+  `E-APP-071 el worker de visitas usa backoff exponencial de 30 s por omision`.
+  Encola con la función real `enqueuePendingVisitsWorker`
+  (`WorkManagerUtils.kt:147-162`) y lee el `WorkSpec` persistido de WorkManager
+  2.10.2:
+  `MEDICION E-APP-071 enqueuePendingVisitsWorker -> EXPONENTIAL 30000 ms; acumulado hasta el intento 10 = 15330 s`.
+  Acumulado = 30 s × (2⁰+…+2⁸) = 15,330 s ≈ 4.26 h antes del décimo intento
+  (sin contar la espera por la restricción de red).
+- **Control positivo:** un request con `setBackoffCriteria(LINEAR, 60 s)` leído
+  por el mismo camino da `MEDICION E-APP-071 control -> LINEAR 60000 ms`: la
+  lectura distingue.
+- **Lo usa:** P1 (spec H1b: con el tope de 10 intentos, una caída de > 4.3 h
+  del servidor suelta visitas; ver E-VIS-001).
+
+### E-APP-072 · El reencolado de sesión encola 50 de 60 pendientes y no ordena: sale el orden de inserción, no `FECHA ASC` (H3)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-17, Robolectric + Room en memoria, prueba
+  `E-APP-072 el reencolado de sesion toma 50 sin orden`. 60 visitas pendientes
+  sembradas con `FECHA` descendente; `VisitsPendingSynchronizer`
+  (`VisitsPendingSynchronizer.kt:23`, `take(MAX_ITEMS_PER_SYNC)`) con el mismo
+  `fetchPending` que cablea `PendingWorkSyncFactory.kt:99-102`
+  (`getPendingVisits`, sin `ORDER BY`, `VisitDao.kt:83-108`) y un encolador
+  que anota:
+  `MEDICION E-APP-072 resultado=Enqueued(itemCount=50, workRequestCount=50) encolados=50`;
+  `MEDICION E-APP-072 orden == FECHA ASC: false; orden == orden de inserción: true`.
+- **Control positivo:** la prueba compara contra dos órdenes calculados; con
+  60 filas en orden de inserción descendente las dos listas candidatas son
+  distintas, así que "coincide con una y no con la otra" no es vacío.
+- **Sin verificar:** el orden sin `ORDER BY` depende del plan de SQLite; que en
+  un teléfono con la tabla grande también salga el orden de inserción es
+  INFERIDO. Para P1 basta que no sea `FECHA ASC`.
+- **Lo usa:** P1 Tarea 12 (reencolado ordenado sin tope; la prueba se ajusta a
+  esperar 60 y debe ponerse roja al volver a `take(50)`).
+
+### E-APP-073 · Auto Backup respalda la base de Room con reglas de ejemplo (H15)
+
+- **Nivel:** LEÍDO · **Estado:** VIGENTE
+- **Leído:** 2026-10-15 (spec visitas §3.2 H15), `AndroidManifest.xml:30-32`
+  (`allowBackup="true"`); `res/xml/data_extraction_rules.xml` y
+  `backup_rules.xml` solo traen el ejemplo comentado.
+- **Qué lo vuelve MEDIDO:** emulador, `adb shell bmgr backupnow` +
+  reinstalación; ver si `msp_db` vuelve con una visita sembrada. Control
+  positivo: el mismo flujo restaura `shared_prefs` (plan P1, Tarea 15).
+- **Lo usa:** P1 Tarea 15.
+
+### E-APP-074 · `SALDO_REST = SALDO_REST - 0.0` deja el saldo idéntico bit a bit, salvo `-0.0`, que ya entra a Room como `0.0` (H17, §7.2)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-17, Robolectric + Room en memoria, prueba
+  `E-APP-074 SALDO_REST menos cero no cambia el saldo`. Inserta ventas y llama
+  `SaleDao.updateTotal(id, 0.0, VISITADO)` (`SaleDao.kt:279-289`, la llamada
+  de `VisitsLocalDataSource.kt:99`); lee `SALDO_REST` crudo antes y después:
+  - `original=0.0 antes=0.0 despues=0.0 bits 0 / 0 / 0`
+  - `original=-150.5 … bits c062d00000000000 / c062d00000000000 / c062d00000000000`
+  - `original=1234.56 … bits 40934a3d70a3d70a / 40934a3d70a3d70a / 40934a3d70a3d70a`
+  - `original=-0.0 antes=0.0 despues=0.0 bits 8000000000000000 / 0 / 0`
+  - `SALDO_REST notnull=1` (`PRAGMA table_info`): la columna es `NOT NULL`, no
+    hay fila `NULL` que probar.
+- **Control positivo:** el valor `-0.0` sí cambia de bits (`8000…` → `0`) y la
+  lectura lo detecta: la comparación bit a bit no es ciega. Ese cambio ocurre
+  **al insertar** (antes del `UPDATE`), no por la resta.
+- **Sin verificar:** es el SQLite de Robolectric en la Mac, no el del
+  teléfono. **No se modificó `SaleDao`** (vedado).
+- **Lo usa:** P1 (spec §7.2, la visita no mueve dinero).
+
+### E-APP-075 · El cliente v2 deja `retryOnConnectionFailure = true` y OkHttp reenvía solo el POST de visitas cuando el host tiene otra ruta (H18)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-17, JVM, prueba
+  `E-APP-075 el cliente v2 reintenta el POST al cortarse la conexion`.
+  `RetrofitClientFactory(...).v2()` real (`RetrofitClientFactory.kt:64-78`,
+  OkHttp 4.12.0) + `V2VisitsApi.crearVisita` contra `MockWebServer` con
+  `DISCONNECT_AFTER_REQUEST` y luego 201:
+  - `MEDICION E-APP-075 cliente v2: retryOnConnectionFailure=true`
+  - `… tal cual, dos rutas -> requestCount=2 ok id=visita-075` (`localhost`
+    → 127.0.0.1 y ::1, servidor en `::`)
+  - `… control retry=false, dos rutas -> requestCount=1 IOException: unexpected end of stream`
+  - `… tal cual, una ruta -> requestCount=1 IOException: unexpected end of stream` (127.0.0.1)
+- **Control positivo:** con `retryOnConnectionFailure(false)` el mismo corte da
+  1 petición y excepción: la medición distingue el reenvío.
+- **Lo que esto dice:** la búsqueda del spec (H18, "sin resultados") era
+  INFERIDO; ahora es MEDIDO que OkHttp **sí** reenvía el POST ya enviado,
+  pero solo con otra ruta disponible. Con una sola ruta y conexión nueva no
+  reenvía. Inofensivo para el servidor por idempotencia (id de la visita).
+- **Sin verificar:** el caso de una conexión del pool que el servidor cerró
+  (keep-alive vencido), que OkHttp también reintenta, no se midió; tampoco
+  cuántas direcciones resuelve el host de producción.
+- **Lo usa:** P1 (dos capas que reintentan; conteo de intentos y bandeja).
 
 ---
 
