@@ -42,6 +42,10 @@ type fakeImagenesRepo struct {
 	reemplazarErr   error
 	reemplazarCalls int
 
+	// findImagenErr makes FindImagenDeVisita fail — the post-commit re-read
+	// of borrarClavesSinReferencia (E-VIS-004).
+	findImagenErr error
+
 	// listErr / listNil shape ListImagenes: a failing read, and a repo that
 	// answers (nil, nil) for "no photos".
 	listErr error
@@ -116,6 +120,9 @@ func (r *fakeImagenesRepo) ReemplazarStorageImagen(
 
 // FindImagenDeVisita replica el WHERE ID = ? AND VISITA_ID = ? del repo real.
 func (r *fakeImagenesRepo) FindImagenDeVisita(_ context.Context, visitaID, imagenID uuid.UUID) (*domain.Imagen, error) {
+	if r.findImagenErr != nil {
+		return nil, r.findImagenErr
+	}
 	for _, img := range r.porVisita[visitaID] {
 		if img.ID() == imagenID {
 			return img, nil
@@ -1098,4 +1105,30 @@ func TestRegistrarVisitaConImagenes_EVIS004_DosIntentosConcurrentesDejanUnSoloAr
 	require.Equal(t, 1, imgRepo.count(id))
 	assert.Equal(t, claveB, imgRepo.porVisita[id][0].Storage().Key())
 	assert.Equal(t, []string{claveB}, inner.keys(), "E-VIS-004: un solo archivo, el de la fila")
+}
+
+// Prueba 7 (barrido): si la relectura de la fila falla después del commit, la
+// candidata NO se borra: sin saber qué nombra la fila, borrar podría dejarla
+// apuntando a nada; un archivo de más es solo espacio para el conserje.
+func TestRegistrarVisitaConImagenes_EVIS004_BarridoConRelecturaFallidaNoBorra(t *testing.T) {
+	t.Parallel()
+
+	f := newImagenesFixture(t)
+	id, imgID, by := uuid.New(), uuid.New(), uuid.New()
+	vieja := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(vieja))}, by)
+	require.NoError(t, err)
+	delete(f.store.blobs, vieja)
+	f.imgRepo.reemplazarErr = domain.ErrImagenStorageCambiado // la reparación pierde: su clave es candidata
+	f.imgRepo.findImagenErr = errBoom
+	deletesAntes := f.store.deleteCalls
+
+	mia := claveDeIntento(id, imgID, "cccccccccccccccc")
+	_, err = f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(mia))}, by)
+	require.NoError(t, err, "el barrido es posterior al commit: su fallo no cambia la respuesta")
+	_, sigue := f.store.blobs[mia]
+	assert.True(t, sigue, "E-VIS-004: sin relectura no se borra la candidata")
+	assert.Equal(t, deletesAntes, f.store.deleteCalls, "ningún Delete")
 }
