@@ -3,15 +3,14 @@ package main
 
 import (
 	"context"
-	"errors"
 	"io"
 
-	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	ventasoutbound "github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	visitasfb "github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasstorage"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
@@ -95,38 +94,16 @@ func (a *visitasStorageAdapter) Delete(ctx context.Context, key string) error {
 }
 
 // Exists reports whether the blob at key is on disk right now (E-VIS-022).
-//
-// It is built on the ventas provider's Get, not on a stat, because
-// internal/ventas/** is closed by the isolation guard while the visitas work
-// is in flight (scripts/guardia-aislamiento.lista) and the provider has no
-// Exists of its own. Get validates the key, opens the file and reads its
-// .meta sidecar; the body is closed at once. The two costs, plainly:
-//
-//   - TWO file opens per photo (blob + .meta) instead of one stat. With one
-//     to three photos per visita this is negligible.
-//   - A malformed or unreadable .meta is an ERROR (5xx) even when the blob
-//     itself is there. Stricter than a stat, and never a false positive.
-//
-// Only storage_object_not_found (os.ErrNotExist on the blob) maps to false.
-// Every other failure — permissions, disk, an unsafe key — is returned as an
-// error, so GET /v2/visitas/{id} answers 5xx instead of a short list.
+// The logic — Get, close the body at once, storage_object_not_found → false,
+// any other failure → error, and its two costs — lives in
+// visitasstorage.ExistsViaGet, shared with the E2E test adapter so the two
+// cannot diverge.
 func (a *visitasStorageAdapter) Exists(ctx context.Context, key string) (bool, error) {
-	obj, err := a.inner.Get(ctx, key)
-	if err != nil {
-		var ae *apperror.Error
-		if errors.As(err, &ae) && ae.Code == storageObjectNotFoundCode {
-			return false, nil
+	return visitasstorage.ExistsViaGet(ctx, key, func(ctx context.Context, key string) (io.ReadCloser, error) {
+		obj, err := a.inner.Get(ctx, key)
+		if err != nil {
+			return nil, err
 		}
-		return false, err
-	}
-	// The blob was opened, so it exists; a failed Close on a read-only handle
-	// does not change that.
-	_ = obj.Body.Close()
-	return true, nil
+		return obj.Body, nil
+	})
 }
-
-// storageObjectNotFoundCode is the code ventas' FilesystemProvider.Get
-// returns when the blob is absent (internal/ventas/infra/storage/filesystem.go).
-// TestVisitasStorageAdapter_E_VIS_022_ExistsSinArchivoEsFalseSinError pins it
-// against the real provider.
-const storageObjectNotFoundCode = "storage_object_not_found"

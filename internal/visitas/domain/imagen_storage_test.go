@@ -165,3 +165,33 @@ func TestImagenStorage_Equals(t *testing.T) {
 	assert.False(t, a.Equals(domain.HydrateImagenStorage(domain.StorageKind("R2"), "visitas/x/y.jpg")),
 		"different kind")
 }
+
+// TestIsSafeStorageKey_E_VIS_022 pins the read-path check to the same rules
+// NewImagenStorage enforces on write: a hydrated row is trusted, so the key
+// is re-checked here before it ever reaches the disk.
+func TestIsSafeStorageKey_E_VIS_022(t *testing.T) {
+	t.Parallel()
+
+	ok := "visitas/7f0c2a52-6a8e-4c1e-9f3a-1b2c3d4e5f60/0d9e8f7a-1b2c-4d3e-8f4a-5b6c7d8e9f01.jpg"
+	cases := []struct {
+		name string
+		key  string
+		want bool
+	}{
+		{"clave normal", ok, true},
+		{"exactamente el ancho de la columna", strings.Repeat("a", 500), true},
+		{"vacía", "", false},
+		{"sólo espacios", "   ", false},
+		{"más ancha que la columna", strings.Repeat("a", 501), false},
+		{"traversal", "../../etc/passwd", false},
+		{"absoluta", "/etc/passwd", false},
+		{"backslash", `visitas\x.jpg`, false},
+		{"nul", "visitas/\x00.jpg", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, domain.IsSafeStorageKey(tc.key))
+		})
+	}
+}

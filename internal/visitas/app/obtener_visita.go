@@ -63,10 +63,15 @@ var errClaveImagenInsegura = apperror.NewInternal(
 // teléfono debe soltar visitas con este campo hasta que la Tarea 4 esté en el
 // mismo binario de servidor y E-VIS-008 esté medido en producción.
 //
-// Una foto con fila y sin archivo tampoco se repara reenviándola: el POST la
-// ve ya adjunta (planImagenes compara por imagen_id) y no vuelve a escribir el
-// blob, así que la visita queda sin soltar hasta que alguien la atienda. Es
-// el lado seguro (no se pierde), y el warn es la forma de enterarse.
+// Una foto con fila y sin archivo NO se repara reenviándola, y eso PIERDE la
+// foto (MEDIDO por el revisor independiente, 2026-10-17, Firebird dev): el
+// mismo POST contesta 201 con el mismo id en replay, porque planImagenes
+// compara por imagen_id, la ve adjunta y no reescribe el blob; el archivo
+// sigue faltando y este GET sigue sin listarla. Pero el teléfono v3 suelta la
+// visita con un 2xx que trae el mismo id (spec §4.2-2), así que la foto se
+// pierde. Este GET sólo evita que se suelte POR EXISTENCIA; el replay del
+// POST la suelta de todos modos. El arreglo va con la Tarea 4, en
+// registrar_visita_con_imagenes.go.
 func (s *Service) ObtenerVisitaConImagenIDs(ctx context.Context, id uuid.UUID) (*domain.Visita, []uuid.UUID, error) {
 	v, err := s.repo.FindByID(ctx, id)
 	if err != nil {

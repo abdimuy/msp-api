@@ -110,7 +110,18 @@ func (s ImagenStorage) Equals(other ImagenStorage) bool {
 // ObtenerVisitaConImagenIDs stats a stored key on disk it re-validates it,
 // because a row is trusted on read (HydrateImagenStorage does not validate)
 // and a key must never reach the filesystem unchecked (E-VIS-022).
-func IsSafeStorageKey(key string) bool { return isSafeStorageKey(key) }
+//
+// It applies the same rules as NewImagenStorage: non-empty (after trimming),
+// within the column width, and structurally safe.
+func IsSafeStorageKey(key string) bool {
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	if len(key) > maxStorageKeyLength {
+		return false
+	}
+	return isSafeStorageKey(key)
+}
 
 // isSafeStorageKey rejects the structural patterns that make a key unsafe to
 // join onto a base directory: NUL bytes, a leading '/' (keys are always

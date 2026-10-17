@@ -520,7 +520,10 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   lista y deja un `warn` `visitas.imagen_sin_archivo` con `visita_id` e
   `imagen_id`, sin datos personales. Un fallo de disco distinto de "no existe",
   una clave insegura (`domain.IsSafeStorageKey`, validada antes del disco) o
-  un error al leer las filas dan 5xx, nunca una lista corta.
+  un error al leer las filas dan 5xx, nunca una lista corta. `IsSafeStorageKey`
+  aplica las mismas reglas que `NewImagenStorage`: rechaza la clave vacía (o
+  sólo espacios), la de más de 500 caracteres y los patrones estructurales
+  (`TestIsSafeStorageKey_E_VIS_022`).
 - **Medido:** 2026-10-17, Firebird dev (`mueblera-firebird`) con
   `fbtestutil.WithTestTransaction` y el `FilesystemProvider` real sobre
   `t.TempDir()`:
@@ -542,14 +545,18 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
     (`cmd/api/visitas_wiring_test.go`).
 - **Cómo se verifica el disco (LEÍDO):** `internal/ventas/**` está vedado por la
   guardia (`scripts/guardia-aislamiento.lista`) y el `FilesystemProvider` de
-  ventas no tiene `Exists`. Por eso `visitasStorageAdapter.Exists`
-  (`cmd/api/visitas_wiring.go`) se construye sobre `Get`: cierra el cuerpo de
+  ventas no tiene `Exists`. Por eso `Exists` se construye sobre `Get`, en
+  `visitasstorage.ExistsViaGet` (`internal/visitas/infra/visitasstorage`). Esa
+  función es la única implementación y la llaman los dos adaptadores: el de
+  producción (`cmd/api/visitas_wiring.go`) y el de la prueba E2E, así que no
+  pueden divergir. La función cierra el cuerpo de
   inmediato, `storage_object_not_found` → falso, cualquier otro error → error.
   Tiene dos costos: **dos aperturas por foto** (blob y `.meta`) en lugar de un
   stat, y un **`.meta` malformado o ilegible da 5xx** aunque el archivo esté.
   Es más estricto, nunca un falso positivo. Los dos están MEDIDOS en las pruebas
-  del adaptador. El adaptador de la prueba E2E duplica esa lógica, porque una
-  prueba de infra no puede importar `cmd`.
+  del adaptador de producción contra el `FilesystemProvider` real
+  (`cmd/api/visitas_wiring_test.go`), y la traducción de errores también en
+  `TestExistsViaGet_E_VIS_022`.
 - **Límite:** prueba fila y archivo **en el momento del GET**, no después.
   Mientras la clave del blob sea determinista, el archivo puede borrarse
   después del GET (E-VIS-004/H11, y la variante de
@@ -557,14 +564,18 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   Tarea 4. Ningún teléfono debe soltar visitas con este campo hasta que la
   Tarea 4 esté en el mismo binario de servidor y E-VIS-008 esté medido en
   producción.
-- **Consecuencia abierta (LEÍDO + INFERIDO):** reenviar la foto no repara una
-  fila sin archivo. `planImagenes`
-  (`internal/visitas/app/registrar_visita_con_imagenes.go:139`) compara por
-  `imagen_id`, ve la foto ya adjunta y no vuelve a escribir el blob, así que la
-  visita queda sin soltar indefinidamente. Es el lado seguro (no se pierde), y
-  el `warn` es la forma de enterarse. Lo volvería MEDIDO una prueba E2E que,
-  tras borrar el archivo, repita el POST y compruebe que el archivo sigue
-  ausente y el GET no lo lista.
+- **Consecuencia abierta: reenviar no repara, y la foto se PIERDE.** MEDIDO por
+  el revisor independiente el 2026-10-17, en una copia de la rama, contra
+  Firebird dev. Hizo un POST con 2 fotos, borró a mano el archivo de una y
+  repitió el mismo POST: contestó **201 con el mismo id** (replay), el archivo
+  siguió sin existir y el GET devolvió 1 id. La causa (LEÍDO) es `planImagenes`
+  (`internal/visitas/app/registrar_visita_con_imagenes.go:139`): compara por
+  `imagen_id`, ve la foto ya adjunta y no reescribe el blob. Con spec §4.2-2,
+  el teléfono v3 suelta la visita con un 2xx que trae el mismo id, así que **la
+  foto se pierde**. Este GET sólo evita que se suelte por existencia; el replay
+  del POST la suelta igual. *(Corrige la versión anterior de esta viñeta, que
+  decía, como INFERIDO, que la visita "queda atascada del lado seguro". Era
+  falso.)* El arreglo va con la Tarea 4, en `registrar_visita_con_imagenes.go`.
 - **Telemetría:** no hay contador de métricas en el API (`git grep` de
   `Int64Counter|otel/metric|Meter(`: 0 resultados; control positivo: la
   búsqueda sí encuentra `go.opentelemetry.io/otel` en `go.mod` y en

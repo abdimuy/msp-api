@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +37,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abdimuy/msp-api/internal/auth"
-	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/failedintent"
 	"github.com/abdimuy/msp-api/internal/platform/failedintent/blobfs"
 	failedintentfb "github.com/abdimuy/msp-api/internal/platform/failedintent/firebird"
@@ -48,6 +46,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitashttp"
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasstorage"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
@@ -78,21 +77,17 @@ func (a *visitasE2EStorageAdapter) Delete(ctx context.Context, key string) error
 	return a.inner.Delete(ctx, key)
 }
 
-// Exists mirrors visitasStorageAdapter.Exists in cmd/api/visitas_wiring.go:
-// Get, close the body at once, storage_object_not_found → false, anything
-// else → error. Duplicated because an infra test must not import cmd; the
-// production copy has its own test in cmd/api.
+// Exists goes through visitasstorage.ExistsViaGet — the SAME function the
+// production adapter in cmd/api/visitas_wiring.go calls — so this test
+// adapter cannot drift from production.
 func (a *visitasE2EStorageAdapter) Exists(ctx context.Context, key string) (bool, error) {
-	obj, err := a.inner.Get(ctx, key)
-	if err != nil {
-		var ae *apperror.Error
-		if errors.As(err, &ae) && ae.Code == "storage_object_not_found" {
-			return false, nil
+	return visitasstorage.ExistsViaGet(ctx, key, func(ctx context.Context, key string) (io.ReadCloser, error) {
+		obj, err := a.inner.Get(ctx, key)
+		if err != nil {
+			return nil, err
 		}
-		return false, err
-	}
-	_ = obj.Body.Close()
-	return true, nil
+		return obj.Body, nil
+	})
 }
 
 // multipartE2EEnv is everything a multipart E2E test needs: the mounted
