@@ -1354,7 +1354,13 @@ requisitos.
    máximo por visita). Hoy está PENDIENTE: en dev no hay fotos de visitas y la
    comparación con disco del `.bat` no se ha corrido nunca (no hay Windows en
    dev). Se mide con `scripts/medicion/visitas-p1-prod.bat "<STORAGE_DIR>"`
-   (existe), sección Q4c, cuyo control positivo es la clave inventada
+   (existe). **Todo el `.bat` es de solo lectura**, no solo Q4c (LEÍDO,
+   2026-10-17): cada `.sql` que corre abre `SET TRANSACTION READ ONLY` y solo
+   hace `SELECT` (incluido `visitas-p1-prod-pagos-perdidos-gen.sql`, que no
+   está en el repo porque lo genera `visitas-p1-prod-blobs.ps1:31,190` al
+   correr); fuera de la base solo lee el disco y `run.bat`, y lo único que
+   escribe son sus salidas junto a él (los `.out`, el `.log` de PowerShell y
+   ese `.sql` generado). Q4c tiene como control positivo es la clave inventada
    `visitas/00000000-0000-0000-0000-000000000000/x.jpg` → tiene que salir
    `SIN ARCHIVO`; si no sale, la corrida no vale.
 5. **`FIREBASE_DEV_MODE=true` solo en dev.** Quedó en el `.env` de dev con
@@ -1381,8 +1387,8 @@ requisitos.
    `GET /version`) arranca contra dev y responde `POST /v2/visitas` y
    `GET /v2/visitas/{id}`. SIN MEDIR (se hace ese día).
 8. **Lo del teléfono que el canario necesita y aún no está integrado** en
-   `feat/visitas-envio-blindado` (2026-10-17, `git log`: solo Tareas 1 y 10):
-   worker v3 (T11), reencolado y poda (T12), reconciliación inversa (T13) y
+   `feat/visitas-envio-blindado` (2026-10-17, `git log main..`, HEAD
+   `d34c09af`: integra las Tareas 1, 2, 8, 9 y 10): faltan worker v3 (T11), reencolado y poda (T12), reconciliación inversa (T13) y
    telemetría (T14). Sin T13 y T14 no existen las señales de las que dependen
    los criterios y las alertas de abajo.
 
@@ -1391,8 +1397,8 @@ requisitos.
 1. Snapshot de la base de **dev** antes de probar la reversa:
    `make fb-snapshot NAME=antes-visitas-p1` (`Makefile:208`; solo dev, usa el
    contenedor). En producción P1 no migra, así que no hay `gbak` que tomar; si
-   el dueño lo quiere de todos modos, el comando es **POR PREPARAR** (5.1 GB,
-   fuera de horario).
+   el dueño lo quiere de todos modos, el comando es **POR PREPARAR** (tamaño sin
+   medir, fuera de horario).
 2. Compilar desde un árbol limpio en la rama que vaya a producción (con T4b,
    condición 3):
    `git rev-parse --short HEAD` (anotar) y `make build-windows` (`Makefile:73-74`:
@@ -1438,6 +1444,12 @@ En el teléfono del dueño, con un APK que traiga la Tarea 10, y
 - Lo regresa a `"v3"`: tiene que salir `V2_ACTUAL -> V3`.
 - Si sale `ilegible` (permiso denegado), se corrigen las reglas antes de
   seguir. Las reglas no se tocan desde aquí.
+**Escritura en producción (excepción explícita a "producción es solo
+lectura", como el despliegue del binario y del APK):** el dueño crea en el
+Firestore de producción el documento nuevo `config/visitas_envio`
+(`modo: "v3"`) y lo cambia a `"v2_actual"` y de vuelta a `"v3"` para esta
+prueba. Solo ese documento; nunca `config/api_settings`. La hace el dueño, no un
+agente.
 SIN MEDIR. Sin medir: si `Log.w` sobrevive en el APK de release (si R8 lo
 quita, esta prueba se hace con el APK `devlocal` apuntando al Firestore de
 producción, decisión del dueño).
@@ -1482,7 +1494,9 @@ sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.
 ### Paso 3 — app P1 a la flota
 
 - Publicar con `release_apk.py --prod` (simulacro primero; el payload trae solo
-  `LATEST_VERSION` y `APK_URL`, nunca `baseURL`). Versión mínima con
+  `LATEST_VERSION` y `APK_URL`, nunca `baseURL`). **Escritura en producción
+  (excepción explícita a "producción es solo lectura"):** `--apply` escribe
+  `LATEST_VERSION` y `APK_URL` en el Firestore de producción. La corre el dueño. Versión mínima con
   `:core:appgate` cuando el dueño decida forzar.
 - **Avanza si:** adopción ≥ 95 % y las mismas métricas del paso 2 durante
   7 días. La adopción se lee de `app_logs`/`app_events` (versión por correo,
@@ -1494,7 +1508,10 @@ sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.
 
 ### Lo que este runbook no verifica
 
-- Ningún comando de producción de aquí se ha corrido. Los que existen en el
+- Ningún comando de producción de aquí se ha corrido. Las únicas escrituras
+  en producción que prevé el runbook son las del dueño: el binario (paso 1),
+  `config/visitas_envio` (paso 2.0 y reversa) y `release_apk.py --prod`
+  (paso 3). Los que existen en el
   repo: `scripts/medicion/visitas-p1-prod.bat` y sus `.sql`. Los marcados POR
   PREPARAR no existen.
 - E-VIS-008, E-VIS-009 y E-VIS-010 siguen sin medir; E-VIS-005 y E-VIS-011
