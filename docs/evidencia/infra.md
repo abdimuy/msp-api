@@ -857,7 +857,21 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   que apliquen y rutas ya da null. Confirmado también por
   `TestMedirCobradoContraRutas` (fila de 23301: rutas `pct=0.00`).
 - **Producción:** pendiente (¿sólo 23301?).
-- **Compuerta antes:** pendiente (Tarea 3).
+- **Compuerta antes:** sustituida por decisión del dueño 2026-10-17 (presentación, no dinero).
+- **Prueba roja/verde (MEDIDO 2026-10-17, unitaria, dev):**
+  `TestCalcularCobro_E_INF_019_SinEsperadoNoHayPct` roja sin el arreglo
+  (`Expected nil, but got: &decimal.Decimal{...}` en cobro_test.go:50 y :65),
+  verde con él; al revertir el `if` de `CalcularCobro` vuelve a ponerse roja.
+  `go test -short ./internal/desempeno/...` verde.
+- **Consumidores (LEÍDO, `grep -rn "CalcularCobro\|\.Pct\b" internal/desempeno`,
+  control positivo: el grep encuentra los lectores de rutas en
+  `rutashttp/cobranza_handlers.go:40,76`):** `app/tablero.go:249,272` (único
+  llamador de `CalcularCobro`); `desempenohttp/mapper.go:164-166` ya maneja nil
+  (`*string` → `pct: null`, `dto.go:165`); fixtures `testdata/tablero_*.json`
+  ya traen `pct: null` y `"65.90"` (esperado > 0), sin cambio;
+  `app/tablero_test.go:73` (esperado 300) sin cambio;
+  `desempenofb/medicion_tablero_test.go:461` comparaba contra rutas y se
+  ajusta: con esperado 0 espera `null`. Rutas y Cobranza semanal no cambian.
 
 ### E-INF-020 · Semana vencida (> 14 d) fuera del lote del tablero
 
