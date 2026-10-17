@@ -43,7 +43,7 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-026`.** (`E-VIS-018` lo reserva el
+**Siguiente identificador libre: `E-VIS-027`.** (`E-VIS-018` lo reserva el
 plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
 y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 `E-VIS-023` sin asignar por el coordinador; verificado con `grep` en todas las
@@ -575,6 +575,93 @@ ramas y worktrees el 2026-10-17.)
 - **Producción:** pendiente (dueño). Lo que importa es `b_*`: si hay filas
   ahí, esas capturas sirvieron para que la oficina actuara.
 - **Lo usa:** Tarea 6b (quitar la captura de los 401).
+
+
+### E-VIS-026 · ¿Hay en producción pagos, ventas o visitas con `X-Intent-Captured` y un cuerpo que no se puede reconstruir?
+
+- **Nivel:** LEÍDO (consulta y clasificador listos; clasificador con controles en dev) · **Estado:** PENDIENTE de producción · **URGENTE**
+- **Por qué (MEDIDO en proceso por otros, no por este autor):** la bandeja
+  emite `X-Intent-Captured` sobre filas con el cuerpo incompleto: multipart
+  cortado por el límite raíz (blob corto con `BODY_TRUNCATED = 'N'`), handler
+  que rechaza sin leer (blob de 0 B), `Blob.Save` que falla, `Content-Length`
+  mentido o `ReadTimeout`. Con esa cabecera el teléfono suelta: pagos
+  `markDone`, ventas `PERMANENT`. Si pasó en producción, hay pagos que solo
+  existen en una fila que no se puede reconstruir.
+- **Leído 2026-10-17, lo que decide cómo se mide:**
+  - `BODY_BLOB_PATH` guarda la **ruta absoluta** del archivo
+    (`failedintent/blobfs/store.go:94`, `<FAILEDINTENT_BLOB_DIR o
+    STORAGE_DIR\failed-intents>\<intento>.bin`, `config.go:194-201`).
+  - **La tabla no guarda `Content-Length` ni cabeceras** (columnas en
+    `000031_create_msp_failed_intents.up.sql`): no hay tamaño esperado contra
+    qué comparar. El clasificador usa el tamaño real y, en multipart, si el
+    archivo termina con el cierre `--<boundary>--` (el boundary sale de
+    `BODY_CONTENT_TYPE`).
+  - Si `Blob.Save` falla, la fila queda sin blob y con `BODY_TRUNCATED = 'S'`
+    (`failedintent.go:1057-1058`).
+  - El resumen de la fila (`RESUMEN`, JSON `titulo/monto/referencia/cliente_id`,
+    `firebird/resumen_codec.go:28-34`) se extrae al capturar, del cuerpo o del
+    `datos` del multipart (`resumen.go:201-251`): con blob de 0 B no hay
+    resumen.
+  - Huella de "llegó por otro camino": pagos `MSP_PAGOS_RECIBIDOS.ID` y, si el
+    pago existe, su `DOCTO_CC_ID` en `DOCTOS_CC` (lo escribe
+    `cobranza/infra/microsip/pago_writer.go:118-122`; enlace en
+    `ventfb/pagos_recibidos_repo.go:119`); ventas `MSP_VENTAS.ID` (solo la ruta
+    exacta `/v2/ventas`); visitas `MSP_VISITAS.ID`.
+  - Para un pago que no aparece con su UUID se buscan **capturas del mismo
+    importe** (pudo recapturarse con otro UUID o en Microsip directo): en
+    `MSP_PAGOS_RECIBIDOS` por cargo o por cliente, y en `IMPORTES_DOCTOS_CC`
+    (`TIPO_IMPTE = 'R'`, no cancelado) por cargo o por cliente del
+    `DOCTOS_CC`, de 7 días antes a 30 después. Es indicio, no prueba.
+  - El janitor borra intentos cerrados a los 7 días y todos a los 90
+    (`janitor.go:14-31`, `:408-416`): lo anterior ya no se ve. La línea va fija
+    en la salida.
+- **Cómo se corre (producción):** `visitas-p1-prod.bat` ejecuta
+  `visitas-p1-prod-blobs.sql` (lista las filas a `…-blobs-filas.out`), luego
+  `visitas-p1-prod-blobs.ps1` (Windows PowerShell 5.1: clasifica con
+  `Get-Item` y lectura del archivo, lee `datos` del blob o los fragmentos del
+  cuerpo en línea, y escribe los conteos), y por último las consultas de
+  apoyo que genera el `.ps1` (nombre del cliente, folio del cargo, capturas del
+  mismo importe), solo con enteros y decimales validados.
+  - `visitas-p1-prod-blobs.out`: **conteos sin datos personales** por base ×
+    clase × en negocio × en Microsip × estado. Es lo único que va a
+    evidencia.
+  - `visitas-p1-prod-pagos-perdidos.out`: **lista con datos personales** de
+    pagos y ventas con cuerpo incompleto (`SIN_CIERRE`, `CERO_BYTES`,
+    `SIN_ARCHIVO`, `SIN_BLOB_TRUNCADA`, `JSON_TRUNCADO`) que no llegaron con
+    su UUID: fecha de captura, intento, llave, estado, clase, bytes, fecha del
+    teléfono, cliente, cargo, cobrador e importe ("no legible" si no se
+    puede), más las consultas de apoyo. Por instrucción del dueño, para
+    recuperar pagos con la nota física. **No se versiona ni se pega aquí.**
+- **Versión dev (MEDIDA 2026-10-17, solo lectura):**
+  `visitas-p1-prod-blobs.sql` corre limpio en dev (sin `SQLSTATE`; un primer
+  intento falló porque `BLOB` es palabra reservada como alias, corregido a
+  `BLOB_RUTA`). No hay PowerShell en la Mac: `visitas-p1-dev-blobs.py` es la
+  misma lógica en Python, línea por línea.
+  - **Filas reales de dev:** 4. `pagos | SIN_ARCHIVO | N` 2, `pagos |
+    SIN_ARCHIVO | S (en Microsip S)` 1, `ventas | COMPLETO | N` 1. Los
+    `SIN_ARCHIVO` de dev son residuo del entorno (los blobs se escribieron en
+    otro checkout y ya no están), no el defecto; sirven de control real de esa
+    clase y del cruce `EN_NEGOCIO`/`EN_MICROSIP` (uno sí llegó, dos no).
+  - **Controles del clasificador** (filas sintéticas en el scratchpad,
+    apuntando a archivos de prueba; nada en la base): un multipart completo
+    → `COMPLETO`; el mismo cortado a la mitad → `SIN_CIERRE` y aun así lee
+    `datos` (cliente, cargo, cobrador con coma, importe 150.00); archivo de 0 B
+    → `CERO_BYTES`; ruta inexistente → `SIN_ARCHIVO`; sin blob, JSON en línea
+    truncado con comillas escapadas → `JSON_TRUNCADO` con los cinco campos
+    leídos; sin blob multipart con `BODY_TRUNCATED = 'S'` → `SIN_BLOB_TRUNCADA`.
+    Las seis clases salen; `ERRORES_AL_LEER 0`.
+  - **Control de las consultas de apoyo** en dev: con el cargo, cliente e
+    importe de un pago real aplicado (150.00), las cuatro búsquedas del mismo
+    importe dan 1 y el folio del cargo sale; con el importe cambiado a 151.37
+    dan 0.
+- **Sin verificar:** el `.ps1` **nunca corrió en Windows PowerShell**; su
+  lógica es la del `.py` probado, pero un error de sintaxis o de 5.1 aparece
+  en `visitas-p1-prod-blobs-ps.log` y deja sin conteos. Si `datos` no es la
+  primera parte del multipart y el corte cae antes, el importe sale "no
+  legible". Las capturas "del mismo importe" pueden ser otro pago legítimo
+  del mismo cliente.
+- **Lo usa:** Tarea 6b y la decisión de recuperar pagos; P1 (qué hace el
+  teléfono con `X-Intent-Captured`).
 
 ---
 
