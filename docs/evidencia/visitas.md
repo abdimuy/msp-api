@@ -217,6 +217,12 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   Q1c en 1; luego borrar la fila con
   `scripts/medicion/visitas-p1-dev-control-a-limpieza.sql` (previo
   `visitas-p1-dev-control-a-ver.sql` para descartar conexiones zombi).
+- **Control estructural de apoyo (MEDIDO por el verificador, dev,
+  2026-10-17 17:35 UTC):** el mismo predicado de Q1b sobre
+  `PATH STARTING WITH '/v2/cobranza/pagos'` da 6 filas con 3 llaves: la
+  consulta sí cuenta filas y llaves cuando existen. **No reemplaza** al
+  control A, que es el único que prueba el camino de visitas de punta a
+  punta.
 - **Q1c es una COTA INFERIOR.** Solo ve los rechazos que dejaron fila. Los
   dos caminos sin fila de E-VIS-001 (409 de `MinAppVersion` y `Store.Save`
   que falla) no aparecen aquí aunque el teléfono haya soltado la visita.
@@ -276,6 +282,10 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 ### E-VIS-011 · Nadie más que este API escribe en `MSP_VISITAS` (Q6)
 
 - **Nivel:** LEÍDO (consultas listas; discriminador con sensibilidad MEDIDA en dev) · **Estado:** PENDIENTE de control positivo en dev y de producción
+- **Afirmación, acotada:** "en producción no se detectó otro escritor de
+  `MSP_VISITAS`, con una sensibilidad de ~91 % por fila (Q6c) y una ventana
+  de muestreo de ~5 min (Q6f)". **No** "nadie más escribe": eso no lo puede
+  probar ninguna de estas consultas (ver falsos negativos abajo).
 - **Por qué Q6a no basta:** Q6a busca ids que no sean versión 3 ni 4. Las
   filas que escribió Node también son UUID v4 (medido en dev por el
   verificador; consulta suelta de este autor, 2026-10-17: `MSP_VISITAS` dev
@@ -305,14 +315,28 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
     espacios 4,970; `TIPO_VISITA` con espacios 0. Que esas filas sean de Node
     es INFERIDO (son anteriores al primer despliegue de Go). Desde el cutover,
     en dev: 13 filas, **0** con forma imposible para Go.
+  - Node nunca escribió `NOTA` nula: 0 de 226,746 filas de la era Node en
+    dev (medido por el verificador de la compuerta, 2026-10-17). Go escribe
+    `NULL` cuando no hay nota; es la diferencia que más pesa.
   - Lectura: un Node que escriba unas pocas visitas tiene ~90 % de
-    probabilidad por fila de salir aquí. No detecta a un escritor que imite
-    la normalización de Go.
+    probabilidad por fila de salir aquí.
 - **Discriminador 2, el motor (Q6b, Q6e, Q6f):** Q6b agrupa conexiones por
-  `MON$REMOTE_PROCESS` y `MON$REMOTE_ADDRESS`; Q6e/Q6f listan, por proceso,
-  las sentencias de otras conexiones cuyo texto contiene `MSP_VISITAS`. Las
-  sentencias preparadas de un pool siguen listadas aunque estén ociosas.
-  `visitas-p1-prod.bat` repite Q6f 30 veces cada ~10 s.
+  `MON$REMOTE_PROCESS`, `MON$REMOTE_ADDRESS` y `MON$REMOTE_PID`; Q6e lista,
+  por proceso, las sentencias de otras conexiones cuyo texto contiene
+  `MSP_VISITAS`. `visitas-p1-prod.bat` corre las dos **en cada una de las 30
+  muestras** (`visitas-p1-prod-muestreo.sql`, una cada ~10 s).
+  - **Hay que correrlo como SYSDBA o con `MONITOR_ANY_ATTACHMENT`.** Sin eso
+    MON$ solo ve las conexiones propias y todo sale limpio por ceguera. Cada
+    muestra imprime `CURRENT_USER`.
+  - **Control positivo dentro de producción:** cada muestra cuenta
+    `CONEXIONES_DEL_API` (conexiones con `MON$REMOTE_PROCESS CONTAINING
+    'msp-api'`). El driver manda como proceso la ruta del ejecutable
+    (`firebirdsql@v0.9.19/wireprotocol.go:965-985`) y el API vive en
+    `C:\msp-api\`. **Una muestra sin el API (`CONEXIONES_DEL_API = 0`) es
+    inválida**: o no se ven conexiones ajenas, o el API no estaba
+    conectado. En dev, 2026-10-17 17:59 UTC, la muestra dio 0, como debe
+    con el API dev apagado; que el marcador cuente 1 con el API arriba no se
+    midió (requiere levantar el API dev).
   - **Control positivo MEDIDO en dev, solo lectura**, 2026-10-17 17:50 UTC:
     sin carga, Q6f sin filas; con otra conexión TCP corriendo un `SELECT` de
     solo lectura sobre `MSP_VISITAS`, Q6f devolvió
@@ -321,6 +345,23 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
     sin filas de nuevo. El muestreo sí ve a otro proceso tocando la tabla.
   - Solo ve lo que ocurre durante las ~5 min de muestreo, más las
     sentencias preparadas que un pool mantenga abiertas.
+- **Falsos negativos conocidos** (enumerados por el verificador; ninguno
+  medido):
+  1. El 8.9 % de las filas de Node tiene forma limpia: Q6c no las ve.
+  2. La mezcla de teléfonos (versiones, notas vacías o no) que mandaría un
+     Node hoy no se midió; el 91 % es de la era Node, no de la flota actual.
+  3. Q6c filtra por `FECHA` de negocio (la del teléfono), no por el momento
+     de escritura: una fila escrita hoy con una fecha anterior al cutover no
+     entra.
+  4. Un escritor que normalice como Go (recorte, `NOTA` nula) es invisible
+     a Q6c.
+  5. La fecha de Q6d (2026-09-22) es REPORTADA, no verificada.
+  6. Q6f solo ve ~5 min.
+  7. Una conexión que escribe y cierra entre muestras no deja sentencia
+     ociosa que ver.
+  8. `MON$REMOTE_PROCESS` puede llegar nulo (en dev las conexiones internas
+     del motor lo dan nulo); en ese caso hay que mirar `MON$REMOTE_ADDRESS`
+     y `MON$REMOTE_PID`, por eso Q6b los trae.
 - **Discriminador auxiliar (Q6d):** `TIPO_VISITA` fuera del catálogo cerrado
   desde el 2026-09-25. El catálogo cerrado entró con `677618a` y está en
   `92acc4a`, desplegado el 2026-09-22 según la bitácora del dueño (fecha
@@ -382,3 +423,27 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   en dev. Solo se registra; no se arregla aquí.
 - **Cruce:** se registra también como E-COB-031 en cobranza.md cuando se mida; no se arregla en este trabajo
 - **Lo usa:** nadie en visitas; aviso para cobranza.
+
+---
+
+## Compuerta antes P1 (2026-10-17)
+
+Verificador: agente independiente (no el autor de estas entradas), que
+recibió las nueve preguntas del plan P1 (Tarea 2, paso 10) sin las
+conclusiones, el 2026-10-17. Resultado final, después de dos rondas de
+corrección:
+
+| Pregunta | Entrada | Resultado | Qué lo volvería SOSTIENE |
+|---|---|---|---|
+| Q1 · ¿El worker marca sin prueba? ¿En qué códigos e intento? | E-VIS-001 | SOSTIENE | — |
+| Q2 · Retraso acumulado hasta el intento 10 | E-APP-071 | SOSTIENE | — |
+| Q3 · Tope de cuerpo de `POST /v2/visitas` y su respuesta | E-VIS-003 | SOSTIENE | — |
+| Q4 · ¿La limpieza de blobs puede borrar el archivo de otra fila? | E-VIS-004 | PARCIAL | Mecanismo MEDIDO; alcance real INFERIDO. Medir en dev con dos HTTP reales (espera el permiso (d) del dueño). Además, el arreglo con nonce deja huérfanos (`huerfanos=1`, medido) y el conserje que los barrería no existe: hay que resolverlo en la Tarea 4. |
+| Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (escribe; espera al dueño). |
+| Q6 · ¿El reencolado tiene tope y orden? | E-APP-072 | SOSTIENE | — |
+| Q7 · ¿La base de Room entra en Auto Backup? | E-APP-073 | FALTA EVIDENCIA | Medir en emulador (`bmgr backupnow` + reinstalación) antes de la Tarea 15. |
+| Q8 · ¿OkHttp reintenta el POST por su cuenta? | E-APP-075 | SOSTIENE | — |
+| Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Correr Q6 y el muestreo en producción como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0), y los controles B y C en dev (escriben; esperan al dueño). |
+
+Mientras Q4, Q5, Q7 o Q9 no lleguen a SOSTIENE, la compuerta sigue
+**DETENIDA** para lo que dependa de esas entradas (`CLAUDE.md` §8).
