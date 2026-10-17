@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -19,4 +21,37 @@ import (
 // be readable. Validation belongs to RegistrarVisita, the write path.
 func (s *Service) ObtenerVisita(ctx context.Context, id uuid.UUID) (*domain.Visita, error) {
 	return s.repo.FindByID(ctx, id)
+}
+
+// ObtenerVisitaConImagenIDs es la prueba de EXISTENCIA COMPLETA que usa el
+// teléfono para soltar una visita (spec visitas §4.2-3, §4.3-4): la visita y
+// los ids de las fotos que MSP_VISITAS_IMAGENES tiene confirmadas. Un 200 sin
+// una foto que el teléfono tiene pendiente NO cuenta como entregada.
+//
+// Un falso positivo aquí pierde datos, así que:
+//   - los ids salen de la tabla (FindImagenIDs), nunca del cuerpo pedido ni
+//     de un caché; una fila sólo existe tras el commit atómico de
+//     RegistrarVisitaConImagenes, que guarda el blob antes de insertarla;
+//   - si la lectura de fotos falla se devuelve el error, nunca la visita con
+//     una lista vacía que el teléfono leería como "no hay fotos";
+//   - sin WithImagenes no hay forma de saberlo: error interno (después de
+//     buscar la visita, para que una inexistente siga siendo 404);
+//   - la lista vuelve ordenada por texto (comparación estable en el teléfono)
+//     y nunca nil, para que el JSON diga `[]` y no `null`.
+func (s *Service) ObtenerVisitaConImagenIDs(ctx context.Context, id uuid.UUID) (*domain.Visita, []uuid.UUID, error) {
+	v, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if s.imagenes == nil {
+		return nil, nil, errLecturaImagenesSinConfigurar
+	}
+	ids, err := s.imagenes.FindImagenIDs(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]uuid.UUID, 0, len(ids))
+	out = append(out, ids...)
+	slices.SortFunc(out, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return v, out, nil
 }

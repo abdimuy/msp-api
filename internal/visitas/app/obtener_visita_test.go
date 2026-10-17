@@ -163,3 +163,95 @@ func TestRegistrarVisita_AceptaLiteralRetirado(t *testing.T) {
 	assert.Equal(t, domain.TipoVisitaLegacyDijoQueNoVaAPagar, got.TipoVisita())
 	assert.Equal(t, 1, repo.insertCalls)
 }
+
+// ─── ObtenerVisitaConImagenIDs: prueba de existencia completa (spec §4.2-3, §4.3-4) ───
+
+func TestObtenerVisitaConImagenIDs_DevuelveLasFotosOrdenadas(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id := uuid.New()
+	a, b := uuid.MustParse("00000000-0000-4000-8000-00000000000b"), uuid.MustParse("00000000-0000-4000-8000-00000000000a")
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, a, "A"), upload(id, b, "B")}, uuid.New())
+	require.NoError(t, err)
+
+	v, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.NoError(t, err)
+	assert.Equal(t, id, v.ID())
+	assert.Equal(t, []uuid.UUID{b, a}, ids, "ordenados por texto para que la comparación del teléfono sea estable")
+}
+
+func TestObtenerVisitaConImagenIDs_SinFotosEsVacioNoNil(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id := uuid.New()
+	_, err := f.svc.RegistrarVisita(context.Background(), imagenesInput(id), uuid.New())
+	require.NoError(t, err)
+	_, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.NoError(t, err)
+	assert.NotNil(t, ids)
+	assert.Empty(t, ids)
+}
+
+// El repo puede contestar nil (no sólo []) para "sin fotos": el servicio debe
+// normalizarlo, porque el handler serializa lo que reciba y un nil saldría
+// como `null`.
+func TestObtenerVisitaConImagenIDs_RepoNilEsVacioNoNil(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id := uuid.New()
+	_, err := f.svc.RegistrarVisita(context.Background(), imagenesInput(id), uuid.New())
+	require.NoError(t, err)
+	f.imgRepo.ocultarEnFindIDs = true // FindImagenIDs devuelve (nil, nil)
+
+	_, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.NoError(t, err)
+	assert.NotNil(t, ids)
+	assert.Empty(t, ids)
+}
+
+// Una visita inexistente sigue siendo ErrVisitaNoEncontrada (404) y no se
+// consultan las fotos: no hay ids que inventar para una fila que no existe.
+func TestObtenerVisitaConImagenIDs_VisitaInexistenteEsNoEncontrada(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+
+	v, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), uuid.New())
+	require.ErrorIs(t, err, domain.ErrVisitaNoEncontrada)
+	assert.Nil(t, v)
+	assert.Nil(t, ids)
+	assert.Equal(t, 0, f.imgRepo.findIDsCalls)
+}
+
+// Si la lectura de fotos falla, NO se contesta la visita con una lista vacía:
+// eso le diría al teléfono "el servidor no tiene fotos" cuando no lo sabe.
+func TestObtenerVisitaConImagenIDs_ErrorDeFotosSePropaga(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id := uuid.New()
+	_, err := f.svc.RegistrarVisita(context.Background(), imagenesInput(id), uuid.New())
+	require.NoError(t, err)
+	boom := errors.New("firebird connection reset")
+	f.imgRepo.findIDsErr = boom
+
+	v, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.ErrorIs(t, err, boom)
+	assert.Nil(t, v)
+	assert.Nil(t, ids)
+}
+
+// Sin WithImagenes el servicio no puede probar la existencia de las fotos:
+// error interno, nunca una lista vacía que pase por "sin fotos".
+func TestObtenerVisitaConImagenIDs_SinImagenesConfiguradasEsError(t *testing.T) {
+	t.Parallel()
+	repo := newFakeVisitasRepo()
+	svc := app.NewService(repo, &fakeClock{t: fixedNow})
+	in := validInput()
+	_, err := svc.RegistrarVisita(context.Background(), in, uuid.New())
+	require.NoError(t, err)
+
+	v, ids, err := svc.ObtenerVisitaConImagenIDs(context.Background(), in.ID)
+	require.Error(t, err)
+	assert.Nil(t, v)
+	assert.Nil(t, ids)
+}
