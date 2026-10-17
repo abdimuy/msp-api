@@ -33,6 +33,14 @@ type Horario struct {
 type ParametrosJornada struct {
 	PausaMin int
 	Horario  *Horario
+	// RecortarAlHorario (contrato v2.2, D21): con Horario, las horas
+	// activas y el resumen de pausas cuentan sólo lo que cae dentro del horario.
+	// Pagos, visitas, importes, la línea y las señales NUNCA se recortan. v2.1
+	// lo deja en false.
+	RecortarAlHorario bool
+	// PorHoraDelDia (contrato v2.2): por_hora cubre las 24 horas; el servicio
+	// lo recorta al eje con LineaDelDia.EnEje. v2.1: 7..19.
+	PorHoraDelDia bool
 }
 
 // NuevosParametrosJornada valida los parámetros crudos de la consulta:
@@ -191,10 +199,10 @@ func CalcularJornada(acts []Actividad, p ParametrosJornada, dia Fecha, loc *time
 		Dia:     dia,
 		Puntos:  puntos(delDia),
 		Tramos:  calcularTramos(delDia, pausas),
-		PorHora: calcularPorHora(delDia, loc),
+		PorHora: calcularPorHora(delDia, loc, p.PorHoraDelDia),
 		Pausas:  pausas,
 	}
-	j.Resumen = resumir(delDia, pausas)
+	j.Resumen = resumir(delDia, pausas, recorteDe(p, dia, loc))
 	j.Senales = DetectarSenales(delDia, pausas, p, dia, loc, ahora)
 	return j
 }
@@ -275,17 +283,21 @@ func calcularTramos(acts []Actividad, pausas []Pausa) []Tramo {
 	return tramos
 }
 
-func calcularPorHora(acts []Actividad, loc *time.Location) []Hora {
-	out := make([]Hora, 0, UltimaHoraDelDia-PrimeraHoraDelDia+1)
-	for h := PrimeraHoraDelDia; h <= UltimaHoraDelDia; h++ {
+func calcularPorHora(acts []Actividad, loc *time.Location, diaCompleto bool) []Hora {
+	primera, ultima := PrimeraHoraDelDia, UltimaHoraDelDia
+	if diaCompleto {
+		primera, ultima = 0, 23
+	}
+	out := make([]Hora, 0, ultima-primera+1)
+	for h := primera; h <= ultima; h++ {
 		out = append(out, Hora{Hora: h, Importe: decimal.Zero})
 	}
 	for _, a := range acts {
 		h := a.Hora.In(loc).Hour()
-		if h < PrimeraHoraDelDia || h > UltimaHoraDelDia {
+		if h < primera || h > ultima {
 			continue
 		}
-		e := &out[h-PrimeraHoraDelDia]
+		e := &out[h-primera]
 		switch {
 		case a.CuentaComoDinero():
 			e.Pagos++
@@ -299,7 +311,34 @@ func calcularPorHora(acts []Actividad, loc *time.Location) []Hora {
 	return out
 }
 
-func resumir(acts []Actividad, pausas []Pausa) ResumenJornada {
+// recorte es el [desde, hasta) del horario en el día, o nil sin recorte.
+type recorte struct{ desde, hasta time.Time }
+
+func recorteDe(p ParametrosJornada, dia Fecha, loc *time.Location) *recorte {
+	if !p.RecortarAlHorario || p.Horario == nil {
+		return nil
+	}
+	return &recorte{desde: p.Horario.Desde.EnDia(dia, loc), hasta: p.Horario.Hasta.EnDia(dia, loc)}
+}
+
+// minutosDentro es |[a, b] ∩ recorte| en minutos (b − a si no hay recorte).
+func (r *recorte) minutosDentro(a, b time.Time) int {
+	if r == nil {
+		return minutosEntre(a, b)
+	}
+	if a.Before(r.desde) {
+		a = r.desde
+	}
+	if b.After(r.hasta) {
+		b = r.hasta
+	}
+	if !b.After(a) {
+		return 0
+	}
+	return minutosEntre(a, b)
+}
+
+func resumir(acts []Actividad, pausas []Pausa, rc *recorte) ResumenJornada {
 	r := ResumenJornada{
 		Pagos:         ConteoImporte{Importe: decimal.Zero},
 		Condonaciones: ConteoImporte{Importe: decimal.Zero},
@@ -312,16 +351,24 @@ func resumir(acts []Actividad, pausas []Pausa) ResumenJornada {
 	r.PrimeraActividad, r.UltimaActividad = &primera, &ultima
 	cerradas := 0
 	for _, p := range pausas {
+		m := p.Minutos
+		if rc != nil {
+			m = rc.minutosDentro(p.Desde, p.Hasta)
+			if m == 0 {
+				continue // con horario, una pausa que no lo toca no cuenta
+			}
+		}
 		r.Pausas.N++
-		r.Pausas.Minutos += p.Minutos
+		r.Pausas.Minutos += m
 		if p.EnCurso {
 			r.Pausas.EnCurso = true
 		} else {
-			cerradas += p.Minutos
+			cerradas += m
 		}
 	}
-	// Las pausas cerradas caen entre primera y última: la resta nunca es negativa.
-	r.MinutosActivos = minutosEntre(primera, ultima) - cerradas
+	// Las pausas cerradas caen entre primera y última (recortadas, dentro de la
+	// intersección con el horario): la resta nunca es negativa.
+	r.MinutosActivos = rc.minutosDentro(primera, ultima) - cerradas
 	clientes := map[int]bool{}
 	for _, a := range acts {
 		clientes[a.ClienteID] = true
