@@ -1005,10 +1005,15 @@ func (s *evis004HTTPStore) Delete(ctx context.Context, key string) error {
 // termine, la petición B (el reintento del teléfono, misma visita, misma
 // foto) corre completa: su lectura previa no ve nada todavía, guarda la foto
 // en la MISMA K y confirma su fila. Después A falla por una causa que no es la
-// colisión (la colisión sola se absorbe): su contexto se corta mientras espera
-// el candado de Firebird (WAIT, transaction.go:67), o falla al guardar una foto
+// colisión (la colisión sola se absorbe): su contexto vence mientras espera
+// una conexión del pool para abrir su transacción, o falla al guardar una foto
 // posterior. cleanupBlobs de A borra K, y la fila confirmada de B queda
 // apuntando a un archivo que ya no existe.
+//
+// No es "A esperando el candado de B": en este orden B ya confirmó antes de
+// que A abra su transacción (WAIT, transaction.go:67), así que no hay candado
+// que esperar. El orden en que A tiene su INSERT sin confirmar y B espera el
+// candado de A se mide contra Firebird real (E-VIS-004, medición d).
 //
 // FORMA: las filas "misma clave" afirman HOY el defecto (wantBlobDeB=false).
 // El arreglo (nonce por petición, plan P1 Tarea 4) cambia esas filas a
@@ -1021,7 +1026,7 @@ func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado(
 	type causa int
 	const (
 		ninguna causa = iota
-		ctxCortadoEsperandoCandado
+		ctxVencidoEsperandoPool
 		storeFallaEnFotoPosterior
 	)
 	cases := []struct {
@@ -1032,7 +1037,7 @@ func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado(
 		wantBlobDeB bool
 	}{
 		{"control: A no falla", ninguna, true},
-		{"A se corta esperando el candado", ctxCortadoEsperandoCandado, false},
+		{"A vence esperando conexión del pool", ctxVencidoEsperandoPool, false},
 		{"A falla al guardar una foto posterior", storeFallaEnFotoPosterior, false},
 	}
 	for _, tc := range cases {
@@ -1071,7 +1076,7 @@ func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado(
 			switch tc.causa {
 			case ninguna:
 				tx.antes = func(context.Context) error { correB(); return nil }
-			case ctxCortadoEsperandoCandado:
+			case ctxVencidoEsperandoPool:
 				tx.antes = func(ctx context.Context) error { correB(); cancelA(); return ctx.Err() }
 			case storeFallaEnFotoPosterior:
 				imgsA = append(imgsA, jpeg(uuid.NewString(), ""))

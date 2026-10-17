@@ -124,7 +124,9 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
 ### E-VIS-004 · `cleanupBlobs` puede borrar el archivo de una fila confirmada por otro intento (H11)
 
-- **Nivel:** MEDIDO (dev, en proceso, con fallas inyectadas) · **Estado:** VIGENTE
+- **Nivel:** MEDIDO el mecanismo (dev, en proceso, con fallas inyectadas); que
+  se alcance en el servidor real sigue INFERIDO (compuerta "antes" 2026-10-17:
+  PARCIAL) · **Estado:** VIGENTE
 - **Leído:** 2026-10-15, clave determinista `RCI:72-77`; limpieza
   `RCI:126-128`, `:245-250`. Releído 2026-10-17 sobre `ba4d6cb`: la clave la
   arma la capa HTTP sin nada por intento
@@ -144,7 +146,7 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   cubre la colisión.
 - **Medido:** 2026-10-17, Mac del desarrollador, sin base (fakes en proceso),
   rama `feat/visitas-p1-t04` sobre `ba4d6cb`, tras `go clean -testcache`:
-  `go test ./internal/visitas/app/ ./internal/visitas/infra/visitashttp/ -run EVIS004 -count=1 -v`
+  `go test ./internal/visitas/app/ ./internal/visitas/infra/visitashttp/ ./internal/ventas/infra/storage/ -run EVIS004 -count=1 -v`
   → `PASS`. Interleaving: el intento A guarda su foto en la clave K; dentro de
   la ventana de A (antes de su transacción, o en el `Store` de una foto
   posterior) corre completo el intento B —misma visita, misma foto—, cuya
@@ -152,13 +154,20 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   A falla y su limpieza borra K.
   - Capa HTTP, clave real de hoy
     (`TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado`):
-    - `A se corta esperando el candado`: `A=500 B=201 claveConfirmada=visitas/<v>/<i>.jpg blobsEnDisco=[] deletes=1 blobDeBSigue=false`
+    - `A vence esperando conexión del pool`: `A=500 B=201 claveConfirmada=visitas/<v>/<i>.jpg blobsEnDisco=[] deletes=1 blobDeBSigue=false`
     - `A falla al guardar una foto posterior` (`io.ErrShortWrite` en el 2.º
       `Store`): `A=500 B=201 … blobsEnDisco=[] deletes=1 blobDeBSigue=false`
   - Servicio
     (`TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado`),
-    misma clave: `ctx` cortado, error de Firebird (`lock conflict`) y `Store`
-    fallido en la 2.ª foto → las tres con `borradas=[K] blobDeBSigue=false`.
+    misma clave: `ctx` vencido esperando conexión del pool, error de Firebird
+    antes del insert y `Store` fallido en la 2.ª foto → las tres con
+    `borradas=[K] blobDeBSigue=false`.
+  - **Rótulos corregidos (2026-10-17, verificador):** la primera versión decía
+    "A se corta esperando el candado" y "lock conflict". En el orden simulado B
+    ya confirmó antes de que A abra su transacción, y la transacción es WAIT:
+    A no tiene candado que esperar. Lo que sí tiene esa forma es el contexto
+    vencido esperando conexión del pool o un error de Firebird antes del
+    INSERT. Los datos medidos no cambian; cambian los nombres.
   En todos los casos con falla, la única fila de imagen es la de B y apunta a
   K, y K ya no está.
 - **Control positivo (misma corrida):** sin falla inyectada, el mismo
@@ -172,6 +181,33 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   aleatorio puesto a mano en `newStorageKeyVisita` las dos filas con falla de
   la prueba HTTP salen `blobDeBSigue=true` (la prueba FALLA, como debe al
   afirmar hoy el defecto); revertido con `git checkout`, `git diff` limpio.
+- **Variante en el propio `Store` (MEDIDO 2026-10-17, misma corrida):**
+  `FilesystemProvider.Store` reemplaza el archivo de la clave con `rename` y,
+  si después falla el `.meta`, hace `os.Remove(target)`
+  (`internal/ventas/infra/storage/filesystem.go:119-126`, el proveedor que usa
+  visitas por `cmd/api/visitas_wiring.go:42-44`). Si la clave ya era la de una
+  fila confirmada, ese `Remove` borra el archivo de esa fila sin pasar por
+  `cleanupBlobs`.
+  `TestFilesystemProvider_EVIS004_SidecarFallidoBorraElBlobQueYaEstabaEnLaClave`
+  (proveedor real sobre `t.TempDir()`, falla del `.meta` por un directorio en
+  su ruta, EISDIR):
+  - `fallaElMeta=true errA=storage_meta_write_failed: … is a directory blobSigue=false`
+  - **Control:** `fallaElMeta=false errA=<nil> blobSigue=true`.
+  En producción la causa del `.meta` fallido sería otra (disco lleno,
+  permisos); no se midió. Con una clave por intento, el `Remove` solo afecta a
+  la del intento.
+- **Orden (c), sin medir aún (INFERIDO):** A está dentro de su transacción con
+  el INSERT de la visita hecho y sin confirmar; la lectura previa de B (READ
+  COMMITTED) no lo ve; B guarda K encima del archivo de A y espera el candado
+  de A; A se cancela, revierte y su limpieza borra K; B confirma una fila que
+  apunta a nada. LEÍDO para diseñar su medición en dev (medición d): el driver
+  no ve la cancelación (`internal/platform/firebird/driverwrap.go:370`, `:383`,
+  `:403`), así que la sentencia de A sigue esperando hasta que el candado se
+  suelte, y luego `database/sql` rechaza el `Commit` con el `ctx` cancelado.
+  INFERIDO (Go 1.25, `net/http/server.go:701-734`): el `ctx` de una petición
+  también se cancela al cerrar el cliente y al vencer `HTTP_READ_TIMEOUT`
+  (10 s en dev), porque la lectura de fondo falla por el plazo de lectura. Lo
+  volvería MEDIDO la medición (d) del coordinador.
 - **Sin verificar:** la ventana real en producción. Lo medido es el mecanismo,
   en proceso; no se midió con qué frecuencia el teléfono manda B mientras A
   sigue vivo en el servidor (requiere que A siga ejecutando después de que el

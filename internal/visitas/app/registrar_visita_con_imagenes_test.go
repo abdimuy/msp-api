@@ -705,9 +705,13 @@ var errBoom = errors.New("boom")
 // evis004Tx runs a hook once, before the closure, so a test can interleave a
 // second attempt exactly where the real one would land: after this attempt
 // stored its blobs and before its transaction could finish. The hook's error,
-// if any, is what this attempt's transaction returns (the closure never runs),
-// which is the shape of a Firebird WAIT that ends in a cancelled context or a
-// lock error instead of a commit.
+// if any, is what this attempt's transaction returns (the closure never runs).
+// That is the shape of a failure BEFORE this attempt's INSERT: the context
+// expiring while BeginTx waits for a pool connection, or Firebird failing to
+// start the transaction. It is NOT a wait on B's lock: in this order B has
+// already committed before A opens its transaction, so there is no lock to
+// wait on. The order where A holds an uncommitted INSERT while B waits on it
+// is measured against real Firebird (E-VIS-004, medición d).
 type evis004Tx struct {
 	antes func(ctx context.Context) error
 }
@@ -774,8 +778,8 @@ func TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfi
 	type causa int
 	const (
 		ninguna causa = iota
-		ctxCortadoEsperandoCandado
-		errorDeFirebirdEsperandoCandado
+		ctxVencidoEsperandoPool
+		errorDeFirebirdAntesDelInsert
 		storeFallaEnImagenPosterior
 	)
 	cases := []struct {
@@ -787,10 +791,10 @@ func TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfi
 		wantBlobDeB bool
 	}{
 		{"control: A no falla, misma clave", ninguna, false, true},
-		{"A se corta esperando el candado, misma clave", ctxCortadoEsperandoCandado, false, false},
-		{"A recibe un error de firebird, misma clave", errorDeFirebirdEsperandoCandado, false, false},
+		{"A vence esperando conexión del pool, misma clave", ctxVencidoEsperandoPool, false, false},
+		{"A recibe un error de firebird antes del insert, misma clave", errorDeFirebirdAntesDelInsert, false, false},
 		{"A falla al guardar una foto posterior, misma clave", storeFallaEnImagenPosterior, false, false},
-		{"control: A se corta esperando el candado, clave distinta", ctxCortadoEsperandoCandado, true, true},
+		{"control: A vence esperando conexión del pool, clave distinta", ctxVencidoEsperandoPool, true, true},
 		{"control: A falla al guardar una foto posterior, clave distinta", storeFallaEnImagenPosterior, true, true},
 	}
 	for _, tc := range cases {
@@ -826,15 +830,15 @@ func TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfi
 
 			ctxA, cancelA := context.WithCancel(context.Background())
 			defer cancelA()
-			errFirebird := errors.New("firebird: lock conflict on no wait transaction")
+			errFirebird := errors.New("firebird: error al abrir la transacción")
 			upsA := []app.ImagenUploadInput{upload(id, img1, "FOTO-A", withKey(claveA))}
 
 			switch tc.causa {
 			case ninguna:
 				tx.antes = func(context.Context) error { correB(); return nil }
-			case ctxCortadoEsperandoCandado:
+			case ctxVencidoEsperandoPool:
 				tx.antes = func(ctx context.Context) error { correB(); cancelA(); return ctx.Err() }
-			case errorDeFirebirdEsperandoCandado:
+			case errorDeFirebirdAntesDelInsert:
 				tx.antes = func(context.Context) error { correB(); return errFirebird }
 			case storeFallaEnImagenPosterior:
 				upsA = append(upsA, upload(id, img2, "FOTO-A2"))
