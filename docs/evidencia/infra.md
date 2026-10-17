@@ -988,26 +988,49 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   hoy, la de hoy y si no la de la semana) y, para el resto, de UNA llamada por lote a
   `MovimientosRepo.MovimientosRecientes` (`desempenofb/movimientos_repo.go`). Si el repositorio no
   la implementa el tablero falla con `ErrLoteIncompleto` (nunca degrada en silencio).
-- **Diseño del repositorio, por la cifra:** la primera versión traía todas las filas de 92 días y
-  se quedaba con la última de cada usuario: **1.5 s tibio y 56,979 filas** para 39 cobradores
-  reales de dev (3 sentencias; cada una cuesta 0.11–0.29 s en `isql`, el resto era acarreo de
-  filas; MEDIDO 2026-10-17). Se cambió a dos pasos por fuente: `MAX(FECHA)` por clave (una fila
-  por clave) y luego las filas con esas fechas exactas. Mismos 39 cobradores: **39 filas**,
-  **0.93 s frío / 1.09 s tibio**; 5 cobradores: 0.48 / 0.45 s. La atribución es la de
-  `RegistradaPor`: captura con `FIREBASE_UID` → ese uid; sin uid → su `COBRADOR_ID`; visita →
-  `COBRADOR_ID`. Control positivo: `TestMedirUltimoMovimiento` exige que haya visitas reales
-  en el rango (con los `COBRADOR_ID` sintéticos 900000+ devolvía 0 filas y no probaba nada).
-- **Plan de las sentencias (MEDIDO, `isql` `SET PLANONLY ON` en `mueblera-firebird`, 2026-10-17):**
-  pagos por cobrador y por uid: `PLAN JOIN (PR INDEX (IDX_MSP_PAGOS_RECIBIDOS), U INDEX
-  (PK_MSP_USUARIOS))`; visitas: `PLAN (V INDEX (IDX_MSP_VISITAS))`. Ninguna es `NATURAL`; las tres
-  recorren el rango de fechas (92 d: 55,814 visitas y 84,680 capturas en dev) y filtran por
-  clave. Costo por sentencia en `isql` (`SET STATS`): 0.11–0.29 s, 58–256 mil fetches.
-- **Índice (Paso 6 del plan) — NO escrito.** El umbral del plan (200 ms tibio) se rebasa (0.45–1.1 s),
-  así que corresponde `000067` con `(COBRADOR_ID, FECHA)` en `MSP_VISITAS` y `MSP_PAGOS_RECIBIDOS`. No se
-  escribió porque su efecto no se puede MEDIR sin crear el índice en la base de dev, y dev es de
-  solo lectura para esta tarea (aplicar una migración exige autorización explícita del dueño y
-  `make fb-snapshot`). Qué lo volvería MEDIDO: autorización, snapshot, aplicar, y repetir
-  `MEDIR_TABLERO=1 go test -run TestMedirUltimoMovimiento ./internal/desempeno/infra/desempenofb/`.
+- **Diseño del repositorio, por la cifra (reescrito tras la revisión independiente, 2026-10-17):**
+  - Versión 1: traía todas las filas de 92 días y se quedaba con la última de cada usuario:
+    **1.5 s tibio y 56,979 filas** para 39 cobradores reales (MEDIDO).
+  - Versión 2 (dos pasos con `IN (?,…)` de claves en el paso 1): 39 filas, **0.93 s frío / 1.09 s
+    tibio** con 39 cobradores y 0.45 s con 5; el costo crecía con la lista `IN`.
+    En el tablero sumaba 1.6–2.1 s a v2.2 (MEDIDO).
+  - **Versión vigente:** el paso 1 ya no lleva `IN` de claves: UNA sentencia de pagos
+    (`GROUP BY pr.COBRADOR_ID, pr.CREATED_BY`, sin JOIN) y UNA de visitas
+    (`GROUP BY COBRADOR_ID, ZONA_CLIENTE_ID`) sobre el rango completo; las claves se filtran
+    en Go y `CREATED_BY → FIREBASE_UID` sale de una lectura de `MSP_USUARIOS`. Después, las
+    filas con la fecha máxima exacta y la validación de los candidatos (siguiente punto).
+    **MEDIDO 2026-10-17, dev, `TestMedirUltimoMovimiento`:** 39 cobradores reales 0.37 s frío /
+    0.34 s tibio, 5 cobradores 0.34 / 0.35 s (4 sentencias): **el costo ya no depende del número de
+    claves**. La cifra por sentencia que se había anotado (0.11–0.29 s en `isql` para
+    sentencias de 2 claves) NO es válida para la lista completa: dependía del tamaño del `IN`.
+    En `isql`: contar las 84,680 capturas del rango 0.17–0.22 s, las visitas 0.11 s.
+  - Control positivo de la rama de visitas: 39 de 39 cobradores con visitas reales devuelven
+    fila. **La rama de pagos NO tiene control positivo con datos reales en dev:** las 84,680
+    capturas del rango tienen `CREATED_BY` y `COBRADOR_ID` nulos (MEDIDO con `isql`), así que
+    ningún usuario real casa con ellas. Su control es el sembrado en transacción con rollback
+    (`TestMovimientosRecientes_VisibleComoActividad_E_INF_023`).
+- **Defecto de visibilidad (MEDIDO por la prueba, 2026-10-17):** la versión 1 y 2 contaban
+  capturas cuyo abono está cancelado, que Actividad no muestra (el revisor midió 2,877 de 87,936
+  capturas en dev; yo NO reproduje esa cifra con mi consulta —2 con `IMPORTES_DOCTOS_CC.CANCELADO='S'`
+  unidas por `DOCTO_CC_ID` en el rango del reloj— así que esa cifra queda como del revisor). La
+  prueba de integración siembra una captura reciente con abono `CANCELADO='S'` y una visita
+  anterior válida: la versión anterior devolvía la captura, la actual la visita.
+  **Regla vigente:** `ultimo_movimiento` es la primera fila que `Actividad(uid)` mostraría en
+  [ahora − 92 d, ahora]: se valida SÓLO el candidato con las mismas sentencias de Actividad
+  (`queryPagosAplicados` por `IMPTE_DOCTO_CC_ID`, resuelto por `IMPORTES_DOCTOS_CC` en las
+  capturas viejas ligadas sólo por `DOCTO_CC_ID`; `queryPagosPendientes` por `pr.ID`), de modo
+  que cuentan la visibilidad (abono vivo, concepto 87327/27969, o `ESTADO='P'` sin abono vivo),
+  el id (`pago:<impte>`), la `MIN(pr.ID)` y la zona. Si el candidato no es visible se retrocede
+  con `FECHA <` el más antiguo mirado, en lotes de 50 y **hasta 4 vueltas**; pasado el tope el
+  usuario queda sin último movimiento de pago y se registra un `slog.Warn` (límite conocido).
+- **Plan de las sentencias (MEDIDO, `isql` `SET PLANONLY ON`, 2026-10-17; de la versión 2, con
+  `IN`):** pagos `PLAN JOIN (PR INDEX (IDX_MSP_PAGOS_RECIBIDOS), U INDEX (PK_MSP_USUARIOS))`;
+  visitas `PLAN (V INDEX (IDX_MSP_VISITAS))`; ninguna `NATURAL`. Los `GROUP BY` vigentes
+  recorren el mismo rango por el mismo índice de fecha; su plan exacto no se volvió a obtener.
+- **Índice (Paso 6 del plan) — NO se creó, y no hace falta:** con la reescritura el costo
+  medido es 0.34–0.37 s y ya no crece con las claves; el índice `(COBRADOR_ID, FECHA)` sólo
+  ayudaba al `IN` por clave que se eliminó. Además dev es de solo lectura para esta tarea y
+  su efecto no se puede medir sin crearlo. No existe `000067`.
 - **Tablero con la flota vencida (spec §8.4), MEDIDO 2026-10-17, dev, reloj 18-feb-2026 20:00
   CDMX, 55 usuarios sintéticos (sin actividad propia) en 44 zonas, vía `TestMedirTablero` (servicio,
   sentencias) y `TestMedirTableroTamano_E_INF_023` (HTTP, bytes):**
@@ -1018,6 +1041,14 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   | v2.2, ninguno vencido | 3.9 s / 3.8 s | 9 | 7.2 s / 413,513 |
   | v2.1, 55 vencidos (338 d) | 72.4 s / 67.1 s | 6 | 69.8 s / **20,907,473** |
   | v2.2, 55 vencidos (338 d) | 1.5 s / 1.6 s | 3 | 1.9 s / **51,353** |
+
+  **Tras la reescritura del repositorio (MEDIDO 2026-10-17, servicio, tibio, corridas limpias):**
+  v2.1 sin vencidos 1.38–1.42 s (6 sentencias); v2.2 sin vencidos 1.70–1.78 s hoy y 1.70–2.39 s
+  semana (9 sentencias): **+25–28 % sobre v2.1 en las corridas limpias, por lo que el criterio
+  "dentro de ±20 % de v2.1" NO queda cumplido**; es el peor caso (los 55 sintéticos no tienen
+  actividad propia y todos pasan por la lectura, ~0.35 s) y una corrida con la máquina cargada
+  (3.6–5.5 s en v2.1 y 3.9–4.8 s en v2.2) se descarta. v2.2 con 55 vencidos: 0.31–0.40 s,
+  3 sentencias. Las cifras de la tabla de arriba son de la versión 2 del repositorio.
 
   Control positivo (v2.1 con vencidos): reproduce el orden de magnitud del spec (44 s / 16.7 MB;
   aquí 67–72 s y 20.9 MB). **El criterio "v2.2 con vencidos ±20 % de v2.2 sin vencidos" NO se
