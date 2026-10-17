@@ -124,12 +124,67 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
 ### E-VIS-004 · `cleanupBlobs` puede borrar el archivo de una fila confirmada por otro intento (H11)
 
-- **Nivel:** INFERIDO · **Estado:** VIGENTE
+- **Nivel:** MEDIDO (dev, en proceso, con fallas inyectadas) · **Estado:** VIGENTE
 - **Leído:** 2026-10-15, clave determinista `RCI:72-77`; limpieza
-  `RCI:126-128`, `:245-250`.
-- **Qué lo vuelve MEDIDO:** prueba de concurrencia con falla inyectada en la
-  segunda transacción y verificación del archivo (P1 Tarea 4).
-- **Lo usa:** P1 Tarea 4.
+  `RCI:126-128`, `:245-250`. Releído 2026-10-17 sobre `ba4d6cb`: la clave la
+  arma la capa HTTP sin nada por intento
+  (`internal/visitas/infra/visitashttp/multipart_helpers.go:341-346`,
+  `"visitas/<visita_id>/<imagen_id><ext>"`); la lectura previa no toma candado
+  (`RCI:106`, `:139-167`); la limpieza borra **todas** las claves que el
+  intento escribió (`RCI:121`, `:127`, `:245-250`).
+- **La colisión sola NO lo produce (LEÍDO 2026-10-17):** la transacción es
+  READ COMMITTED **WAIT** (`internal/platform/firebird/transaction.go:67` →
+  `sql.LevelReadCommitted` → `isc_tpb_wait` en
+  `nakagami/firebirdsql@v0.9.19/transaction.go:44-51`), así que el segundo
+  intento espera al primero; el PK duplicado vuelve `ErrVisitaYaExiste`
+  (`visitasfb/repo.go:91-96`) y se recarga la fila (`RCI:292-295`), y
+  `ErrImagenYaExiste` se absorbe (`RCI:320-323`). Para borrar el archivo del
+  otro, el intento tiene que fallar por **otra** causa después de escribir su
+  blob. `TestRegistrarVisitaConImagenes_CarreraConcurrenteSeAbsorbe` solo
+  cubre la colisión.
+- **Medido:** 2026-10-17, Mac del desarrollador, sin base (fakes en proceso),
+  rama `feat/visitas-p1-t04` sobre `ba4d6cb`, tras `go clean -testcache`:
+  `go test ./internal/visitas/app/ ./internal/visitas/infra/visitashttp/ -run EVIS004 -count=1 -v`
+  → `PASS`. Interleaving: el intento A guarda su foto en la clave K; dentro de
+  la ventana de A (antes de su transacción, o en el `Store` de una foto
+  posterior) corre completo el intento B —misma visita, misma foto—, cuya
+  lectura previa no ve nada, guarda en la **misma** K y confirma su fila; luego
+  A falla y su limpieza borra K.
+  - Capa HTTP, clave real de hoy
+    (`TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado`):
+    - `A se corta esperando el candado`: `A=500 B=201 claveConfirmada=visitas/<v>/<i>.jpg blobsEnDisco=[] deletes=1 blobDeBSigue=false`
+    - `A falla al guardar una foto posterior` (`io.ErrShortWrite` en el 2.º
+      `Store`): `A=500 B=201 … blobsEnDisco=[] deletes=1 blobDeBSigue=false`
+  - Servicio
+    (`TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado`),
+    misma clave: `ctx` cortado, error de Firebird (`lock conflict`) y `Store`
+    fallido en la 2.ª foto → las tres con `borradas=[K] blobDeBSigue=false`.
+  En todos los casos con falla, la única fila de imagen es la de B y apunta a
+  K, y K ya no está.
+- **Control positivo (misma corrida):** sin falla inyectada, el mismo
+  interleaving deja `A=201 B=201 blobsEnDisco=[K] deletes=0 blobDeBSigue=true`
+  (HTTP) y `borradas=[] blobDeBSigue=true` (servicio): la prueba sí ve el
+  archivo cuando está. Y con una clave distinta para A (`…-0123456789abcdef.jpg`)
+  y la misma falla, el servicio borra solo la de A (`borradas=[claveA]`) y el
+  archivo de B sigue (`blobDeBSigue=true`): el servicio ya borra solo lo que
+  el intento escribió; el defecto es que la clave sea compartida.
+- **Control del arreglo (experimento, no versionado):** con un sufijo
+  aleatorio puesto a mano en `newStorageKeyVisita` las dos filas con falla de
+  la prueba HTTP salen `blobDeBSigue=true` (la prueba FALLA, como debe al
+  afirmar hoy el defecto); revertido con `git checkout`, `git diff` limpio.
+- **Sin verificar:** la ventana real en producción. Lo medido es el mecanismo,
+  en proceso; no se midió con qué frecuencia el teléfono manda B mientras A
+  sigue vivo en el servidor (requiere que A siga ejecutando después de que el
+  teléfono lo abandone: p. ej. un `ExecContext` de firebirdsql que no responde
+  al `ctx`, o un disco lento), ni cuántas filas de `MSP_VISITAS_IMAGENES`
+  apuntan hoy a un archivo inexistente (Q4c, E-VIS-008). Tampoco se midió el
+  efecto lateral de que B **sobrescribe** la K de A con sus bytes aunque nada
+  falle.
+- **Qué la refutaría:** que la prueba HTTP, con la clave que arma hoy
+  `newStorageKeyVisita`, deje `blobDeBSigue=true` en las filas con falla.
+- **Lo usa:** P1 Tarea 4 (nonce por petición en la clave). Las filas con falla
+  de la prueba HTTP afirman hoy el defecto (`wantBlobDeB: false`); el arreglo
+  las cambia a `true` y desde entonces son la prueba roja al revertir.
 
 ### E-VIS-005 · Cuántas visitas rechazadas hay en la bandeja, por código, y cuántas no están en `MSP_VISITAS` (Q1)
 

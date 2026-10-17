@@ -699,3 +699,174 @@ func (s *failingSecondStore) Delete(ctx context.Context, key string) error {
 }
 
 var errBoom = errors.New("boom")
+
+// ─── E-VIS-004 (H11): medición del defecto de hoy ──────────────────────────
+
+// evis004Tx runs a hook once, before the closure, so a test can interleave a
+// second attempt exactly where the real one would land: after this attempt
+// stored its blobs and before its transaction could finish. The hook's error,
+// if any, is what this attempt's transaction returns (the closure never runs),
+// which is the shape of a Firebird WAIT that ends in a cancelled context or a
+// lock error instead of a commit.
+type evis004Tx struct {
+	antes func(ctx context.Context) error
+}
+
+func (r *evis004Tx) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	if h := r.antes; h != nil {
+		r.antes = nil
+		if err := h(ctx); err != nil {
+			return err
+		}
+	}
+	return fn(ctx)
+}
+
+// evis004Store runs a hook once, on the Nth Store call, instead of storing:
+// the hook interleaves the other attempt and returns the error this attempt's
+// Store sees.
+type evis004Store struct {
+	inner   *fakeStorage
+	enStore int
+	antes   func() error
+	n       int
+}
+
+func (s *evis004Store) Store(ctx context.Context, key, ct string, size int64, body io.Reader) error {
+	s.n++
+	if h := s.antes; h != nil && s.n == s.enStore {
+		s.antes = nil
+		return h()
+	}
+	return s.inner.Store(ctx, key, ct, size, body)
+}
+
+func (s *evis004Store) Get(ctx context.Context, key string) (outbound.StorageObject, error) {
+	return s.inner.Get(ctx, key)
+}
+
+func (s *evis004Store) Delete(ctx context.Context, key string) error { return s.inner.Delete(ctx, key) }
+
+// TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado
+// MIDE E-VIS-004 (H11) en el servicio, con fallas inyectadas y sin base.
+//
+// Dos intentos de la MISMA visita y la MISMA foto. El intento A guarda su
+// blob; antes de que A termine, el intento B (el reintento del teléfono)
+// corre completo y confirma su fila apuntando a la clave K. Luego A falla
+// por una causa que NO es la colisión (la colisión sola se absorbe:
+// ErrVisitaYaExiste recarga y ErrImagenYaExiste se ignora, ver
+// TestRegistrarVisitaConImagenes_CarreraConcurrenteSeAbsorbe), y su
+// cleanupBlobs borra todo lo que escribió.
+//
+// Con la clave determinista de hoy, "lo que A escribió" ES K, el archivo de
+// la fila confirmada de B: la fila queda apuntando a un archivo que no
+// existe. Con claves distintas por intento (lo que hará el nonce de la
+// capa HTTP, plan P1 Tarea 4) el mismo camino deja el archivo de B intacto,
+// porque el servicio solo borra las claves que este intento escribió.
+//
+// Esta prueba documenta el contrato del servicio y sigue siendo cierta
+// después del arreglo (el servicio no cambia; las claves vienen de afuera).
+// La prueba que se pone roja al revertir el arreglo es la de la capa HTTP:
+// TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado.
+func TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado(t *testing.T) {
+	t.Parallel()
+
+	type causa int
+	const (
+		ninguna causa = iota
+		ctxCortadoEsperandoCandado
+		errorDeFirebirdEsperandoCandado
+		storeFallaEnImagenPosterior
+	)
+	cases := []struct {
+		name          string
+		causa         causa
+		claveDistinta bool
+		// wantBlobDeB: ¿sigue el archivo al que apunta la fila confirmada?
+		// false = el defecto E-VIS-004 se reproduce.
+		wantBlobDeB bool
+	}{
+		{"control: A no falla, misma clave", ninguna, false, true},
+		{"A se corta esperando el candado, misma clave", ctxCortadoEsperandoCandado, false, false},
+		{"A recibe un error de firebird, misma clave", errorDeFirebirdEsperandoCandado, false, false},
+		{"A falla al guardar una foto posterior, misma clave", storeFallaEnImagenPosterior, false, false},
+		{"control: A se corta esperando el candado, clave distinta", ctxCortadoEsperandoCandado, true, true},
+		{"control: A falla al guardar una foto posterior, clave distinta", storeFallaEnImagenPosterior, true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			repo := newFakeVisitasRepo()
+			imgRepo := newFakeImagenesRepo()
+			inner := newFakeStorage()
+			tx := &evis004Tx{}
+			store := &evis004Store{inner: inner}
+			svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx))
+
+			id, img1, img2 := uuid.New(), uuid.New(), uuid.New()
+			claveK := "visitas/" + id.String() + "/" + img1.String() + ".jpg"
+			claveA := claveK
+			if tc.claveDistinta {
+				claveA = "visitas/" + id.String() + "/" + img1.String() + "-0123456789abcdef.jpg"
+			}
+			withKey := func(k string) func(*app.ImagenUploadInput) {
+				return func(u *app.ImagenUploadInput) { u.StorageKey = k }
+			}
+
+			// Intento B: el reintento que corre completo y confirma con clave K.
+			var errB error
+			correB := func() {
+				_, errB = svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+					[]app.ImagenUploadInput{upload(id, img1, "FOTO-B", withKey(claveK))}, uuid.New())
+				// Desde aquí la fila existe: un Insert posterior colisiona,
+				// como el PK real de MSP_VISITAS.
+				repo.insertErr = domain.ErrVisitaYaExiste
+			}
+
+			ctxA, cancelA := context.WithCancel(context.Background())
+			defer cancelA()
+			errFirebird := errors.New("firebird: lock conflict on no wait transaction")
+			upsA := []app.ImagenUploadInput{upload(id, img1, "FOTO-A", withKey(claveA))}
+
+			switch tc.causa {
+			case ninguna:
+				tx.antes = func(context.Context) error { correB(); return nil }
+			case ctxCortadoEsperandoCandado:
+				tx.antes = func(ctx context.Context) error { correB(); cancelA(); return ctx.Err() }
+			case errorDeFirebirdEsperandoCandado:
+				tx.antes = func(context.Context) error { correB(); return errFirebird }
+			case storeFallaEnImagenPosterior:
+				upsA = append(upsA, upload(id, img2, "FOTO-A2"))
+				store.enStore = 2
+				store.antes = func() error { correB(); return errBoom }
+			}
+
+			_, errA := svc.RegistrarVisitaConImagenes(ctxA, imagenesInput(id), upsA, uuid.New())
+
+			require.NoError(t, errB, "B confirma")
+			if tc.causa == ninguna {
+				require.NoError(t, errA, "sin falla inyectada, la colisión se absorbe")
+			} else {
+				require.Error(t, errA, "A falla por la causa inyectada")
+			}
+
+			require.Equal(t, 1, imgRepo.count(id), "una sola fila de imagen, la de B")
+			claveConfirmada := imgRepo.porVisita[id][0].Storage().Key()
+			require.Equal(t, claveK, claveConfirmada, "la fila confirmada es la de B")
+
+			_, sigue := inner.blobs[claveConfirmada]
+			t.Logf("E-VIS-004 causa=%d claveA=%s claveConfirmada=%s borradas=%v blobDeBSigue=%v",
+				tc.causa, claveA, claveConfirmada, inner.deletedKeys, sigue)
+			assert.Equal(t, tc.wantBlobDeB, sigue,
+				"E-VIS-004: la fila confirmada apunta a %s; ¿sigue su archivo?", claveConfirmada)
+			if tc.causa != ninguna {
+				_, quedaDeA := inner.blobs[claveA]
+				if tc.claveDistinta {
+					assert.False(t, quedaDeA, "A sí limpia lo suyo")
+				}
+				assert.Contains(t, inner.deletedKeys, claveA, "el cleanup de A corrió sobre su propia clave")
+			}
+		})
+	}
+}

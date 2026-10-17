@@ -950,3 +950,152 @@ func TestHTTP_CrearVisita_Multipart_CoordenadasAusentes_Returns422(t *testing.T)
 	assert.Contains(t, rec.Body.String(), "visita_lat_requerida")
 	assert.Empty(t, f.store.keys(), "and no blob was left behind by the rejection")
 }
+
+// ─── E-VIS-004 (H11): medición del defecto de hoy, por la capa HTTP ────────
+
+// evis004HTTPTx runs a hook once, before the closure: the place where a
+// second request can land after this one stored its blobs and before its
+// transaction finished. A non-nil hook error is what this request's
+// transaction returns.
+type evis004HTTPTx struct {
+	antes func(ctx context.Context) error
+}
+
+func (r *evis004HTTPTx) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	if h := r.antes; h != nil {
+		r.antes = nil
+		if err := h(ctx); err != nil {
+			return err
+		}
+	}
+	return fn(ctx)
+}
+
+// evis004HTTPStore runs a hook once, on the Nth Store call, instead of
+// storing; the hook's error is what that Store returns.
+type evis004HTTPStore struct {
+	inner   *httpFakeStorage
+	enStore int
+	antes   func() error
+	n       int
+}
+
+func (s *evis004HTTPStore) Store(ctx context.Context, key, ct string, size int64, body io.Reader) error {
+	s.n++
+	if h := s.antes; h != nil && s.n == s.enStore {
+		s.antes = nil
+		return h()
+	}
+	return s.inner.Store(ctx, key, ct, size, body)
+}
+
+func (s *evis004HTTPStore) Get(ctx context.Context, key string) (outbound.StorageObject, error) {
+	return s.inner.Get(ctx, key)
+}
+
+func (s *evis004HTTPStore) Delete(ctx context.Context, key string) error {
+	return s.inner.Delete(ctx, key)
+}
+
+// TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado
+// MIDE E-VIS-004 (H11) con la clave que arma HOY la capa HTTP
+// (newStorageKeyVisita: "visitas/<visita_id>/<imagen_id><ext>", determinista).
+//
+// Petición A (la original) guarda la foto en la clave K. Antes de que A
+// termine, la petición B (el reintento del teléfono, misma visita, misma
+// foto) corre completa: su lectura previa no ve nada todavía, guarda la foto
+// en la MISMA K y confirma su fila. Después A falla por una causa que no es la
+// colisión (la colisión sola se absorbe): su contexto se corta mientras espera
+// el candado de Firebird (WAIT, transaction.go:67), o falla al guardar una foto
+// posterior. cleanupBlobs de A borra K, y la fila confirmada de B queda
+// apuntando a un archivo que ya no existe.
+//
+// FORMA: las filas "misma clave" afirman HOY el defecto (wantBlobDeB=false).
+// El arreglo (nonce por petición, plan P1 Tarea 4) cambia esas filas a
+// wantBlobDeB=true; a partir de ahí, revertir el nonce pone esas filas ROJAS.
+// La fila "control" (A no falla) da true con y sin arreglo: demuestra que la
+// prueba sí ve el archivo cuando está.
+func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado(t *testing.T) {
+	t.Parallel()
+
+	type causa int
+	const (
+		ninguna causa = iota
+		ctxCortadoEsperandoCandado
+		storeFallaEnFotoPosterior
+	)
+	cases := []struct {
+		name  string
+		causa causa
+		// wantBlobDeB: ¿sigue el archivo al que apunta la fila confirmada de B?
+		// HOY false en las filas con falla: es el defecto E-VIS-004.
+		wantBlobDeB bool
+	}{
+		{"control: A no falla", ninguna, true},
+		{"A se corta esperando el candado", ctxCortadoEsperandoCandado, false},
+		{"A falla al guardar una foto posterior", storeFallaEnFotoPosterior, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			repo := newFakeVisitasRepo()
+			imgRepo := newHTTPFakeImagenesRepo()
+			inner := newHTTPFakeStorage()
+			tx := &evis004HTTPTx{}
+			store := &evis004HTTPStore{inner: inner}
+			svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx))
+			handler := mountWithUser(visitaUser(), svc)
+
+			id := uuid.New()
+			foto := uuid.NewString()
+			fecha := fixedNow.Add(-time.Hour).Format(time.RFC3339)
+			datos := visitaBodyJSON(id.String(), fecha)
+
+			post := func(ctx context.Context, imgs []testImagen) *httptest.ResponseRecorder {
+				body, ct := buildMultipart(t, datos, imgs)
+				req := httptest.NewRequest(http.MethodPost, "/visitas", bytes.NewReader(body)).WithContext(ctx)
+				req.Header.Set("Content-Type", ct)
+				req.Header.Set("Idempotency-Key", id.String())
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				return rec
+			}
+
+			var recB *httptest.ResponseRecorder
+			correB := func() { recB = post(context.Background(), []testImagen{jpeg(foto, "")}) }
+
+			ctxA, cancelA := context.WithCancel(context.Background())
+			defer cancelA()
+			imgsA := []testImagen{jpeg(foto, "")}
+			switch tc.causa {
+			case ninguna:
+				tx.antes = func(context.Context) error { correB(); return nil }
+			case ctxCortadoEsperandoCandado:
+				tx.antes = func(ctx context.Context) error { correB(); cancelA(); return ctx.Err() }
+			case storeFallaEnFotoPosterior:
+				imgsA = append(imgsA, jpeg(uuid.NewString(), ""))
+				store.enStore = 2
+				store.antes = func() error { correB(); return io.ErrShortWrite }
+			}
+
+			recA := post(ctxA, imgsA)
+
+			require.NotNil(t, recB, "B corrió dentro de la ventana de A")
+			require.Equal(t, http.StatusCreated, recB.Code, "B confirma; body=%s", recB.Body.String())
+			if tc.causa == ninguna {
+				require.Equal(t, http.StatusCreated, recA.Code, "sin falla, la colisión se absorbe; body=%s", recA.Body.String())
+			} else {
+				require.NotEqual(t, http.StatusCreated, recA.Code, "A falla por la causa inyectada")
+			}
+
+			require.Equal(t, 1, imgRepo.count(id), "una sola fila de imagen, la de B")
+			claveConfirmada := imgRepo.porVisita[id][0].Storage().Key()
+			_, sigue := inner.blobs[claveConfirmada]
+			t.Logf("E-VIS-004 causa=%d A=%d B=%d claveConfirmada=%s blobsEnDisco=%v deletes=%d blobDeBSigue=%v",
+				tc.causa, recA.Code, recB.Code, claveConfirmada, inner.keys(), inner.deleteCalls, sigue)
+			assert.Equal(t, tc.wantBlobDeB, sigue,
+				"E-VIS-004: la fila confirmada apunta a %s; ¿sigue su archivo?", claveConfirmada)
+		})
+	}
+}
