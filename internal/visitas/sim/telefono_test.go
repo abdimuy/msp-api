@@ -421,21 +421,48 @@ func TestDecision_PropiedadNuncaSueltaSinPrueba(t *testing.T) {
 	}
 }
 
+type entradaExistencia struct {
+	enviada string
+	r       *VisitaEnServidor
+	pend    []string
+	codigo  *int
+}
+
+var genEntradaExistencia = rapid.Custom(func(t *rapid.T) entradaExistencia {
+	enviada := rapid.SampledFrom(idsProp).Draw(t, "enviada")
+	var r *VisitaEnServidor
+	if rapid.IntRange(0, 4).Draw(t, "sin_cuerpo") != 0 {
+		r = vis(pstr(rapid.SampledFrom(idsProp).Draw(t, "id")), genFotos(t, "imgs"))
+	}
+	pend := genFotos(t, "pend")
+	codigo := rapid.SampledFrom([]*int{nil, pint(200), pint(200), pint(201), pint(204), pint(301), pint(401), pint(404), pint(409), pint(413), pint(500), pint(503), pint(-1), pint(0)}).Draw(t, "codigo")
+	return entradaExistencia{enviada, r, pend, codigo}
+})
+
 // TestDecision_PropiedadExistenciaSiYSoloSi replica la propiedad de
 // ExistenciaCompletaTest y la de la cadena GET + error.
+//
+// El control del generador (que produzca las cuatro existencias) se hace con
+// Example sobre 2000 semillas fijas y no con lo que rapid.Check alcanzó a
+// sortear: con 100 casos (sin -rapid.checks) INCOMPLETA no salía en la mitad
+// de las corridas y la prueba fallaba al azar (medido 2026-10-17 con -count=1:
+// 15 de 30 en 3234652, 16 de 30 en 9aac4ad).
 func TestDecision_PropiedadExistenciaSiYSoloSi(t *testing.T) {
 	t.Parallel()
 	vistos := map[Existencia]bool{}
-	rapid.Check(t, func(t *rapid.T) {
-		enviada := rapid.SampledFrom(idsProp).Draw(t, "enviada")
-		var r *VisitaEnServidor
-		if rapid.IntRange(0, 4).Draw(t, "sin_cuerpo") != 0 {
-			r = vis(pstr(rapid.SampledFrom(idsProp).Draw(t, "id")), genFotos(t, "imgs"))
+	for semilla := range 2000 {
+		in := genEntradaExistencia.Example(semilla)
+		vistos[existenciaCompleta(in.enviada, in.r, in.pend, in.codigo)] = true
+	}
+	for _, e := range existencias {
+		if !vistos[e] {
+			t.Fatalf("control positivo: el generador nunca produjo %s en 2000 ejemplos fijos", e)
 		}
-		pend := genFotos(t, "pend")
-		codigo := rapid.SampledFrom([]*int{nil, pint(200), pint(200), pint(201), pint(204), pint(301), pint(401), pint(404), pint(409), pint(413), pint(500), pint(503), pint(-1), pint(0)}).Draw(t, "codigo")
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		in := genEntradaExistencia.Draw(t, "entrada")
+		enviada, r, pend, codigo := in.enviada, in.r, in.pend, in.codigo
 		e := existenciaCompleta(enviada, r, pend, codigo)
-		vistos[e] = true
 		probada := codigo != nil && *codigo == 200 && r != nil && !enBlanco(enviada) && r.ID != nil && *r.ID == enviada &&
 			(len(pend) == 0 || (r.ImagenIDs != nil && contieneTodas(r.ImagenIDs, pend)))
 		if probada != (e == Completa) {
@@ -451,14 +478,6 @@ func TestDecision_PropiedadExistenciaSiYSoloSi(t *testing.T) {
 			t.Fatal("la cadena GET + error confirmó sin la visita completa")
 		}
 	})
-	if testing.Short() {
-		return
-	}
-	for _, e := range existencias {
-		if !vistos[e] {
-			t.Fatalf("control positivo: el generador nunca produjo %s", e)
-		}
-	}
 }
 
 // TestDecision_Exhaustiva recorre TODO el dominio pequeño (ids, ecos,
@@ -556,8 +575,8 @@ type VisitaLocal struct {
 	Guardado      bool
 	ConfirmadaEn  *time.Time
 	ResguardadaEn *time.Time
-	Fotos         map[string]bool // id -> subida (SUBIDA_EN no nulo)
-	Rechazable    bool            // tipo de visita que el servidor rechaza (422)
+	Fotos         map[string]*FotoLocal
+	Rechazable    bool // tipo de visita que el servidor rechaza (422)
 	Peso          peso
 	Intentos      int
 }
@@ -572,14 +591,35 @@ func (v *VisitaLocal) estado() string {
 	return "pendiente"
 }
 
+// FotoLocal es una fila de visita_imagenes. Archivo = el archivo local existe
+// (una foto sin archivo se OMITE del multipart y se queda pendiente:
+// partesDeComprobantesDeVisita en el worker real).
+type FotoLocal struct {
+	Subida  bool // SUBIDA_EN no nulo
+	Archivo bool
+}
+
+// pendientes son las filas sin SUBIDA_EN (getPendientesDe), con o sin archivo.
 func (v *VisitaLocal) pendientes() []string {
 	var out []string
-	for id, subida := range v.Fotos {
-		if !subida {
+	for id, f := range v.Fotos {
+		if !f.Subida {
 			out = append(out, id)
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+// viajan son las pendientes con archivo: las que van en el multipart
+// (comprobantes.enviadas).
+func (v *VisitaLocal) viajan(pendientes []string) []string {
+	var out []string
+	for _, id := range pendientes {
+		if v.Fotos[id].Archivo {
+			out = append(out, id)
+		}
+	}
 	return out
 }
 
@@ -596,12 +636,46 @@ type Telefono struct {
 	// sinOpcionA confirma con el eco del 2xx aunque haya fotos pendientes
 	// (el plan antes de la desviación aprobada, E-VIS-022).
 	sinOpcionA bool
+	// releerAntesDeConfirmar vuelve a leer las pendientes justo antes de
+	// confirmar y reintenta si apareció una que no estaba en la lectura del
+	// envío. Es el worker real desde msp-app-kt 52625e4d (apareceFotoNueva,
+	// LEÍDO 2026-10-17): true por omisión; false solo en controles positivos.
+	releerAntesDeConfirmar bool
+	// marcaCondicional: la marca de confirmación es un UPDATE ... WHERE NOT
+	// EXISTS (foto pendiente de la visita fuera de las conocidas al empezar);
+	// con 0 filas el worker reintenta. Modela el arreglo de la Tarea 11 que
+	// está por entrar (no LEÍDO todavía en msp-app-kt): true por omisión.
+	marcaCondicional bool
+	// estamparAntesDeLaMarca: solo para un control positivo. Estampa y borra
+	// las fotos que viajaron aunque el UPDATE condicional dé 0 filas.
+	estamparAntesDeLaMarca bool
+	// fotoTardiaProxima inserta una foto con archivo en la visita del próximo
+	// intento después de que el worker leyó sus pendientes y antes de la
+	// relectura (la carrera de la foto tardía).
+	fotoTardiaProxima bool
+	// fotoTardiaTrasRelectura inserta la foto del próximo intento DESPUÉS de
+	// la relectura y antes del UPDATE de la marca: la ventana que solo cierra
+	// la marca condicional.
+	fotoTardiaTrasRelectura bool
 	// matarAntesDeMarcar mata el proceso entre la respuesta y la marca en el
 	// próximo intento (la visita sigue pendiente).
 	matarAntesDeMarcar bool
 }
 
-func nuevoTelefono() *Telefono { return &Telefono{salida: map[string]*VisitaLocal{}} }
+func nuevoTelefono() *Telefono {
+	return &Telefono{salida: map[string]*VisitaLocal{}, releerAntesDeConfirmar: true, marcaCondicional: true}
+}
+
+// fotoFuera dice si la visita tiene una foto pendiente que no está en
+// conocidas (las pendientes leídas al empezar el intento).
+func (v *VisitaLocal) fotoFuera(conocidas []string) bool {
+	for _, f := range v.pendientes() {
+		if !slices.Contains(conocidas, f) {
+			return true
+		}
+	}
+	return false
+}
 
 func (t *Telefono) pendientes() []string {
 	var out []string

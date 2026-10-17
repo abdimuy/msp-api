@@ -17,7 +17,10 @@ import (
 //
 // Tipos y su detalle (pares clave=valor separados por espacio):
 //
-//	captura            fotos=a,b              (fotos locales de la visita)
+//	captura            fotos=a,b,c sin_archivo=c   (filas de foto; sin_archivo: sin archivo local)
+//	foto_agregada      foto=x archivo=0|1     (foto insertada en una visita ya capturada)
+//	falla              foto_sin_archivo_local foto=x   (la foto perdió su archivo local)
+//	marca_confirmada   estampadas=a,b         (fotos que la marca estampó y borró; puede faltar)
 //	envio              intento=n multipart=0|1
 //	respuesta          http=201 eco=<id>|- cabecera=0|1   o   io
 //	get                http=200|- id=… imagen_ids=a,b|-
@@ -34,18 +37,24 @@ type Evento struct {
 }
 
 const (
-	evCaptura    = "captura"
-	evEnvio      = "envio"
-	evRespuesta  = "respuesta"
-	evGet        = "get"
-	evServidor   = "servidor"
-	evBandeja    = "bandeja"
-	evFalla      = "falla"
-	evConfirmada = "marca_confirmada"
-	evResguardo  = "marca_resguardada"
-	evDevuelta   = "devuelta"
-	evFinal      = "final"
+	evCaptura      = "captura"
+	evFotoAgregada = "foto_agregada"
+	evEnvio        = "envio"
+	evRespuesta    = "respuesta"
+	evGet          = "get"
+	evServidor     = "servidor"
+	evBandeja      = "bandeja"
+	evFalla        = "falla"
+	evConfirmada   = "marca_confirmada"
+	evResguardo    = "marca_resguardada"
+	evDevuelta     = "devuelta"
+	evFinal        = "final"
 )
+
+// fallaFotoSinArchivo es el detalle de un evento falla: el teléfono perdió el
+// archivo local de una foto ya capturada y sin SUBIDA_EN (perder_foto_local,
+// E-VIS-027 nota 2026-10-17). Detalle completo: "foto_sin_archivo_local foto=<id>".
+const fallaFotoSinArchivo = "foto_sin_archivo_local"
 
 // campos lee "a=1 b=x,y" a un mapa.
 func campos(detalle string) map[string]string {
@@ -77,7 +86,7 @@ func (e *InvarianteError) Error() string {
 }
 
 type vistaVisita struct {
-	fotos         []string
+	fotos         []string // fotos con archivo local en algún momento: las que el servidor debe tener
 	filas         int
 	enDisco       []string
 	bandejaEntera bool
@@ -111,8 +120,14 @@ func (v *vistaVisita) completaEnServidor() bool {
 //   - I3: una marca_confirmada exige que, en ese paso, el servidor tenga la
 //     visita completa; una marca_resguardada, una fila entera en la bandeja;
 //   - I3-foto (pedido del dueño): nunca CONFIRMADA en el teléfono con una foto
-//     local que el servidor no tiene en disco. Se mira en la marca y en cada
-//     cambio posterior del servidor mientras siga confirmada.
+//     que tuvo archivo local y que el servidor no tiene en disco. Se mira en la
+//     marca, en cada cambio posterior del servidor mientras siga confirmada, y
+//     al agregar una foto con archivo a una visita ya confirmada. Una foto sin
+//     archivo local (sin_archivo) no cuenta: el worker real la omite y no
+//     bloquea la confirmación (msp-app-kt 06f2d937, tras2xx), y ningún reenvío
+//     podría entregarla. Tampoco la que pierde su archivo antes de la marca
+//     (falla foto_sin_archivo_local), salvo que la marca la estampe
+//     (estampadas=): estampada = borrada del teléfono, y se exige siempre;
 //
 // NO se modelan: el I4 del spec (sync, digest y by-ids idénticos), I5–I10, ni
 // la parte "con sus campos de compromiso" del I3 del spec (P2).
@@ -145,8 +160,27 @@ func Verificar(h []Evento) error {
 			if _, ok := vs[e.VisitaID]; ok {
 				return &InvarianteError{"I2", e.Paso, e.VisitaID, "capturada dos veces"}
 			}
-			vs[e.VisitaID] = &vistaVisita{fotos: lista(c["fotos"]), estado: "pendiente"}
+			var conArchivo []string
+			sin := lista(c["sin_archivo"])
+			for _, f := range lista(c["fotos"]) {
+				if !slices.Contains(sin, f) {
+					conArchivo = append(conArchivo, f)
+				}
+			}
+			vs[e.VisitaID] = &vistaVisita{fotos: conArchivo, estado: "pendiente"}
 			orden = append(orden, e.VisitaID)
+		case evFotoAgregada:
+			v, err := get(e)
+			if err != nil {
+				return err
+			}
+			if c["archivo"] != "1" {
+				continue
+			}
+			if v.estado == "confirmada" {
+				return &InvarianteError{"I3-foto", e.Paso, e.VisitaID, "foto con archivo agregada a una visita ya confirmada: nunca se enviará"}
+			}
+			v.fotos = append(v.fotos, c["foto"])
 		case evServidor:
 			v, err := get(e)
 			if err != nil {
@@ -175,6 +209,13 @@ func Verificar(h []Evento) error {
 			}
 			if v.filas < 1 {
 				return &InvarianteError{"I3", e.Paso, e.VisitaID, "confirmada sin estar en el servidor"}
+			}
+			// Una foto estampada se borró del teléfono: el servidor tiene que
+			// tenerla aunque haya perdido antes su archivo local.
+			for _, f := range lista(c["estampadas"]) {
+				if !slices.Contains(v.fotos, f) {
+					v.fotos = append(v.fotos, f)
+				}
 			}
 			if !v.completaEnServidor() {
 				return &InvarianteError{"I3-foto", e.Paso, e.VisitaID, fmt.Sprintf("confirmada con fotos %v y en disco solo %v", v.fotos, v.enDisco)}
@@ -208,7 +249,23 @@ func Verificar(h []Evento) error {
 				continue
 			}
 			return &InvarianteError{"I1", e.Paso, e.VisitaID, "no está pendiente, ni completa en el servidor, ni entera en la bandeja"}
-		case evEnvio, evRespuesta, evGet, evFalla:
+		case evFalla:
+			nombre, _, _ := strings.Cut(e.Detalle, " ")
+			if nombre != fallaFotoSinArchivo {
+				continue
+			}
+			v, err := get(e)
+			if err != nil {
+				return err
+			}
+			// E-VIS-027 (nota 2026-10-17): la foto que pierde su archivo local
+			// antes de la marca deja de exigirse, como la capturada sin archivo:
+			// el envío ya no puede llevarla y no la borró. Después de confirmar
+			// no cambia nada: lo exigido en la marca se sigue exigiendo.
+			if v.estado != "confirmada" {
+				v.fotos = slices.DeleteFunc(v.fotos, func(f string) bool { return f == c["foto"] })
+			}
+		case evEnvio, evRespuesta, evGet:
 		default:
 			return &InvarianteError{"formato", e.Paso, e.VisitaID, "tipo desconocido " + strconv.Quote(e.Tipo)}
 		}
@@ -320,6 +377,40 @@ var historialesMalos = []struct {
 		{3, evConfirmada, "a", ""},
 		{4, evServidor, "a", "filas=1 fotos="},
 	}},
+	{"foto tardía: se confirma sin la foto agregada antes de la marca", "I3-foto", []Evento{
+		{1, evCaptura, "a", "fotos=f1 sin_archivo="},
+		{2, evServidor, "a", "filas=1 fotos=f1"},
+		{3, evFotoAgregada, "a", "foto=f2 archivo=1"},
+		{4, evConfirmada, "a", ""},
+	}},
+	{"foto con archivo agregada a una visita confirmada", "I3-foto", []Evento{
+		{1, evCaptura, "a", "fotos= sin_archivo="},
+		{2, evServidor, "a", "filas=1 fotos="},
+		{3, evConfirmada, "a", ""},
+		{4, evFotoAgregada, "a", "foto=f9 archivo=1"},
+	}},
+	// Foto que pierde su archivo local DESPUÉS de capturada (perder_foto_local,
+	// E-VIS-027 nota 2026-10-17): la exención no tapa a la que sí viajó, ni a
+	// la que el teléfono estampó y borró, ni la pérdida después de confirmar.
+	{"pierde archivo: la que viajó en el envío que confirma y no quedó", "I3-foto", []Evento{
+		{1, evCaptura, "a", "fotos=f1,f2 sin_archivo="},
+		{2, evFalla, "a", fallaFotoSinArchivo + " foto=f2"},
+		{3, evServidor, "a", "filas=1 fotos="},
+		{4, evConfirmada, "a", "estampadas=f1"},
+	}},
+	{"pierde archivo: estampada y borrada sin estar en el servidor", "I3-foto", []Evento{
+		{1, evCaptura, "a", "fotos=f1 sin_archivo="},
+		{2, evFalla, "a", fallaFotoSinArchivo + " foto=f1"},
+		{3, evServidor, "a", "filas=1 fotos="},
+		{4, evConfirmada, "a", "estampadas=f1"},
+	}},
+	{"pierde archivo después de confirmar: no exime", "I3-foto", []Evento{
+		{1, evCaptura, "a", "fotos=f1 sin_archivo="},
+		{2, evServidor, "a", "filas=1 fotos=f1"},
+		{3, evConfirmada, "a", "estampadas="},
+		{4, evFalla, "a", fallaFotoSinArchivo + " foto=f1"},
+		{5, evServidor, "a", "filas=1 fotos="},
+	}},
 	{"final que no sale de las marcas", "I3", []Evento{
 		{1, evCaptura, "a", "fotos="}, {2, evServidor, "a", "filas=1 fotos="}, {3, evFinal, "a", "confirmada"},
 	}},
@@ -351,6 +442,20 @@ var historialesBuenos = []struct {
 		{4, evDevuelta, "a", ""},
 		{5, evServidor, "a", "filas=0 fotos="},
 		{6, evFinal, "a", "pendiente"},
+	}},
+	{"una foto sin archivo local no bloquea la confirmación", []Evento{
+		{1, evCaptura, "a", "fotos=f1,f2 sin_archivo=f2"},
+		{2, evServidor, "a", "filas=1 fotos=f1"},
+		{3, evConfirmada, "a", ""},
+		{4, evFotoAgregada, "a", "foto=f3 archivo=0"},
+		{5, evFinal, "a", "confirmada"},
+	}},
+	{"pierde archivo antes de la marca y sin estampar: no cuenta (E-VIS-027)", []Evento{
+		{1, evCaptura, "a", "fotos=f1,f2 sin_archivo="},
+		{2, evFalla, "a", fallaFotoSinArchivo + " foto=f2"},
+		{3, evServidor, "a", "filas=1 fotos=f1"},
+		{4, evConfirmada, "a", "estampadas=f1"},
+		{5, evFinal, "a", "confirmada"},
 	}},
 	{"una foto de más en el servidor no estorba", []Evento{
 		{1, evCaptura, "a", "fotos=f1"},
