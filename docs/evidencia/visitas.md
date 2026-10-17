@@ -43,7 +43,10 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-018`.**
+**Siguiente identificador libre: `E-VIS-022`.** (`E-VIS-018` lo reserva el
+plan P1 para el caos, `E-VIS-019` el plan P2 para `MON$TIMESTAMP`, y
+`E-VIS-020` ya lo citan las ramas de las Tareas 5 y 6b; verificado con
+`grep` en todas las ramas y worktrees el 2026-10-17.)
 
 ---
 
@@ -211,7 +214,10 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   17:16 UTC, contenedor `mueblera-firebird`, `scripts/medicion/visitas-p1-dev.sql`,
   sin ningún `SQLSTATE`: Q1a sin filas; Q1b `FILAS 0`, `LLAVES 0`; Q1c
   `PERDIDAS_EN_BANDEJA 0`. Un cero sin control no prueba nada.
-- **Control positivo pendiente (escribe en dev; no autorizado aún):** provocar
+- **Control A no se pudo correr (2026-10-17):** el API dev no arranca
+  (`fb-event-listener`, timeout en `MaxSeqID`); se diagnostica aparte. Sigue
+  pendiente.
+- **Control positivo pendiente (escribe en dev):** provocar
   un 422 de visita contra el API dev con `Idempotency-Key`
   `11111111-1111-4111-8111-111111111111` y ver que aparece en Q1a, sube Q1b y
   Q1c en 1; luego borrar la fila con
@@ -281,7 +287,7 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
 ### E-VIS-011 · Nadie más que este API escribe en `MSP_VISITAS` (Q6)
 
-- **Nivel:** LEÍDO (consultas listas; discriminador con sensibilidad MEDIDA en dev) · **Estado:** PENDIENTE de control positivo en dev y de producción
+- **Nivel:** MEDIDO en dev (controles B y C con control positivo; sensibilidad de Q6c) · **Estado:** PENDIENTE de producción
 - **Afirmación, acotada:** "en producción no se detectó otro escritor de
   `MSP_VISITAS`, con una sensibilidad de ~91 % por fila (Q6c) y una ventana
   de muestreo de ~5 min (Q6f)". **No** "nadie más escribe": eso no lo puede
@@ -370,12 +376,41 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 - **Corrida en dev de `visitas-p1-dev.sql` (solo lectura, sin `SQLSTATE`),**
   2026-10-17 17:50 UTC: Q6a `N 0`; Q6b `<null>`/`<null>` `N 3` (conexiones
   internas del motor); Q6c `NO_GO 0`; Q6d y Q6e sin filas.
-- **Controles positivos pendientes (escriben y revierten en dev; no
-  autorizados aún):** `scripts/medicion/visitas-p1-dev-control-b.sql` (id
-  versión `1` para Q6a) y `scripts/medicion/visitas-p1-dev-control-c.sql`
-  (fila "como Node": insert directo con `NOTA = ''` y `COBRADOR` con espacio
-  final; Q6c debe subir en 1 dentro de la transacción y no quedar nada tras
-  el `ROLLBACK`).
+- **Control positivo de Q6c, MEDIDO en dev:** 2026-10-17, lo corrió el
+  coordinador de la Tarea 2 con autorización del dueño, después del respaldo
+  `antes-visitas-p1-controles-abc` (2.7 GB, terminado sin error).
+  `scripts/medicion/visitas-p1-dev-control-c.sql` (versión 1: fila "como
+  Node" con `NOTA = ''` y `COBRADOR` con espacio final, insert directo sin el
+  API, en una transacción que se revierte): **`NO_GO 1` dentro de la
+  transacción** (la línea base era 0) y **`CONTROL 0` tras el `ROLLBACK`**.
+  Q6c sí ve una fila escrita fuera del API.
+- **Controles B y C versión 2, MEDIDOS en dev:** 2026-10-17, los corrió el
+  coordinador de la Tarea 2 con autorización del dueño, sobre el mismo
+  respaldo `antes-visitas-p1-controles-abc` (sin escrituras entre medio):
+  - **B v2 (Q6a, id versión 1):** dentro de la transacción
+    `CONTROL_DENTRO_OK 1` y **`N 1`** (`DESDE`/`HASTA` 2026-10-17 12:00:00,
+    la fila de control); tras el `ROLLBACK`, `CONTROL 0` y `N 0`. Sin
+    `EL_CONTROL_NO_ENTRO`. Q6a sí ve un id que no es v3 ni v4.
+  - **C v2 (Q6c, fila "como Node"):** dentro `CONTROL_DENTRO_OK 1` y
+    **`NO_GO 1`**; después `CONTROL 0`. Repite el resultado de C v1 con la
+    fila completa.
+- **Control positivo de Q6a, versión 1: INVÁLIDO (se queda como registro).** La misma
+  corrida de `visitas-p1-dev-control-b.sql` (versión 1) falló en el INSERT con
+  `SQLSTATE 23000 validation error for column "MSP_VISITAS"."LAT", value
+  null`: `N` quedó en 0 dentro de la transacción y no probó nada; `CONTROL` 0,
+  no se escribió nada. Causa (LEÍDO 2026-10-17 en `RDB$RELATION_FIELDS` de
+  dev, solo lectura): en dev `MSP_VISITAS` es la tabla heredada, con
+  `COBRADOR_ID`, `FORMA_COBRO_ID`, `LAT`, `LNG` y `ZONA_CLIENTE_ID` **NOT
+  NULL**, no la de `000047_create_msp_visitas.up.sql:70-84` (que solo crea la
+  tabla si no existe). El esquema real de producción no se leyó.
+  - **Versión 2** de `control-b` y `control-c`: la fila de control copia
+    todas las columnas de la visita más reciente escrita por el API desde el
+    cutover y solo cambia `ID` y `FECHA` (y, en `c`, `COBRADOR` y `NOTA`).
+    Traen un chequeo visible: `CONTROL_DENTRO_OK` truena con
+    `conversion error from string "EL_CONTROL_NO_ENTRO"` si el INSERT no
+    entró. Verificado en solo lectura, 2026-10-17 18:15 UTC: la fila fuente
+    no tiene nulos en las columnas NOT NULL, y el chequeo truena con 0 filas
+    y da 1 con una fila existente.
 - **Producción:** pendiente (dueño). Un `NO_GO` > 0 desde el cutover, o un
   proceso que no sea el API en Q6e/Q6f, es señal de alerta.
 - **Lo usa:** P1 (confía en que solo este API escribe) y P2.
@@ -409,9 +444,14 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
 ### E-VIS-016 · El orden de `ID` es igual en `CHARACTER SET NONE` (prod) y `ASCII` (dev)
 
-- **Nivel:** INFERIDO · **Estado:** VIGENTE
-- **Leído:** dev `CHAR(36) CHARACTER SET ASCII` (`000047_create_msp_visitas.up.sql:71`);
-  producción `NONE` según spec §9.2.
+- **Nivel:** INFERIDO · **Estado:** VIGENTE (premisa corregida)
+- **Leído:** la migración crea `CHAR(36) CHARACTER SET ASCII`
+  (`000047_create_msp_visitas.up.sql:71`); producción `NONE` según spec §9.2
+  y `000063_create_msp_visitas_imagenes.up.sql:33-40`.
+- **Corrección (MEDIDO 2026-10-17, ver E-VIS-021):** en dev `MSP_VISITAS.ID`
+  **también es `NONE`**, no `ASCII`: dev tiene la tabla heredada. Comparar
+  el orden en dev no prueba la diferencia NONE/ASCII; haría falta una base
+  recién sembrada por la migración.
 - **Qué lo vuelve MEDIDO:** consulta de orden en ambos.
 - **Lo usa:** P2 (cursor par).
 
@@ -423,6 +463,51 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   en dev. Solo se registra; no se arregla aquí.
 - **Cruce:** se registra también como E-COB-031 en cobranza.md cuando se mida; no se arregla en este trabajo
 - **Lo usa:** nadie en visitas; aviso para cobranza.
+
+
+### E-VIS-021 · El `MSP_VISITAS` real de dev no es el de la migración 000047: es la tabla heredada de Node
+
+- **Nivel:** MEDIDO (dev) · **Estado:** VIGENTE · producción PENDIENTE
+- **Por qué importa:** `000047_create_msp_visitas.up.sql:60-84` solo crea la
+  tabla **si no existe**. Donde ya existía (la creó Node) quedó la heredada,
+  y la migración no la toca. P2 hace `ALTER TABLE` sobre `MSP_VISITAS`: tiene
+  que partir del esquema real de cada base, no del texto de la migración.
+- **Medido:** 2026-10-17 18:17 UTC, dev (`mueblera-firebird`), Q-ESQ1…5 al
+  final de `scripts/medicion/visitas-p1-dev.sql` (solo lectura, sin
+  `SQLSTATE`). Diferencias contra 000047 / 000065:
+
+  | Columna u objeto | 000047 | Dev real |
+  |---|---|---|
+  | `ID` | `CHAR(36) CHARACTER SET ASCII` | `CHAR(36)` charset **NONE** |
+  | `COBRADOR` | `VARCHAR(150) UTF8 NOT NULL` | `VARCHAR(150)` **NONE** `NOT NULL` **`DEFAULT ''`** |
+  | `COBRADOR_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `FORMA_COBRO_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `LAT`, `LNG` | `DOUBLE PRECISION` nulables | **`NOT NULL`** |
+  | `NOTA` | `VARCHAR(10000) UTF8` | `VARCHAR(10000)` **NONE** |
+  | `TIPO_VISITA` | `VARCHAR(100) UTF8 NOT NULL` | `VARCHAR(100)` **NONE** `NOT NULL` |
+  | `ZONA_CLIENTE_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `FECHA`, `CLIENTE_ID`, `IMPTE_DOCTO_CC_ID` | igual | igual |
+  | Índices | PK (+ `IDX_MSP_VISITAS_ZONA_FECHA` de 000065) | PK, `IDX_MSP_VISITAS_ZONA_FECHA` **y `IDX_MSP_VISITAS (FECHA, ZONA_CLIENTE_ID, ID, CLIENTE_ID)`** heredado |
+  | Triggers | ninguno | solo `CHECK_1130`, de sistema: el de la FK `FK_MSP_VISITAS_IMG_VISITA` (borrado en cascada desde `MSP_VISITAS_IMAGENES`) |
+  | Charset de la base | — | `NONE` |
+
+  `MSP_VISITAS_IMAGENES` en dev **sí coincide** con
+  `000063_create_msp_visitas_imagenes.up.sql:64-76`: columnas, charsets
+  ASCII/UTF8, NOT NULL, PK y FK `ON DELETE CASCADE` a `PK_MSP_VISITAS`.
+- **Control positivo:** la misma lectura sí ve diferencias cuando las hay
+  (las de arriba) e igualdades cuando no (`MSP_VISITAS_IMAGENES`); y el
+  `NOT NULL` de `LAT` es el que tumbó el control B v1 (E-VIS-011,
+  `SQLSTATE 23000`), que es la otra cara de la misma medición.
+- **Consecuencias para P2 (INFERIDO):** una columna nueva `NOT NULL` sin
+  default fallaría sobre filas existentes; las columnas de texto nuevas
+  serían `NONE` si no se declara el charset, porque la base es `NONE`
+  (`ENCODING_HANDLING.md` pide UTF8 explícito en `MSP_*`); y las
+  comparaciones de `ID` con tablas `ASCII` cruzan charsets (000063 ya lo
+  probó para la FK).
+- **Producción:** pendiente; Q-ESQ1…5 van al final de
+  `scripts/medicion/visitas-p1-prod.sql`. La comparación dev contra
+  producción es la que decide P2.
+- **Lo usa:** P2 (migraciones sobre `MSP_VISITAS`), E-VIS-016.
 
 ---
 
@@ -439,11 +524,11 @@ corrección:
 | Q2 · Retraso acumulado hasta el intento 10 | E-APP-071 | SOSTIENE | — |
 | Q3 · Tope de cuerpo de `POST /v2/visitas` y su respuesta | E-VIS-003 | SOSTIENE | — |
 | Q4 · ¿La limpieza de blobs puede borrar el archivo de otra fila? | E-VIS-004 | PARCIAL | Mecanismo MEDIDO; alcance real INFERIDO. Medir en dev con dos HTTP reales (espera el permiso (d) del dueño). Además, el arreglo con nonce deja huérfanos (`huerfanos=1`, medido) y el conserje que los barrería no existe: hay que resolverlo en la Tarea 4. |
-| Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (escribe; espera al dueño). |
+| Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (no se pudo el 2026-10-17: el API dev no arranca). |
 | Q6 · ¿El reencolado tiene tope y orden? | E-APP-072 | SOSTIENE | — |
 | Q7 · ¿La base de Room entra en Auto Backup? | E-APP-073 | FALTA EVIDENCIA | Medir en emulador (`bmgr backupnow` + reinstalación) antes de la Tarea 15. |
 | Q8 · ¿OkHttp reintenta el POST por su cuenta? | E-APP-075 | SOSTIENE | — |
-| Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Correr Q6 y el muestreo en producción como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0), y los controles B y C en dev (escriben; esperan al dueño). |
+| Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Controles B y C MEDIDOS en dev (2026-10-17). Solo falta producción: Q6 y el muestreo como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0). |
 
 Mientras Q4, Q5, Q7 o Q9 no lleguen a SOSTIENE, la compuerta sigue
 **DETENIDA** para lo que dependa de esas entradas (`CLAUDE.md` §8).
