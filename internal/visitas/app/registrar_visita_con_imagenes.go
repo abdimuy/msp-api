@@ -130,7 +130,14 @@ func (s *Service) RegistrarVisitaConImagenes(
 
 	result, sinReferencia, err := s.persistVisitaConImagenes(ctx, visita, existing, stored, in.ID, by, now)
 	if err != nil {
-		s.cleanupBlobs(ctx, storedKeys)
+		var incierto *commitInciertoError
+		if errors.As(err, &incierto) {
+			// E-VIS-027: the COMMIT may have landed. Only keys no row names go.
+			s.limpiarTrasCommitIncierto(ctx, in.ID, existing == nil, stored)
+		} else {
+			// fn failed: the transaction rolled back for certain.
+			s.cleanupBlobs(ctx, storedKeys)
+		}
 		return nil, err
 	}
 	// After the transaction has committed, never inside it.
@@ -284,6 +291,101 @@ func (s *Service) cleanupBlobs(ctx context.Context, keys []string) {
 	}
 }
 
+// limpiarTrasCommitIncierto is the cleanup of a transaction whose COMMIT
+// failed or whose answer was lost (E-VIS-027): the rows may be in Firebird,
+// and then deleting this attempt's blobs would leave a committed row pointing
+// at nothing. It re-reads OUTSIDE the failed transaction (detached context;
+// the transaction is no longer in ctx past persistVisitaConImagenes) and
+// deletes only what the re-read proves unreferenced:
+//
+//   - a NEW visita confirmed absent (FindByID → ErrVisitaNoEncontrada): the
+//     COMMIT did not land and every key of this attempt goes;
+//   - otherwise, per photo, through filaDeLaClave: only a row that exists and
+//     names a different key proves this key orphaned.
+//
+// Everything else — a failed re-read, a photo row not found in a visita that
+// exists — is "don't know" and the file is kept: a leftover file costs disk,
+// a wrong delete loses a photo. There is no visitas janitor, so those
+// leftovers stay until one exists.
+//
+// RESIDUE, said out loud: a COMMIT still in flight when the re-read runs is
+// not visible under READ COMMITTED. A new visita then reads as absent and its
+// files are deleted although the rows land a moment later. What covers that
+// window is the repair on the retry (E-VIS-004: a row without its file counts
+// as pending) and, when the phone holds a captured intent, the blob in the
+// failed-intents tray.
+func (s *Service) limpiarTrasCommitIncierto(
+	ctx context.Context, visitaID uuid.UUID, visitaNueva bool, stored []storedImagen,
+) {
+	ctx = context.WithoutCancel(ctx)
+	if visitaNueva {
+		_, err := s.repo.FindByID(ctx, visitaID)
+		switch {
+		case errors.Is(err, domain.ErrVisitaNoEncontrada):
+			keys := make([]string, 0, len(stored))
+			for _, p := range stored {
+				keys = append(keys, p.Storage.Key())
+			}
+			s.cleanupBlobs(ctx, keys)
+			return
+		case err != nil:
+			s.logger().WarnContext(ctx, "visitas.cleanup_no_verificado",
+				"visita_id", visitaID.String(), "error", err)
+			return
+		}
+	}
+	for _, p := range stored {
+		s.borrarSiOtraFilaLaReemplaza(ctx, visitaID, claveCandidata{imagenID: p.ImagenID, key: p.Storage.Key()})
+	}
+}
+
+// veredictoClave is what a re-read says about one candidate key.
+type veredictoClave int
+
+const (
+	// claveSinVeredicto: the read failed or found no row — don't know.
+	claveSinVeredicto veredictoClave = iota
+	// claveNombrada: the photo's row names this key; it must stay.
+	claveNombrada
+	// claveHuerfana: the photo's row exists and names ANOTHER key.
+	claveHuerfana
+)
+
+// filaDeLaClave is the ONE criterion for "does a row name this key?", shared
+// by the post-commit sweep and the uncertain-commit cleanup (E-VIS-004,
+// E-VIS-027). A key is orphaned only when the photo's own row exists and
+// names a different key; keys embed the imagen id, which is the primary key,
+// so no other row can name it.
+func (s *Service) filaDeLaClave(ctx context.Context, visitaID uuid.UUID, c claveCandidata) (veredictoClave, error) {
+	fila, err := s.imagenes.FindImagenDeVisita(ctx, visitaID, c.imagenID)
+	if err != nil {
+		return claveSinVeredicto, err
+	}
+	if fila.Storage().Key() == c.key {
+		return claveNombrada, nil
+	}
+	return claveHuerfana, nil
+}
+
+// borrarSiOtraFilaLaReemplaza deletes c.key only on a claveHuerfana verdict
+// and logs everything it leaves behind for lack of one.
+func (s *Service) borrarSiOtraFilaLaReemplaza(ctx context.Context, visitaID uuid.UUID, c claveCandidata) {
+	v, err := s.filaDeLaClave(ctx, visitaID, c)
+	switch v {
+	case claveNombrada:
+		return
+	case claveSinVeredicto:
+		s.logger().WarnContext(ctx, "visitas.huerfano_no_verificado",
+			"visita_id", visitaID.String(), "imagen_id", c.imagenID.String(), "storage_key", c.key, "error", err)
+		return
+	case claveHuerfana:
+	}
+	if err := s.storage.Delete(ctx, c.key); err != nil {
+		s.logger().WarnContext(ctx, "visitas.huerfano_no_borrado",
+			"visita_id", visitaID.String(), "imagen_id", c.imagenID.String(), "storage_key", c.key, "error", err)
+	}
+}
+
 // claveCandidata is a key that may be referenced by no row once the
 // transaction commits: this attempt's own key when another attempt won the
 // photo, or the old key of a repaired row.
@@ -304,19 +406,7 @@ func (s *Service) borrarClavesSinReferencia(ctx context.Context, visitaID uuid.U
 	}
 	ctx = context.WithoutCancel(ctx)
 	for _, c := range candidatas {
-		fila, err := s.imagenes.FindImagenDeVisita(ctx, visitaID, c.imagenID)
-		if err != nil {
-			s.logger().WarnContext(ctx, "visitas.huerfano_no_verificado",
-				"visita_id", visitaID.String(), "imagen_id", c.imagenID.String(), "storage_key", c.key, "error", err)
-			continue
-		}
-		if fila.Storage().Key() == c.key {
-			continue
-		}
-		if err := s.storage.Delete(ctx, c.key); err != nil {
-			s.logger().WarnContext(ctx, "visitas.huerfano_no_borrado",
-				"visita_id", visitaID.String(), "imagen_id", c.imagenID.String(), "storage_key", c.key, "error", err)
-		}
+		s.borrarSiOtraFilaLaReemplaza(ctx, visitaID, c)
 	}
 }
 
