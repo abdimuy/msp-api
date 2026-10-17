@@ -1,0 +1,30 @@
+{
+  "nombre": "mut-sin-nonce-h11",
+  "por": "contraejemplo que la simulación encontró al quitar el nonce de newStorageKeyVisita (E-VIS-004)",
+  "semilla": 2,
+  "prob": {
+    "retener": 0.11
+  },
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar"
+    },
+    {
+      "accion": "intentar"
+    },
+    {
+      "accion": "liberar"
+    },
+    {
+      "accion": "reconciliacion_inversa"
+    }
+  ],
+  "exige": [
+    "retenida_resuelta sigue=0",
+    "marca_confirmada"
+  ]
+}

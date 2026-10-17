@@ -1,0 +1,195 @@
+{
+  "nombre": "falla-status-503-sin-tope",
+  "por": "reintentos sin tope: 30 intentos con 503 no sueltan (spec §4.2-4)",
+  "semilla": 1022,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "status_503"
+      ]
+    }
+  ],
+  "exige": [
+    "intento=30"
+  ],
+  "pendientes_antes_de_drenar": 1
+}

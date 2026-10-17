@@ -1,0 +1,27 @@
+{
+  "nombre": "tope-413-incapturable",
+  "por": "413 _to_capture sin fila ni cabecera: la visita se queda en el teléfono",
+  "semilla": 1029,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "n": 2
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "http=413"
+  ],
+  "pendientes_antes_de_drenar": 1
+}
