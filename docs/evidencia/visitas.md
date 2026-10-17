@@ -211,7 +211,10 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   17:16 UTC, contenedor `mueblera-firebird`, `scripts/medicion/visitas-p1-dev.sql`,
   sin ningún `SQLSTATE`: Q1a sin filas; Q1b `FILAS 0`, `LLAVES 0`; Q1c
   `PERDIDAS_EN_BANDEJA 0`. Un cero sin control no prueba nada.
-- **Control positivo pendiente (escribe en dev; no autorizado aún):** provocar
+- **Control A no se pudo correr (2026-10-17):** el API dev no arranca
+  (`fb-event-listener`, timeout en `MaxSeqID`); se diagnostica aparte. Sigue
+  pendiente.
+- **Control positivo pendiente (escribe en dev):** provocar
   un 422 de visita contra el API dev con `Idempotency-Key`
   `11111111-1111-4111-8111-111111111111` y ver que aparece en Q1a, sube Q1b y
   Q1c en 1; luego borrar la fila con
@@ -370,12 +373,31 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 - **Corrida en dev de `visitas-p1-dev.sql` (solo lectura, sin `SQLSTATE`),**
   2026-10-17 17:50 UTC: Q6a `N 0`; Q6b `<null>`/`<null>` `N 3` (conexiones
   internas del motor); Q6c `NO_GO 0`; Q6d y Q6e sin filas.
-- **Controles positivos pendientes (escriben y revierten en dev; no
-  autorizados aún):** `scripts/medicion/visitas-p1-dev-control-b.sql` (id
-  versión `1` para Q6a) y `scripts/medicion/visitas-p1-dev-control-c.sql`
-  (fila "como Node": insert directo con `NOTA = ''` y `COBRADOR` con espacio
-  final; Q6c debe subir en 1 dentro de la transacción y no quedar nada tras
-  el `ROLLBACK`).
+- **Control positivo de Q6c, MEDIDO en dev:** 2026-10-17, lo corrió el
+  coordinador de la Tarea 2 con autorización del dueño, después del respaldo
+  `antes-visitas-p1-controles-abc` (2.7 GB, terminado sin error).
+  `scripts/medicion/visitas-p1-dev-control-c.sql` (versión 1: fila "como
+  Node" con `NOTA = ''` y `COBRADOR` con espacio final, insert directo sin el
+  API, en una transacción que se revierte): **`NO_GO 1` dentro de la
+  transacción** (la línea base era 0) y **`CONTROL 0` tras el `ROLLBACK`**.
+  Q6c sí ve una fila escrita fuera del API.
+- **Control positivo de Q6a: INVÁLIDO, pendiente de repetir.** La misma
+  corrida de `visitas-p1-dev-control-b.sql` (versión 1) falló en el INSERT con
+  `SQLSTATE 23000 validation error for column "MSP_VISITAS"."LAT", value
+  null`: `N` quedó en 0 dentro de la transacción y no probó nada; `CONTROL` 0,
+  no se escribió nada. Causa (LEÍDO 2026-10-17 en `RDB$RELATION_FIELDS` de
+  dev, solo lectura): en dev `MSP_VISITAS` es la tabla heredada, con
+  `COBRADOR_ID`, `FORMA_COBRO_ID`, `LAT`, `LNG` y `ZONA_CLIENTE_ID` **NOT
+  NULL**, no la de `000047_create_msp_visitas.up.sql:70-84` (que solo crea la
+  tabla si no existe). El esquema real de producción no se leyó.
+  - **Versión 2** de `control-b` y `control-c`: la fila de control copia
+    todas las columnas de la visita más reciente escrita por el API desde el
+    cutover y solo cambia `ID` y `FECHA` (y, en `c`, `COBRADOR` y `NOTA`).
+    Traen un chequeo visible: `CONTROL_DENTRO_OK` truena con
+    `conversion error from string "EL_CONTROL_NO_ENTRO"` si el INSERT no
+    entró. Verificado en solo lectura, 2026-10-17 18:15 UTC: la fila fuente
+    no tiene nulos en las columnas NOT NULL, y el chequeo truena con 0 filas
+    y da 1 con una fila existente.
 - **Producción:** pendiente (dueño). Un `NO_GO` > 0 desde el cutover, o un
   proceso que no sea el API en Q6e/Q6f, es señal de alerta.
 - **Lo usa:** P1 (confía en que solo este API escribe) y P2.
@@ -439,11 +461,11 @@ corrección:
 | Q2 · Retraso acumulado hasta el intento 10 | E-APP-071 | SOSTIENE | — |
 | Q3 · Tope de cuerpo de `POST /v2/visitas` y su respuesta | E-VIS-003 | SOSTIENE | — |
 | Q4 · ¿La limpieza de blobs puede borrar el archivo de otra fila? | E-VIS-004 | PARCIAL | Mecanismo MEDIDO; alcance real INFERIDO. Medir en dev con dos HTTP reales (espera el permiso (d) del dueño). Además, el arreglo con nonce deja huérfanos (`huerfanos=1`, medido) y el conserje que los barrería no existe: hay que resolverlo en la Tarea 4. |
-| Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (escribe; espera al dueño). |
+| Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (no se pudo el 2026-10-17: el API dev no arranca). |
 | Q6 · ¿El reencolado tiene tope y orden? | E-APP-072 | SOSTIENE | — |
 | Q7 · ¿La base de Room entra en Auto Backup? | E-APP-073 | FALTA EVIDENCIA | Medir en emulador (`bmgr backupnow` + reinstalación) antes de la Tarea 15. |
 | Q8 · ¿OkHttp reintenta el POST por su cuenta? | E-APP-075 | SOSTIENE | — |
-| Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Correr Q6 y el muestreo en producción como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0), y los controles B y C en dev (escriben; esperan al dueño). |
+| Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Control C (Q6c) ya MEDIDO en dev (NO_GO 1 dentro, CONTROL 0 después). Falta: repetir el control B con la versión 2 (la primera corrida fue inválida) y correr Q6 y el muestreo en producción como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0). |
 
 Mientras Q4, Q5, Q7 o Q9 no lleguen a SOSTIENE, la compuerta sigue
 **DETENIDA** para lo que dependa de esas entradas (`CLAUDE.md` §8).
