@@ -62,7 +62,8 @@ func IsAllowedMime(m string) bool {
 
 // ImagenStorage couples a StorageKind with its storage-specific key. For
 // FILESYSTEM the key is a path relative to STORAGE_DIR, by convention
-// "visitas/<visita_id>/<imagen_id><ext>".
+// "visitas/<visita_id>/<imagen_id>-<nonce><ext>" with a per-request nonce
+// (E-VIS-004); rows written before that keep "visitas/<visita_id>/<imagen_id><ext>".
 type ImagenStorage struct {
 	kind StorageKind
 	key  string

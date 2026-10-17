@@ -195,3 +195,15 @@ func TestIsSafeStorageKey_E_VIS_022(t *testing.T) {
 		})
 	}
 }
+
+// TestNewImagenStorage_EVIS004_AceptaLaClaveConNonce fija que el formato de
+// clave del arreglo de E-VIS-004 ("<imagen_id>-<nonce16hex><ext>") pasa la
+// validación de seguridad: un '-' extra no es un riesgo de traversal.
+func TestNewImagenStorage_EVIS004_AceptaLaClaveConNonce(t *testing.T) {
+	t.Parallel()
+
+	key := "visitas/8f1c2b8e-1d3a-4e4b-9c55-0a1b2c3d4e5f/0e0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d-0123456789abcdef.jpg"
+	s, err := domain.NewImagenStorage(domain.StorageKindFilesystem, key)
+	require.NoError(t, err)
+	assert.Equal(t, key, s.Key())
+}

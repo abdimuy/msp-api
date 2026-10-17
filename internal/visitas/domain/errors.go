@@ -185,4 +185,14 @@ var (
 		"visita_imagen_ya_existe",
 		"la imagen con ese id ya existe",
 	)
+
+	// ErrImagenStorageCambiado is returned by ReemplazarStorageImagen when the
+	// row no longer points at the key the caller read (E-VIS-004): another
+	// attempt already put the photo back first. Like ErrImagenYaExiste the
+	// caller absorbs it — the photo is on disk, just not under this attempt's
+	// key.
+	ErrImagenStorageCambiado = apperror.NewConflict(
+		"visita_imagen_storage_cambiado",
+		"el archivo de la imagen ya fue repuesto por otro intento",
+	)
 )

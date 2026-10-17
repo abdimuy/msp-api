@@ -53,15 +53,15 @@ var errClaveImagenInsegura = apperror.NewInternal(
 //     y nunca nil, para que el JSON diga `[]` y no `null`.
 //
 // LÍMITE, dicho en voz alta: imagen_ids prueba la FILA y el ARCHIVO en el
-// instante del GET, no después. Mientras la clave del blob sea determinista
-// (visitas/<visita_id>/<imagen_id><ext>), el archivo puede borrarse DESPUÉS
-// de este GET: la limpieza de un intento concurrente fallido borra la misma
-// clave que usó el intento que sí confirmó (E-VIS-004, H11), y en
-// internal/ventas/infra/storage/filesystem.go:121-126 un `.meta` que falla en
-// un segundo intento hace os.Remove del archivo destino que el primero ya
-// había dejado. Eso lo cierra la Tarea 4 (clave con nonce por intento): ningún
-// teléfono debe soltar visitas con este campo hasta que la Tarea 4 esté en el
-// mismo binario de servidor y E-VIS-008 esté medido en producción.
+// instante del GET, no después. Con la clave determinista de antes
+// (visitas/<visita_id>/<imagen_id><ext>) el archivo podía borrarse DESPUÉS de
+// este GET: la limpieza de un intento concurrente fallido, o el os.Remove de
+// un `.meta` fallido (internal/ventas/infra/storage/filesystem.go:121-126),
+// alcanzaba la clave del intento que sí confirmó (E-VIS-004, H11). La Tarea 4
+// lo cierra con una clave por intento (nonce) y con la reparación en el
+// reenvío: una foto con fila y sin archivo se repone. Ningún teléfono debe
+// soltar visitas con este campo hasta que la Tarea 4 esté en el mismo binario
+// de servidor y E-VIS-008 esté medido en producción.
 //
 // Una foto con fila y sin archivo NO se repara reenviándola, y eso PIERDE la
 // foto (MEDIDO por el revisor independiente, 2026-10-17, Firebird dev): el

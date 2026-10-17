@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,20 @@ type httpFakeImagenesRepo struct {
 
 func newHTTPFakeImagenesRepo() *httpFakeImagenesRepo {
 	return &httpFakeImagenesRepo{porVisita: make(map[uuid.UUID][]*domain.Imagen)}
+}
+
+// ReemplazarStorageImagen replica el UPDATE condicionado del repo real
+// (E-VIS-004): reemplaza la fila solo si sigue apuntando a claveAnterior.
+func (r *httpFakeImagenesRepo) ReemplazarStorageImagen(
+	_ context.Context, visitaID uuid.UUID, img *domain.Imagen, claveAnterior string,
+) error {
+	for i, existing := range r.porVisita[visitaID] {
+		if existing.ID() == img.ID() && existing.Storage().Key() == claveAnterior {
+			r.porVisita[visitaID][i] = img
+			return nil
+		}
+	}
+	return domain.ErrImagenStorageCambiado
 }
 
 func (r *httpFakeImagenesRepo) InsertImagen(_ context.Context, visitaID uuid.UUID, img *domain.Imagen) error {
@@ -283,10 +298,31 @@ func TestHTTP_CrearVisita_Coexistencia_JSONYMultipart(t *testing.T) {
 	assert.Len(t, f.repo.byID, 2, "two visits, one per Content-Type")
 	assert.Equal(t, 0, f.imgRepo.count(jsonID), "the JSON request carries no photos")
 	assert.Equal(t, 1, f.imgRepo.count(mpID))
-	assert.Equal(t,
-		[]string{"visitas/" + mpID.String() + "/" + imgID.String() + ".jpg"},
-		f.store.keys(),
-		"and the blob key follows the visitas/<visita_id>/<imagen_id><ext> convention")
+	require.Len(t, f.store.keys(), 1)
+	assert.Regexp(t, claveConNonce(mpID.String(), imgID.String(), ".jpg"), f.store.keys()[0],
+		"and the blob key follows the visitas/<visita_id>/<imagen_id>-<nonce><ext> convention (E-VIS-004)")
+}
+
+// claveConNonce is the anchored pattern of a photo key as the HTTP layer
+// builds it since E-VIS-004: "visitas/<visita_id>/<imagen_id>-<nonce><ext>",
+// the nonce being 16 hex characters per request.
+func claveConNonce(visitaID, imagenID, ext string) string {
+	return `^visitas/` + visitaID + `/` + imagenID + `-[0-9a-f]{16}` + regexp.QuoteMeta(ext) + `$`
+}
+
+// claveQueCoincide returns the one key in keys matching pattern, failing the
+// test if there is not exactly one.
+func claveQueCoincide(t *testing.T, keys []string, pattern string) string {
+	t.Helper()
+	re := regexp.MustCompile(pattern)
+	var hits []string
+	for _, k := range keys {
+		if re.MatchString(k) {
+			hits = append(hits, k)
+		}
+	}
+	require.Len(t, hits, 1, "exactly one key matches %s in %v", pattern, keys)
+	return hits[0]
 }
 
 // TestHTTP_CrearVisita_JSONConCharset acepta el header tal como lo manda un
@@ -346,9 +382,9 @@ func TestHTTP_CrearVisita_Multipart_VariasImagenes(t *testing.T) {
 	assert.Equal(t, 1, f.tx.calls, "all three in ONE transaction")
 
 	// The extension comes from the filename, so each key is distinguishable.
-	assert.Contains(t, f.store.keys(), "visitas/"+id.String()+"/"+ids[0]+".jpg")
-	assert.Contains(t, f.store.keys(), "visitas/"+id.String()+"/"+ids[1]+".png")
-	assert.Contains(t, f.store.keys(), "visitas/"+id.String()+"/"+ids[2]+".pdf")
+	claveQueCoincide(t, f.store.keys(), claveConNonce(id.String(), ids[0], ".jpg"))
+	claveQueCoincide(t, f.store.keys(), claveConNonce(id.String(), ids[1], ".png"))
+	claveQueCoincide(t, f.store.keys(), claveConNonce(id.String(), ids[2], ".pdf"))
 }
 
 // TestHTTP_CrearVisita_Multipart_SinExtensionUsaLaDelMime covers the client
@@ -369,7 +405,8 @@ func TestHTTP_CrearVisita_Multipart_SinExtensionUsaLaDelMime(t *testing.T) {
 	rec := postMultipart(t, f, body, ct, id.String())
 
 	require.Equal(t, http.StatusCreated, rec.Code, "body=%s", rec.Body.String())
-	assert.Equal(t, []string{"visitas/" + id.String() + "/" + imgID + ".webp"}, f.store.keys())
+	require.Len(t, f.store.keys(), 1)
+	assert.Regexp(t, claveConNonce(id.String(), imgID, ".webp"), f.store.keys()[0])
 }
 
 func TestHTTP_CrearVisita_Multipart_GuardaLaDescripcionPosicional(t *testing.T) {
@@ -404,8 +441,6 @@ func TestHTTP_CrearVisita_Multipart_ReintentoConFotoNoDuplicaNiHuerfana(t *testi
 	id := uuid.New()
 	imgID := uuid.NewString()
 	fecha := fixedNow.Add(-time.Hour).Format(time.RFC3339)
-	key := "visitas/" + id.String() + "/" + imgID + ".jpg"
-
 	// The phone builds the request once and re-sends the same bytes, which is
 	// what an offline queue actually does.
 	body, ct := buildMultipart(t, visitaBodyJSON(id.String(), fecha),
@@ -425,7 +460,8 @@ func TestHTTP_CrearVisita_Multipart_ReintentoConFotoNoDuplicaNiHuerfana(t *testi
 
 	assert.Len(t, f.repo.byID, 1, "ONE visita, not two")
 	assert.Equal(t, 1, f.imgRepo.count(id), "ONE imagen row, not two")
-	assert.Equal(t, []string{key}, f.store.keys(), "ONE blob, still there")
+	require.Len(t, f.store.keys(), 1, "ONE blob, still there")
+	assert.Regexp(t, claveConNonce(id.String(), imgID, ".jpg"), f.store.keys()[0])
 	assert.Equal(t, 0, f.store.deleteCalls,
 		"and nothing was deleted — deleting on replay is exactly how the live blob gets orphaned")
 }
@@ -995,10 +1031,13 @@ type evis004HTTPStore struct {
 	enStore int
 	antes   func() error
 	n       int
+	// claves records every key a Store was asked to write, in order.
+	claves []string
 }
 
 func (s *evis004HTTPStore) Store(ctx context.Context, key, ct string, size int64, body io.Reader) error {
 	s.n++
+	s.claves = append(s.claves, key)
 	if h := s.antes; h != nil && s.n == s.enStore {
 		s.antes = nil
 		return h()
@@ -1018,30 +1057,31 @@ func (s *evis004HTTPStore) Exists(ctx context.Context, key string) (bool, error)
 	return s.inner.Exists(ctx, key)
 }
 
-// TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado
-// MIDE E-VIS-004 (H11) con la clave que arma HOY la capa HTTP
-// (newStorageKeyVisita: "visitas/<visita_id>/<imagen_id><ext>", determinista).
+// TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoNoBorraElBlobConfirmado
+// guarda el arreglo de E-VIS-004 (H11) en la capa HTTP, con la clave que arma
+// newStorageKeyVisita.
 //
-// Petición A (la original) guarda la foto en la clave K. Antes de que A
-// termine, la petición B (el reintento del teléfono, misma visita, misma
-// foto) corre completa: su lectura previa no ve nada todavía, guarda la foto
-// en la MISMA K y confirma su fila. Después A falla por una causa que no es la
-// colisión (la colisión sola se absorbe): su contexto vence mientras espera
-// una conexión del pool para abrir su transacción, o falla al guardar una foto
-// posterior. cleanupBlobs de A borra K, y la fila confirmada de B queda
-// apuntando a un archivo que ya no existe.
+// Petición A (la original) guarda su foto. Antes de que A termine, la petición
+// B (el reintento del teléfono, misma visita, misma foto) corre completa: su
+// lectura previa no ve nada todavía, guarda su foto y confirma su fila.
+// Después A falla por una causa que no es la colisión (la colisión sola se
+// absorbe): su contexto vence esperando una conexión del pool para abrir su
+// transacción, o falla al guardar una foto posterior, y cleanupBlobs de A
+// borra lo que A escribió.
+//
+// Con la clave determinista de antes ("visitas/<visita_id>/<imagen_id><ext>")
+// lo que A escribió ERA el archivo de la fila de B: estas filas daban
+// blobDeBSigue=false (MEDIDO, docs/evidencia/visitas.md E-VIS-004, también
+// contra el API dev real). Con el nonce por petición cada intento tiene su
+// clave y el archivo de B sigue. Revertir el nonce pone ROJAS las filas con
+// falla; la fila "control" (A no falla) demuestra que la prueba sí ve el
+// archivo cuando está.
 //
 // No es "A esperando el candado de B": en este orden B ya confirmó antes de
-// que A abra su transacción (WAIT, transaction.go:67), así que no hay candado
-// que esperar. El orden en que A tiene su INSERT sin confirmar y B espera el
-// candado de A se mide contra Firebird real (E-VIS-004, medición d).
-//
-// FORMA: las filas "misma clave" afirman HOY el defecto (wantBlobDeB=false).
-// El arreglo (nonce por petición, plan P1 Tarea 4) cambia esas filas a
-// wantBlobDeB=true; a partir de ahí, revertir el nonce pone esas filas ROJAS.
-// La fila "control" (A no falla) da true con y sin arreglo: demuestra que la
-// prueba sí ve el archivo cuando está.
-func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado(t *testing.T) {
+// que A abra su transacción (WAIT, transaction.go:67). El orden en que A tiene
+// su INSERT sin confirmar y B espera su candado se midió contra Firebird real
+// (E-VIS-004, medición d).
+func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoNoBorraElBlobConfirmado(t *testing.T) {
 	t.Parallel()
 
 	type causa int
@@ -1054,12 +1094,13 @@ func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado(
 		name  string
 		causa causa
 		// wantBlobDeB: ¿sigue el archivo al que apunta la fila confirmada de B?
-		// HOY false en las filas con falla: es el defecto E-VIS-004.
+		// Era false en las filas con falla con la clave determinista: el
+		// defecto E-VIS-004. El nonce por petición lo vuelve true.
 		wantBlobDeB bool
 	}{
 		{"control: A no falla", ninguna, true},
-		{"A vence esperando conexión del pool", ctxVencidoEsperandoPool, false},
-		{"A falla al guardar una foto posterior", storeFallaEnFotoPosterior, false},
+		{"A vence esperando conexión del pool", ctxVencidoEsperandoPool, true},
+		{"A falla al guardar una foto posterior", storeFallaEnFotoPosterior, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1124,4 +1165,49 @@ func TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado(
 				"E-VIS-004: la fila confirmada apunta a %s; ¿sigue su archivo?", claveConfirmada)
 		})
 	}
+}
+
+// TestHTTP_CrearVisita_Multipart_EVIS004_ClaveDeBlobLlevaNoncePorIntento fija
+// el arreglo de E-VIS-004 (H11): dos peticiones con la misma visita y la misma
+// foto, la segunda dentro de la ventana de la primera, escriben claves
+// DISTINTAS con el formato "visitas/<visita_id>/<imagen_id>-<nonce16hex><ext>",
+// para que la limpieza o el .meta fallido de una no alcance el archivo de la
+// otra.
+func TestHTTP_CrearVisita_Multipart_EVIS004_ClaveDeBlobLlevaNoncePorIntento(t *testing.T) {
+	t.Parallel()
+
+	repo := newFakeVisitasRepo()
+	imgRepo := newHTTPFakeImagenesRepo()
+	inner := newHTTPFakeStorage()
+	tx := &evis004HTTPTx{}
+	store := &evis004HTTPStore{inner: inner}
+	svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx))
+	handler := mountWithUser(visitaUser(), svc)
+
+	id := uuid.New()
+	foto := uuid.NewString()
+	datos := visitaBodyJSON(id.String(), fixedNow.Add(-time.Hour).Format(time.RFC3339))
+	post := func() *httptest.ResponseRecorder {
+		body, ct := buildMultipart(t, datos, []testImagen{jpeg(foto, "")})
+		req := httptest.NewRequest(http.MethodPost, "/visitas", bytes.NewReader(body))
+		req.Header.Set("Content-Type", ct)
+		req.Header.Set("Idempotency-Key", id.String())
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	var recB *httptest.ResponseRecorder
+	tx.antes = func(context.Context) error { recB = post(); return nil }
+	recA := post()
+
+	require.Equal(t, http.StatusCreated, recA.Code, "body=%s", recA.Body.String())
+	require.NotNil(t, recB)
+	require.Equal(t, http.StatusCreated, recB.Code, "body=%s", recB.Body.String())
+	require.Len(t, store.claves, 2, "cada intento escribió su foto")
+	formato := `^visitas/` + id.String() + `/` + foto + `-[0-9a-f]{16}\.jpg$`
+	for _, k := range store.claves {
+		assert.Regexp(t, formato, k)
+	}
+	assert.NotEqual(t, store.claves[0], store.claves[1], "E-VIS-004: la clave es por intento, no determinista")
 }

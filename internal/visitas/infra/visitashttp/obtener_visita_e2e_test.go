@@ -527,7 +527,7 @@ func TestE2E_ObtenerVisita_FullChain_E_VIS_022_FotoSinArchivoNoSeLista(t *testin
 		require.NoError(t, json.Unmarshal(obtenerE2ERawField(t, rec, "imagen_ids"), &antes))
 		require.ElementsMatch(t, []string{borrada, queda}, antes)
 
-		archivo := filepath.Join(storageDir, "visitas", visitaID.String(), borrada+".jpg")
+		archivo := filepath.Join(storageDir, filepath.FromSlash(storageKeyDeImagen(ctx, t, q, borrada)))
 		require.NoError(t, os.Remove(archivo), "el archivo debe estar donde lo dejó el POST")
 
 		var filas int
@@ -540,6 +540,89 @@ func TestE2E_ObtenerVisita_FullChain_E_VIS_022_FotoSinArchivoNoSeLista(t *testin
 		var despues []string
 		require.NoError(t, json.Unmarshal(obtenerE2ERawField(t, rec, "imagen_ids"), &despues))
 		assert.Equal(t, []string{queda}, despues, "sólo la foto con archivo en disco")
+	})
+}
+
+// storageKeyDeImagen reads STORAGE_KEY of one imagen row by id. Since
+// E-VIS-004 the key carries a per-request nonce, so tests read it from the row.
+func storageKeyDeImagen(ctx context.Context, t *testing.T, q firebird.Querier, imagenID string) string {
+	t.Helper()
+	var key string
+	require.NoError(t, q.QueryRowContext(ctx,
+		"SELECT STORAGE_KEY FROM MSP_VISITAS_IMAGENES WHERE ID = ?", imagenID).Scan(&key))
+	return strings.TrimSpace(key)
+}
+
+// TestE2E_VisitasMultipart_E_VIS_004_ReenvioReponeArchivoFaltante: POST
+// multipart con dos fotos por la cadena real y el FilesystemProvider real
+// sobre t.TempDir(); se borra a mano el archivo de UNA y se repite el mismo
+// POST. Antes del arreglo el servidor contestaba 201 por replay puro sin
+// reponer nada y el GET listaba una sola foto: el teléfono v3 suelta con
+// cualquier 2xx de ese id, y la foto se perdía (la misma secuencia que H11
+// deja en disco). Ahora el reenvío repone el archivo con una clave nueva y la
+// fila apunta a ella en la misma transacción.
+//
+//nolint:paralleltest // serial: shares the rollback-only tx.
+func TestE2E_VisitasMultipart_E_VIS_004_ReenvioReponeArchivoFaltante(t *testing.T) {
+	visitasE2ERequireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		clienteID := visitasE2EClienteID(t, q)
+
+		root, _, _, storageDir := obtenerE2ERouterConDir(ctx, t, pool, []authdomain.Permission{authdomain.PermCobranzaVerPagos})
+
+		visitaID := uuid.New()
+		borrada, queda := uuid.NewString(), uuid.NewString()
+		body, ct := buildMultipart(t, e2eVisitaJSON(visitaID, clienteID),
+			[]testImagen{jpeg(borrada, ""), jpeg(queda, "")})
+		post := func() *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			root.ServeHTTP(rec, httptesting.NewE2ERequest(
+				http.MethodPost, "/v2/visitas", string(body),
+				httptesting.WithBearer(obtenerE2EBearer),
+				httptesting.WithIdempotencyKey(visitaID.String()),
+				httptesting.WithHeader("Content-Type", ct),
+			))
+			return rec
+		}
+		imagenIDs := func() []string {
+			rec := obtenerE2EGet(root, visitaID.String(), false)
+			require.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
+			var ids []string
+			require.NoError(t, json.Unmarshal(obtenerE2ERawField(t, rec, "imagen_ids"), &ids))
+			return ids
+		}
+
+		rec := post()
+		require.Equal(t, http.StatusCreated, rec.Code, "body=%s", rec.Body.String())
+
+		// Control positivo: los dos archivos están y el GET lista las dos.
+		claveVieja := storageKeyDeImagen(ctx, t, q, borrada)
+		archivoViejo := filepath.Join(storageDir, filepath.FromSlash(claveVieja))
+		require.FileExists(t, archivoViejo)
+		require.FileExists(t, filepath.Join(storageDir, filepath.FromSlash(storageKeyDeImagen(ctx, t, q, queda))))
+		require.ElementsMatch(t, []string{borrada, queda}, imagenIDs())
+
+		require.NoError(t, os.Remove(archivoViejo))
+		require.ElementsMatch(t, []string{queda}, imagenIDs(), "sin archivo, la foto ya no se lista (E-VIS-022)")
+
+		// El mismo POST otra vez.
+		rec = post()
+		require.Equal(t, http.StatusCreated, rec.Code, "body=%s", rec.Body.String())
+
+		claveNueva := storageKeyDeImagen(ctx, t, q, borrada)
+		assert.NotEqual(t, claveVieja, claveNueva, "E-VIS-004: la fila apunta a la clave del reenvío")
+		data, err := os.ReadFile(filepath.Join(storageDir, filepath.FromSlash(claveNueva))) //nolint:gosec // temp dir + key from our own row.
+		require.NoError(t, err, "E-VIS-004: el reenvío repone el archivo que faltaba")
+		assert.Equal(t, []byte("\xff\xd8\xff\xe0JFIF-bytes"), data)
+		assert.ElementsMatch(t, []string{borrada, queda}, imagenIDs(), "E-VIS-004: el GET vuelve a listar las dos")
+
+		var filas int
+		require.NoError(t, q.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM MSP_VISITAS_IMAGENES WHERE VISITA_ID = ?", visitaID.String()).Scan(&filas))
+		assert.Equal(t, 2, filas, "ninguna fila de más")
 	})
 }
 

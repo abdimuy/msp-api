@@ -33,12 +33,16 @@ type StorageObject struct {
 //
 // Implementations must reject keys containing path-traversal segments
 // (".."), NUL bytes, absolute paths, or backslashes. This module builds keys
-// as "visitas/<visita_id>/<imagen_id><ext>" and validates them in the domain
-// (domain.NewImagenStorage) before they ever reach a provider.
+// as "visitas/<visita_id>/<imagen_id>-<nonce><ext>", the nonce being per
+// request so two attempts of the same photo never share a key (E-VIS-004),
+// and validates them in the domain (domain.NewImagenStorage) before they ever
+// reach a provider. Rows written before E-VIS-004 keep their nonce-less key.
 type StorageProvider interface {
 	// Store writes a new blob under the given key. If a blob already exists
-	// at the same key it is overwritten — callers ensure key uniqueness via
-	// uuid segments. SizeBytes is supplied by the caller because a multipart
+	// at the same key it is overwritten — and the concrete provider removes
+	// the blob when its .meta sidecar fails afterwards — so callers ensure
+	// keys are unique PER ATTEMPT (uuid segments plus the request nonce,
+	// E-VIS-004), never shared with a key a committed row may name. SizeBytes is supplied by the caller because a multipart
 	// part does not expose a cheap length check.
 	Store(ctx context.Context, key, contentType string, sizeBytes int64, body io.Reader) error
 

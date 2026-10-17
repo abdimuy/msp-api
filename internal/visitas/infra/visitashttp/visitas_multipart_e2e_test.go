@@ -151,6 +151,18 @@ func countImagenes(ctx context.Context, t *testing.T, pool *firebird.Pool, visit
 	return n
 }
 
+// storageKeyDeLaFoto reads STORAGE_KEY of the single imagen row of visitaID.
+// Since E-VIS-004 the key carries a per-request nonce, so tests read it from
+// the row instead of rebuilding it.
+func storageKeyDeLaFoto(ctx context.Context, t *testing.T, pool *firebird.Pool, visitaID uuid.UUID) string {
+	t.Helper()
+	q := firebird.GetQuerier(ctx, pool.DB)
+	var key string
+	require.NoError(t, q.QueryRowContext(ctx,
+		"SELECT STORAGE_KEY FROM MSP_VISITAS_IMAGENES WHERE VISITA_ID = ?", visitaID.String()).Scan(&key))
+	return strings.TrimSpace(key)
+}
+
 func countVisitas(ctx context.Context, t *testing.T, pool *firebird.Pool, visitaID uuid.UUID) int {
 	t.Helper()
 	q := firebird.GetQuerier(ctx, pool.DB)
@@ -203,7 +215,8 @@ func TestE2E_VisitasMultipart_LosDosContentTypesContraFirebird(t *testing.T) {
 		assert.Equal(t, 1, countImagenes(ctx, t, pool, mpID))
 
 		// ── The blob is really on disk, at the documented key ─────────────
-		key := "visitas/" + mpID.String() + "/" + imgID + ".jpg"
+		key := storageKeyDeLaFoto(ctx, t, pool, mpID)
+		assert.Regexp(t, claveConNonce(mpID.String(), imgID, ".jpg"), key, "E-VIS-004: clave con nonce")
 		onDisk := filepath.Join(env.storageDir, filepath.FromSlash(key))
 		data, err := os.ReadFile(onDisk) //nolint:gosec // path is built from a temp dir + two UUIDs.
 		require.NoError(t, err, "the photo must exist at %s", key)
@@ -243,9 +256,6 @@ func TestE2E_VisitasMultipart_ReintentoConFotoNoDuplicaNiHuerfana(t *testing.T) 
 		imgID := uuid.NewString()
 		body, ct := buildMultipart(t, e2eVisitaJSON(visitaID, clienteID),
 			[]testImagen{jpeg(imgID, "puerta")})
-		key := "visitas/" + visitaID.String() + "/" + imgID + ".jpg"
-		onDisk := filepath.Join(env.storageDir, filepath.FromSlash(key))
-
 		post := func() *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPost, "/visitas", bytes.NewReader(body))
 			req.Header.Set("Content-Type", ct)
@@ -256,6 +266,9 @@ func TestE2E_VisitasMultipart_ReintentoConFotoNoDuplicaNiHuerfana(t *testing.T) 
 
 		first := post()
 		require.Equal(t, http.StatusCreated, first.Code, "body=%s", first.Body.String())
+		key := storageKeyDeLaFoto(ctx, t, pool, visitaID)
+		assert.Regexp(t, claveConNonce(visitaID.String(), imgID, ".jpg"), key, "E-VIS-004: clave con nonce")
+		onDisk := filepath.Join(env.storageDir, filepath.FromSlash(key))
 		require.FileExists(t, onDisk)
 
 		second := post()
