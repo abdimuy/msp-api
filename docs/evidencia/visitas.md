@@ -43,7 +43,10 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-018`.**
+**Siguiente identificador libre: `E-VIS-023`.** (E-VIS-018 reservado para el caos
+de P1, Tarea 18; E-VIS-019 reservado por P2 para `MON$TIMESTAMP`; E-VIS-020 es de la
+Tarea 6b; E-VIS-021 de la Tarea 2 (esquema) y E-VIS-022 de la Tarea 5, asignados por el
+coordinador el 2026-10-17.)
 
 ---
 
@@ -191,7 +194,9 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 - **Qué la volvería cierta:** declarar `MaxBodyBytes` en la operación
   `crear-visita` (`RTS:194-207`).
 - **Lo usa:** P1 Tarea 6 (`MaxBodyBytes` explícito, condicionado a esta
-  entrada): el supuesto que la justificaba no se sostiene.
+  entrada): el supuesto que la justificaba no se sostiene. La reemplaza la
+  Tarea 6b (E-VIS-020). Las dos pruebas `TestEVIS003_Cadena*` siguen midiendo
+  la cadena de antes (`opcionesCadena{sinTope: true}`).
 
 ### E-VIS-004 · `cleanupBlobs` puede borrar el archivo de una fila confirmada por otro intento (H11)
 
@@ -425,6 +430,95 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 - **Lo usa:** nadie en visitas; aviso para cobranza.
 
 ---
+
+### E-VIS-020 · Por encima del tope, `POST /v2/visitas` responde 413 con la visita entera en la bandeja (Tarea 6b)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Decisión del dueño (2026-10-17):** una visita por encima del tope recibe
+  **413 con resguardo** (fila en `MSP_FAILED_INTENTS` + `X-Intent-Captured`),
+  para que el teléfono la suelte con prueba. Reemplaza a la Tarea 6.
+- **Lo que había antes (MEDIDO, cadena sin tope):** el 500 de multipart sobre
+  10 MiB deja una fila **más corta que lo enviado que no dice estar
+  truncada**, con cabecera: `enviado=10487572 B blob=10485760 B
+  BodyTruncated=false` y `X-Intent-Captured` lleno
+  (`TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit`). Mecanismo
+  (LEÍDO): la captura copia al blob solo lo que el handler lee (`teeReadCloser`,
+  `failedintent.go:748-811`) y al cerrar la tubería con `Close` el blob se
+  guarda como completo (`:1023-1035`, `buildMultipartIntent` solo marca
+  truncado si `Blob.Save` falla, `:1041-1090`); `confirmationFor` emite la
+  cabecera con solo haber guardado, sin mirar `BodyTruncated` (`:732-740`).
+  **Consecuencia:** un tope de ruta que corte la lectura (p. ej. el
+  `MaxBodyBytes` de Huma de la Tarea 6) produciría un 413 con fila corta y
+  cabecera — el teléfono la soltaría y la oficina no podría reconstruirla.
+- **Diseño (sin tocar vedados):**
+  1. `limiteDeCuerpoRaiz` (`cmd/api/visitas_tope.go`): todas las rutas
+     conservan `HTTP_MAX_BODY_SIZE_MB`; solo `POST /v2/visitas` sube a
+     `FAILEDINTENT_MAX_MULTIPART_BYTES + 1` (50 MiB + 1 por omisión).
+  2. `visitashttp.RejectUncapturableBody`, **antes** de la captura: con
+     `Content-Length` mayor que lo que la bandeja guarda entero (JSON:
+     `BodyCapBytes` de la captura de visitas = 256 KiB; multipart: el tope de
+     blob) responde 413 `visita_body_too_large_to_capture`, **sin fila y sin
+     cabecera**: el teléfono la conserva.
+  3. `visitashttp.WithMaxBodyBytes(HTTP_MAX_BODY_SIZE_MB)`, **dentro** de la
+     captura: por encima, **lee el cuerpo hasta el final** y responde 413
+     `visita_body_too_large`. Leerlo es lo que hace que el blob sea la
+     petición entera.
+  Los topes salen de la config de captura de visitas
+  (`topesDeVisitas`), así que no pueden divergir de ella.
+- **Medido:** 2026-10-17 18:20 UTC, Mac del desarrollador, en proceso sin base
+  (`cmd/api/visitas_cadena_test.go`, cadena con el orden de `server.go`, Blob
+  real `blobfs` en directorio temporal), tras `go clean -testcache`:
+  `go test ./cmd/api/ -run TestEVIS0 -count=1 -v` → PASS (4 pruebas nuevas
+  E-VIS-020 con 12 subcasos, más las 4 de E-VIS-001/003).
+  - Multipart `10485761 B` (tope + 1) y `20971520 B`: **413**
+    `visita_body_too_large`, 1 fila, `X-Intent-Captured` = id de la fila,
+    `HTTP_STATUS=413`, `ERROR_CODE=visita_body_too_large`,
+    `BodyTruncated=false`, **blob byte por byte igual a lo enviado**; al
+    abrirlo salen el JSON de la visita (`JSONEq`), la foto y su `id_0`
+    enteros. Igual sin `Content-Length`.
+  - Multipart exactamente `12582912 B` con techo de bandeja 12 MiB: 413 con
+    resguardo entero. Un byte más: 413 `visita_body_too_large_to_capture`, 0
+    llamadas a `Store.Save`, sin cabecera. Igual con el techo por omisión
+    (`50 MiB + 1`).
+  - JSON `262145 B` (256 KiB + 1): 413 `visita_body_too_large_to_capture`, sin
+    fila, sin cabecera (antes: 422 con fila truncada y cabecera).
+  - `TestEVIS020_LimiteRaizSoloSeAbreParaCrearVisita`: el límite raíz solo se
+    abre para `POST /v2/visitas`; `POST /v2/ventas`, `PUT /v2/visitas` y
+    `POST /v2/visitas/by-ids` conservan el global.
+- **Control positivo:** exactamente 10 MiB multipart → 201 sin fila (con y sin
+  `Content-Length`); exactamente 256 KiB JSON → 201 sin fila; la cadena sin
+  tope (`sinTope`) reproduce los 500/422 de E-VIS-003.
+- **Rojo al revertir (comprobado 2026-10-17):** (a) quitar el drenado →
+  falla "el blob mide lo enviado" en tope+1, 20 MiB y techo exacto; (b) quitar
+  `RejectUncapturableBody` → fallan JSON 256 KiB+1 y los dos multipart sobre
+  el techo; (c) dejar el límite raíz global para visitas → fallan 5 subcasos
+  más la prueba del límite raíz; (d) `WithMaxBodyBytes(0)` → fallan tope+1,
+  20 MiB, sin `Content-Length` y techo exacto.
+- **El teléfono** (LEÍDO 2026-10-17, `msp-app-kt` `feat/diagnostico-envio`
+  `eaa87e5c`, `core/upload/.../UploadDecision.kt` `classifyUpload`, igual en
+  `feat/visitas-envio-blindado` `511d0e67`): 413 **con** `X-Intent-Captured` →
+  `RELEASE` (fila "4xx o 5xx con cabecera"), que `salidaTrasError` (Tarea 9)
+  convierte en `RESGUARDADA`; 413 **sin** cabecera → `RETRY`. El 413 no está
+  en `ALWAYS_RETRY` (401/408/409/425/429). El clasificador de hoy
+  (`VisitUploadClassifier`, E-VIS-001) marca cualquier 413 en el intento 1,
+  con o sin cabecera. El teléfono manda `Content-Length` siempre: JSON por
+  `toRequestBody`, fotos por `File.asRequestBody` (largo conocido,
+  `ComprobantesDeLaVisita.kt:91-94`), y `MultipartBody` lo suma (LEÍDO; no
+  medido en cable).
+- **Residuo que este cambio NO cierra (MEDIDO, fijado por
+  `TestEVIS020_ResiduoSinContentLength…`):** sin `Content-Length` el rechazo
+  previo no ve el tamaño. JSON > 256 KiB: 422 con fila truncada **y
+  cabecera**; multipart sobre el techo: 413 con fila `BodyTruncated=true`,
+  sin blob **y con cabecera**. Cerrarlo pide que la captura (vedada) no emita
+  `X-Intent-Captured` cuando `BodyTruncated` — decisión del dueño, PR aparte.
+- **Sin verificar:** el cableado de `server.go` mismo (ninguna prueba arma
+  `provideRootHandler`; la cadena replica su orden, LEÍDO
+  `server.go:191-218`, `:366-388`); la exposición nueva: hasta 50 MiB por
+  petición no autenticada a `POST /v2/visitas` (la captura de afuera guarda a
+  disco el cuerpo de un 401, `handleMultipartDeferred`) contra 10 MiB antes;
+  el peso real de las visitas en producción (E-VIS-008).
+- **Lo usa:** P1 Tarea 11 (el 413 con cabecera es `RESGUARDADA`; sin cabecera,
+  `REINTENTA`).
 
 ## Compuerta antes P1 (2026-10-17)
 
