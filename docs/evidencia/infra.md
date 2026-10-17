@@ -807,7 +807,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
 ### E-INF-018 · Tres columnas: misma lista en teléfono y escritorio
 
-- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: es presentación, no mueve dinero) · **Estado:** VIGENTE
 - **Qué se mide (spec `2026-10-15-desempeno-pulido-2` §7 M1):** en qué
   segmento v2.1 cae hoy cada cuenta, por par `trato|segmento`, y a qué columna
   D18 (`por_visitar` · `no_paga` · `pagados`) pasaría con la regla nueva.
@@ -842,7 +842,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
 ### E-INF-019 · `pct` es null cuando no hay nada esperado
 
-- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: es presentación, no mueve dinero) · **Estado:** VIGENTE
 - **Qué se mide (spec §7 M2):** usuarios con `cobro.esperado = 0` y `pct` no
   nulo, de qué zonas son, y el control: ningún usuario con `esperado > 0`
   cambiaría si `pct` se vuelve null sólo con `esperado = 0`.
@@ -861,7 +861,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
 ### E-INF-020 · Semana vencida (> 14 d) fuera del lote del tablero
 
-- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: es presentación, no mueve dinero) · **Estado:** VIGENTE
 - **Qué se mide (spec §7 M6):** cuántos usuarios configurados cumplen
   `ahora − inicio_semana > 14 × 24 h` y, de ellos, cuántos puntos de actividad
   propia tienen en los últimos 14 días (`lineas[].puntos` del tablero semana,
@@ -885,7 +885,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
 ### E-INF-021 · Cobrado sobre ventanas de varios días
 
-- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: es presentación, no mueve dinero) · **Estado:** VIGENTE
 - **Qué se mide (spec §7 M3, DA-4: sólo medir):** largo de ventana y
   `cobrado/esperado` por usuario; que el cobrado de desempeño es el de
   Cobranza semanal.
@@ -920,8 +920,8 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
 ### E-INF-022 · % cobro y "por cobrar" de Patricio de la Luz (R/03)
 
-- **Nivel:** MEDIDO (dev, el procedimiento) · producción pendiente ·
-  **Estado:** EN MEDICIÓN
+- **Nivel:** MEDIDO (dev, el procedimiento) · producción no requerida (decisión del dueño 2026-10-17: es presentación, no mueve dinero) ·
+  **Estado:** VIGENTE
 - **Hipótesis (INFERIDA, spec §7 M4):** `pct` es el promedio de aportes por
   venta (`desglose.go:48-65`, aporte topado en vencidas + 1, `aporte.go:94`) y
   `falta` es `max(0, esperado − cobrado)` en pesos y agregado (`cobro.go:30`);
