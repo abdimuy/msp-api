@@ -36,8 +36,14 @@ type fakeImagenesRepo struct {
 	// commits between this one's pre-flight read and its insert.
 	ocultarEnFindIDs bool
 
+	// listErr / listNil shape ListImagenes: a failing read, and a repo that
+	// answers (nil, nil) for "no photos".
+	listErr error
+	listNil bool
+
 	insertCalls  int
 	findIDsCalls int
+	listCalls    int
 }
 
 func newFakeImagenesRepo() *fakeImagenesRepo {
@@ -74,6 +80,13 @@ func (r *fakeImagenesRepo) FindImagenIDs(_ context.Context, visitaID uuid.UUID) 
 }
 
 func (r *fakeImagenesRepo) ListImagenes(_ context.Context, visitaID uuid.UUID) ([]*domain.Imagen, error) {
+	r.listCalls++
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
+	if r.listNil {
+		return nil, nil
+	}
 	return append([]*domain.Imagen{}, r.porVisita[visitaID]...), nil
 }
 
@@ -94,8 +107,13 @@ func (r *fakeImagenesRepo) count(visitaID uuid.UUID) int { return len(r.porVisit
 type fakeStorage struct {
 	blobs map[string][]byte
 
+	// existsErr makes Exists fail — a stat that fails for a reason other
+	// than "not there" (permissions, disk).
+	existsErr error
+
 	storeCalls  int
 	deleteCalls int
+	existsCalls int
 	deletedKeys []string
 }
 
@@ -129,6 +147,15 @@ func (s *fakeStorage) Delete(_ context.Context, key string) error {
 	s.deletedKeys = append(s.deletedKeys, key)
 	delete(s.blobs, key)
 	return nil
+}
+
+func (s *fakeStorage) Exists(_ context.Context, key string) (bool, error) {
+	s.existsCalls++
+	if s.existsErr != nil {
+		return false, s.existsErr
+	}
+	_, ok := s.blobs[key]
+	return ok, nil
 }
 
 func (s *fakeStorage) keys() []string { return slices.Sorted(maps.Keys(s.blobs)) }
@@ -698,6 +725,10 @@ func (s *failingSecondStore) Delete(ctx context.Context, key string) error {
 	return s.inner.Delete(ctx, key)
 }
 
+func (s *failingSecondStore) Exists(ctx context.Context, key string) (bool, error) {
+	return s.inner.Exists(ctx, key)
+}
+
 var errBoom = errors.New("boom")
 
 // ─── E-VIS-004 (H11): medición del defecto de hoy ──────────────────────────
@@ -750,6 +781,10 @@ func (s *evis004Store) Get(ctx context.Context, key string) (outbound.StorageObj
 }
 
 func (s *evis004Store) Delete(ctx context.Context, key string) error { return s.inner.Delete(ctx, key) }
+
+func (s *evis004Store) Exists(ctx context.Context, key string) (bool, error) {
+	return s.inner.Exists(ctx, key)
+}
 
 // TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado
 // MIDE E-VIS-004 (H11) en el servicio, con fallas inyectadas y sin base.

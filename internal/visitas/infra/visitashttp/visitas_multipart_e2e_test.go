@@ -46,6 +46,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitashttp"
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasstorage"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
@@ -74,6 +75,19 @@ func (a *visitasE2EStorageAdapter) Get(ctx context.Context, key string) (visitas
 
 func (a *visitasE2EStorageAdapter) Delete(ctx context.Context, key string) error {
 	return a.inner.Delete(ctx, key)
+}
+
+// Exists goes through visitasstorage.ExistsViaGet — the SAME function the
+// production adapter in cmd/api/visitas_wiring.go calls — so this test
+// adapter cannot drift from production.
+func (a *visitasE2EStorageAdapter) Exists(ctx context.Context, key string) (bool, error) {
+	return visitasstorage.ExistsViaGet(ctx, key, func(ctx context.Context, key string) (io.ReadCloser, error) {
+		obj, err := a.inner.Get(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		return obj.Body, nil
+	})
 }
 
 // multipartE2EEnv is everything a multipart E2E test needs: the mounted

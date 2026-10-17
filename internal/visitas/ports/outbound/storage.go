@@ -50,4 +50,11 @@ type StorageProvider interface {
 	// a blob written before a failed transaction is deleted, and deleting it
 	// twice is not an error.
 	Delete(ctx context.Context, key string) error
+
+	// Exists reports whether a blob is on disk at key RIGHT NOW. (false, nil)
+	// means "not there"; any other failure (permissions, disk, an unreadable
+	// sidecar) is an error, never false — GET /v2/visitas/{id} turns a false
+	// into "photo missing" and an error into a 5xx, and a disk fault must
+	// not look like a missing photo (E-VIS-022).
+	Exists(ctx context.Context, key string) (bool, error)
 }

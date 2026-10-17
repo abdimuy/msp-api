@@ -25,6 +25,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +45,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	"github.com/abdimuy/msp-api/internal/platform/httptesting"
+	"github.com/abdimuy/msp-api/internal/ventas/infra/storage"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitashttp"
@@ -67,6 +72,20 @@ func obtenerE2ERouter(
 	pool *firebird.Pool,
 	perms []authdomain.Permission,
 ) (http.Handler, *failedintentfb.Store, uuid.UUID) {
+	t.Helper()
+	root, fiStore, usuarioID, _ := obtenerE2ERouterConDir(ctx, t, pool, perms)
+	return root, fiStore, usuarioID
+}
+
+// obtenerE2ERouterConDir is obtenerE2ERouter that also returns the
+// STORAGE_DIR root of the real FilesystemProvider, so a test can delete a
+// blob by hand behind the server's back.
+func obtenerE2ERouterConDir(
+	ctx context.Context,
+	t *testing.T,
+	pool *firebird.Pool,
+	perms []authdomain.Permission,
+) (http.Handler, *failedintentfb.Store, uuid.UUID, string) {
 	t.Helper()
 
 	usuarioID := uuid.New()
@@ -97,8 +116,15 @@ func obtenerE2ERouter(
 		Methods:      []string{http.MethodPost},
 	})
 
+	// Wired like production (cmd/api/visitas_wiring.go): GET /visitas/{id}
+	// answers imagen_ids from MSP_VISITAS_IMAGENES, so the photo side is part
+	// of the read path now, not only of the write path.
+	storageDir := t.TempDir()
+	fsProvider, err := storage.NewFilesystemProvider(storageDir)
+	require.NoError(t, err)
 	repo := visitasfb.New(pool)
-	svc := visitasapp.NewService(repo, visitasoutbound.ProductionClock{})
+	svc := visitasapp.NewService(repo, visitasoutbound.ProductionClock{},
+		visitasapp.WithImagenes(repo, &visitasE2EStorageAdapter{inner: fsProvider}, firebird.NewTxManager(pool.DB)))
 
 	root := chi.NewRouter()
 	root.Route("/v2", func(r chi.Router) {
@@ -107,7 +133,7 @@ func obtenerE2ERouter(
 			visitashttp.MountRouter(r, svc)
 		})
 	})
-	return root, fiStore, usuarioID
+	return root, fiStore, usuarioID, storageDir
 }
 
 type obtenerE2EClock struct{}
@@ -175,6 +201,75 @@ func TestE2E_ObtenerVisita_FullChain_HappyPath(t *testing.T) {
 		assert.Equal(t, "No se encontraba", dto.TipoVisita)
 		assert.Equal(t, 7, dto.ZonaClienteID)
 		assert.WithinDuration(t, fecha, mustParseRFC3339(t, dto.Fecha), time.Second)
+
+		// Sin fotos: imagen_ids viene presente y es [] — nunca null ni ausente.
+		assert.JSONEq(t, `[]`, string(obtenerE2ERawField(t, rec, "imagen_ids")), "body=%s", rec.Body.String())
+	})
+}
+
+// obtenerE2ERawField returns one top-level JSON value of the response,
+// undecoded, failing the test when the key is absent: the wire shape is what
+// the phone reads, and `[]`, `null` and "missing" mean three different things.
+func obtenerE2ERawField(t *testing.T, rec *httptest.ResponseRecorder, key string) json.RawMessage {
+	t.Helper()
+	var top map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &top))
+	raw, ok := top[key]
+	require.True(t, ok, "%s must always be present; body=%s", key, rec.Body.String())
+	return raw
+}
+
+// TestE2E_ObtenerVisita_FullChain_ImagenIDsSonLasFilasConfirmadas is the
+// existence proof against real Firebird: a multipart POST with two photos,
+// then GET through the real authn chain. imagen_ids must be exactly the ids
+// MSP_VISITAS_IMAGENES holds for that visita — read back with raw SQL, not
+// taken from what the test sent — sorted as text.
+//
+//nolint:paralleltest // serial: shares the rollback-only tx.
+func TestE2E_ObtenerVisita_FullChain_ImagenIDsSonLasFilasConfirmadas(t *testing.T) {
+	visitasE2ERequireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		clienteID := visitasE2EClienteID(t, q)
+
+		root, _, _ := obtenerE2ERouter(ctx, t, pool, []authdomain.Permission{authdomain.PermCobranzaVerPagos})
+
+		visitaID := uuid.New()
+		img1, img2 := uuid.NewString(), uuid.NewString()
+		body, ct := buildMultipart(t, e2eVisitaJSON(visitaID, clienteID),
+			[]testImagen{jpeg(img1, "fachada"), jpeg(img2, "")})
+		recPost := httptest.NewRecorder()
+		root.ServeHTTP(recPost, httptesting.NewE2ERequest(
+			http.MethodPost, "/v2/visitas", string(body),
+			httptesting.WithBearer(obtenerE2EBearer),
+			httptesting.WithIdempotencyKey(visitaID.String()),
+			httptesting.WithHeader("Content-Type", ct),
+		))
+		require.Equal(t, http.StatusCreated, recPost.Code, "seed write; body=%s", recPost.Body.String())
+
+		rows, err := q.QueryContext(ctx,
+			"SELECT ID FROM MSP_VISITAS_IMAGENES WHERE VISITA_ID = ?", visitaID.String())
+		require.NoError(t, err)
+		var enTabla []string
+		for rows.Next() {
+			var id string
+			require.NoError(t, rows.Scan(&id))
+			enTabla = append(enTabla, strings.TrimSpace(id))
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		require.Len(t, enTabla, 2, "control positivo: las dos fotos quedaron en la tabla")
+		slices.Sort(enTabla)
+
+		rec := obtenerE2EGet(root, visitaID.String(), false)
+		require.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
+
+		var got []string
+		require.NoError(t, json.Unmarshal(obtenerE2ERawField(t, rec, "imagen_ids"), &got))
+		assert.Equal(t, enTabla, got, "imagen_ids son las filas confirmadas, ordenadas como texto")
+		assert.ElementsMatch(t, []string{img1, img2}, got)
 	})
 }
 
@@ -307,6 +402,8 @@ func TestE2E_ObtenerVisita_FullChain_LeeFilasLegacy(t *testing.T) {
 			assert.Equal(t, tc.tipo, dto.TipoVisita,
 				"%s: the stored value must be echoed verbatim, unvalidated", tc.name)
 			assert.Equal(t, visitaID.String(), dto.ID)
+			assert.JSONEq(t, `[]`, string(obtenerE2ERawField(t, rec, "imagen_ids")),
+				"%s: a legacy row without photos still answers imagen_ids: []", tc.name)
 		}
 	})
 }
@@ -390,6 +487,59 @@ func TestE2E_CrearVisita_FullChain_AceptaLiteralRetirado(t *testing.T) {
 		list, err := fiStore.List(ctx, failedintent.ListParams{UsuarioID: &usuarioID})
 		require.NoError(t, err)
 		assert.Empty(t, list.Items, "an accepted write must not be captured")
+	})
+}
+
+// TestE2E_ObtenerVisita_FullChain_E_VIS_022_FotoSinArchivoNoSeLista: POST
+// multipart with two photos through the real chain and the real
+// FilesystemProvider on t.TempDir(), then the blob of ONE photo is deleted by
+// hand. Its row is still in MSP_VISITAS_IMAGENES, but GET must list only the
+// photo whose file is on disk — the phone must not believe the other arrived.
+//
+//nolint:paralleltest // serial: shares the rollback-only tx.
+func TestE2E_ObtenerVisita_FullChain_E_VIS_022_FotoSinArchivoNoSeLista(t *testing.T) {
+	visitasE2ERequireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		clienteID := visitasE2EClienteID(t, q)
+
+		root, _, _, storageDir := obtenerE2ERouterConDir(ctx, t, pool, []authdomain.Permission{authdomain.PermCobranzaVerPagos})
+
+		visitaID := uuid.New()
+		borrada, queda := uuid.NewString(), uuid.NewString()
+		body, ct := buildMultipart(t, e2eVisitaJSON(visitaID, clienteID),
+			[]testImagen{jpeg(borrada, ""), jpeg(queda, "")})
+		recPost := httptest.NewRecorder()
+		root.ServeHTTP(recPost, httptesting.NewE2ERequest(
+			http.MethodPost, "/v2/visitas", string(body),
+			httptesting.WithBearer(obtenerE2EBearer),
+			httptesting.WithIdempotencyKey(visitaID.String()),
+			httptesting.WithHeader("Content-Type", ct),
+		))
+		require.Equal(t, http.StatusCreated, recPost.Code, "seed write; body=%s", recPost.Body.String())
+
+		// Control positivo: antes de borrar, el GET lista las dos.
+		rec := obtenerE2EGet(root, visitaID.String(), false)
+		require.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
+		var antes []string
+		require.NoError(t, json.Unmarshal(obtenerE2ERawField(t, rec, "imagen_ids"), &antes))
+		require.ElementsMatch(t, []string{borrada, queda}, antes)
+
+		archivo := filepath.Join(storageDir, "visitas", visitaID.String(), borrada+".jpg")
+		require.NoError(t, os.Remove(archivo), "el archivo debe estar donde lo dejó el POST")
+
+		var filas int
+		require.NoError(t, q.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM MSP_VISITAS_IMAGENES WHERE VISITA_ID = ?", visitaID.String()).Scan(&filas))
+		require.Equal(t, 2, filas, "las dos filas siguen en la tabla")
+
+		rec = obtenerE2EGet(root, visitaID.String(), false)
+		require.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
+		var despues []string
+		require.NoError(t, json.Unmarshal(obtenerE2ERawField(t, rec, "imagen_ids"), &despues))
+		assert.Equal(t, []string{queda}, despues, "sólo la foto con archivo en disco")
 	})
 }
 
