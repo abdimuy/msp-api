@@ -45,10 +45,12 @@ func (s *Service) llenarUltimoMovimiento(
 	c := outbound.ConsultaMovimientos{Desde: ahora.Add(-RangoMaximo), Hasta: ahora}
 	for _, i := range faltan {
 		u := filas[i].Usuario
-		c.UIDs = append(c.UIDs, u.UID)
-		if u.CobradorID > 0 {
-			c.CobradorIDs = append(c.CobradorIDs, u.CobradorID)
+		if u.ZonaID > 0 { // Actividad exige zona (ErrUsuarioSinZona)
+			c.Usuarios = append(c.Usuarios, outbound.UsuarioMovimientos{UID: u.UID, CobradorID: u.CobradorID, ZonaID: u.ZonaID})
 		}
+	}
+	if len(c.Usuarios) == 0 {
+		return nil
 	}
 	acts, err := repo.MovimientosRecientes(ctx, c)
 	if err != nil {
@@ -56,6 +58,11 @@ func (s *Service) llenarUltimoMovimiento(
 	}
 	for i := range acts {
 		acts[i] = ix.Completar(acts[i])
+	}
+	// Misma regla de orden que Actividad (hora desc, empate por id desc).
+	domain.OrdenarActividades(acts)
+	for l, r := 0, len(acts)-1; l < r; l, r = l+1, r-1 {
+		acts[l], acts[r] = acts[r], acts[l]
 	}
 	for _, i := range faltan {
 		for _, a := range acts { // de más reciente a más antigua

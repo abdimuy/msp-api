@@ -4,7 +4,9 @@ package desempenofb
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,25 +17,32 @@ import (
 
 var _ outbound.MovimientosRepo = (*ActividadesRepo)(nil)
 
-// tandaMovimientos es cuántas claves lleva un IN: Firebird acepta 1,500
-// elementos por lista; 500 deja margen.
-const tandaMovimientos = 500
+const (
+	// tandaMovimientos es cuántos elementos lleva un IN (Firebird acepta 1,500).
+	tandaMovimientos = 500
+	// lotePagosCandidatos es cuántas capturas se miran por vuelta cuando la
+	// más reciente de un usuario no es visible en Actividad.
+	lotePagosCandidatos = 50
+	// vueltasMaximas topa esas vueltas: pasado el tope, el usuario queda sin
+	// último movimiento de pago (y se deja constancia en el log).
+	vueltasMaximas = 4
+)
 
 // MovimientosRecientes implementa outbound.MovimientosRepo (D19, E-INF-020,
-// E-INF-023).
+// E-INF-023). La regla: lo que devuelve es lo que Actividad(uid) mostraría
+// primero para ese usuario, con su misma visibilidad, id, hora, tipo y zona.
 //
-// Traer todas las filas de 92 días para quedarse con la última de cada usuario
-// costó 1.5 s en dev (57 mil filas de 39 cobradores, MEDIDO, E-INF-023; la
-// sentencia en sí cuesta 0.1–0.3 s: el resto es acarreo). Por eso cada fuente
-// se lee en dos pasos: (1) MAX(FECHA) por clave, que devuelve una fila por
-// clave; (2) las filas que tienen exactamente esa fecha. Sin tablas derivadas
-// (firebirdsql v0.9.19 no enlaza ? dentro de ellas, ver arriba) y con las
-// listas IN armadas con un ? por elemento, en tandas.
-//
-// Las claves siguen la regla de domain.RegistradaPor: una captura con
-// FIREBASE_UID sólo cuenta para ese uid; una sin uid, para su COBRADOR_ID; las
-// visitas, por COBRADOR_ID. El desempate de una fecha repetida (ID mayor) y el
-// orden descendente se hacen en Go, no dependen del plan.
+// Para no traer las ~57 mil filas de 92 días (1.5 s MEDIDO), se hace así:
+//  1. UNA sentencia de pagos y UNA de visitas con GROUP BY sobre el rango
+//     completo, sin IN de claves y sin JOIN (el costo ya no crece con el número
+//     de usuarios); las claves se filtran en Go. CREATED_BY → FIREBASE_UID se
+//     resuelve en Go con una lectura chica de MSP_USUARIOS.
+//  2. Las filas con exactamente la fecha máxima de cada clave.
+//  3. Los pagos candidatos se validan SÓLO ellos contra las mismas sentencias de
+//     Actividad (queryPagosAplicados / queryPagosPendientes): una captura con
+//     abono cancelado, concepto ajeno, ya liberada del pendiente, de otra
+//     captura (MIN(pr.ID)) o de otra zona no cuenta. Si el candidato no es
+//     visible, se sigue con las capturas anteriores de ese usuario, con tope.
 func (r *ActividadesRepo) MovimientosRecientes(
 	ctx context.Context, c outbound.ConsultaMovimientos,
 ) ([]domain.Actividad, error) {
@@ -41,29 +50,17 @@ func (r *ActividadesRepo) MovimientosRecientes(
 	err := firebird.RunInReadTx(ctx, r.pool.DB, func(ctx context.Context) error {
 		q := firebird.GetQuerier(ctx, r.pool.DB)
 		desde, hasta := firebird.ToWallClock(c.Desde), firebird.ToWallClock(c.Hasta)
-		vistos := map[string]bool{}
-		for _, f := range []fuenteMovimientos{
-			fuentePagosPorCobrador(), fuentePagosPorUID(), fuenteVisitas(),
-		} {
-			var claves []any
-			if f.porUID {
-				claves = aAny(c.UIDs)
-			} else {
-				claves = aAny(c.CobradorIDs)
-			}
-			for _, tanda := range tandas(claves) {
-				acts, err := f.leer(ctx, q, desde, hasta, tanda)
-				if err != nil {
-					return err
-				}
-				for _, a := range acts {
-					if !vistos[a.ID] {
-						vistos[a.ID] = true
-						out = append(out, a)
-					}
-				}
-			}
+		m := &movimientos{q: q, desde: desde, hasta: hasta, usuarios: c.Usuarios}
+		pagos, err := m.pagos(ctx)
+		if err != nil {
+			return err
 		}
+		visitas, err := m.visitas(ctx)
+		if err != nil {
+			return err
+		}
+		out = append(out, pagos...)
+		out = append(out, visitas...)
 		return nil
 	})
 	if err != nil {
@@ -78,148 +75,396 @@ func (r *ActividadesRepo) MovimientosRecientes(
 	return out, nil
 }
 
-// fuenteMovimientos describe una fuente: de qué columna sale la clave, qué
-// filtro extra lleva y cómo se convierte una fila en actividad.
-type fuenteMovimientos struct {
-	porUID  bool
-	tabla   string // FROM … (con sus JOIN)
-	fecha   string // columna de la fecha
-	clave   string // columna de la clave
-	extra   string // condición adicional (vacía o "AND …")
-	columns string // columnas del paso 2
-	scan    func(*sql.Rows) (domain.Actividad, error)
-	// claveDe lee la clave de una actividad leída (para descartar las filas
-	// que coinciden en fecha con la última de OTRA clave).
-	claveDe func(domain.Actividad) any
+type movimientos struct {
+	q            firebird.Querier
+	desde, hasta time.Time // hora de pared, ya convertidas
+	usuarios     []outbound.UsuarioMovimientos
 }
 
-const sinUID = `AND (u.FIREBASE_UID IS NULL OR u.FIREBASE_UID = '')`
+// ─── visitas ─────────────────────────────────────────────────────────────────
 
-func fuentePagosPorCobrador() fuenteMovimientos {
-	return fuenteMovimientos{
-		tabla: `MSP_PAGOS_RECIBIDOS pr LEFT JOIN MSP_USUARIOS u ON u.ID = pr.CREATED_BY`,
-		fecha: `pr.FECHA`, clave: `pr.COBRADOR_ID`, extra: sinUID,
-		columns: `pr.ID, pr.IMPTE_DOCTO_CC_ID, pr.FORMA_COBRO_ID, pr.CONCEPTO_CC_ID, pr.FECHA, pr.COBRADOR_ID, u.FIREBASE_UID`,
-		scan:    scanMovimientoPago,
-		claveDe: func(a domain.Actividad) any { return a.RegistradoPor.CobradorID },
+func (m *movimientos) visitas(ctx context.Context) ([]domain.Actividad, error) {
+	type clave struct{ cobrador, zona int }
+	quiere := map[clave]bool{}
+	for _, u := range m.usuarios {
+		if u.CobradorID > 0 {
+			quiere[clave{u.CobradorID, u.ZonaID}] = true
+		}
 	}
-}
-
-func fuentePagosPorUID() fuenteMovimientos {
-	return fuenteMovimientos{
-		porUID: true,
-		tabla:  `MSP_PAGOS_RECIBIDOS pr JOIN MSP_USUARIOS u ON u.ID = pr.CREATED_BY`,
-		fecha:  `pr.FECHA`, clave: `u.FIREBASE_UID`,
-		columns: `pr.ID, pr.IMPTE_DOCTO_CC_ID, pr.FORMA_COBRO_ID, pr.CONCEPTO_CC_ID, pr.FECHA, pr.COBRADOR_ID, u.FIREBASE_UID`,
-		scan:    scanMovimientoPago,
-		claveDe: func(a domain.Actividad) any { return a.RegistradoPor.UsuarioUID },
+	if len(quiere) == 0 {
+		return nil, nil
 	}
-}
-
-func fuenteVisitas() fuenteMovimientos {
-	return fuenteMovimientos{
-		tabla: `MSP_VISITAS v`, fecha: `v.FECHA`, clave: `v.COBRADOR_ID`,
-		columns: `v.ID, v.FECHA, v.COBRADOR_ID`,
-		scan:    scanMovimientoVisita,
-		claveDe: func(a domain.Actividad) any { return a.RegistradoPor.CobradorID },
-	}
-}
-
-// leer corre los dos pasos para una tanda de claves.
-func (f fuenteMovimientos) leer(
-	ctx context.Context, q firebird.Querier, desde, hasta time.Time, claves []any,
-) ([]domain.Actividad, error) {
-	rango := f.fecha + ` >= ? AND ` + f.fecha + ` <= ? AND ` + f.clave + ` IN (` + marcas(len(claves)) + `) ` + f.extra
-	args := append([]any{desde, hasta}, claves...)
-
-	// Paso 1: la fecha más reciente de cada clave (una fila por clave).
-	maximas, fechas, err := f.maximas(ctx, q, rango, args)
+	maximas, err := consultar(ctx, m.q, `
+SELECT v.COBRADOR_ID, v.ZONA_CLIENTE_ID, MAX(v.FECHA) FROM MSP_VISITAS v
+WHERE v.FECHA >= ? AND v.FECHA <= ? GROUP BY v.COBRADOR_ID, v.ZONA_CLIENTE_ID`,
+		[]any{m.desde, m.hasta}, func(rows *sql.Rows) (grupoMax[clave], error) {
+			var cob, zona sql.NullInt64
+			var raw any
+			if err := rows.Scan(&cob, &zona, &raw); err != nil {
+				return grupoMax[clave]{}, err
+			}
+			t, err := firebird.ScanUTCTime(raw)
+			return grupoMax[clave]{clave{int(cob.Int64), int(zona.Int64)}, t}, err
+		})
 	if err != nil {
 		return nil, err
 	}
-	if len(maximas) == 0 {
-		return nil, nil
+	candidatas := map[clave]time.Time{}
+	var fechas []any
+	vistas := map[time.Time]bool{}
+	for _, g := range maximas {
+		if !quiere[g.clave] {
+			continue
+		}
+		candidatas[g.clave] = g.fecha
+		if !vistas[g.fecha] {
+			vistas[g.fecha] = true
+			fechas = append(fechas, firebird.ToWallClock(g.fecha))
+		}
 	}
-
-	// Paso 2: las filas con esas fechas exactas; se descartan las que
-	// coinciden en fecha con la última de otra clave.
 	var out []domain.Actividad
 	for _, tanda := range tandas(fechas) {
-		args2 := append(append([]any{desde, hasta}, claves...), tanda...)
-		sentencia := `SELECT ` + f.columns + ` FROM ` + f.tabla + ` WHERE ` + rango +
-			` AND ` + f.fecha + ` IN (` + marcas(len(tanda)) + `)`
-		acts, err := leerMovimientos(ctx, q, sentencia, args2, f.scan)
+		filas, err := consultar(ctx, m.q, `
+SELECT v.ID, v.FECHA, v.COBRADOR_ID, v.ZONA_CLIENTE_ID FROM MSP_VISITAS v
+WHERE v.FECHA IN (`+marcas(len(tanda))+`)`, tanda, func(rows *sql.Rows) (filaVisita, error) {
+			var f filaVisita
+			var raw any
+			var zona sql.NullInt64
+			if err := rows.Scan(&f.id, &raw, &f.cobrador, &zona); err != nil {
+				return f, err
+			}
+			f.zona = int(zona.Int64)
+			var err error
+			f.hora, err = firebird.ScanUTCTime(raw)
+			return f, err
+		})
 		if err != nil {
 			return nil, err
 		}
-		for _, a := range acts {
-			if m, ok := maximas[normalizarClave(f.claveDe(a))]; ok && m.Equal(a.Hora) {
-				out = append(out, a)
+		for _, f := range filas {
+			if candidatas[clave{f.cobrador, f.zona}].Equal(f.hora) {
+				out = append(out, domain.Actividad{
+					ID: domain.IDVisita(strings.TrimSpace(f.id)), Tipo: domain.TipoVisita, Hora: f.hora,
+					RegistradoPor: domain.RegistradoPor{CobradorID: f.cobrador, Origen: domain.OrigenApp},
+				})
 			}
 		}
 	}
 	return out, nil
 }
 
-// maximas es el paso 1: MAX(fecha) por clave y las fechas distintas, listas
-// para enlazar como parámetros.
-func (f fuenteMovimientos) maximas(
-	ctx context.Context, q firebird.Querier, rango string, args []any,
-) (map[any]time.Time, []any, error) {
-	rows, err := q.QueryContext(ctx,
-		`SELECT `+f.clave+`, MAX(`+f.fecha+`) FROM `+f.tabla+` WHERE `+rango+` GROUP BY `+f.clave, args...)
-	if err != nil {
-		return nil, nil, firebird.MapError(err)
+type filaVisita struct {
+	id             string
+	hora           time.Time
+	cobrador, zona int
+}
+
+type grupoMax[K comparable] struct {
+	clave K
+	fecha time.Time
+}
+
+// ─── pagos ───────────────────────────────────────────────────────────────────
+
+// captura es una fila de MSP_PAGOS_RECIBIDOS con lo necesario para validarla.
+type captura struct {
+	id         string
+	impte      int // 0 = sin importe ligado
+	docto      int
+	cobradorID int
+	uid        string // FIREBASE_UID de CREATED_BY ("" = sin autor)
+	fecha      time.Time
+}
+
+func (c captura) esDe(u outbound.UsuarioMovimientos) bool {
+	if c.uid != "" {
+		return c.uid == u.UID
 	}
-	defer func() { _ = rows.Close() }()
-	maximas := map[any]time.Time{}
+	return u.CobradorID > 0 && c.cobradorID == u.CobradorID
+}
+
+func (m *movimientos) pagos(ctx context.Context) ([]domain.Actividad, error) {
+	uids, err := m.uidsPorCreador(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Paso 1: una fila por (COBRADOR_ID, CREATED_BY) con su fecha máxima.
+	grupos, err := consultar(ctx, m.q, `
+SELECT pr.COBRADOR_ID, pr.CREATED_BY, MAX(pr.FECHA) FROM MSP_PAGOS_RECIBIDOS pr
+WHERE pr.FECHA >= ? AND pr.FECHA <= ? GROUP BY pr.COBRADOR_ID, pr.CREATED_BY`,
+		[]any{m.desde, m.hasta}, func(rows *sql.Rows) (grupoPago, error) {
+			var g grupoPago
+			var cob sql.NullInt64
+			var creador sql.NullString
+			var raw any
+			if err := rows.Scan(&cob, &creador, &raw); err != nil {
+				return g, err
+			}
+			g.cobrador, g.uid = int(cob.Int64), uids[strings.TrimSpace(creador.String)]
+			g.fecha, err = firebird.ScanUTCTime(raw)
+			return g, err
+		})
+	if err != nil {
+		return nil, err
+	}
+	candidata, fechas := m.fechasCandidatas(grupos)
+	// Paso 2: las capturas con esas fechas exactas.
+	var delasFechas []captura
+	for _, tanda := range tandas(fechas) {
+		cs, err := m.capturas(ctx, uids, `pr.FECHA IN (`+marcas(len(tanda))+`)`, tanda)
+		if err != nil {
+			return nil, err
+		}
+		delasFechas = append(delasFechas, cs...)
+	}
+	// Paso 3: validar los candidatos contra Actividad; si no sirven, retroceder.
+	var out []domain.Actividad
+	for i, u := range m.usuarios {
+		if candidata[i].IsZero() {
+			continue
+		}
+		var cands []captura
+		for _, c := range delasFechas {
+			if c.fecha.Equal(candidata[i]) && c.esDe(u) {
+				cands = append(cands, c)
+			}
+		}
+		act, err := m.primeraVisible(ctx, uids, u, cands, candidata[i])
+		if err != nil {
+			return nil, err
+		}
+		if act != nil {
+			out = append(out, *act)
+		}
+	}
+	return out, nil
+}
+
+// fechasCandidatas da, por usuario, la fecha máxima entre los grupos que le
+// tocan, y las fechas distintas listas para enlazar.
+func (m *movimientos) fechasCandidatas(grupos []grupoPago) ([]time.Time, []any) {
+	candidata := make([]time.Time, len(m.usuarios))
 	var fechas []any
 	vistas := map[time.Time]bool{}
-	for rows.Next() {
-		var clave, raw any
-		if err := rows.Scan(&clave, &raw); err != nil {
-			return nil, nil, firebird.MapError(err)
+	for i, u := range m.usuarios {
+		for _, g := range grupos {
+			ok := (g.uid != "" && g.uid == u.UID) || (g.uid == "" && u.CobradorID > 0 && g.cobrador == u.CobradorID)
+			if ok && g.fecha.After(candidata[i]) {
+				candidata[i] = g.fecha
+			}
 		}
-		t, err := firebird.ScanUTCTime(raw)
+		if !candidata[i].IsZero() && !vistas[candidata[i]] {
+			vistas[candidata[i]] = true
+			fechas = append(fechas, firebird.ToWallClock(candidata[i]))
+		}
+	}
+	return candidata, fechas
+}
+
+type grupoPago struct {
+	cobrador int
+	uid      string
+	fecha    time.Time
+}
+
+// uidsPorCreador resuelve MSP_USUARIOS.ID → FIREBASE_UID (tabla chica).
+func (m *movimientos) uidsPorCreador(ctx context.Context) (map[string]string, error) {
+	filas, err := consultar(ctx, m.q, `SELECT u.ID, u.FIREBASE_UID FROM MSP_USUARIOS u WHERE u.FIREBASE_UID IS NOT NULL`,
+		nil, func(rows *sql.Rows) ([2]string, error) {
+			var id, uid string
+			err := rows.Scan(&id, &uid)
+			return [2]string{strings.TrimSpace(id), strings.TrimSpace(uid)}, err
+		})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(filas))
+	for _, f := range filas {
+		out[f[0]] = f[1]
+	}
+	return out, nil
+}
+
+// capturas lee capturas con un filtro y sus argumentos.
+func (m *movimientos) capturas(ctx context.Context, uids map[string]string, filtro string, args []any) ([]captura, error) {
+	return consultar(ctx, m.q, `
+SELECT pr.ID, pr.IMPTE_DOCTO_CC_ID, pr.DOCTO_CC_ID, pr.COBRADOR_ID, pr.CREATED_BY, pr.FECHA
+FROM MSP_PAGOS_RECIBIDOS pr WHERE `+filtro, args, func(rows *sql.Rows) (captura, error) {
+		var c captura
+		var impte, docto, cob sql.NullInt64
+		var creador sql.NullString
+		var raw any
+		if err := rows.Scan(&c.id, &impte, &docto, &cob, &creador, &raw); err != nil {
+			return c, err
+		}
+		c.id, c.impte, c.docto, c.cobradorID = strings.TrimSpace(c.id), int(impte.Int64), int(docto.Int64), int(cob.Int64)
+		c.uid = uids[strings.TrimSpace(creador.String)]
+		var err error
+		c.fecha, err = firebird.ScanUTCTime(raw)
+		return c, err
+	})
+}
+
+// primeraVisible devuelve la actividad de la primera captura (de más reciente a
+// más antigua) que Actividad mostraría para u; nil si ninguna en el tope.
+func (m *movimientos) primeraVisible(
+	ctx context.Context, uids map[string]string, u outbound.UsuarioMovimientos, cands []captura, tope time.Time,
+) (*domain.Actividad, error) {
+	for vuelta := 0; ; vuelta++ {
+		if act, err := m.visibleDe(ctx, u, cands); err != nil || act != nil {
+			return act, err
+		}
+		if vuelta >= vueltasMaximas {
+			slog.Warn("desempenofb: último movimiento sin hallar captura visible; se deja vacío",
+				"vueltas", vuelta, "cobrador_id", u.CobradorID)
+			return nil, nil //nolint:nilnil // sin dato
+		}
+		anteriores, mas, err := m.anteriores(ctx, uids, u, tope)
+		if err != nil || !mas {
+			return nil, err
+		}
+		cands, tope = anteriores.propias, anteriores.corte
+	}
+}
+
+type lote struct {
+	propias []captura // las del usuario, de más reciente a más antigua
+	corte   time.Time // fecha de la más antigua leída
+}
+
+// anteriores lee el siguiente lote de capturas del usuario con FECHA < tope.
+// mas = false cuando ya no hay capturas que mirar (o no hay clave).
+func (m *movimientos) anteriores(
+	ctx context.Context, uids map[string]string, u outbound.UsuarioMovimientos, tope time.Time,
+) (lote, bool, error) {
+	filtro := `pr.FECHA >= ? AND pr.FECHA < ?`
+	args := []any{m.desde, firebird.ToWallClock(tope)}
+	var quien []string
+	if u.CobradorID > 0 {
+		quien = append(quien, `pr.COBRADOR_ID = ?`)
+		args = append(args, u.CobradorID)
+	}
+	var creadores []any
+	for id, uid := range uids {
+		if uid == u.UID && u.UID != "" {
+			creadores = append(creadores, id)
+		}
+	}
+	if len(creadores) > 0 {
+		quien = append(quien, `pr.CREATED_BY IN (`+marcas(len(creadores))+`)`)
+		args = append(args, creadores...)
+	}
+	if len(quien) == 0 {
+		return lote{}, false, nil
+	}
+	filtro += ` AND (` + strings.Join(quien, ` OR `) + `)`
+	todas, err := m.capturas(ctx, uids, filtro+` ORDER BY pr.FECHA DESC ROWS `+strconv.Itoa(lotePagosCandidatos), args)
+	if err != nil || len(todas) == 0 {
+		return lote{}, false, err
+	}
+	l := lote{corte: todas[len(todas)-1].fecha}
+	for _, c := range todas {
+		if c.esDe(u) {
+			l.propias = append(l.propias, c)
+		}
+	}
+	return l, true, nil
+}
+
+// visibleDe valida las capturas contra las sentencias de Actividad y devuelve
+// la actividad de la primera visible, de la zona y del usuario.
+func (m *movimientos) visibleDe(ctx context.Context, u outbound.UsuarioMovimientos, cands []captura) (*domain.Actividad, error) {
+	if len(cands) == 0 {
+		return nil, nil //nolint:nilnil // nada que validar
+	}
+	visibles, err := m.visiblesPorCaptura(ctx, u.ZonaID, cands)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cands { // ya vienen de más reciente a más antigua
+		a, ok := visibles[c.id]
+		if ok && domain.RegistradaPor(a, domain.UsuarioCobranza{UID: u.UID, CobradorID: u.CobradorID}) {
+			return &a, nil
+		}
+	}
+	return nil, nil //nolint:nilnil // ninguna visible
+}
+
+// visiblesPorCaptura corre las sentencias de Actividad (aplicados y pendientes)
+// SÓLO sobre las capturas dadas y devuelve, por id de captura, la actividad que
+// Actividad mostraría en la zona. Una captura cancelada, de otra zona, ya
+// resuelta o que no es la MIN(pr.ID) de su abono no aparece.
+func (m *movimientos) visiblesPorCaptura(ctx context.Context, zona int, cands []captura) (map[string]domain.Actividad, error) {
+	ids := make([]any, 0, len(cands))
+	var imptes, sinImpte []any
+	for _, c := range cands {
+		ids = append(ids, c.id)
+		switch {
+		case c.impte > 0:
+			imptes = append(imptes, c.impte)
+		case c.docto > 0:
+			sinImpte = append(sinImpte, c.docto)
+		}
+	}
+	// Abonos de las capturas ligadas sólo por DOCTO_CC_ID (capturas viejas).
+	if len(sinImpte) > 0 {
+		fs, err := consultar(ctx, m.q, `SELECT i.IMPTE_DOCTO_CC_ID FROM IMPORTES_DOCTOS_CC i WHERE i.DOCTO_CC_ID IN (`+marcas(len(sinImpte))+`)`,
+			sinImpte, func(rows *sql.Rows) (int, error) {
+				var n int
+				err := rows.Scan(&n)
+				return n, err
+			})
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		maximas[normalizarClave(clave)] = t
-		if !vistas[t] {
-			vistas[t] = true
-			fechas = append(fechas, firebird.ToWallClock(t))
+		for _, n := range fs {
+			imptes = append(imptes, n)
 		}
+	}
+	var filas []filaZona
+	if len(imptes) > 0 {
+		fs, err := leer(ctx, m.q, queryPagosAplicados(`p.IMPTE_DOCTO_CC_ID IN (`+marcas(len(imptes))+`)`), imptes, scanPagoAplicado)
+		if err != nil {
+			return nil, err
+		}
+		filas = append(filas, fs...)
+	}
+	fs, err := leer(ctx, m.q, queryPagosPendientes(`pr.ID IN (`+marcas(len(ids))+`)`), ids, scanPagoPendiente)
+	if err != nil {
+		return nil, err
+	}
+	filas = append(filas, fs...)
+	visibles := map[string]domain.Actividad{}
+	for _, f := range filas {
+		if f.clave.zona == zona && f.act.Pago != nil && f.act.Pago.PagoRecibidoID != "" {
+			visibles[f.act.Pago.PagoRecibidoID] = f.act
+		}
+	}
+	return visibles, nil
+}
+
+// ─── utilidades ──────────────────────────────────────────────────────────────
+
+func consultar[T any](ctx context.Context, q firebird.Querier, query string, args []any,
+	scan func(*sql.Rows) (T, error),
+) ([]T, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, firebird.MapError(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []T
+	for rows.Next() {
+		v, err := scan(rows)
+		if err != nil {
+			return nil, firebird.MapError(err)
+		}
+		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, firebird.MapError(err)
+		return nil, firebird.MapError(err)
 	}
-	return maximas, fechas, nil
-}
-
-// normalizarClave unifica los tipos con que el driver entrega la clave
-// (INTEGER → int/int64/int32, VARCHAR → string con relleno).
-func normalizarClave(k any) any {
-	switch v := k.(type) {
-	case int:
-		return int64(v)
-	case int32:
-		return int64(v)
-	case int64:
-		return v
-	case string:
-		return strings.TrimSpace(v)
-	case []byte:
-		return strings.TrimSpace(string(v))
-	}
-	return k
-}
-
-func aAny[T any](xs []T) []any {
-	out := make([]any, len(xs))
-	for i, x := range xs {
-		out[i] = x
-	}
-	return out
+	return out, nil
 }
 
 func tandas(xs []any) [][]any {
@@ -232,70 +477,3 @@ func tandas(xs []any) [][]any {
 }
 
 func marcas(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
-
-func leerMovimientos(ctx context.Context, q firebird.Querier, query string, args []any,
-	scan func(*sql.Rows) (domain.Actividad, error),
-) ([]domain.Actividad, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, firebird.MapError(err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []domain.Actividad
-	for rows.Next() {
-		a, err := scan(rows)
-		if err != nil {
-			return nil, firebird.MapError(err)
-		}
-		out = append(out, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, firebird.MapError(err)
-	}
-	return out, nil
-}
-
-func scanMovimientoPago(rows *sql.Rows) (domain.Actividad, error) {
-	var (
-		id                               string
-		impte, forma, concepto, cobrador sql.NullInt64
-		fechaRaw                         any
-		uid                              sql.NullString
-	)
-	if err := rows.Scan(&id, &impte, &forma, &concepto, &fechaRaw, &cobrador, &uid); err != nil {
-		return domain.Actividad{}, err
-	}
-	hora, err := firebird.ScanUTCTime(fechaRaw)
-	if err != nil {
-		return domain.Actividad{}, err
-	}
-	actID := domain.IDPagoPendiente(strings.TrimSpace(id))
-	if impte.Valid {
-		actID = domain.IDPagoAplicado(int(impte.Int64))
-	}
-	return domain.Actividad{
-		ID: actID, Tipo: domain.ClasificarTipoPago(int(forma.Int64), int(concepto.Int64)), Hora: hora,
-		RegistradoPor: domain.RegistradoPor{
-			UsuarioUID: strings.TrimSpace(uid.String), CobradorID: int(cobrador.Int64), Origen: domain.OrigenApp,
-		},
-	}, nil
-}
-
-func scanMovimientoVisita(rows *sql.Rows) (domain.Actividad, error) {
-	var (
-		id       string
-		fechaRaw any
-		cobrador int
-	)
-	if err := rows.Scan(&id, &fechaRaw, &cobrador); err != nil {
-		return domain.Actividad{}, err
-	}
-	hora, err := firebird.ScanUTCTime(fechaRaw)
-	if err != nil {
-		return domain.Actividad{}, err
-	}
-	return domain.Actividad{
-		ID: domain.IDVisita(strings.TrimSpace(id)), Tipo: domain.TipoVisita, Hora: hora,
-		RegistradoPor: domain.RegistradoPor{CobradorID: cobrador, Origen: domain.OrigenApp},
-	}, nil
-}

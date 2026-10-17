@@ -75,14 +75,19 @@ type CobrosLote interface {
 	CobrosSemana(ctx context.Context, us []domain.UsuarioCobranza) ([]domain.CobroSemana, error)
 }
 
+// UsuarioMovimientos es quien se consulta: su uid, su COBRADOR_ID y su zona.
+type UsuarioMovimientos struct {
+	UID        string
+	CobradorID int
+	ZonaID     int
+}
+
 // ConsultaMovimientos pide, para un lote de usuarios, lo que registraron en
-// [Desde, Hasta] (ambos incluidos). Un movimiento es de un usuario si coincide
-// su COBRADOR_ID o su FIREBASE_UID (la atribución final la hace el servicio).
+// [Desde, Hasta] (ambos incluidos) dentro de SU zona.
 type ConsultaMovimientos struct {
-	CobradorIDs []int
-	UIDs        []string
-	Desde       time.Time
-	Hasta       time.Time
+	Usuarios []UsuarioMovimientos
+	Desde    time.Time
+	Hasta    time.Time
 }
 
 // MovimientosRepo lee el último movimiento de los usuarios que el lote por
@@ -90,15 +95,13 @@ type ConsultaMovimientos struct {
 // los lotes: el servicio lo detecta por aserción de tipo y, si hace falta y no
 // está, falla con domain.ErrLoteIncompleto.
 type MovimientosRepo interface {
-	// MovimientosRecientes: lo que la app registró con hora en [Desde, Hasta],
-	// de más reciente a más antigua. Fuentes: capturas de pago
-	// (MSP_PAGOS_RECIBIDOS) y visitas (MSP_VISITAS). Se atribuye como
-	// domain.RegistradaPor: una captura con FIREBASE_UID (CREATED_BY) cuenta
-	// para ese uid; una sin uid, para su COBRADOR_ID; una visita, para su
-	// COBRADOR_ID. Basta con devolver, de cada clave pedida (uid o cobrador), su
-	// movimiento más reciente de cada fuente: el servicio se queda con el
-	// primero que le corresponde a cada usuario. Cada Actividad trae ID, Tipo,
-	// Hora y RegistradoPor{UsuarioUID, CobradorID, Origen: app}; nada más.
+	// MovimientosRecientes devuelve, de cada usuario consultado, la primera
+	// actividad que Actividad(uid) mostraría en [Desde, Hasta] de entre lo que
+	// él registró: misma visibilidad (abono vivo y concepto 87327/27969, o
+	// captura pendiente sin abono vivo), mismo id, hora, tipo y zona. Se
+	// atribuye como domain.RegistradaPor (uid de la captura; sin uid, su
+	// COBRADOR_ID; una visita, su COBRADOR_ID). Basta una por usuario; el
+	// servicio se queda con la más reciente que le corresponde a cada uno.
 	MovimientosRecientes(ctx context.Context, c ConsultaMovimientos) ([]domain.Actividad, error)
 }
 

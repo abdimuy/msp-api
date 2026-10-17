@@ -151,7 +151,7 @@ type actividadesMedidas struct {
 
 func (r actividadesMedidas) MovimientosRecientes(ctx context.Context, c outbound.ConsultaMovimientos) ([]domain.Actividad, error) {
 	var out []domain.Actividad
-	err := r.c.medir(fmt.Sprintf("movimientos (%d cobradores, %d uids)", len(c.CobradorIDs), len(c.UIDs)),
+	err := r.c.medir(fmt.Sprintf("movimientos (%d cobradores, %d uids)", len(c.Usuarios), len(c.Usuarios)),
 		func() int { return len(out) }, func() error {
 			var err error
 			out, err = r.ActividadesRepo.MovimientosRecientes(ctx, c)
@@ -519,9 +519,11 @@ func TestMedirUltimoMovimiento(t *testing.T) {
 	reales := cobradoresConVisitas(t, pool, desde, medAhora)
 	require.NotEmpty(t, reales, "control positivo: la base de dev debe tener visitas en el rango")
 	for _, n := range []int{len(reales), 5} {
-		c := outbound.ConsultaMovimientos{Desde: desde, Hasta: medAhora, CobradorIDs: reales[:n]}
-		for _, u := range e.us[:n] {
-			c.UIDs = append(c.UIDs, u.UID)
+		c := outbound.ConsultaMovimientos{Desde: desde, Hasta: medAhora}
+		for i := range n {
+			c.Usuarios = append(c.Usuarios, outbound.UsuarioMovimientos{
+				UID: e.us[i].UID, CobradorID: reales[i][0], ZonaID: reales[i][1],
+			})
 		}
 		for _, corrida := range []string{"fría", "tibia"} {
 			s0, t0 := sentencias.Load(), time.Now()
@@ -533,20 +535,20 @@ func TestMedirUltimoMovimiento(t *testing.T) {
 	}
 }
 
-func cobradoresConVisitas(t *testing.T, pool *firebird.Pool, desde, hasta time.Time) []int {
+func cobradoresConVisitas(t *testing.T, pool *firebird.Pool, desde, hasta time.Time) [][2]int {
 	t.Helper()
 	rows, err := pool.QueryContext(context.Background(), `
-SELECT FIRST 55 v.COBRADOR_ID FROM MSP_VISITAS v
+SELECT FIRST 55 v.COBRADOR_ID, v.ZONA_CLIENTE_ID FROM MSP_VISITAS v
 WHERE v.FECHA >= ? AND v.FECHA <= ? AND v.COBRADOR_ID > 0
-GROUP BY v.COBRADOR_ID ORDER BY COUNT(*) DESC, v.COBRADOR_ID`,
+GROUP BY v.COBRADOR_ID, v.ZONA_CLIENTE_ID ORDER BY COUNT(*) DESC, v.COBRADOR_ID`,
 		firebird.ToWallClock(desde), firebird.ToWallClock(hasta))
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
-	var ids []int
+	var ids [][2]int
 	for rows.Next() {
-		var id int
-		require.NoError(t, rows.Scan(&id))
-		ids = append(ids, id)
+		var id, zona int
+		require.NoError(t, rows.Scan(&id, &zona))
+		ids = append(ids, [2]int{id, zona})
 	}
 	require.NoError(t, rows.Err())
 	return ids
