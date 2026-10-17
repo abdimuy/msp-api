@@ -886,7 +886,7 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
 
 ---
 
-### E-VIS-027 · Simulación determinista del envío (P1 Tarea 16): I1–I4 se sostienen con el servidor de hoy, y un commit ambiguo deja una fila sin su archivo
+### E-VIS-027 · Simulación determinista del envío (P1 Tarea 16): I1–I3 e I3-foto se sostienen con el servidor de hoy, y un commit ambiguo deja una fila sin su archivo
 
 - **Nivel:** MEDIDO (simulación en proceso con el router y el servicio
   reales sobre fakes; subconjunto contra Firebird dev revertido) · **Estado:**
@@ -902,9 +902,16 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   con la opción A; la tabla de decisión replica `DecisionDeEnvio.kt` y
   `ExistenciaCompleta.kt` caso por caso, 52 casos en
   `internal/visitas/sim/testdata/casos-decision-envio.json` para la Tarea 17).
-  Invariantes: I1–I3 del spec §2.3 y I4 del dueño ("nunca CONFIRMADA con una
-  foto local que el servidor no tiene en disco"), verificados después de cada
-  acción por `Verificar`, que lee solo el historial JSONL.
+  Invariantes: I1–I3 del spec §2.3 e **I3-foto** del dueño ("nunca
+  CONFIRMADA con una foto local que el servidor no tiene en disco";
+  renombrado: el I4 del spec es otra cosa), verificados después de cada
+  acción por `Verificar`, que lee solo el historial JSONL y además exige
+  historial no vacío, `Paso` estrictamente creciente y un final por captura.
+  **No se modelan:** el I4 del spec (sync, digest y by-ids idénticos),
+  I5–I10, ni "con sus campos de compromiso" del I3 del spec (P2). **El I2 de
+  la simulación no se puede alcanzar en Go:** `estadoDe` devuelve un bool (la
+  base falsa es un mapa por PK) y no se modela "una captura con dos UUID";
+  la comprobación de "filas > 1" solo protege los historiales de Kotlin.
 - **Medido:** 2026-10-17, Mac del desarrollador, tras `go clean -testcache`:
   `FB_* go test ./internal/visitas/sim/ -race -p 1 -count=1 -rapid.checks=2000`
   → PASS (rapid 2,000 corridas con todas las fallas; 400 guiones
@@ -912,9 +919,11 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   Firebird dev dentro de `WithTestTransaction`). Residuo en dev:
   `SELECT COUNT(*) FROM MSP_VISITAS WHERE COBRADOR LIKE '%SIM_VISITAS_T16%'`
   → 0.
-- **Control positivo:** (a) once historiales malos hechos a mano ponen rojo a
-  `Verificar` con el invariante esperado; (b) la simulación se pone roja con
-  el clasificador de hoy (E-VIS-001, I3), sin la opción A (I4) y con la
+- **Control positivo:** (a) quince historiales malos hechos a mano ponen rojo a
+  `Verificar` con el invariante esperado (los cuatro de formato —vacío,
+  captura sin ningún final, pasos desordenados y repetidos— pasaban con la
+  primera versión de `Verificar`; comprobado rojo contra ella); (b) la simulación se pone roja con
+  el clasificador de hoy (E-VIS-001, I3), sin la opción A (I3-foto) y con la
   cabecera sobre una fila cortada (I3); (c) cobertura exigida: cada falla del
   catálogo, la retenida resuelta por candado (orden (c) de H11), la foto
   repuesta en una fila existente y la confirmación con fotos.
@@ -922,18 +931,29 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   una revertida con `git checkout` y `git diff` vacío):**
   | Mutación | Qué la caza |
   |---|---|
-  | quitar el nonce de `newStorageKeyVisita` | I4: A retenida antes de su transacción, B confirma, A se cancela y su limpieza borra el archivo de B (`mut-sin-nonce-h11`, `falla-retenida-antes-de-tx-se-cancela-h11`, guion 47, rapid) |
+  | quitar el nonce de `newStorageKeyVisita` | I3-foto: A retenida antes de su transacción, B confirma, A se cancela y su limpieza borra el archivo de B (`mut-sin-nonce-h11`, `falla-retenida-antes-de-tx-se-cancela-h11`, guion 47, rapid) |
   | quitar la reparación del reenvío (`planImagenes`) | vivacidad: la visita queda pendiente para siempre con la red reparada (6 semillas, guion 2, rapid; también la versión Firebird) |
-  | listar `imagen_ids` sin mirar el disco | I4: confirma una visita sin su archivo (5 semillas, guion 3, rapid; también la versión Firebird con `falla-get-sin-post-tras-archivo-borrado`) |
-  | quitar la opción A del teléfono | I4 y los 8 casos E-VIS-022 de la tabla |
-  | quitar la relectura de `borrarClavesSinReferencia` | **no la caza**: mutante equivalente mientras haya nonce (la clave candidata nunca es la que nombra una fila confirmada); INFERIDO |
+  | listar `imagen_ids` sin mirar el disco | I3-foto: confirma una visita sin su archivo (5 semillas, guion 3, rapid; también la versión Firebird con `falla-get-sin-post-tras-archivo-borrado`) |
+  | quitar la opción A del teléfono | I3-foto y los 8 casos E-VIS-022 de la tabla |
+  | quitar la relectura de `borrarClavesSinReferencia` | **la simulación no la caza** (equivalente en la simulación mientras haya nonce, porque `RunInTx` no reintenta el closure: la clave candidata nunca es la que nombra una fila confirmada); la caza la prueba de app `TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado` (MEDIDO por el revisor independiente) |
 - **Hallazgo (MEDIDO en la simulación, INFERIDO para Firebird real):** si el
   COMMIT confirma y el cliente recibe error, `RegistrarVisitaConImagenes`
   trata el error como fallo y `cleanupBlobs` borra el archivo de una fila ya
-  confirmada. Nada se pierde: el GET no lista la foto, el teléfono no la
-  confirma; con resguardo queda RESGUARDADA con la visita entera en la bandeja
-  (la fila de `MSP_VISITAS` existe sin su archivo hasta que la oficina la
-  reaplique); sin resguardo, el reenvío la repara. Fijado por
+  confirmada. El GET no lista la foto y el teléfono no la confirma (MEDIDO).
+  Que no se pierda depende de la rama:
+  - **Sin resguardo:** el teléfono reintenta y el reenvío repara el archivo
+    (MEDIDO, control positivo de la misma prueba).
+  - **Con resguardo:** queda RESGUARDADA con la visita entera en la bandeja y
+    la fila de `MSP_VISITAS` sin su archivo. La recuperación depende de que la
+    oficina reaplique y de que ese replay pase por la reparación (INFERIDO,
+    no modelado). **Riesgo:** la oficina ve la visita "ya aplicada" en
+    `MSP_VISITAS`, descarta el intento y la foto se pierde. Tampoco está
+    verificado que el teléfono conserve la foto local tras RESGUARDADA
+    (Tarea 11).
+  - **Pendiente:** se pidió al autor de la Tarea 4 que `cleanupBlobs` relea
+    la fila antes de borrar; si entra, esta rama con resguardo se cierra y
+    esta entrada se actualiza (la prueba de abajo debe cambiar de esperado).
+  Fijado por
   `TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda`. Lo volvería
   MEDIDO en Firebird cortar la conexión a la base justo después del COMMIT
   (Toxiproxy, Tarea 18).

@@ -144,13 +144,13 @@ func salidaTrasError(e Existencia, codigo int, captureConfirmed bool) SalidaDeEn
 type CasoDecision struct {
 	Origen          string            `json:"origen"`
 	Funcion         string            `json:"funcion"`
-	Enviada         string            `json:"enviada,omitempty"`
+	Enviada         string            `json:"enviada"`
 	Eco             *string           `json:"eco,omitempty"`
 	FotosPendientes []string          `json:"fotos_pendientes,omitempty"`
 	Get             *ResultadoGet     `json:"get,omitempty"`
 	Existencia      Existencia        `json:"existencia,omitempty"`
-	Codigo          int               `json:"codigo,omitempty"`
-	Cabecera        bool              `json:"cabecera,omitempty"`
+	Codigo          int               `json:"codigo"`
+	Cabecera        bool              `json:"cabecera"`
 	Respuesta       *VisitaEnServidor `json:"respuesta,omitempty"`
 	CodigoGet       *int              `json:"codigo_get,omitempty"`
 	Esperado        string            `json:"esperado"`
@@ -294,6 +294,7 @@ const rutaCasos = "testdata/casos-decision-envio.json"
 type archivoCasos struct {
 	Version int            `json:"version"`
 	Fuente  string         `json:"fuente"`
+	Nota    string         `json:"nota"`
 	Casos   []CasoDecision `json:"casos"`
 }
 
@@ -304,7 +305,10 @@ func TestTablaDecision_ArchivoCompartidoAlDia(t *testing.T) {
 	want, err := json.MarshalIndent(archivoCasos{
 		Version: 1,
 		Fuente:  "msp-api internal/visitas/sim/telefono_test.go casosDecision (DecisionDeEnvioTest.kt + ExistenciaCompletaTest.kt)",
-		Casos:   casosDecision,
+		Nota: "enviada, codigo y cabecera vienen SIEMPRE (\"\", 0, false si no aplican a la funcion); " +
+			"eco, fotos_pendientes, get, existencia, respuesta y codigo_get se omiten cuando son nulos o no aplican: " +
+			"ausente = null en eco/get/respuesta/codigo_get y lista vacia en fotos_pendientes",
+		Casos: casosDecision,
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)

@@ -64,7 +64,7 @@ func lista(v string) []string {
 	return strings.Split(v, ",")
 }
 
-// InvarianteError es el error de Verificar; Inv dice cuál (I1, I2, I3, I4).
+// InvarianteError es el error de Verificar; Inv dice cuál (I1, I2, I3, I3-foto).
 type InvarianteError struct {
 	Inv     string
 	Paso    int
@@ -100,15 +100,22 @@ func (v *vistaVisita) completaEnServidor() bool {
 // Verificar comprueba los invariantes sobre un historial, sin mirar nada más
 // que el historial (spec §8.6: verificador fuera de línea):
 //
-//   - I1 (spec §2.3): toda visita capturada termina pendiente en el teléfono,
-//     completa en el servidor (fila y cada foto con archivo) o con una fila
-//     ENTERA en la bandeja. Se mira en el evento final.
-//   - I2: una captura genera un solo UUID; el servidor nunca tiene dos filas.
+//   - formato: el historial no está vacío y Paso es estrictamente creciente;
+//   - I1 (spec §2.3): toda visita capturada tiene un evento final y termina
+//     pendiente en el teléfono, completa en el servidor (fila y cada foto con
+//     archivo) o con una fila ENTERA en la bandeja;
+//   - I2: una captura aparece una sola vez y el servidor nunca informa dos
+//     filas. En la simulación Go esto último no se puede alcanzar (estadoDe
+//     devuelve un bool y no se modela "una captura con dos UUID"): solo
+//     protege los historiales de Kotlin (Tarea 17);
 //   - I3: una marca_confirmada exige que, en ese paso, el servidor tenga la
-//     visita completa; una marca_resguardada, una fila entera en la bandeja.
-//   - I4 (pedido del dueño): nunca CONFIRMADA en el teléfono con una foto
+//     visita completa; una marca_resguardada, una fila entera en la bandeja;
+//   - I3-foto (pedido del dueño): nunca CONFIRMADA en el teléfono con una foto
 //     local que el servidor no tiene en disco. Se mira en la marca y en cada
 //     cambio posterior del servidor mientras siga confirmada.
+//
+// NO se modelan: el I4 del spec (sync, digest y by-ids idénticos), I5–I10, ni
+// la parte "con sus campos de compromiso" del I3 del spec (P2).
 //
 // La firma difiere de la del plan (mapas aparte): el estado del servidor y de
 // la bandeja viaja en el propio historial (eventos servidor y bandeja), para
@@ -123,8 +130,15 @@ func Verificar(h []Evento) error {
 		}
 		return v, nil
 	}
-	hayFinal := false
-	for _, e := range h {
+	if len(h) == 0 {
+		return &InvarianteError{"formato", 0, "", "historial vacío"}
+	}
+	pasoAnterior := 0
+	for i, e := range h {
+		if i > 0 && e.Paso <= pasoAnterior {
+			return &InvarianteError{"formato", e.Paso, e.VisitaID, fmt.Sprintf("paso %d después de %d: los pasos deben crecer", e.Paso, pasoAnterior)}
+		}
+		pasoAnterior = e.Paso
 		c := campos(e.Detalle)
 		switch e.Tipo {
 		case evCaptura:
@@ -144,7 +158,7 @@ func Verificar(h []Evento) error {
 				return &InvarianteError{"I2", e.Paso, e.VisitaID, "el servidor tiene la visita más de una vez"}
 			}
 			if v.estado == "confirmada" && !v.completaEnServidor() {
-				return &InvarianteError{"I4", e.Paso, e.VisitaID, "confirmada en el teléfono y el servidor ya no la tiene completa: " + e.Detalle}
+				return &InvarianteError{"I3-foto", e.Paso, e.VisitaID, "confirmada en el teléfono y el servidor ya no la tiene completa: " + e.Detalle}
 			}
 		case evBandeja:
 			v, err := get(e)
@@ -163,7 +177,7 @@ func Verificar(h []Evento) error {
 				return &InvarianteError{"I3", e.Paso, e.VisitaID, "confirmada sin estar en el servidor"}
 			}
 			if !v.completaEnServidor() {
-				return &InvarianteError{"I4", e.Paso, e.VisitaID, fmt.Sprintf("confirmada con fotos %v y en disco solo %v", v.fotos, v.enDisco)}
+				return &InvarianteError{"I3-foto", e.Paso, e.VisitaID, fmt.Sprintf("confirmada con fotos %v y en disco solo %v", v.fotos, v.enDisco)}
 			}
 			v.estado = "confirmada"
 		case evResguardo:
@@ -182,7 +196,6 @@ func Verificar(h []Evento) error {
 			}
 			v.estado = "pendiente"
 		case evFinal:
-			hayFinal = true
 			v, err := get(e)
 			if err != nil {
 				return err
@@ -200,11 +213,9 @@ func Verificar(h []Evento) error {
 			return &InvarianteError{"formato", e.Paso, e.VisitaID, "tipo desconocido " + strconv.Quote(e.Tipo)}
 		}
 	}
-	if hayFinal {
-		for _, id := range orden {
-			if !vs[id].finalVisto {
-				return &InvarianteError{"I1", 0, id, "capturada y sin estado final"}
-			}
+	for _, id := range orden {
+		if !vs[id].finalVisto {
+			return &InvarianteError{"I1", 0, id, "capturada y sin estado final"}
 		}
 	}
 	return nil
@@ -276,7 +287,7 @@ var historialesMalos = []struct {
 	{"resguardada con la fila cortada (E-VIS-024)", "I3", []Evento{
 		{1, evCaptura, "a", "fotos="}, {2, evBandeja, "a", "http=400 entera=0 cabecera=1"}, {3, evResguardo, "a", ""},
 	}},
-	// Con I3 e I4 en cada marca y cada cambio del servidor, una visita que
+	// Con I3 e I3-foto en cada marca y cada cambio del servidor, una visita que
 	// termina perdida se caza antes de su evento final: aquí, en la marca.
 	{"visita perdida: ni pendiente, ni servidor, ni bandeja", "I3", []Evento{
 		{1, evCaptura, "a", "fotos="}, {2, evConfirmada, "a", ""}, {3, evFinal, "a", "confirmada"},
@@ -284,16 +295,26 @@ var historialesMalos = []struct {
 	{"capturada sin estado final", "I1", []Evento{
 		{1, evCaptura, "a", "fotos="}, {2, evCaptura, "b", "fotos="}, {3, evFinal, "a", "pendiente"},
 	}},
+	{"historial vacío", "formato", []Evento{}},
+	{"captura sin ningún final", "I1", []Evento{
+		{1, evCaptura, "a", "fotos="},
+	}},
+	{"pasos desordenados", "formato", []Evento{
+		{2, evCaptura, "a", "fotos="}, {1, evFinal, "a", "pendiente"},
+	}},
+	{"pasos repetidos", "formato", []Evento{
+		{1, evCaptura, "a", "fotos="}, {1, evFinal, "a", "pendiente"},
+	}},
 	{"capturada dos veces", "I2", []Evento{
 		{1, evCaptura, "a", "fotos="}, {2, evCaptura, "a", "fotos="},
 	}},
 	{"dos filas en el servidor", "I2", []Evento{
 		{1, evCaptura, "a", "fotos="}, {2, evServidor, "a", "filas=2 fotos="},
 	}},
-	{"confirmada con una foto sin archivo (E-VIS-022)", "I4", []Evento{
+	{"confirmada con una foto sin archivo (E-VIS-022)", "I3-foto", []Evento{
 		{1, evCaptura, "a", "fotos=f1,f2"}, {2, evServidor, "a", "filas=1 fotos=f1"}, {3, evConfirmada, "a", ""},
 	}},
-	{"el archivo desaparece después de confirmar (H11, E-VIS-004)", "I4", []Evento{
+	{"el archivo desaparece después de confirmar (H11, E-VIS-004)", "I3-foto", []Evento{
 		{1, evCaptura, "a", "fotos=f1"},
 		{2, evServidor, "a", "filas=1 fotos=f1"},
 		{3, evConfirmada, "a", ""},

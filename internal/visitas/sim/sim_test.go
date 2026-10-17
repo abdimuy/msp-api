@@ -577,7 +577,15 @@ func (m *mundo) finales() []Evento {
 	return out
 }
 
-func (m *mundo) verificar() error { return Verificar(m.finales()) }
+// verificar corre Verificar sobre lo que va del historial más los finales de
+// hoy. Un mundo sin ningún evento todavía no tiene nada que verificar (Verificar
+// rechaza el historial vacío, que en disco sería un archivo roto).
+func (m *mundo) verificar() error {
+	if len(m.h) == 0 {
+		return nil
+	}
+	return Verificar(m.finales())
+}
 
 // repararRedYDrenar quita todas las fallas, suelta la retenida y deja que el
 // worker corra hasta que nada cambie.
@@ -600,7 +608,7 @@ var (
 	errSemilla             = &simError{"semilla"}
 )
 
-// verificarFinal exige I1–I4 y, con la red reparada, que no quede pendiente
+// verificarFinal exige I1–I3 e I3-foto y, con la red reparada, que no quede pendiente
 // ninguna visita salvo las que el servidor no puede guardar ni rechazar con
 // custodia (413 _to_capture: el teléfono la conserva para siempre, a propósito).
 func (m *mundo) verificarFinal() error {
@@ -804,7 +812,7 @@ func propiedad(o opcionesMundo) func(*rapid.T) {
 
 func guardarHistorial(t interface{ Logf(string, ...any) }, m *mundo) {
 	dir := os.Getenv("SIM_HISTORIAL_DIR")
-	if dir == "" {
+	if dir == "" || len(m.h) == 0 {
 		return
 	}
 	sum := sha256.Sum256([]byte(m.guionJSON()))
@@ -816,7 +824,7 @@ func guardarHistorial(t interface{ Logf(string, ...any) }, m *mundo) {
 
 // TestSim_EnvioDeVisitas es la simulación (spec §8.1) con rapid
 // (StateMachineActions): capturas, intentos con fallas, reconciliaciones,
-// procesos muertos, retenidas y archivos que desaparecen, con I1–I4
+// procesos muertos, retenidas y archivos que desaparecen, con I1–I3 e I3-foto
 // verificados después de CADA acción, y al final la red reparada y la
 // exigencia de que nada quede pendiente sin razón. Es la parte exploradora:
 // su semilla cambia en cada corrida. Lo que tiene que salir siempre igual
@@ -873,7 +881,7 @@ func todasLasFallas() []Falla {
 }
 
 // TestSim_Cobertura corre 400 guiones deterministas con todas las fallas,
-// verifica I1–I4 en cada paso y exige que la simulación haya alcanzado cada
+// verifica I1–I3 e I3-foto en cada paso y exige que la simulación haya alcanzado cada
 // falla y cada salida. Es el control positivo de la simulación misma: una
 // corrida verde que nunca retuvo una petición no prueba nada sobre H11.
 func TestSim_Cobertura(t *testing.T) {
@@ -930,7 +938,7 @@ func TestSim_ControlPositivo_DefectoH1EsCazado(t *testing.T) {
 // confirma una visita cuyo archivo ya no está (E-VIS-022).
 func TestSim_ControlPositivo_SinOpcionAEsCazado(t *testing.T) {
 	t.Parallel()
-	rojoEn(t, opcionesMundo{sinOpcionA: true}, "I4")
+	rojoEn(t, opcionesMundo{sinOpcionA: true}, "I3-foto")
 }
 
 // TestSim_ControlPositivo_CabeceraConCuerpoCortadoEsCazada: con la cabecera
@@ -1068,11 +1076,13 @@ func TestSim_ControlPositivo_SinTopeConDefectoH1(t *testing.T) {
 // cliente de Firebird recibe error (commit ambiguo): el servicio trata el
 // error como fallo y su cleanupBlobs borra el archivo de una fila YA
 // confirmada (registrar_visita_con_imagenes.go, rama de error de
-// persistVisitaConImagenes). Nada se pierde: el GET no lista la foto
-// (E-VIS-022), el teléfono no confirma, y con resguardo la visita queda
-// entera en la bandeja; sin resguardo, el reenvío repara el archivo
-// (E-VIS-004). Si esto cambia (p. ej. el servicio deja de limpiar tras un
-// commit ambiguo), esta prueba lo dice. E-VIS-027.
+// persistVisitaConImagenes). El GET no lista la foto (E-VIS-022) y el
+// teléfono no confirma. Sin resguardo, el reenvío repara el archivo
+// (E-VIS-004, MEDIDO aquí). Con resguardo la visita queda entera en la
+// bandeja, pero recuperarla depende de que la oficina reaplique (no
+// modelado) y la foto se pierde si la descarta por ver la visita "ya
+// aplicada". Si cleanupBlobs pasa a releer la fila antes de borrar, esta
+// prueba debe cambiar de esperado (fila con archivo). E-VIS-027.
 func TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda(t *testing.T) {
 	t.Parallel()
 	m := nuevoMundo(27, [numFallas]float64{})
