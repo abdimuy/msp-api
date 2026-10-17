@@ -1,0 +1,11 @@
+{
+  "nombre": "foto-tardia-antes-de-la-marca",
+  "por": "carrera: una foto con archivo se inserta en la visita después de que el worker leyó sus pendientes y antes de confirmar. Con msp-app-kt 06f2d937 la visita se confirma sin esa foto y la foto no se manda nunca (I3-foto). Queda verde con la relectura de pendientes antes de confirmar; cuando ese arreglo entre en el worker real, poner releerAntesDeConfirmar = true por omisión y mover esta semilla a testdata/semillas.",
+  "semilla": 2001,
+  "acciones": [
+    {"accion": "capturar", "m": 1},
+    {"accion": "foto_tardia"},
+    {"accion": "intentar", "fallas": ["ninguna"]}
+  ],
+  "exige": ["falla foto_tardia", "foto_agregada"]
+}

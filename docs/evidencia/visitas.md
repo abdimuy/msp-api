@@ -957,6 +957,29 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   `TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda`. Lo volvería
   MEDIDO en Firebird cortar la conexión a la base justo después del COMMIT
   (Toxiproxy, Tarea 18).
+- **Alineado con el worker real de la Tarea 11 (msp-app-kt `06f2d937`,
+  LEÍDO en `PendingVisitsWorker.enviarV3/tras2xx/trasError`, 2026-10-17):**
+  las pendientes se leen una vez; viajan solo las que tienen archivo local;
+  tras un 2xx con eco `imagen_ids` debe traer las que VIAJARON y solo esas se
+  estampan (una sin archivo se queda pendiente y no bloquea); tras un error o
+  un 2xx sin eco la existencia exige TODAS las pendientes. I3-foto cuenta solo
+  las fotos que tuvieron archivo local: una sin archivo no la puede entregar
+  ningún reenvío. Una marca de 0 filas reintenta en el worker; en el modelo
+  no ocurre. Semillas: `foto-sin-archivo-no-bloquea` y
+  `foto-sin-archivo-tras-error-exige-todas`; mutaciones de modelo cazadas:
+  exigir todas las pendientes tras el 2xx (vivacidad) y solo las que viajaron
+  tras el error (la semilla de "exige todas").
+- **Carrera de la foto tardía (MEDIDO en la simulación, 2026-10-17):** una
+  foto con archivo insertada después de que el worker leyó las pendientes y
+  antes de la marca. Con el worker de `06f2d937` la visita se confirma sin
+  esa foto y la foto no se manda nunca: viola I3-foto
+  (`testdata/semillas-pendientes/foto-tardia-antes-de-la-marca.json`,
+  `TestSim_FotoTardia_SemillaPendiente`, que exige el rojo hoy). Con la
+  relectura de pendientes antes de confirmar (arreglo pendiente de entrar)
+  queda verde; cuando entre, `releerAntesDeConfirmar` pasa a true y la
+  semilla a `testdata/semillas`. Que la carrera ocurra en el teléfono real
+  (que se pueda insertar una foto en una visita mientras el worker la envía)
+  es INFERIDO.
 - **Sin verificar:** el middleware real de captura y el tope de 413 (son las
   ramas 6b sin integrar; aquí van modelados); el worker Kotlin real (Tarea
   17); en la versión Firebird no hay retenidas, candados ni commits que

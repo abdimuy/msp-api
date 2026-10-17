@@ -34,6 +34,7 @@ type Accion struct {
 	N      int      `json:"n,omitempty"`
 	M      int      `json:"m,omitempty"`
 	Si     bool     `json:"si,omitempty"`
+	K      int      `json:"k,omitempty"`
 	Fallas []string `json:"fallas,omitempty"`
 }
 
@@ -137,18 +138,50 @@ func (m *mundo) observar() {
 
 // ─── Acciones ──────────────────────────────────────────────────────────────
 
-func (m *mundo) capturar(rechazable bool, p peso, fotos int) string {
-	m.guion.Acciones = append(m.guion.Acciones, Accion{Nombre: "capturar", N: int(p), M: fotos, Si: rechazable})
+// capturar crea una visita con fotos con archivo local y sinArchivo fotos
+// cuya fila existe pero cuyo archivo no (se omiten del envío).
+func (m *mundo) capturar(rechazable bool, p peso, fotos, sinArchivo int) string {
+	m.guion.Acciones = append(m.guion.Acciones, Accion{Nombre: "capturar", N: int(p), M: fotos, Si: rechazable, K: sinArchivo})
 	id := m.nuevoUUID()
-	v := &VisitaLocal{ID: id, Fotos: map[string]bool{}, Rechazable: rechazable, Peso: p}
+	v := &VisitaLocal{ID: id, Fotos: map[string]*FotoLocal{}, Rechazable: rechazable, Peso: p}
+	var sin []string
 	for range fotos {
-		v.Fotos[m.nuevoUUID()] = false
+		v.Fotos[m.nuevoUUID()] = &FotoLocal{Archivo: true}
 	}
+	for range sinArchivo {
+		f := m.nuevoUUID()
+		v.Fotos[f] = &FotoLocal{}
+		sin = append(sin, f)
+	}
+	slices.Sort(sin)
 	m.tel.salida[id] = v
 	m.tel.orden = append(m.tel.orden, id)
-	m.evento(evCaptura, id, "fotos="+strings.Join(v.pendientes(), ","))
+	m.evento(evCaptura, id, "fotos="+strings.Join(v.pendientes(), ",")+" sin_archivo="+strings.Join(sin, ","))
 	m.ultimoSrv[id] = "filas=0 fotos="
 	return id
+}
+
+// agregarFoto inserta una foto en una visita pendiente entre intentos.
+func (m *mundo) agregarFoto(cual int, archivo bool) {
+	m.guion.Acciones = append(m.guion.Acciones, Accion{Nombre: "agregar_foto", N: cual, Si: archivo})
+	pend := m.tel.pendientes()
+	if len(pend) == 0 {
+		return
+	}
+	m.insertarFoto(m.tel.salida[pend[cual%len(pend)]], archivo)
+}
+
+func (m *mundo) insertarFoto(v *VisitaLocal, archivo bool) {
+	f := m.nuevoUUID()
+	v.Fotos[f] = &FotoLocal{Archivo: archivo}
+	m.evento(evFotoAgregada, v.ID, "foto="+f+" archivo="+btoa(archivo))
+}
+
+// fotoTardia arma la carrera: en el próximo intento se inserta una foto
+// después de leer las pendientes y antes de la marca.
+func (m *mundo) fotoTardia() {
+	m.guion.Acciones = append(m.guion.Acciones, Accion{Nombre: "foto_tardia"})
+	m.tel.fotoTardiaProxima = true
 }
 
 func (m *mundo) intentarUna(cual int, forzadas []string) {
@@ -221,7 +254,7 @@ func (m *mundo) reconciliarPendientes() {
 	for _, id := range ids {
 		v := m.tel.salida[id]
 		if slices.Contains(existentes, id) && len(v.pendientes()) == 0 {
-			m.marcar(v, Confirmada)
+			m.marcar(v, Confirmada, nil)
 		}
 	}
 }
@@ -252,7 +285,7 @@ func (m *mundo) reconciliacionInversa() {
 			v.Guardado, v.ConfirmadaEn, v.ResguardadaEn = false, nil, nil
 			m.evento(evDevuelta, id, "")
 		case v.ConfirmadaEn == nil && len(v.pendientes()) == 0:
-			m.marcar(v, Confirmada)
+			m.marcar(v, Confirmada, nil)
 		}
 	}
 }
@@ -330,8 +363,8 @@ func (m *mundo) sortearServidor() FallasServidor {
 func (m *mundo) destinoRetenida() bool { return m.red.entero(2) == 0 }
 
 // enviar hace pasar el POST por la red. io=true: el teléfono no recibió nada.
-func (m *mundo) enviar(v *VisitaLocal) (Respuesta, bool) {
-	req := m.peticion(v)
+func (m *mundo) enviar(v *VisitaLocal, viajan []string) (Respuesta, bool) {
+	req := m.peticion(v, viajan)
 	perder := m.pasaFalla(PerderPeticion)
 	proxy := m.pasaFalla(Proxy200Ajeno)
 	caido := m.pasaFalla(Status503)
@@ -342,7 +375,7 @@ func (m *mundo) enviar(v *VisitaLocal) (Respuesta, bool) {
 	verCorte := m.red.entero(2) == 0
 	// Sin fotos no hay transacción, ni blob, ni archivo que borrar: esas
 	// fallas no aplican y no se anotan. Una sola retenida a la vez.
-	if len(v.pendientes()) == 0 {
+	if len(viajan) == 0 {
 		fs.RetenerEn, fs.BorrarTrasCommit, fs.StoreFallaEn = puntoNinguno, false, 0
 	}
 	if m.srv.retenida != nil {
@@ -445,8 +478,18 @@ func (m *mundo) getExistencia(id string) *ResultadoGet {
 	return out
 }
 
-// intento replica el worker v3 (plan Tarea 11 con la opción A). Sin tope de
-// intentos: REINTENTA no tiene fin (spec §4.2-4).
+// intento replica el worker v3 real (msp-app-kt 06f2d937,
+// PendingVisitsWorker.enviarV3/tras2xx/trasError), con la opción A. Sin tope
+// de intentos: REINTENTA no tiene fin (spec §4.2-4).
+//
+//   - Lee las pendientes UNA vez al empezar; viajan las que tienen archivo.
+//   - 2xx con eco: decide salidaTras2xx con las fotos que VIAJARON; al
+//     confirmar estampa solo esas (una omitida sin archivo se queda pendiente
+//     y no bloquea).
+//   - 2xx sin eco o error: decide la existencia con TODAS las pendientes leídas.
+//   - Una marca que afecta 0 filas reintenta (confirmarTrasSubida/resguardar);
+//     en el modelo no ocurre: la visita no se borra ni se marca por otro lado
+//     durante el intento.
 func (m *mundo) intento(id string, forzadas []string) {
 	v := m.tel.salida[id]
 	if v.estado() != "pendiente" {
@@ -456,8 +499,9 @@ func (m *mundo) intento(id string, forzadas []string) {
 	defer m.forzar(nil)
 	v.Intentos++
 	pend := v.pendientes()
-	m.evento(evEnvio, id, "intento="+strconv.Itoa(v.Intentos)+" multipart="+btoa(len(pend) > 0))
-	resp, io := m.enviar(v)
+	viajan := v.viajan(pend)
+	m.evento(evEnvio, id, "intento="+strconv.Itoa(v.Intentos)+" multipart="+btoa(len(viajan) > 0))
+	resp, io := m.enviar(v, viajan)
 	if io {
 		m.evento(evRespuesta, id, "io")
 	} else {
@@ -467,6 +511,11 @@ func (m *mundo) intento(id string, forzadas []string) {
 		}
 		m.evento(evRespuesta, id, "http="+strconv.Itoa(resp.Status)+" eco="+eco+" cabecera="+btoa(resp.Cabecera != ""))
 	}
+	if m.tel.fotoTardiaProxima {
+		m.tel.fotoTardiaProxima = false
+		m.evento(evFalla, id, "foto_tardia")
+		m.insertarFoto(v, true)
+	}
 	if m.tel.defectoH1 {
 		m.decidirH1(v, resp, io)
 		return
@@ -475,45 +524,57 @@ func (m *mundo) intento(id string, forzadas []string) {
 		return // red: REINTENTA, sin GET (Tarea 11)
 	}
 	var s SalidaDeEnvio
+	estampar := pend
 	if resp.Status >= 200 && resp.Status <= 299 {
-		var g *ResultadoGet
-		ecoBueno := resp.Eco != nil && *resp.Eco == id
-		switch {
-		case m.tel.sinOpcionA:
-			s = salidaTras2xx(id, resp.Eco, nil, nil)
-		default:
-			if ecoBueno && len(pend) > 0 {
-				g = m.getExistencia(id)
-			}
-			s = salidaTras2xx(id, resp.Eco, pend, g)
-		}
-		if s == Reintenta && !ecoBueno {
-			s = m.verificarYDecidir(v, http.StatusOK, false)
-		}
+		s, estampar = m.tras2xx(v, resp, pend, viajan)
 	} else {
-		s = m.verificarYDecidir(v, resp.Status, resp.Cabecera != "")
+		s = m.verificarYDecidir(v, pend, resp.Status, resp.Cabecera != "")
 	}
 	if m.tel.matarAntesDeMarcar {
 		m.tel.matarAntesDeMarcar = false
 		m.evento(evFalla, id, "proceso_muerto_antes_de_marcar")
 		return
 	}
-	m.marcar(v, s)
+	if s == Confirmada && m.tel.releerAntesDeConfirmar && !slices.Equal(v.pendientes(), pend) {
+		m.evento(evFalla, id, "relectura_foto_nueva")
+		return // REINTENTA: apareció una foto que este envío no llevó
+	}
+	m.marcar(v, s, estampar)
 }
 
-func (m *mundo) verificarYDecidir(v *VisitaLocal, codigo int, cab bool) SalidaDeEnvio {
+// tras2xx es PendingVisitsWorker.tras2xx: decide con las fotos que viajaron
+// y, al confirmar, estampa solo esas. Sin eco del mismo id decide la
+// existencia con todas las pendientes.
+func (m *mundo) tras2xx(v *VisitaLocal, resp Respuesta, pend, viajan []string) (SalidaDeEnvio, []string) {
+	ecoBueno := resp.Eco != nil && *resp.Eco == v.ID
+	if m.tel.sinOpcionA {
+		return salidaTras2xx(v.ID, resp.Eco, nil, nil), viajan
+	}
+	var g *ResultadoGet
+	if ecoBueno && len(viajan) > 0 {
+		g = m.getExistencia(v.ID)
+	}
+	if s := salidaTras2xx(v.ID, resp.Eco, viajan, g); s != Reintenta || ecoBueno {
+		return s, viajan
+	}
+	return m.verificarYDecidir(v, pend, http.StatusOK, false), pend
+}
+
+func (m *mundo) verificarYDecidir(v *VisitaLocal, pend []string, codigo int, cab bool) SalidaDeEnvio {
 	g := m.getExistencia(v.ID)
-	return salidaTrasError(existenciaCompleta(v.ID, g.Visita, v.pendientes(), g.Codigo), codigo, cab)
+	return salidaTrasError(existenciaCompleta(v.ID, g.Visita, pend, g.Codigo), codigo, cab)
 }
 
-func (m *mundo) marcar(v *VisitaLocal, s SalidaDeEnvio) {
+// marcar aplica la salida. estampar son las fotos a las que se pone
+// SUBIDA_EN (y cuyo archivo local se borra) al confirmar.
+func (m *mundo) marcar(v *VisitaLocal, s SalidaDeEnvio, estampar []string) {
 	m.ahora = m.ahora.Add(time.Minute)
 	t := m.ahora
 	switch s {
 	case Confirmada:
 		v.Guardado, v.ConfirmadaEn = true, &t
-		for f := range v.Fotos {
-			v.Fotos[f] = true // SUBIDA_EN; después de CONFIRMADA el teléfono puede borrar el archivo
+		for _, f := range estampar {
+			v.Fotos[f].Subida, v.Fotos[f].Archivo = true, false
 		}
 		m.evento(evConfirmada, v.ID, "")
 	case Resguardada:
@@ -528,17 +589,17 @@ func (m *mundo) decidirH1(v *VisitaLocal, r Respuesta, io bool) {
 	switch {
 	case io:
 	case r.Status >= 200 && r.Status <= 299:
-		m.marcar(v, Confirmada)
+		m.marcar(v, Confirmada, nil)
 	case r.Status == 401 || r.Status == 408 || r.Status == 425 || r.Status == 429:
 	case r.Status >= 500 && v.Intentos < 10:
 	case r.Status >= 400:
-		m.marcar(v, Resguardada)
+		m.marcar(v, Resguardada, nil)
 	}
 }
 
 // ─── El cuerpo ─────────────────────────────────────────────────────────────
 
-func (m *mundo) peticion(v *VisitaLocal) Peticion {
+func (m *mundo) peticion(v *VisitaLocal, viajan []string) Peticion {
 	tipo := "No se encontraba"
 	if v.Rechazable {
 		tipo = "Visita inventada" // fuera del catálogo: 422 visita_tipo_invalido real
@@ -546,7 +607,7 @@ func (m *mundo) peticion(v *VisitaLocal) Peticion {
 	datos := `{"id":"` + v.ID + `","cliente_id":11486,"cobrador_id":42,"cobrador":"Ramírez García, Jorge (SIM_VISITAS_T16)",` +
 		`"forma_cobro_id":87327,"lat":19.432608,"lng":-99.133209,"nota":"María salió, vuelve mañana",` +
 		`"tipo_visita":"` + tipo + `","zona_cliente_id":7,"fecha":"` + m.fecha.Format(time.RFC3339) + `"}`
-	pend := v.pendientes()
+	pend := viajan
 	if len(pend) == 0 {
 		return Peticion{VisitaID: v.ID, Cuerpo: []byte(datos), ContentType: "application/json", Peso: v.Peso}
 	}
@@ -626,7 +687,11 @@ func (m *mundo) verificarFinal() error {
 func (m *mundo) aplicar(a Accion) {
 	switch a.Nombre {
 	case "capturar":
-		m.capturar(a.Si, peso(a.N), a.M)
+		m.capturar(a.Si, peso(a.N), a.M, a.K)
+	case "agregar_foto":
+		m.agregarFoto(a.N, a.Si)
+	case "foto_tardia":
+		m.fotoTardia()
 	case "intentar":
 		m.intentarUna(a.N, a.Fallas)
 	case "matar":
@@ -653,7 +718,11 @@ func (q *maquina) Capturar(t *rapid.T) {
 	if rapid.IntRange(0, 5).Draw(t, "peso_raro") != 0 {
 		p = pesoNormal
 	}
-	q.m.capturar(rapid.IntRange(0, 4).Draw(t, "rechazable") == 0, p, rapid.IntRange(0, 2).Draw(t, "fotos"))
+	sin := 0
+	if rapid.IntRange(0, 5).Draw(t, "con_foto_sin_archivo") == 0 {
+		sin = 1
+	}
+	q.m.capturar(rapid.IntRange(0, 4).Draw(t, "rechazable") == 0, p, rapid.IntRange(0, 2).Draw(t, "fotos"), sin)
 }
 
 func (q *maquina) Intentar(t *rapid.T) { q.m.intentarUna(rapid.IntRange(0, 1000).Draw(t, "cual"), nil) }
@@ -673,6 +742,12 @@ func (q *maquina) ReintentarLaRetenida(*rapid.T) {
 }
 
 func (q *maquina) ReconciliarPendientes(*rapid.T) { q.m.reconciliarPendientes() }
+
+// AgregarFoto inserta una foto (con o sin archivo) en una visita pendiente
+// entre intentos.
+func (q *maquina) AgregarFoto(t *rapid.T) {
+	q.m.agregarFoto(rapid.IntRange(0, 1000).Draw(t, "cual"), rapid.IntRange(0, 3).Draw(t, "sin_archivo") != 0)
+}
 func (q *maquina) ReconciliacionInversa(*rapid.T) { q.m.reconciliacionInversa() }
 func (q *maquina) MatarProceso(*rapid.T)          { q.m.matarProceso() }
 func (q *maquina) LiberarRetenida(t *rapid.T)     { q.m.liberarRetenida(rapid.Bool().Draw(t, "sigue")) }
@@ -722,12 +797,16 @@ func probDe(t *rapid.T) [numFallas]float64 {
 // opcionesMundo permite a los controles positivos activar un defecto.
 type opcionesMundo struct {
 	defectoH1, sinOpcionA, cabeceraConCuerpoCortado bool
+	// releer activa la relectura de pendientes antes de confirmar (arreglo
+	// pendiente del worker real; ver Telefono.releerAntesDeConfirmar).
+	releer bool
 }
 
 func (o opcionesMundo) aplicar(m *mundo) {
 	m.tel.defectoH1 = o.defectoH1
 	m.tel.sinOpcionA = o.sinOpcionA
 	m.srv.cabeceraConCuerpoCortado = o.cabeceraConCuerpoCortado
+	m.tel.releerAntesDeConfirmar = o.releer
 }
 
 // cobertura cuenta qué fallas y salidas alcanzó la simulación. Es el control
@@ -748,6 +827,7 @@ func (c *cobertura) anotar(h []Evento) {
 		c.n = map[string]int{}
 	}
 	conFotos := map[string]bool{}
+	sinArchivo := map[string]bool{}
 	enDisco := map[string]int{}
 	for _, e := range h {
 		switch e.Tipo {
@@ -767,11 +847,17 @@ func (c *cobertura) anotar(h []Evento) {
 				c.n["falla:"+e.Detalle]++
 			}
 		case evCaptura:
-			conFotos[e.VisitaID] = e.Detalle != "fotos="
+			conFotos[e.VisitaID] = len(lista(campos(e.Detalle)["fotos"])) > 0
+			sinArchivo[e.VisitaID] = len(lista(campos(e.Detalle)["sin_archivo"])) > 0
+		case evFotoAgregada:
+			c.n["foto_agregada"]++
 		case evConfirmada:
 			c.n["salida:confirmada"]++
 			if conFotos[e.VisitaID] {
 				c.n["salida:confirmada_con_fotos"]++
+			}
+			if sinArchivo[e.VisitaID] {
+				c.n["salida:confirmada_con_foto_sin_archivo"]++
 			}
 		case evResguardo:
 			c.n["salida:resguardada"]++
@@ -854,12 +940,17 @@ func guionAleatorio(semilla uint64, pasos int, fallas []Falla, retener bool) Gui
 			if r.IntN(8) == 0 {
 				a.N = 1 + r.IntN(2)
 			}
+			if r.IntN(6) == 0 {
+				a.K = 1
+			}
 		case k < 7:
 			a = Accion{Nombre: "intentar", N: r.IntN(1000)}
 		case k == 7:
 			a = Accion{Nombre: "borrar_archivo", N: r.IntN(1000)}
-		case k == 8:
+		case k == 8 && r.IntN(2) == 0:
 			a = Accion{Nombre: "matar"}
+		case k == 8:
+			a = Accion{Nombre: "agregar_foto", N: r.IntN(1000), Si: r.IntN(4) != 0}
 		case k == 9 && retener:
 			a = Accion{Nombre: "reintentar_retenida"}
 		case k == 10 && retener:
@@ -899,7 +990,7 @@ func TestSim_Cobertura(t *testing.T) {
 		"salida:confirmada", "salida:confirmada_con_fotos", "salida:resguardada",
 		"respuesta:io", "falla:retenida_resuelta sigue=0", "falla:retenida_resuelta sigue=1",
 		"falla:retenida_resuelta_por_candado", "falla:proceso_muerto_antes_de_marcar", "falla:archivo_borrado",
-		"servidor:foto_puesta_en_fila_existente",
+		"servidor:foto_puesta_en_fila_existente", "salida:confirmada_con_foto_sin_archivo", "foto_agregada",
 	}
 	for f := range numFallas {
 		req = append(req, "falla:"+f.String())
@@ -1086,7 +1177,7 @@ func TestSim_ControlPositivo_SinTopeConDefectoH1(t *testing.T) {
 func TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda(t *testing.T) {
 	t.Parallel()
 	m := nuevoMundo(27, [numFallas]float64{})
-	id := m.capturar(false, pesoNormal, 1)
+	id := m.capturar(false, pesoNormal, 1, 0)
 	m.intentarUna(0, []string{CommitAmbiguo.String()})
 	if err := m.verificar(); err != nil {
 		t.Fatal(err)
@@ -1103,7 +1194,7 @@ func TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda(t *testing.T) {
 
 	// Control positivo: sin resguardo, el reenvío repara y confirma.
 	m2 := nuevoMundo(27, [numFallas]float64{})
-	id2 := m2.capturar(false, pesoNormal, 1)
+	id2 := m2.capturar(false, pesoNormal, 1, 0)
 	m2.intentarUna(0, []string{CommitAmbiguo.String(), CapturaFalla.String()})
 	if m2.tel.salida[id2].estado() != "pendiente" {
 		t.Fatalf("sin resguardo debía seguir pendiente: %s", m2.tel.salida[id2].estado())
@@ -1112,5 +1203,44 @@ func TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda(t *testing.T) {
 	fila2, fotos2 := m2.srv.estadoDe(id2)
 	if err := m2.verificar(); err != nil || m2.tel.salida[id2].estado() != "confirmada" || !fila2 || len(fotos2) != 1 {
 		t.Fatalf("el reenvío debía reparar y confirmar: err=%v estado=%s fotos=%v", err, m2.tel.salida[id2].estado(), fotos2)
+	}
+}
+
+// TestSim_FotoTardia_SemillaPendiente corre las semillas de
+// testdata/semillas-pendientes: carreras que el worker real de hoy (msp-app-kt
+// 06f2d937) pierde. Cada una DEBE romper I3-foto con el teléfono de hoy y
+// DEBE quedar verde con la relectura de pendientes antes de confirmar. Cuando
+// la relectura entre en el worker, se pone releerAntesDeConfirmar por omisión
+// y la semilla pasa a testdata/semillas.
+func TestSim_FotoTardia_SemillaPendiente(t *testing.T) {
+	t.Parallel()
+	rutas, err := filepath.Glob(filepath.Join("testdata", "semillas-pendientes", "*.json"))
+	if err != nil || len(rutas) == 0 {
+		t.Fatalf("no hay semillas pendientes: %v", err)
+	}
+	for _, r := range rutas {
+		b, err := os.ReadFile(filepath.Clean(r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var g Guion
+		if err := json.Unmarshal(b, &g); err != nil {
+			t.Fatalf("%s: %v", r, err)
+		}
+		m, err := correrGuion(g, opcionesMundo{}, nuevoMundo)
+		if err == nil || !strings.Contains(err.Error(), "I3-foto") {
+			t.Errorf("%s: hoy debe romper I3-foto; salió %v", g.Nombre, err)
+		} else {
+			t.Logf("%s, hoy (06f2d937): %v", g.Nombre, err)
+		}
+		if falta := faltantes(m.finales(), g.Exige); len(falta) > 0 {
+			t.Errorf("%s: no ejerció %q", g.Nombre, falta)
+		}
+		m2, err := correrGuion(g, opcionesMundo{releer: true}, nuevoMundo)
+		if err != nil {
+			t.Errorf("%s: con la relectura debe quedar verde: %v\n%s", g.Nombre, err, volcar(m2.finales()))
+		} else if falta := faltantes(m2.finales(), []string{"relectura_foto_nueva", "marca_confirmada"}); len(falta) > 0 {
+			t.Errorf("%s: con la relectura no ejerció %q", g.Nombre, falta)
+		}
 	}
 }

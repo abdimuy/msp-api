@@ -556,8 +556,8 @@ type VisitaLocal struct {
 	Guardado      bool
 	ConfirmadaEn  *time.Time
 	ResguardadaEn *time.Time
-	Fotos         map[string]bool // id -> subida (SUBIDA_EN no nulo)
-	Rechazable    bool            // tipo de visita que el servidor rechaza (422)
+	Fotos         map[string]*FotoLocal
+	Rechazable    bool // tipo de visita que el servidor rechaza (422)
 	Peso          peso
 	Intentos      int
 }
@@ -572,14 +572,35 @@ func (v *VisitaLocal) estado() string {
 	return "pendiente"
 }
 
+// FotoLocal es una fila de visita_imagenes. Archivo = el archivo local existe
+// (una foto sin archivo se OMITE del multipart y se queda pendiente:
+// partesDeComprobantesDeVisita en el worker real).
+type FotoLocal struct {
+	Subida  bool // SUBIDA_EN no nulo
+	Archivo bool
+}
+
+// pendientes son las filas sin SUBIDA_EN (getPendientesDe), con o sin archivo.
 func (v *VisitaLocal) pendientes() []string {
 	var out []string
-	for id, subida := range v.Fotos {
-		if !subida {
+	for id, f := range v.Fotos {
+		if !f.Subida {
 			out = append(out, id)
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+// viajan son las pendientes con archivo: las que van en el multipart
+// (comprobantes.enviadas).
+func (v *VisitaLocal) viajan(pendientes []string) []string {
+	var out []string
+	for _, id := range pendientes {
+		if v.Fotos[id].Archivo {
+			out = append(out, id)
+		}
+	}
 	return out
 }
 
@@ -596,6 +617,15 @@ type Telefono struct {
 	// sinOpcionA confirma con el eco del 2xx aunque haya fotos pendientes
 	// (el plan antes de la desviación aprobada, E-VIS-022).
 	sinOpcionA bool
+	// releerAntesDeConfirmar vuelve a leer las pendientes justo antes de
+	// confirmar y reintenta si apareció una foto que no estaba en la lectura
+	// del envío. Es el arreglo PENDIENTE de entrar en el worker real; hoy
+	// (msp-app-kt 06f2d937) no existe y por eso vale false.
+	releerAntesDeConfirmar bool
+	// fotoTardiaProxima inserta una foto con archivo en la visita del próximo
+	// intento después de que el worker leyó sus pendientes y antes de la
+	// marca (la carrera de la foto tardía).
+	fotoTardiaProxima bool
 	// matarAntesDeMarcar mata el proceso entre la respuesta y la marca en el
 	// próximo intento (la visita sigue pendiente).
 	matarAntesDeMarcar bool
