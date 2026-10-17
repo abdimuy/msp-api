@@ -314,6 +314,14 @@ func (s *Service) cleanupBlobs(ctx context.Context, keys []string) {
 // window is the repair on the retry (E-VIS-004: a row without its file counts
 // as pending) and, when the phone holds a captured intent, the blob in the
 // failed-intents tray.
+//
+// The same residue has a REPAIR-IN-FLIGHT variant: the re-read still sees the
+// photo's row naming the OLD key, so this attempt's new file reads as an
+// orphan and is deleted; then the COMMIT lands and the row points at the key
+// just deleted. GET /v2/visitas/{id} does not list that photo (E-VIS-022,
+// imagen_ids requires the file) and the retry repairs it again (E-VIS-004).
+// When the phone let go because the intent was captured in the tray, recovery
+// depends on the office re-injecting it.
 func (s *Service) limpiarTrasCommitIncierto(
 	ctx context.Context, visitaID uuid.UUID, visitaNueva bool, stored []storedImagen,
 ) {
