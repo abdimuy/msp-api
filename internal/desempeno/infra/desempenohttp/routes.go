@@ -3,6 +3,7 @@ package desempenohttp
 
 import (
 	"net/http"
+	"reflect"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
@@ -43,9 +44,19 @@ func MountRouter(r chi.Router, svc *desempenoapp.Service, opts ...Option) huma.A
 	security := []map[string][]string{{securitySchemeName: {}}}
 	tags := []string{"desempeno"}
 
+	// El cuerpo del tablero es del tipo que pida `contrato` (Body any): sin
+	// declararlo, el 200 quedaría sin esquema. v2.1 por omisión, v2.2 con contrato=2.2.
+	reg := api.OpenAPI().Components.Schemas
 	huma.Register(api, huma.Operation{
 		OperationID: "desempeno-tablero", Method: http.MethodGet, Path: "/desempeno/usuarios",
 		Summary: "Tablero de desempeño por usuario", Tags: tags, Security: security, DefaultStatus: http.StatusOK,
+		Responses: map[string]*huma.Response{"200": {
+			Description: "Tablero v2.1 (por omisión) o v2.2 (contrato=2.2)",
+			Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{OneOf: []*huma.Schema{
+				reg.Schema(reflect.TypeFor[TableroDTO](), true, "TableroDTO"),
+				reg.Schema(reflect.TypeFor[TableroV22DTO](), true, "TableroV22DTO"),
+			}}}},
+		}},
 	}, h.Tablero)
 	huma.Register(api, huma.Operation{
 		OperationID: "desempeno-catalogos", Method: http.MethodGet, Path: "/desempeno/catalogos",

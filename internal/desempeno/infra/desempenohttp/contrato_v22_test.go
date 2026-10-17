@@ -1,6 +1,7 @@
 package desempenohttp_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -73,4 +74,44 @@ func TestContratoV22_ContratoDesconocidoEs422(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	assert.Contains(t, rec.Body.String(), "query.contrato")
 	assert.Contains(t, rec.Body.String(), "desempeno_parametro_invalido")
+}
+
+// El 200 del tablero declara en OpenAPI las dos formas posibles (Body any no
+// las deriva solo): v2.1 y v2.2 por $ref.
+func TestContratoV22_OpenAPIDeclaraLasDosFormasDelTablero(t *testing.T) {
+	t.Parallel()
+	cu := usuarioCon(auth.PermDesempenoVer)
+	rec := httptest.NewRecorder()
+	router(t, &cu).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &m))
+	op := m["paths"].(map[string]any)["/desempeno/usuarios"].(map[string]any)["get"].(map[string]any)
+	ok200 := op["responses"].(map[string]any)["200"].(map[string]any)
+	schema := ok200["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+	refs := []string{}
+	for _, o := range schema["oneOf"].([]any) {
+		refs = append(refs, o.(map[string]any)["$ref"].(string))
+	}
+	assert.ElementsMatch(t, []string{"#/components/schemas/TableroDTO", "#/components/schemas/TableroV22DTO"}, refs)
+}
+
+// D20: la ficha de un usuario de zona excluida es 409 desempeno_zona_excluida
+// con code= en el detalle, en v2.1 y v2.2; y el tablero no lo lista.
+func TestContratoV22_ZonaExcluida409(t *testing.T) {
+	t.Parallel()
+	svc := nuevoServicioConZonas(t, map[int]bool{21563: true})
+	cu := usuarioCon(auth.PermDesempenoVer)
+	h := routerCon(&cu, svc)
+	for _, q := range []string{"", "?contrato=2.2"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/desempeno/usuarios/abc123/jornada"+q, nil))
+		assert.Equal(t, http.StatusConflict, rec.Code, q)
+		assert.Contains(t, rec.Body.String(), "code=desempeno_zona_excluida", q)
+
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/desempeno/usuarios"+q, nil))
+		require.Equal(t, http.StatusOK, rec.Code, q)
+		assert.NotContains(t, rec.Body.String(), `"abc123"`, q)
+	}
 }

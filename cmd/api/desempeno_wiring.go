@@ -22,7 +22,12 @@ import (
 func provideDesempenoService(
 	pool *firebird.Pool, rutasSvc *rutasapp.Service, configSvc *configapp.Service,
 ) *desempenoapp.Service {
-	d := desempenoDeps(pool, rutasSvc, configSvc)
+	return servicioDesempeno(desempenoDeps(pool, rutasSvc, configSvc))
+}
+
+// servicioDesempeno arma el servicio con sus adaptadores. Está aparte para que
+// una prueba exija que las zonas excluidas (D20, E-INF-018) llegan al servicio.
+func servicioDesempeno(d dependenciasDesempeno) *desempenoapp.Service {
 	return desempenoapp.NewService(d.usuarios, d.actividades, d.cuentas,
 		desempenooutbound.ProductionClock{}, firebird.BusinessTZ(),
 		desempenoapp.ConZonasExcluidas(d.zonas))
