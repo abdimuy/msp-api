@@ -34,7 +34,7 @@ una prueba está configurada de una forma rara, o desde el mensaje del commit:
 Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
 refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
-**Siguiente identificador libre: `E-INF-017`.**
+**Siguiente identificador libre: `E-INF-024`.** (E-INF-017 lo usa `fix/precios-orden-contado`; E-INF-023 está reservado al plan `2026-10-16-desempeno-pulido-2`.)
 
 ---
 
@@ -802,3 +802,144 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 - **Caduca si:** el dueño revierte la decisión, o el teléfono adopta la misma
   regla (entonces deja de ser divergencia y el comentario de `SegmentoDe` debe
   decirlo).
+
+<!-- E-INF-017 lo usa la rama fix/precios-orden-contado; va aquí al integrar. -->
+
+### E-INF-018 · Tres columnas: misma lista en teléfono y escritorio
+
+- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Qué se mide (spec `2026-10-15-desempeno-pulido-2` §7 M1):** en qué
+  segmento v2.1 cae hoy cada cuenta, por par `trato|segmento`, y a qué columna
+  D18 (`por_visitar` · `no_paga` · `pagados`) pasaría con la regla nueva.
+- **Cómo:** `scripts/medicion/desempeno-pulido2/medir-produccion.sh` (sólo GET:
+  `capturar.sh` + `analizar.jq`), campos `m1_*` de `analisis.json`.
+- **Control positivo del procedimiento (MEDIDO 2026-10-16, dev):**
+  `TestMedirPulido2_ScriptsDeProduccion`
+  (`internal/desempeno/infra/desempenohttp/medicion_pulido2_test.go`) levanta un
+  servidor HTTP con el cableado de producción de desempeño y rutas
+  (repositorios Firebird reales; sólo el calendario de Firestore y el reloj son
+  falsos: 55 usuarios sintéticos en 44 zonas, reloj 2026-02-19T02:00Z), corre
+  los scripts tal cual los correrá el dueño y exige los controles. Resultado:
+  14,648 cuentas (= Σ `conteos.total`, cuadra); por trato `pagado` 6,471,
+  `parcial` 1,804, `sin_trabajar` 3,381, `escalar` 2,049, `nadie` 793,
+  `regresas` 150; **`diferido` 0 y `cita` 0**. Pares: `parcial|pagados` 1,804
+  (E-INF-016 vigente: el control aparece), `escalar|despues` 2,049,
+  `nadie|volver` 793, `regresas|volver` 150, ninguna cuenta con segmento nulo.
+  Proyección D18: `pagados` 8,275, `por_visitar` 6,373, `no_paga` **0**.
+  Cambian de lugar: `despues → por_visitar` 2,049 (todas `escalar`),
+  `volver → por_visitar` 943, `sin_visitar → por_visitar` 3,381.
+- **Hallazgo que la medición de producción debe confirmar:** `no_paga` sale 0
+  en dev y saldrá 0 en producción mientras el servidor no tenga fecha de
+  promesa: `deriver.go:53-56` dice que `FechaPromesa`, `FechaCita` y `HoraCita`
+  "siempre llegan nil" y ningún repositorio de `internal/desempeno/infra` las
+  llena (LEÍDO, `grep -rn -i "promesa\|cita"` sobre `desempenofb` sin
+  coincidencias en código no de prueba). El teléfono sí tiene esas fechas, así
+  que una promesa futura cae en `no_paga` en el teléfono y en `por_visitar` en
+  el escritorio. INFERIDO; lo vuelve MEDIDO el conteo `diferido` de producción
+  (si es > 0, el análisis lo marca `REVISAR_FECHA`).
+- **Producción:** pendiente; la corre el dueño (comando en la Tarea 1 del plan).
+- **Compuerta antes:** pendiente (Tarea 3, agente independiente).
+
+### E-INF-019 · `pct` es null cuando no hay nada esperado
+
+- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Qué se mide (spec §7 M2):** usuarios con `cobro.esperado = 0` y `pct` no
+  nulo, de qué zonas son, y el control: ningún usuario con `esperado > 0`
+  cambiaría si `pct` se vuelve null sólo con `esperado = 0`.
+- **Cómo:** `medir-produccion.sh`, campos `m2_*` de `analisis.json`.
+- **Dev (MEDIDO 2026-10-16, mismo arnés que E-INF-018):** 3 usuarios con
+  `esperado = 0`: los 2 de la zona 23301 (MAYOREO, 174 cuentas de universo,
+  169 ventas en rutas) con `pct = "0.00"`, y 1 de la zona 71190 (0 ventas) con
+  `pct = null`. Control: 52 usuarios con `esperado > 0`, **0** de ellos con
+  `pct` null. Por qué 23301 da "0.00": rutas promedia aportes de las ventas que
+  aplican (`internal/rutas/domain/desglose.go:48-65`) y con parcialidad 0 el
+  aporte es 0 (`internal/rutas/domain/aporte.go:76-78`); 71190 no tiene ventas
+  que apliquen y rutas ya da null. Confirmado también por
+  `TestMedirCobradoContraRutas` (fila de 23301: rutas `pct=0.00`).
+- **Producción:** pendiente (¿sólo 23301?).
+- **Compuerta antes:** pendiente (Tarea 3).
+
+### E-INF-020 · Semana vencida (> 14 d) fuera del lote del tablero
+
+- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Qué se mide (spec §7 M6):** cuántos usuarios configurados cumplen
+  `ahora − inicio_semana > 14 × 24 h` y, de ellos, cuántos puntos de actividad
+  propia tienen en los últimos 14 días (`lineas[].puntos` del tablero semana,
+  que son sólo lo que ese usuario registró: `registradasPor`,
+  `app/tablero.go`). **Si alguno tiene actividad propia, se detiene la Tarea
+  12 y se reporta al dueño con el uid y el número de puntos.**
+- **Cómo:** `medir-produccion.sh`, campos `m6_*` de `analisis.json`.
+- **Corrección al procedimiento del plan (MEDIDO 2026-10-16):** el plan medía
+  los días contra `fecha.txt` (hora de la máquina que corre el script). En dev
+  eso da **55 de 55** vencidos (reloj del servidor en feb-2026); el análisis
+  usa ahora `generado_at` del tablero, el mismo `ahora` de la respuesta (D19),
+  y da 2. En producción la diferencia sería de segundos, pero el control de
+  dev no habría distinguido nada con el procedimiento original.
+- **Dev (MEDIDO 2026-10-16, mismo arnés):** 2 vencidos de 55: `med-00` (30 d,
+  COBRADOR_ID sintético) con 0 puntos propios, y `med-01` (20 d, con el
+  COBRADOR_ID real que más visitas registró en su zona en esos 14 días) con
+  **649** puntos propios — control positivo: el contador sí ve actividad
+  propia cuando la hay. 53 no vencidos.
+- **Producción:** pendiente.
+- **Compuerta antes:** pendiente (Tarea 3).
+
+### E-INF-021 · Cobrado sobre ventanas de varios días
+
+- **Nivel:** MEDIDO (dev) · producción pendiente · **Estado:** EN MEDICIÓN
+- **Qué se mide (spec §7 M3, DA-4: sólo medir):** largo de ventana y
+  `cobrado/esperado` por usuario; que el cobrado de desempeño es el de
+  Cobranza semanal.
+- **Dev, cobrado/esperado contra el largo de ventana (MEDIDO 2026-10-16):**
+  semanas de 6 días: 50 usuarios con `esperado > 0`, máximo **93 %**; 20 días:
+  **190 %**; 30 días: **290 %** (`cobrado` 199,280 contra `esperado` 68,600,
+  `falta` 0, `pct` 149.44); 338 días (`MEDIR_DIAS_VIEJO=338`): **1,712 %**.
+  `cobro.go:22-31` suma `AbonoSemana` de toda la ventana contra UNA
+  parcialidad por venta. Un usuario de 6 días en la misma zona (R/14) que el de
+  30 días sale con 65 %: la ventana larga no contamina a los demás.
+- **El "330 % medido en dev" del spec no se reprodujo** con este procedimiento
+  (30 d → 290 %, 338 d → 1,712 %). La memoria del proyecto lo atribuye a la
+  auditoría de "55 usuarios × 338 d"; no hay comando guardado que lo produzca.
+  El fenómeno queda MEDIDO; la cifra 330 % queda sin fuente.
+- **Igualdad con rutas (MEDIDO 2026-10-16, dev):** `TestMedirCobradoContraRutas`
+  (`internal/desempeno/infra/desempenofb/medicion_tablero_test.go`) compara, por
+  usuario, el cobro del tablero (lectura por lote) con
+  `rutas.CobranzaDeUsuario` (una zona a la vez, lo que sirve
+  `/v2/rutas/usuarios/{uid}/cobranza`): **55 de 55** filas idénticas en
+  `cobrado`, `esperado` y `pct`, con y sin `MEDIR_UNO_VIEJO=1`. Un arreglo sólo
+  en desempeño divergiría de Cobranza semanal (D-API-1). Control: sin el
+  usuario viejo ninguna fila pasa de 94 % (redondeado; `analizar.jq` trunca: 93 %).
+- **Nota del reloj:** rutas usa `time.Now()` real
+  (`internal/rutas/app/cobranza_usuarios.go:64,76`), no el reloj del servicio
+  de desempeño; en dev el fin de ventana queda en octubre de 2026, sin datos
+  después de febrero (INFERIDO de que las cifras coinciden con las del reloj
+  fijo). En producción los dos relojes son el mismo.
+- **Opciones del spec §7 M3, sin elegir:** esperado proporcional a las semanas
+  de la ventana; cobrado limitado a 7 días; sólo rotular. **Decisión: dueño**,
+  con las cifras de producción en la mano.
+- **Producción:** pendiente (distribución de largo y de `cobrado/esperado`).
+
+### E-INF-022 · % cobro y "por cobrar" de Patricio de la Luz (R/03)
+
+- **Nivel:** MEDIDO (dev, el procedimiento) · producción pendiente ·
+  **Estado:** EN MEDICIÓN
+- **Hipótesis (INFERIDA, spec §7 M4):** `pct` es el promedio de aportes por
+  venta (`desglose.go:48-65`, aporte topado en vencidas + 1, `aporte.go:94`) y
+  `falta` es `max(0, esperado − cobrado)` en pesos y agregado (`cobro.go:30`);
+  un sobrepago en unas ventas tapa en pesos lo que otras no pagaron y lleva
+  `falta` a 0 sin subir el promedio.
+- **Cómo:** `medir-produccion.sh` con `UID_CONTROL` (Patricio se detecta solo:
+  zona R/03 y "patricio" en el nombre) → `m4-desglose.sh` + `analizar-m4.jq`,
+  que recomputa a mano `pct`, `esperado`, `cobrado` y `falta` por venta (folio,
+  sin nombre de cliente) y exige que cuadren con rutas y con el tablero.
+- **Dev (MEDIDO 2026-10-16, mismo arnés):** el recómputo cuadra al centavo
+  en dos usuarios: zona R/03 (314 ventas, `pct` 54.09, `falta` 17,350) y zona
+  21505 (328 ventas, `pct` 65.06, `falta` 21,755). El mecanismo se ve en dev
+  sin llegar al extremo: en R/39 (`pct` 60.18) `cobrado/esperado` es 93.7 % y
+  `falta` = 33,700 faltantes − 29,400 de sobrepago en 47 ventas = 4,300. En
+  dev, a este reloj, **ninguna** fila tiene `pct < 100` con `falta = 0`
+  (`m4_pct_bajo_falta_cero` vacío), así que la rama "hipótesis cierta" del
+  análisis sólo se comprobó sobre un archivo de rutas modificado a mano.
+- **Lo que NO se midió:** producción; el caso de Patricio. La hipótesis sigue
+  INFERIDA hasta la corrida del dueño; si el control no cuadra, no se concluye
+  nada.
+- **Ningún cambio de código** sale de esta medición.
