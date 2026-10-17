@@ -121,8 +121,11 @@ func (r *resultadoCamino) leer(t *testing.T, st *cadenaStore, d *disco) {
 	}
 }
 
-// Hoy: con cabecera aunque la fila esté incompleta.
-func TestEVIS024_CaminosQueHoyConfirmanUnaFilaIncompleta(t *testing.T) {
+// E-VIS-024: la cabecera es custodia COMPLETA. Un rechazo que no leyó el
+// cuerpo deja el cuerpo entero (la captura lo lee) y se confirma; un cuerpo
+// cortado o un blob que no se guardó deja la fila truncada y sin cabecera.
+// Antes del arreglo los seis caminos salían con cabecera.
+func TestEVIS024_LaCabeceraSoloSaleConLaFilaCompleta(t *testing.T) {
 	t.Parallel()
 	cobrador := &auth.CurrentUser{
 		ID: uuid.New(), FirebaseUID: "fb-uid-camino", Email: "rosa.martinez@muebleriamsp.mx",
@@ -135,33 +138,15 @@ func TestEVIS024_CaminosQueHoyConfirmanUnaFilaIncompleta(t *testing.T) {
 		n              int
 		leer, falla    bool
 		code           int
-		blobEsperado   func(enviado int) int64 // -1 = sin archivo
+		enDisco        int64 // -1 = el cuerpo entero; 0 con falla = sin archivo
 		truncada       bool
 	}{
-		{
-			"pagos 11 MiB cortado por el limite raiz", "cobranza", 11 << 20, true, false, http.StatusUnprocessableEntity,
-			func(int) int64 { return 10 << 20 }, false,
-		},
-		{
-			"ventas 11 MiB cortado por el limite raiz", "ventas", 11 << 20, true, false, http.StatusUnprocessableEntity,
-			func(int) int64 { return 10 << 20 }, false,
-		},
-		{
-			"pagos 1 MiB, 403 de permisos sin leer", "cobranza", 1 << 20, false, false, http.StatusForbidden,
-			func(int) int64 { return 0 }, false,
-		},
-		{
-			"ventas 1 MiB, 403 de permisos sin leer", "ventas", 1 << 20, false, false, http.StatusForbidden,
-			func(int) int64 { return 0 }, false,
-		},
-		{
-			"visitas 1 MiB, 403 de permisos sin leer", "visitas", 1 << 20, false, false, http.StatusForbidden,
-			func(int) int64 { return 0 }, false,
-		},
-		{
-			"pagos 1 MiB, Blob.Save falla", "cobranza", 1 << 20, true, true, http.StatusUnprocessableEntity,
-			func(int) int64 { return -1 }, true,
-		},
+		{"pagos 11 MiB cortado por el limite raiz", "cobranza", 11 << 20, true, false, http.StatusUnprocessableEntity, 10 << 20, true},
+		{"ventas 11 MiB cortado por el limite raiz", "ventas", 11 << 20, true, false, http.StatusUnprocessableEntity, 10 << 20, true},
+		{"pagos 1 MiB, 403 de permisos sin leer", "cobranza", 1 << 20, false, false, http.StatusForbidden, -1, false},
+		{"ventas 1 MiB, 403 de permisos sin leer", "ventas", 1 << 20, false, false, http.StatusForbidden, -1, false},
+		{"visitas 1 MiB, 403 de permisos sin leer", "visitas", 1 << 20, false, false, http.StatusForbidden, -1, false},
+		{"pagos 1 MiB, Blob.Save falla", "cobranza", 1 << 20, true, true, http.StatusUnprocessableEntity, 0, true},
 	} {
 		t.Run(c.nombre, func(t *testing.T) {
 			t.Parallel()
@@ -181,13 +166,16 @@ func TestEVIS024_CaminosQueHoyConfirmanUnaFilaIncompleta(t *testing.T) {
 				res.archivos, res.bytes)
 			assert.Equal(t, c.code, res.code)
 			assert.Equal(t, c.truncada, res.fila.BodyTruncated)
-			if esperado := c.blobEsperado(len(body)); esperado < 0 {
-				assert.Equal(t, 0, res.archivos)
-			} else {
-				assert.Equal(t, esperado, res.bytes, "lo que quedó en disco")
-				assert.Less(t, res.bytes, int64(len(body)), "menos de lo enviado")
+			esperado := c.enDisco
+			if esperado < 0 {
+				esperado = int64(len(body))
 			}
-			assert.NotEmpty(t, res.capturada, "hoy: con X-Intent-Captured aunque la fila esté incompleta")
+			assert.Equal(t, esperado, res.bytes, "lo que quedó en disco")
+			if c.truncada {
+				assert.Empty(t, res.capturada, "fila incompleta: sin X-Intent-Captured")
+			} else {
+				assert.Equal(t, res.fila.ID.String(), res.capturada, "fila completa: con X-Intent-Captured")
+			}
 		})
 	}
 }
@@ -288,9 +276,8 @@ func TestEVIS024_MaximoEnDiscoDeUnCuatrocientosUnoPorRuta(t *testing.T) {
 // E-VIS-024, decisión C del dueño: el 403 user_inactive se sigue capturando,
 // pero bajo "fila completa o sin cabecera". Con el cuerpo completo la fila
 // queda completa; con el cuerpo cortado (sin Content-Length y más allá del
-// límite raíz) la fila queda truncada y sin cabecera. Mide el estado de hoy:
-// hoy el corte deja la fila SIN el archivo (blobfs borra lo parcial al fallar
-// la lectura); el PR conserva lo que llegó.
+// límite raíz) la fila queda truncada, con lo que llegó, y sin cabecera.
+// Antes del arreglo el corte dejaba la fila SIN archivo.
 func TestEVIS024_CobradorDadoDeBajaConCuerpoCortado(t *testing.T) {
 	t.Parallel()
 	for _, modulo := range []string{"visitas", "cobranza", "ventas"} {
@@ -336,6 +323,7 @@ func TestEVIS024_CobradorDadoDeBajaConCuerpoCortado(t *testing.T) {
 				assert.Empty(t, rec.Header().Get(failedintent.HeaderIntentCaptured), "nunca con cabecera")
 				if cortado {
 					assert.True(t, fila.BodyTruncated, "cortado: truncada")
+					assert.Equal(t, int64(limite), enDisco, "cortado: se conserva lo que llegó")
 				} else {
 					assert.False(t, fila.BodyTruncated)
 					assert.Equal(t, int64(len(body)), enDisco, "completo: entero en disco")

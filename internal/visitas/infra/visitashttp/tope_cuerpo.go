@@ -29,12 +29,10 @@ const (
 // WithMaxBodyBytes sets the body limit of POST /visitas (E-VIS-020).
 //
 // Over the limit the route answers 413 visita_body_too_large, but only AFTER
-// reading the rest of the body. That order is the whole point: the
-// failed-intent capture around this router copies to its blob exactly what the
-// handler reads, so a handler that stopped at the limit would leave a row with
-// a cut body that does not say it is cut — and X-Intent-Captured on it, which
-// the phone takes as "stored". Reading to the end makes the row the complete
-// request.
+// reading the rest of the body, so the row the failed-intent capture keeps is
+// the complete request and can be confirmed with X-Intent-Captured. (Since
+// E-VIS-024 the capture would also read what a handler left, but reading it
+// here keeps this route correct on its own.)
 //
 // The caller must make sure everything up to the capture's own size can reach
 // this point (cmd/api raises the root BodyLimit for this route and rejects
@@ -129,13 +127,10 @@ func rejectAfterDraining(w http.ResponseWriter, r *http.Request, maxBytes int64)
 	if err != nil {
 		// The body could not be read to the end: the client hung up or
 		// half-closed, the server's ReadTimeout fired mid-upload (a slow
-		// network is enough), or the root BodyLimit cut it. The capture's
-		// copy is then SHORT, yet today it is stored as whole
-		// (BodyTruncated=false) and confirmed with X-Intent-Captured, and the
-		// client does receive that header: measured on a real connection
-		// (E-VIS-024). Nothing in this package can prevent it; the fix
-		// belongs to the failed-intent capture (pending PR). Logged so the
-		// row can be found.
+		// network is enough), or the root BodyLimit cut it. The capture keeps
+		// what arrived, marks the row truncated and does NOT send
+		// X-Intent-Captured, so the phone keeps its copy and retries
+		// (E-VIS-024). Logged so the row can be found.
 		slog.WarnContext(r.Context(), "visitas: cuerpo sobre el tope no se pudo leer completo",
 			"error", err, "leidos", n, "limite", maxBytes)
 	}

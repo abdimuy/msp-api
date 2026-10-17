@@ -540,9 +540,10 @@ coordinador el 2026-10-17.)
 
 ### E-VIS-024 · La bandeja guarda en disco peticiones sin autenticación, y confirma filas con el cuerpo cortado
 
-- **Nivel:** MEDIDO · **Estado:** VIGENTE (es el estado de hoy; el arreglo en
-  `internal/platform/failedintent/**` está autorizado y espera a la compuerta
-  "antes")
+- **Nivel:** MEDIDO · **Estado:** VIGENTE. Lo de abajo hasta "Prototipo" es
+  el estado ANTES del arreglo. Las partes (a) y (b) están **aplicadas**
+  (2026-10-17, ver "Arreglo (a)+(b) aplicado"); la (c), quitar el 401, espera
+  la medición de producción de los 401 de pagos.
 - **Regla del dueño (2026-10-17):** ninguna petición sin autenticación válida
   se guarda en disco, ni blob ni fila, de ningún tamaño y en ninguna ruta.
 - **Medido 1 · un 401 deja fila y, en multipart, el cuerpo entero en disco:**
@@ -677,6 +678,35 @@ coordinador el 2026-10-17.)
     `TestEVIS020_Residuo…` (3 subcasos). Todas fijan el estado de hoy y se
     invierten a propósito. Siguen verdes las e2e de pagos y ventas con base y
     el resto de `failedintent`.
+- **Arreglo (a)+(b) aplicado** (2026-10-17, compuerta "antes" SOSTIENE en
+  las preguntas 2-4; la 5 la resolvió el coordinador: lo parcial se conserva
+  solo para el 403 de la instancia de afuera):
+  - (a) `confirmationFor` no emite `X-Intent-Captured` si `BodyTruncated`.
+  - (b) `handleMultipart` lee lo que el handler dejó sin leer cuando la fila
+    se va a guardar; si el cuerpo no llega a EOF conserva lo que llegó y marca
+    truncado (`teeReadCloser.sawEOF/failed`, `multipartSaveResult.incomplete`).
+    En la instancia de afuera, `saveUnreadBody` conserva lo parcial solo en el
+    403 (`stopAtReadError`); el 401 sigue sin dejar nada en disco.
+  - Pruebas nuevas en `failedintent` (`capture_confirm_test.go`,
+    `multipart_test.go`): rojas antes del arreglo (6 pruebas, 12 casos). Rojo
+    al revertir cada pieza, comprobado: sin (a) → JSON truncado, `Blob.Save`
+    que falla, lectura fallida y 2 casos del invariante; sin el drenado →
+    handler que no lee (ventas y pagos) y 2 casos del invariante; sin la marca
+    de incompleto → lectura fallida y "403 sin leer, cuerpo corto"; sin lo
+    parcial en el 403 → instancia de afuera 403; con lo parcial también en el
+    401 → instancia de afuera 401.
+  - `cmd/api`, invertidas a propósito y rojas con el `failedintent.go` de la
+    base: `TestEVIS003_CadenaMultipart…`, `TestEVIS024_SinContentLength…` (3),
+    `TestEVIS024_LaCabeceraSoloSaleConLaFilaCompleta` (6),
+    `TestEVIS024_CobradorDadoDeBajaConCuerpoCortado` (3 cortados) y la nueva
+    `TestEVIS024_CableRealCuerpoIncompletoNoSeConfirma`: medio cierre y
+    `ReadTimeout` 2 s → `HTTP/1.1 413` **sin** cabecera, blob de 11,010,048 B
+    conservado, `truncada=true`; control con el cuerpo entero → con cabecera.
+    `TestEVIS024_MaximoEnDisco…` "más sin largo" sigue en 0 B.
+  - Corridas: `go test -race -short ./...` sin `FB_DATABASE` → 116 paquetes
+    ok; integraciones con base (mismo conjunto que arriba) → verde salvo
+    `TestList_FiltraPorModuloEnSQL`, el residuo de dev ya descrito;
+    `golangci-lint run ./...` → 0 issues.
 - **Producción:** sin medir. `scripts/medicion/visitas-p1-t06b-prod.sql`
   (solo lectura) cuenta filas 401/403 sin usuario con y sin blob, y filas
   truncadas, por ruta. No se corrió en ningún lado.
