@@ -1936,7 +1936,7 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
 
 ### E-APP-072 · El reencolado de sesión encola 50 de 60 pendientes y no ordena: sale el orden de inserción, no `FECHA ASC` (H3)
 
-- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Nivel:** MEDIDO · **Estado:** CERRADA (2026-10-17, P1 Tarea 12); la medición de abajo es la del defecto
 - **Medido:** 2026-10-17, Robolectric + Room en memoria, prueba
   `E-APP-072 el reencolado de sesion toma 50 sin orden`. 60 visitas pendientes
   sembradas con `FECHA` descendente; `VisitsPendingSynchronizer`
@@ -1961,6 +1961,19 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   INFERIDO. Para P1 basta que no sea `FECHA ASC`.
 - **Lo usa:** P1 Tarea 12 (reencolado ordenado sin tope; la prueba se ajusta a
   esperar 60 y debe ponerse roja al volver a `take(50)`).
+- **Nota 2026-10-17: cerrada por la Tarea 12 (msp-app-kt `0fc6241f` y
+  `b2c9fcdc`).** El reencolado toma las 60 sin tope y en orden `FECHA, ID`.
+  Pruebas que lo guardan:
+  - `E-APP-072 el reencolado de sesion toma las 60 en orden FECHA ASC`
+  - `E-APP-072 encola las 60 sin tope y en el orden recibido`
+  - `E-APP-072 el reconciliador reencola las 60 pendientes en orden FECHA ID`
+  - las 2 de `VisitasParaElBarridoTest` (`el barrido de sesion lee las 60
+    pendientes en orden FECHA ID` y `el reconciliador lee por omision las 60
+    pendientes en orden FECHA ID`).
+  - **Mutante equivalente, MEDIDO:** quitar solo `CONFIRMADA_EN IS NOT NULL AND`
+    de la sentencia de la poda (`VisitDao.kt:403`) deja todo en verde, porque `NULL < x` es `NULL`
+    y la condición ya excluye esas filas. Va a la lista de equivalentes de la
+    Tarea 17 (`E-APP-076`).
 
 ### E-APP-073 · Auto Backup respalda la base de Room con reglas de ejemplo (H15)
 

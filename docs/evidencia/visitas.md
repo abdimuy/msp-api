@@ -43,10 +43,11 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-028`.** (`E-VIS-018` lo reserva el
+**Siguiente identificador libre: `E-VIS-029`.** (`E-VIS-018` lo reserva el
 plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
 y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
-`E-VIS-023` sin asignar por el coordinador, `E-VIS-027` de la Tarea 16;
+`E-VIS-023` sin asignar por el coordinador, `E-VIS-027` de la Tarea 16,
+`E-VIS-028` de la Tarea 13;
 verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
 
 ---
@@ -1376,6 +1377,27 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
     `FotoTardiaTrasRelectura`. Los guiones deterministas las intercalan con
     su propio RNG y la cobertura exige `relectura_foto_nueva` y
     `marca_condicional_sin_filas`.
+- **Nota 2026-10-17, tercera: la marca condicional ya es LEÍDA, y queda fuera
+  de P1 una carrera de origen.**
+  - **Marca condicional (LEÍDO en msp-app-kt `fd582172`):**
+    `VisitDao.confirmarTrasSubidaSiNoHayFotosNuevas`
+    (`VisitDao.kt:295-305`, `UPDATE ... WHERE ID = :id AND NOT EXISTS (foto
+    pendiente con ID NOT IN (:conocidas))`, devuelve las filas cambiadas) y
+    `PendingVisitsWorker.confirmarConFotos` (`PendingVisitsWorker.kt:321-348`):
+    estampa y borra las fotos solo si `marcadas > 0` (`:337`); con 0 filas y
+    sin estar ya confirmada anota y reintenta (`Result.retry()`). Cumple el
+    pedido para la Tarea 11 de la nota anterior. Que corra así en un teléfono
+    es INFERIDO.
+  - **Fuera de P1 (LEÍDO):** queda la carrera de origen en
+    `RegistroDeVisitaAdapter.guardar`: las fotos se insertan **después** de
+    que la transacción de la `Visit` hace commit. Cuando otro camino ya
+    confirmó la visita, el worker reporta
+    `visita_confirmada_por_otro_camino_con_foto_nueva` (msp-app-kt `385ff57c`,
+    `PendingVisitsWorker.kt:701`). Arreglarla requiere al dueño y su propia
+    compuerta; no se toca aquí.
+  - **Consulta de solo lectura pendiente en producción, para el dueño:**
+    `SELECT COUNT(*) FROM MSP_VISITAS WHERE ID <> LOWER(ID);`. En dev da 0 de
+    226,759 filas (MEDIDO en dev). Producción: sin medir.
 - **Sin verificar:** el middleware real de captura y el tope de 413 (son las
   ramas 6b sin integrar; aquí van modelados); el worker Kotlin real (Tarea
   17); en la versión Firebird no hay retenidas, candados ni commits que
@@ -1385,6 +1407,28 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   Android del catálogo §8.1 no se modelan.
 - **Lo usa:** P1 Tareas 17 (casos compartidos y formato de historial), 18 y
   21.
+
+### E-VIS-028 · La reconciliación inversa no rejuvenece `CONFIRMADA_EN`: la visita confirmada se poda a los 30 días (P1 Tarea 13)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (arreglado en msp-app-kt `30ef3c57`)
+- **Defecto, MEDIDO por el revisor independiente el 2026-10-17** (Robolectric +
+  Room en memoria): con 101 corridas diarias de la reconciliación inversa, una
+  visita confirmada el 2026-09-20 seguía viva el 2026-12-31. La inversa
+  reconfirmaba las visitas de su ventana con `VisitDao.confirmar` y reescribía
+  `CONFIRMADA_EN` con la fecha de hoy, así que la poda de 30 días nunca la
+  alcanzaba.
+- **Control positivo:** sin la inversa, la poda sí borra la visita (la prueba
+  `control positivo la poda respeta la ventana de 30 dias`); el defecto no es
+  que la poda esté rota.
+- **Arreglo (msp-app-kt `30ef3c57`):** `VisitDao.confirmar` usa
+  `CONFIRMADA_EN = COALESCE(CONFIRMADA_EN, :ahora)` (`VisitDao.kt:278`): una
+  ya confirmada conserva su fecha.
+- **Pruebas que lo guardan:** `InversaNoRejuveneceLaConfirmadaTest` (D+31 se
+  poda, D+29 no) y `VisitDaoEntregaTest` "E-VIS-028 confirmar no reescribe
+  CONFIRMADA_EN de una ya confirmada". Las dos se ponen rojas al revertir el
+  arreglo.
+- **Sin verificar:** en un teléfono.
+- **Lo usa:** P1 Tarea 13.
 
 ---
 
