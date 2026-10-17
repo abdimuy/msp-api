@@ -170,7 +170,7 @@ func requireCoordenadas(body CrearVisitaBody) (float64, float64, error) {
 // break exactly the legacy rows this endpoint exists to expose.
 //
 // The body also carries imagen_ids — the photos confirmed in
-// MSP_VISITAS_IMAGENES — so the phone can prove the visita arrived COMPLETE
+// MSP_VISITAS_IMAGENES whose file is on disk (E-VIS-022) — so the phone can prove the visita arrived COMPLETE
 // before releasing it (spec visitas §4.2-3). A failure reading the photos is
 // an error, never a 200 with an empty list.
 func (h *Handlers) ObtenerVisita(ctx context.Context, in *ObtenerVisitaInput) (*ObtenerVisitaOutput, error) {

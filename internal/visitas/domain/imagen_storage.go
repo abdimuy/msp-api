@@ -106,6 +106,12 @@ func (s ImagenStorage) Equals(other ImagenStorage) bool {
 	return s.kind == other.kind && s.key == other.key
 }
 
+// IsSafeStorageKey exposes the key check to the read path: before
+// ObtenerVisitaConImagenIDs stats a stored key on disk it re-validates it,
+// because a row is trusted on read (HydrateImagenStorage does not validate)
+// and a key must never reach the filesystem unchecked (E-VIS-022).
+func IsSafeStorageKey(key string) bool { return isSafeStorageKey(key) }
+
 // isSafeStorageKey rejects the structural patterns that make a key unsafe to
 // join onto a base directory: NUL bytes, a leading '/' (keys are always
 // relative), a backslash (a Windows separator — this API ships to Windows

@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abdimuy/msp-api/internal/auth"
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/failedintent"
 	"github.com/abdimuy/msp-api/internal/platform/failedintent/blobfs"
 	failedintentfb "github.com/abdimuy/msp-api/internal/platform/failedintent/firebird"
@@ -74,6 +76,23 @@ func (a *visitasE2EStorageAdapter) Get(ctx context.Context, key string) (visitas
 
 func (a *visitasE2EStorageAdapter) Delete(ctx context.Context, key string) error {
 	return a.inner.Delete(ctx, key)
+}
+
+// Exists mirrors visitasStorageAdapter.Exists in cmd/api/visitas_wiring.go:
+// Get, close the body at once, storage_object_not_found → false, anything
+// else → error. Duplicated because an infra test must not import cmd; the
+// production copy has its own test in cmd/api.
+func (a *visitasE2EStorageAdapter) Exists(ctx context.Context, key string) (bool, error) {
+	obj, err := a.inner.Get(ctx, key)
+	if err != nil {
+		var ae *apperror.Error
+		if errors.As(err, &ae) && ae.Code == "storage_object_not_found" {
+			return false, nil
+		}
+		return false, err
+	}
+	_ = obj.Body.Close()
+	return true, nil
 }
 
 // multipartE2EEnv is everything a multipart E2E test needs: the mounted

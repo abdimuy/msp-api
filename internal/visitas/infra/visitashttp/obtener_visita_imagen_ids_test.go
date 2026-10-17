@@ -137,10 +137,51 @@ func TestHTTP_ObtenerVisita_ImagenIDs_ErrorAlLeerFotosEs5xxSinImagenIDs(t *testi
 
 	f := newMultipartFixture(t)
 	id := seedVisita(t, f.svc, f.repo)
-	f.imgRepo.findIDsErr = errors.New("firebird connection reset")
+	f.imgRepo.listErr = errors.New("firebird connection reset")
 
 	code, _, body := getVisitaRaw(t, f.svc, id)
 	assert.GreaterOrEqual(t, code, 500, "body=%s", body)
 	assert.Less(t, code, 600, "body=%s", body)
 	assert.NotContains(t, body, "imagen_ids", "un error nunca lleva imagen_ids; body=%s", body)
+}
+
+// ─── Fila Y archivo (E-VIS-022) ───────────────────────────────────────────
+
+func registrarDosFotosHTTP(t *testing.T, f multipartFixture) (uuid.UUID, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	visitaID, a, b := uuid.New(), uuid.New(), uuid.New()
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), app.RegistrarVisitaInput{
+		ID: visitaID, Cobrador: "Ramírez García, Jorge", CobradorID: 42, Fecha: fixedNow.Add(-time.Hour),
+		FormaCobroID: 87327, Lat: 19.432608, Lng: -99.133209,
+		TipoVisita: string(domain.TipoVisitaNoSeEncontraba), ZonaClienteID: 7, ClienteID: 11486,
+	}, []app.ImagenUploadInput{imagenUpload(visitaID, a), imagenUpload(visitaID, b)}, uuid.New())
+	require.NoError(t, err)
+	return visitaID, a, b
+}
+
+func TestHTTP_ObtenerVisita_E_VIS_022_FilaSinArchivoNoSeLista(t *testing.T) {
+	t.Parallel()
+
+	f := newMultipartFixture(t)
+	visitaID, a, b := registrarDosFotosHTTP(t, f)
+	delete(f.store.blobs, "visitas/"+visitaID.String()+"/"+a.String()+".jpg")
+
+	code, top, body := getVisitaRaw(t, f.svc, visitaID)
+	require.Equal(t, http.StatusOK, code, "body=%s", body)
+	var ids []string
+	require.NoError(t, json.Unmarshal(top["imagen_ids"], &ids))
+	assert.Equal(t, []string{b.String()}, ids, "la foto sin archivo no se lista; body=%s", body)
+}
+
+func TestHTTP_ObtenerVisita_E_VIS_022_ErrorDeDiscoEs5xxSinImagenIDs(t *testing.T) {
+	t.Parallel()
+
+	f := newMultipartFixture(t)
+	visitaID, _, _ := registrarDosFotosHTTP(t, f)
+	f.store.existsErr = errors.New("permission denied")
+
+	code, _, body := getVisitaRaw(t, f.svc, visitaID)
+	assert.GreaterOrEqual(t, code, 500, "body=%s", body)
+	assert.Less(t, code, 600, "body=%s", body)
+	assert.NotContains(t, body, "imagen_ids", "un error de disco nunca es una lista corta; body=%s", body)
 }

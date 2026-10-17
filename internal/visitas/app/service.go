@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 	"github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
@@ -36,6 +37,7 @@ type Service struct {
 	storage  outbound.StorageProvider
 	tx       TxRunner
 	bus      *eventbus.Bus
+	log      *slog.Logger
 }
 
 // Option customizes a Service at construction time.
@@ -72,6 +74,23 @@ func WithEventBus(bus *eventbus.Bus) Option {
 	return func(s *Service) {
 		s.bus = bus
 	}
+}
+
+// WithLogger sets the logger for the service's operational warnings. Optional:
+// without it the service logs through slog.Default() at call time, which
+// cmd/api/main.go configures at boot.
+func WithLogger(l *slog.Logger) Option {
+	return func(s *Service) {
+		s.log = l
+	}
+}
+
+// logger returns the configured logger or slog.Default().
+func (s *Service) logger() *slog.Logger {
+	if s.log != nil {
+		return s.log
+	}
+	return slog.Default()
 }
 
 // NewService builds a Service wired against the given ports.

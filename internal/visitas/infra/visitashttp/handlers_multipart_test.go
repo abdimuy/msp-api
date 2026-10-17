@@ -34,9 +34,9 @@ import (
 type httpFakeImagenesRepo struct {
 	porVisita map[uuid.UUID][]*domain.Imagen
 
-	// findIDsErr, when set, makes FindImagenIDs fail — the shape of a
-	// Firebird error while GET /visitas/{id} reads imagen_ids.
-	findIDsErr error
+	// listErr, when set, makes ListImagenes fail — the shape of a Firebird
+	// error while GET /visitas/{id} reads imagen_ids.
+	listErr error
 }
 
 func newHTTPFakeImagenesRepo() *httpFakeImagenesRepo {
@@ -54,9 +54,6 @@ func (r *httpFakeImagenesRepo) InsertImagen(_ context.Context, visitaID uuid.UUI
 }
 
 func (r *httpFakeImagenesRepo) FindImagenIDs(_ context.Context, visitaID uuid.UUID) ([]uuid.UUID, error) {
-	if r.findIDsErr != nil {
-		return nil, r.findIDsErr
-	}
 	out := make([]uuid.UUID, 0, len(r.porVisita[visitaID]))
 	for _, img := range r.porVisita[visitaID] {
 		out = append(out, img.ID())
@@ -65,6 +62,9 @@ func (r *httpFakeImagenesRepo) FindImagenIDs(_ context.Context, visitaID uuid.UU
 }
 
 func (r *httpFakeImagenesRepo) ListImagenes(_ context.Context, visitaID uuid.UUID) ([]*domain.Imagen, error) {
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
 	return append([]*domain.Imagen{}, r.porVisita[visitaID]...), nil
 }
 
@@ -84,6 +84,8 @@ func (r *httpFakeImagenesRepo) count(visitaID uuid.UUID) int { return len(r.porV
 type httpFakeStorage struct {
 	blobs       map[string][]byte
 	deleteCalls int
+	// existsErr makes Exists fail for a reason other than "not there".
+	existsErr error
 }
 
 func newHTTPFakeStorage() *httpFakeStorage {
@@ -111,6 +113,14 @@ func (s *httpFakeStorage) Delete(_ context.Context, key string) error {
 	s.deleteCalls++
 	delete(s.blobs, key)
 	return nil
+}
+
+func (s *httpFakeStorage) Exists(_ context.Context, key string) (bool, error) {
+	if s.existsErr != nil {
+		return false, s.existsErr
+	}
+	_, ok := s.blobs[key]
+	return ok, nil
 }
 
 func (s *httpFakeStorage) keys() []string { return slices.Sorted(maps.Keys(s.blobs)) }

@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
@@ -23,47 +25,78 @@ func (s *Service) ObtenerVisita(ctx context.Context, id uuid.UUID) (*domain.Visi
 	return s.repo.FindByID(ctx, id)
 }
 
+// errClaveImagenInsegura: una fila de MSP_VISITAS_IMAGENES trae una clave que
+// no debe llegar al disco. No se puede verificar la foto, así que es un error,
+// nunca una lista corta.
+var errClaveImagenInsegura = apperror.NewInternal(
+	"visita_imagen_clave_insegura", "la clave de almacenamiento de una imagen es inválida",
+)
+
 // ObtenerVisitaConImagenIDs es la prueba de EXISTENCIA COMPLETA que usa el
 // teléfono para soltar una visita (spec visitas §4.2-3, §4.3-4): la visita y
-// los ids de las fotos que MSP_VISITAS_IMAGENES tiene confirmadas. Un 200 sin
-// una foto que el teléfono tiene pendiente NO cuenta como entregada.
+// los ids de sus fotos que están confirmadas en MSP_VISITAS_IMAGENES Y cuyo
+// archivo está en disco en el instante del GET (E-VIS-022). Un 200 sin una
+// foto que el teléfono tiene pendiente NO cuenta como entregada.
 //
 // Un falso positivo aquí pierde datos, así que:
-//   - los ids salen de la tabla (FindImagenIDs), nunca del cuerpo pedido ni
-//     de un caché; una fila sólo existe tras el commit atómico de
-//     RegistrarVisitaConImagenes, que guarda el blob antes de insertarla;
-//   - si la lectura de fotos falla se devuelve el error, nunca la visita con
-//     una lista vacía que el teléfono leería como "no hay fotos";
+//   - las fotos salen de la tabla (ListImagenes), nunca del cuerpo pedido ni
+//     de un caché;
+//   - cada clave se valida (domain.IsSafeStorageKey) y luego se verifica en
+//     disco (StorageProvider.Exists). Una fila sin archivo NO se lista y se
+//     registra en warn con visita_id e imagen_id (nada personal);
+//   - si falla la lectura de fotos, o el disco falla por algo distinto de
+//     "no existe", o la clave es insegura, se devuelve el error (5xx), nunca
+//     una lista corta: un error de disco no debe parecer "falta la foto";
 //   - sin WithImagenes no hay forma de saberlo: error interno (después de
 //     buscar la visita, para que una inexistente siga siendo 404);
 //   - la lista vuelve ordenada por texto (comparación estable en el teléfono)
 //     y nunca nil, para que el JSON diga `[]` y no `null`.
 //
-// LÍMITE, dicho en voz alta: imagen_ids prueba la FILA confirmada en
-// MSP_VISITAS_IMAGENES, no el ARCHIVO en disco. Este método no abre ningún
-// blob. Mientras la clave del blob sea determinista
+// LÍMITE, dicho en voz alta: imagen_ids prueba la FILA y el ARCHIVO en el
+// instante del GET, no después. Mientras la clave del blob sea determinista
 // (visitas/<visita_id>/<imagen_id><ext>), el archivo puede borrarse DESPUÉS
-// del commit: la limpieza de un intento concurrente fallido borra la misma
+// de este GET: la limpieza de un intento concurrente fallido borra la misma
 // clave que usó el intento que sí confirmó (E-VIS-004, H11), y en
 // internal/ventas/infra/storage/filesystem.go:121-126 un `.meta` que falla en
 // un segundo intento hace os.Remove del archivo destino que el primero ya
-// había dejado. Por eso ningún teléfono debe soltar visitas con este campo
-// hasta que la Tarea 4 (clave con nonce por intento) esté en el mismo binario
-// de servidor y E-VIS-008 esté medido en producción.
+// había dejado. Eso lo cierra la Tarea 4 (clave con nonce por intento): ningún
+// teléfono debe soltar visitas con este campo hasta que la Tarea 4 esté en el
+// mismo binario de servidor y E-VIS-008 esté medido en producción.
+//
+// Una foto con fila y sin archivo tampoco se repara reenviándola: el POST la
+// ve ya adjunta (planImagenes compara por imagen_id) y no vuelve a escribir el
+// blob, así que la visita queda sin soltar hasta que alguien la atienda. Es
+// el lado seguro (no se pierde), y el warn es la forma de enterarse.
 func (s *Service) ObtenerVisitaConImagenIDs(ctx context.Context, id uuid.UUID) (*domain.Visita, []uuid.UUID, error) {
 	v, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
-	if s.imagenes == nil {
+	if s.imagenes == nil || s.storage == nil {
 		return nil, nil, errLecturaImagenesSinConfigurar
 	}
-	ids, err := s.imagenes.FindImagenIDs(ctx, id)
+	imgs, err := s.imagenes.ListImagenes(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
-	out := make([]uuid.UUID, 0, len(ids))
-	out = append(out, ids...)
+	out := make([]uuid.UUID, 0, len(imgs))
+	for _, img := range imgs {
+		key := img.Storage().Key()
+		if !domain.IsSafeStorageKey(key) {
+			return nil, nil, errClaveImagenInsegura.WithField("imagen_id", img.ID().String())
+		}
+		ok, err := s.storage.Exists(ctx, key)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			s.logger().WarnContext(ctx, "visitas.imagen_sin_archivo",
+				slog.String("visita_id", id.String()),
+				slog.String("imagen_id", img.ID().String()))
+			continue
+		}
+		out = append(out, img.ID())
+	}
 	slices.SortFunc(out, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	return v, out, nil
 }

@@ -1,8 +1,10 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -202,7 +204,7 @@ func TestObtenerVisitaConImagenIDs_RepoNilEsVacioNoNil(t *testing.T) {
 	id := uuid.New()
 	_, err := f.svc.RegistrarVisita(context.Background(), imagenesInput(id), uuid.New())
 	require.NoError(t, err)
-	f.imgRepo.ocultarEnFindIDs = true // FindImagenIDs devuelve (nil, nil)
+	f.imgRepo.listNil = true // ListImagenes devuelve (nil, nil)
 
 	_, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
 	require.NoError(t, err)
@@ -220,7 +222,8 @@ func TestObtenerVisitaConImagenIDs_VisitaInexistenteEsNoEncontrada(t *testing.T)
 	require.ErrorIs(t, err, domain.ErrVisitaNoEncontrada)
 	assert.Nil(t, v)
 	assert.Nil(t, ids)
-	assert.Equal(t, 0, f.imgRepo.findIDsCalls)
+	assert.Equal(t, 0, f.imgRepo.listCalls)
+	assert.Equal(t, 0, f.store.existsCalls)
 }
 
 // Si la lectura de fotos falla, NO se contesta la visita con una lista vacía:
@@ -232,7 +235,7 @@ func TestObtenerVisitaConImagenIDs_ErrorDeFotosSePropaga(t *testing.T) {
 	_, err := f.svc.RegistrarVisita(context.Background(), imagenesInput(id), uuid.New())
 	require.NoError(t, err)
 	boom := errors.New("firebird connection reset")
-	f.imgRepo.findIDsErr = boom
+	f.imgRepo.listErr = boom
 
 	v, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
 	require.ErrorIs(t, err, boom)
@@ -254,4 +257,91 @@ func TestObtenerVisitaConImagenIDs_SinImagenesConfiguradasEsError(t *testing.T) 
 	require.Error(t, err)
 	assert.Nil(t, v)
 	assert.Nil(t, ids)
+}
+
+// ─── Fila Y archivo (E-VIS-022) ───────────────────────────────────────────
+
+// fotoKey is the storage key upload() builds.
+func fotoKey(visitaID, imagenID uuid.UUID) string {
+	return "visitas/" + visitaID.String() + "/" + imagenID.String() + ".jpg"
+}
+
+func registrarConDosFotos(t *testing.T, f imagenesFixture) (uuid.UUID, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	id := uuid.New()
+	a, b := uuid.New(), uuid.New()
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, a, "A"), upload(id, b, "B")}, uuid.New())
+	require.NoError(t, err)
+	return id, a, b
+}
+
+func TestObtenerVisitaConImagenIDs_E_VIS_022_FilaConArchivoSeLista(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id, a, b := registrarConDosFotos(t, f)
+
+	_, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{a, b}, ids)
+	assert.Equal(t, 2, f.store.existsCalls, "cada foto se verifica en disco")
+}
+
+func TestObtenerVisitaConImagenIDs_E_VIS_022_FilaSinArchivoNoSeListaYSeRegistra(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	repo, imgRepo, store := newFakeVisitasRepo(), newFakeImagenesRepo(), newFakeStorage()
+	svc := app.NewService(repo, &fakeClock{t: fixedNow},
+		app.WithImagenes(imgRepo, store, &fakeTxRunner{}),
+		app.WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))
+	f := imagenesFixture{svc: svc, repo: repo, imgRepo: imgRepo, store: store}
+	id, a, b := registrarConDosFotos(t, f)
+	delete(store.blobs, fotoKey(id, a)) // la fila queda, el archivo no
+
+	_, ids, err := svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{b}, ids, "una fila sin archivo NO se lista: el teléfono no debe creerla entregada")
+
+	logged := buf.String()
+	assert.Contains(t, logged, `"level":"WARN"`)
+	assert.Contains(t, logged, "visitas.imagen_sin_archivo")
+	assert.Contains(t, logged, `"visita_id":"`+id.String()+`"`)
+	assert.Contains(t, logged, `"imagen_id":"`+a.String()+`"`)
+	assert.NotContains(t, logged, b.String(), "sólo se registra la que falta")
+	assert.NotContains(t, logged, "Ramírez", "sin datos personales")
+}
+
+// Un error de disco distinto de "no existe" NO es "falta la foto": es un
+// error, nunca una lista corta.
+func TestObtenerVisitaConImagenIDs_E_VIS_022_ErrorDeDiscoSePropaga(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id, _, _ := registrarConDosFotos(t, f)
+	boom := errors.New("permission denied")
+	f.store.existsErr = boom
+
+	v, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.ErrorIs(t, err, boom)
+	assert.Nil(t, v)
+	assert.Nil(t, ids)
+}
+
+// Una clave insegura en la fila no llega al disco: error, no una lista corta.
+func TestObtenerVisitaConImagenIDs_E_VIS_022_ClaveInseguraEsErrorSinTocarDisco(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id := uuid.New()
+	_, err := f.svc.RegistrarVisita(context.Background(), imagenesInput(id), uuid.New())
+	require.NoError(t, err)
+	f.imgRepo.porVisita[id] = []*domain.Imagen{domain.HydrateImagen(domain.HydrateImagenParams{
+		ID:      uuid.New(),
+		Storage: domain.HydrateImagenStorage(domain.StorageKindFilesystem, "../../etc/passwd"),
+		Mime:    domain.MimeJPEG,
+	})}
+
+	v, ids, err := f.svc.ObtenerVisitaConImagenIDs(context.Background(), id)
+	require.Error(t, err)
+	assert.Nil(t, v)
+	assert.Nil(t, ids)
+	assert.Equal(t, 0, f.store.existsCalls, "la clave se valida antes del stat")
 }

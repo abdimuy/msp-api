@@ -142,7 +142,8 @@ type ObtenerVisitaInput struct {
 //
 // imagen_ids es la mitad servidor de la prueba de EXISTENCIA COMPLETA (spec
 // visitas §4.2-3, §4.3-4): los ids de las fotos confirmadas en
-// MSP_VISITAS_IMAGENES, ordenados como texto. Va SIEMPRE, `[]` cuando no hay
+// MSP_VISITAS_IMAGENES cuyo archivo está en disco al momento del GET
+// (E-VIS-022), ordenados como texto. Va SIEMPRE, `[]` cuando no hay
 // fotos y nunca `null` (sin omitempty, y armado con idsComoTexto): el teléfono
 // distingue así "servidor viejo, omite el campo" de "no hay fotos".
 //
@@ -151,7 +152,7 @@ type ObtenerVisitaInput struct {
 type VisitaDetalleDTO struct {
 	VisitaDTO
 
-	ImagenIDs []string `json:"imagen_ids" doc:"IDs de las fotos confirmadas de la visita, ordenados; [] si no tiene"`
+	ImagenIDs []string `json:"imagen_ids" doc:"IDs de las fotos confirmadas de la visita con archivo en disco, ordenados; [] si no tiene"`
 }
 
 // idsComoTexto convierte los ids a texto conservando el orden. Devuelve un

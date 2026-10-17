@@ -3,8 +3,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	ventasoutbound "github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
@@ -91,3 +93,40 @@ func (a *visitasStorageAdapter) Get(ctx context.Context, key string) (visitasout
 func (a *visitasStorageAdapter) Delete(ctx context.Context, key string) error {
 	return a.inner.Delete(ctx, key)
 }
+
+// Exists reports whether the blob at key is on disk right now (E-VIS-022).
+//
+// It is built on the ventas provider's Get, not on a stat, because
+// internal/ventas/** is closed by the isolation guard while the visitas work
+// is in flight (scripts/guardia-aislamiento.lista) and the provider has no
+// Exists of its own. Get validates the key, opens the file and reads its
+// .meta sidecar; the body is closed at once. The two costs, plainly:
+//
+//   - TWO file opens per photo (blob + .meta) instead of one stat. With one
+//     to three photos per visita this is negligible.
+//   - A malformed or unreadable .meta is an ERROR (5xx) even when the blob
+//     itself is there. Stricter than a stat, and never a false positive.
+//
+// Only storage_object_not_found (os.ErrNotExist on the blob) maps to false.
+// Every other failure — permissions, disk, an unsafe key — is returned as an
+// error, so GET /v2/visitas/{id} answers 5xx instead of a short list.
+func (a *visitasStorageAdapter) Exists(ctx context.Context, key string) (bool, error) {
+	obj, err := a.inner.Get(ctx, key)
+	if err != nil {
+		var ae *apperror.Error
+		if errors.As(err, &ae) && ae.Code == storageObjectNotFoundCode {
+			return false, nil
+		}
+		return false, err
+	}
+	// The blob was opened, so it exists; a failed Close on a read-only handle
+	// does not change that.
+	_ = obj.Body.Close()
+	return true, nil
+}
+
+// storageObjectNotFoundCode is the code ventas' FilesystemProvider.Get
+// returns when the blob is absent (internal/ventas/infra/storage/filesystem.go).
+// TestVisitasStorageAdapter_E_VIS_022_ExistsSinArchivoEsFalseSinError pins it
+// against the real provider.
+const storageObjectNotFoundCode = "storage_object_not_found"
