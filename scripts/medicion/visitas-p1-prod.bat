@@ -6,6 +6,8 @@ REM
 REM Uso:  visitas-p1-prod.bat "<STORAGE_DIR>"
 REM       (STORAGE_DIR es el valor de "set STORAGE_DIR=" en C:\msp-api\run.bat)
 REM Antes: set ISC_USER=... y set ISC_PASSWORD=... en la misma consola.
+REM ISC_USER debe ser SYSDBA (o un usuario con MONITOR_ANY_ATTACHMENT): sin eso
+REM MON$ solo ve las conexiones propias y Q6b/Q6e/Q6f no valen.
 setlocal
 set "AQUI=%~dp0"
 set "ISQL=C:\PROGRA~1\Firebird\Firebird_5_0\isql.exe"
@@ -32,7 +34,8 @@ powershell -NoProfile -Command ^
   "'SIN_ARCHIVO (incluye el control) ' + $faltan.Count;" ^
   "$faltan | ForEach-Object { 'SIN ARCHIVO ' + $_ }" > "%AQUI%visitas-p1-prod-disco.out"
 
-REM Q6f: 30 muestras de quién toca MSP_VISITAS, una cada ~10 s (~5 min).
+REM Q6f: 30 muestras de conexiones (Q6b) y de quién toca MSP_VISITAS (Q6e), una
+REM cada ~10 s (~5 min). Una muestra con CONEXIONES_DEL_API = 0 es inválida.
 REM ping como espera: timeout /t falla cuando la consola viene de ssh.
 echo ==== Q6f muestreo ==== > "%AQUI%visitas-p1-prod-muestreo.out"
 for /L %%i in (1,1,30) do (
