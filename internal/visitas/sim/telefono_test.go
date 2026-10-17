@@ -421,21 +421,48 @@ func TestDecision_PropiedadNuncaSueltaSinPrueba(t *testing.T) {
 	}
 }
 
+type entradaExistencia struct {
+	enviada string
+	r       *VisitaEnServidor
+	pend    []string
+	codigo  *int
+}
+
+var genEntradaExistencia = rapid.Custom(func(t *rapid.T) entradaExistencia {
+	enviada := rapid.SampledFrom(idsProp).Draw(t, "enviada")
+	var r *VisitaEnServidor
+	if rapid.IntRange(0, 4).Draw(t, "sin_cuerpo") != 0 {
+		r = vis(pstr(rapid.SampledFrom(idsProp).Draw(t, "id")), genFotos(t, "imgs"))
+	}
+	pend := genFotos(t, "pend")
+	codigo := rapid.SampledFrom([]*int{nil, pint(200), pint(200), pint(201), pint(204), pint(301), pint(401), pint(404), pint(409), pint(413), pint(500), pint(503), pint(-1), pint(0)}).Draw(t, "codigo")
+	return entradaExistencia{enviada, r, pend, codigo}
+})
+
 // TestDecision_PropiedadExistenciaSiYSoloSi replica la propiedad de
 // ExistenciaCompletaTest y la de la cadena GET + error.
+//
+// El control del generador (que produzca las cuatro existencias) se hace con
+// Example sobre 2000 semillas fijas y no con lo que rapid.Check alcanzó a
+// sortear: con 100 casos (sin -rapid.checks) INCOMPLETA no salía en la mitad
+// de las corridas y la prueba fallaba al azar (medido 2026-10-17 con -count=1:
+// 15 de 30 en 3234652, 16 de 30 en 9aac4ad).
 func TestDecision_PropiedadExistenciaSiYSoloSi(t *testing.T) {
 	t.Parallel()
 	vistos := map[Existencia]bool{}
-	rapid.Check(t, func(t *rapid.T) {
-		enviada := rapid.SampledFrom(idsProp).Draw(t, "enviada")
-		var r *VisitaEnServidor
-		if rapid.IntRange(0, 4).Draw(t, "sin_cuerpo") != 0 {
-			r = vis(pstr(rapid.SampledFrom(idsProp).Draw(t, "id")), genFotos(t, "imgs"))
+	for semilla := range 2000 {
+		in := genEntradaExistencia.Example(semilla)
+		vistos[existenciaCompleta(in.enviada, in.r, in.pend, in.codigo)] = true
+	}
+	for _, e := range existencias {
+		if !vistos[e] {
+			t.Fatalf("control positivo: el generador nunca produjo %s en 2000 ejemplos fijos", e)
 		}
-		pend := genFotos(t, "pend")
-		codigo := rapid.SampledFrom([]*int{nil, pint(200), pint(200), pint(201), pint(204), pint(301), pint(401), pint(404), pint(409), pint(413), pint(500), pint(503), pint(-1), pint(0)}).Draw(t, "codigo")
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		in := genEntradaExistencia.Draw(t, "entrada")
+		enviada, r, pend, codigo := in.enviada, in.r, in.pend, in.codigo
 		e := existenciaCompleta(enviada, r, pend, codigo)
-		vistos[e] = true
 		probada := codigo != nil && *codigo == 200 && r != nil && !enBlanco(enviada) && r.ID != nil && *r.ID == enviada &&
 			(len(pend) == 0 || (r.ImagenIDs != nil && contieneTodas(r.ImagenIDs, pend)))
 		if probada != (e == Completa) {
@@ -451,14 +478,6 @@ func TestDecision_PropiedadExistenciaSiYSoloSi(t *testing.T) {
 			t.Fatal("la cadena GET + error confirmó sin la visita completa")
 		}
 	})
-	if testing.Short() {
-		return
-	}
-	for _, e := range existencias {
-		if !vistos[e] {
-			t.Fatalf("control positivo: el generador nunca produjo %s", e)
-		}
-	}
 }
 
 // TestDecision_Exhaustiva recorre TODO el dominio pequeño (ids, ecos,
