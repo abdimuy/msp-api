@@ -60,7 +60,9 @@ type Visita struct {
 	// imagenes are the photos attached to this visita in the SAME request
 	// that created it (see AdjuntarImagen). The collection is only ever
 	// populated on the write path: RehydrateVisita leaves it nil because
-	// GET /v2/visitas/{id} does not project images.
+	// GET /v2/visitas/{id} projects only the image IDS (imagen_ids), read
+	// separately through VisitasImagenesRepo.FindImagenIDs — never the
+	// Imagen entities themselves.
 	imagenes []*Imagen
 
 	audit audit.Auditable

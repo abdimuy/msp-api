@@ -38,6 +38,18 @@ func (s *Service) ObtenerVisita(ctx context.Context, id uuid.UUID) (*domain.Visi
 //     buscar la visita, para que una inexistente siga siendo 404);
 //   - la lista vuelve ordenada por texto (comparación estable en el teléfono)
 //     y nunca nil, para que el JSON diga `[]` y no `null`.
+//
+// LÍMITE, dicho en voz alta: imagen_ids prueba la FILA confirmada en
+// MSP_VISITAS_IMAGENES, no el ARCHIVO en disco. Este método no abre ningún
+// blob. Mientras la clave del blob sea determinista
+// (visitas/<visita_id>/<imagen_id><ext>), el archivo puede borrarse DESPUÉS
+// del commit: la limpieza de un intento concurrente fallido borra la misma
+// clave que usó el intento que sí confirmó (E-VIS-004, H11), y en
+// internal/ventas/infra/storage/filesystem.go:121-126 un `.meta` que falla en
+// un segundo intento hace os.Remove del archivo destino que el primero ya
+// había dejado. Por eso ningún teléfono debe soltar visitas con este campo
+// hasta que la Tarea 4 (clave con nonce por intento) esté en el mismo binario
+// de servidor y E-VIS-008 esté medido en producción.
 func (s *Service) ObtenerVisitaConImagenIDs(ctx context.Context, id uuid.UUID) (*domain.Visita, []uuid.UUID, error) {
 	v, err := s.repo.FindByID(ctx, id)
 	if err != nil {

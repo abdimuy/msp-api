@@ -12,6 +12,7 @@ package visitashttp_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -126,4 +127,20 @@ func TestHTTP_ObtenerVisita_ImagenIDs_VisitaInexistenteSigue404(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, code, "body=%s", body)
 	assert.Contains(t, body, "visita_not_found")
 	assert.NotContains(t, body, "imagen_ids")
+}
+
+// Si leer las fotos falla, la respuesta es 5xx y NO trae imagen_ids: un 200
+// con la visita y `[]` le diría al teléfono "el servidor no tiene fotos"
+// cuando el servidor no lo sabe.
+func TestHTTP_ObtenerVisita_ImagenIDs_ErrorAlLeerFotosEs5xxSinImagenIDs(t *testing.T) {
+	t.Parallel()
+
+	f := newMultipartFixture(t)
+	id := seedVisita(t, f.svc, f.repo)
+	f.imgRepo.findIDsErr = errors.New("firebird connection reset")
+
+	code, _, body := getVisitaRaw(t, f.svc, id)
+	assert.GreaterOrEqual(t, code, 500, "body=%s", body)
+	assert.Less(t, code, 600, "body=%s", body)
+	assert.NotContains(t, body, "imagen_ids", "un error nunca lleva imagen_ids; body=%s", body)
 }

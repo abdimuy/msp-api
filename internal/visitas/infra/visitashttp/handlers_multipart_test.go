@@ -33,6 +33,10 @@ import (
 // outbound.VisitasImagenesRepo.
 type httpFakeImagenesRepo struct {
 	porVisita map[uuid.UUID][]*domain.Imagen
+
+	// findIDsErr, when set, makes FindImagenIDs fail — the shape of a
+	// Firebird error while GET /visitas/{id} reads imagen_ids.
+	findIDsErr error
 }
 
 func newHTTPFakeImagenesRepo() *httpFakeImagenesRepo {
@@ -50,6 +54,9 @@ func (r *httpFakeImagenesRepo) InsertImagen(_ context.Context, visitaID uuid.UUI
 }
 
 func (r *httpFakeImagenesRepo) FindImagenIDs(_ context.Context, visitaID uuid.UUID) ([]uuid.UUID, error) {
+	if r.findIDsErr != nil {
+		return nil, r.findIDsErr
+	}
 	out := make([]uuid.UUID, 0, len(r.porVisita[visitaID]))
 	for _, img := range r.porVisita[visitaID] {
 		out = append(out, img.ID())
