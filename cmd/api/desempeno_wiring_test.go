@@ -3,10 +3,12 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
+	configapp "github.com/abdimuy/msp-api/internal/config/app"
 	desempenoapp "github.com/abdimuy/msp-api/internal/desempeno/app"
 	desempenooutbound "github.com/abdimuy/msp-api/internal/desempeno/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
@@ -28,11 +30,12 @@ func TestDesempenoWiring_ServicioEnElGrafo(t *testing.T) {
 // en vez de 6 en total— sin que ninguna otra prueba lo note.
 func TestDesempenoWiring_TableroPorLote(t *testing.T) {
 	t.Parallel()
-	d := desempenoDeps(&firebird.Pool{}, rutasapp.NewService(nil, nil, nil))
+	d := desempenoDeps(&firebird.Pool{}, rutasapp.NewService(nil, nil, nil), configapp.NewService(nil, nil, nil, nil, nil, nil, time.Now))
 	_, ok := d.actividades.(desempenooutbound.ActividadesLoteRepo)
 	require.True(t, ok, "las actividades del API deben leer por lote")
 	_, ok = d.cuentas.(desempenooutbound.CuentasLoteRepo)
 	require.True(t, ok, "el universo del API debe leerse por lote")
 	_, ok = d.usuarios.(desempenooutbound.CobrosLote)
 	require.True(t, ok, "el cobro de rutas del API debe leerse por lote")
+	require.NotNil(t, d.zonas, "las zonas excluidas (D20) deben venir de Configuración")
 }

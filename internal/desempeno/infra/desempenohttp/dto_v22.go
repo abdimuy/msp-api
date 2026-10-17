@@ -1,0 +1,77 @@
+//nolint:misspell // vocabulario español por convención del proyecto.
+package desempenohttp
+
+// DTOs del contrato v2.2 (docs/superpowers/specs/2026-10-14-desempeno-contratos.md §8).
+// Tipos aparte de los de v2.1 a propósito: v2.1 queda congelado byte a byte
+// para el escritorio 1.26.0 (spec §6.1). Regla §0: nunca omitempty.
+
+// EjeDTO — horas [desde_hora, hasta_hora) de la línea.
+type EjeDTO struct {
+	DesdeHora int `json:"desde_hora"`
+	HastaHora int `json:"hasta_hora"`
+}
+
+// CoberturaPorColumnaDTO — las tres columnas más sin_nada (E-INF-018).
+type CoberturaPorColumnaDTO struct {
+	PorVisitar int `json:"por_visitar"`
+	NoPaga     int `json:"no_paga"`
+	Pagados    int `json:"pagados"`
+	SinNada    int `json:"sin_nada"`
+}
+
+// MovimientoDTO — ultimo_movimiento.
+type MovimientoDTO struct {
+	ID   string `json:"id"`
+	Tipo string `json:"tipo"`
+	Hora string `json:"hora"`
+}
+
+// PromedioDiarioDTO — totales de la semana entre días transcurridos.
+type PromedioDiarioDTO struct {
+	Dias           int     `json:"dias"`
+	MinutosActivos int     `json:"minutos_activos"`
+	PagosImporte   string  `json:"pagos_importe"`
+	Visitas        float64 `json:"visitas"`
+}
+
+// UsuarioTableroV22DTO — una fila v2.2: la de v2.1 sin cobertura_por_segmento y con los campos nuevos.
+type UsuarioTableroV22DTO struct {
+	UID                 string                 `json:"uid"`
+	Nombre              string                 `json:"nombre"`
+	Email               string                 `json:"email"`
+	ZonaID              *int                   `json:"zona_id"`
+	ZonaNombre          *string                `json:"zona_nombre"`
+	Configurado         bool                   `json:"configurado"`
+	MotivoNoConfigurado *string                `json:"motivo_no_configurado"`
+	InicioSemana        *string                `json:"inicio_semana"`
+	VentasUniverso      int                    `json:"ventas_universo"`
+	EstadoAhora         string                 `json:"estado_ahora"`
+	EstadoDesde         *string                `json:"estado_desde"`
+	Ultima              *UltimaDTO             `json:"ultima"`
+	PrimeraActividad    *string                `json:"primera_actividad"`
+	UltimaActividad     *string                `json:"ultima_actividad"`
+	MinutosActivos      int                    `json:"minutos_activos"`
+	Pausas              PausasResumenDTO       `json:"pausas"`
+	Pagos               ConteoImporteDTO       `json:"pagos"`
+	PagosPorForma       PagosPorFormaDTO       `json:"pagos_por_forma"`
+	Condonaciones       ConteoImporteDTO       `json:"condonaciones"`
+	NoAplicados         ConteoImporteDTO       `json:"no_aplicados"`
+	Visitas             int                    `json:"visitas"`
+	Cobertura           CoberturaDTO           `json:"cobertura"`
+	CoberturaPorColumna CoberturaPorColumnaDTO `json:"cobertura_por_columna"`
+	Cobro               CobroDTO               `json:"cobro"`
+	Lineas              []LineaDelDiaDTO       `json:"lineas"`
+	SemanaVencida       bool                   `json:"semana_vencida"`
+	UltimoMovimiento    *MovimientoDTO         `json:"ultimo_movimiento"`
+	PromedioDiario      *PromedioDiarioDTO     `json:"promedio_diario"`
+}
+
+// TableroV22DTO — GET /desempeno/usuarios?contrato=2.2.
+type TableroV22DTO struct {
+	GeneradoAt string                 `json:"generado_at"`
+	Hoy        string                 `json:"hoy"`
+	Periodo    string                 `json:"periodo"`
+	PausaMin   int                    `json:"pausa_min"`
+	Eje        EjeDTO                 `json:"eje"`
+	Usuarios   []UsuarioTableroV22DTO `json:"usuarios"`
+}

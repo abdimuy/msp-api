@@ -20,6 +20,23 @@ type Service struct {
 	cuentas     outbound.CuentasRepo
 	clock       outbound.Clock
 	loc         *time.Location
+	zonas       outbound.ZonasExcluidas
+}
+
+// Opcion ajusta el servicio al armarlo.
+type Opcion func(*Service)
+
+// ConZonasExcluidas fija de dónde salen las zonas fuera de desempeño (D20).
+func ConZonasExcluidas(z outbound.ZonasExcluidas) Opcion {
+	return func(s *Service) { s.zonas = z }
+}
+
+// sinZonasExcluidas es el valor por omisión: nada excluido.
+type sinZonasExcluidas struct{}
+
+// ZonasExcluidas no excluye nada.
+func (sinZonasExcluidas) ZonasExcluidas(context.Context) (map[int]bool, error) {
+	return map[int]bool{}, nil
 }
 
 // NewService arma el servicio. loc es la zona de negocio
@@ -30,8 +47,16 @@ func NewService(
 	cuentas outbound.CuentasRepo,
 	clock outbound.Clock,
 	loc *time.Location,
+	opts ...Opcion,
 ) *Service {
-	return &Service{usuarios: usuarios, actividades: actividades, cuentas: cuentas, clock: clock, loc: loc}
+	s := &Service{
+		usuarios: usuarios, actividades: actividades, cuentas: cuentas, clock: clock, loc: loc,
+		zonas: sinZonasExcluidas{},
+	}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 // contexto es lo que toda consulta por usuario necesita: el usuario, el índice
@@ -51,6 +76,13 @@ func (s *Service) resolverUsuario(ctx context.Context, uid string) (contexto, er
 	}
 	for _, u := range us {
 		if u.UID == uid {
+			ex, err := s.zonas.ZonasExcluidas(ctx)
+			if err != nil {
+				return contexto{}, err
+			}
+			if u.ZonaID > 0 && ex[u.ZonaID] {
+				return contexto{}, domain.ErrZonaExcluida
+			}
 			return contexto{usuario: u, indice: domain.NuevoIndiceUsuarios(us), ahora: s.clock.Now()}, nil
 		}
 	}

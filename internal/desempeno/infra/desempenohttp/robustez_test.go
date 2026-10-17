@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -159,6 +160,32 @@ func TestTablero_ParametrosDistintosNoSeMezclan(t *testing.T) {
 	for r := range out {
 		require.Equal(t, http.StatusOK, r.code, r.body)
 	}
+}
+
+func TestTablero_ContratosDistintosNoSeMezclan_E_INF_018(t *testing.T) {
+	t.Parallel()
+	u := &usuariosContados{fakeUsuarios: fakeUsuarios{us: usuariosEscenario()}, compuerta: make(chan struct{})}
+	cu := usuarioCon(auth.PermDesempenoVer)
+	h := routerOpts(&cu, servicioCon(t, u))
+
+	paths := []string{
+		"/desempeno/usuarios?periodo=semana",
+		"/desempeno/usuarios?periodo=semana&contrato=2.2",
+	}
+	out, wg := lanzar(h, paths)
+	esperaYSuelta(t, u, int32(len(paths)))
+	wg.Wait()
+	close(out)
+
+	assert.Equal(t, int32(2), u.llamadas.Load(), "el contrato es parte de la clave de la coalescencia")
+	conEje := 0
+	for r := range out {
+		require.Equal(t, http.StatusOK, r.code, r.body)
+		if strings.Contains(r.body, `"eje"`) {
+			conEje++
+		}
+	}
+	assert.Equal(t, 1, conEje, "sólo la respuesta v2.2 trae eje")
 }
 
 func TestTablero_SinCacheEntrePeticionesSucesivas(t *testing.T) {
