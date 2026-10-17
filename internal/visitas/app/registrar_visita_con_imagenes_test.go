@@ -1132,3 +1132,102 @@ func TestRegistrarVisitaConImagenes_EVIS004_BarridoConRelecturaFallidaNoBorra(t 
 	assert.True(t, sigue, "E-VIS-004: sin relectura no se borra la candidata")
 	assert.Equal(t, deletesAntes, f.store.deleteCalls, "ningún Delete")
 }
+
+// ─── E-VIS-027: commit ambiguo (medición, sin arreglo) ─────────────────────
+
+// evis027Tx runs the closure and then answers like a commit whose outcome
+// the client never learned:
+//   - ambiguo: the rows stay (the COMMIT did land) and an error comes back;
+//   - revertido: the rows written by the closure are removed (a real
+//     rollback) and an error comes back;
+//   - confirmado: the rows stay and no error.
+//
+// The in-memory repos have no transactions, so "revertido" undoes by hand
+// exactly what the closure added for visitaID.
+type evis027Tx struct {
+	modo     string
+	visitaID uuid.UUID
+	repo     *fakeVisitasRepo
+	imgRepo  *fakeImagenesRepo
+}
+
+var errCommitAmbiguo = errors.New("firebird: commit: conexión cortada antes de la respuesta")
+
+func (r *evis027Tx) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	_, visitaAntes := r.repo.byID[r.visitaID]
+	imgsAntes := len(r.imgRepo.porVisita[r.visitaID])
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	switch r.modo {
+	case "ambiguo":
+		return errCommitAmbiguo
+	case "revertido":
+		r.imgRepo.porVisita[r.visitaID] = r.imgRepo.porVisita[r.visitaID][:imgsAntes]
+		if !visitaAntes {
+			delete(r.repo.byID, r.visitaID)
+		}
+		return errCommitAmbiguo
+	default:
+		return nil
+	}
+}
+
+// TestRegistrarVisitaConImagenes_EVIS027_CommitAmbiguoBorraElArchivoDeLaFilaConfirmada
+// MIDE E-VIS-027 en el servicio. Un COMMIT que sí quedó en Firebird pero cuya
+// respuesta no llegó (conexión cortada, timeout del lado del cliente) vuelve
+// como error; la ruta de error (registrar_visita_con_imagenes.go:132-134)
+// llama a cleanupBlobs con todas las claves del intento, y una de ellas es la
+// que nombra la fila confirmada: la fila queda apuntando a un archivo que no
+// existe. Sin resguardo el reenvío lo repara (E-VIS-004); con resguardo el
+// teléfono suelta la visita y la foto se pierde.
+//
+// FORMA: la fila "ambiguo" afirma HOY el defecto (wantArchivo=false). El
+// arreglo propuesto (releer las filas antes de cleanupBlobs y no borrar una
+// clave que una fila confirmada nombra) la cambia a true y desde entonces es
+// la prueba roja al revertirlo. Controles en la misma prueba: "confirmado"
+// deja el archivo (la prueba sí lo ve cuando está) y "revertido" lo borra sin
+// dejar fila (la limpieza que hay que conservar).
+func TestRegistrarVisitaConImagenes_EVIS027_CommitAmbiguoBorraElArchivoDeLaFilaConfirmada(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		modo        string
+		wantErr     bool
+		wantFila    bool
+		wantArchivo bool // HOY false en "ambiguo": el defecto E-VIS-027
+	}{
+		{"confirmado", false, true, true},
+		{"revertido", true, false, false},
+		{"ambiguo", true, true, false},
+	} {
+		t.Run(tc.modo, func(t *testing.T) {
+			t.Parallel()
+
+			repo := newFakeVisitasRepo()
+			imgRepo := newFakeImagenesRepo()
+			store := newFakeStorage()
+			id, imgID := uuid.New(), uuid.New()
+			tx := &evis027Tx{modo: tc.modo, visitaID: id, repo: repo, imgRepo: imgRepo}
+			svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx))
+			clave := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
+
+			_, err := svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+				[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(clave))}, uuid.New())
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+
+			fila := imgRepo.count(id) == 1
+			_, archivo := store.blobs[clave]
+			t.Logf("E-VIS-027 modo=%s err=%v fila=%v archivo=%v borradas=%v", tc.modo, err, fila, archivo, store.deletedKeys)
+			require.Equal(t, tc.wantFila, fila)
+			if fila {
+				require.Equal(t, clave, imgRepo.porVisita[id][0].Storage().Key(), "la fila nombra la clave del intento")
+			}
+			assert.Equal(t, tc.wantArchivo, archivo, "E-VIS-027: ¿sigue el archivo de la fila?")
+		})
+	}
+}
