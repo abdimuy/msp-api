@@ -1,0 +1,28 @@
+{
+  "nombre": "falla-commit-ambiguo-sin-captura",
+  "por": "commit ambiguo sin captura: reintenta; el replay repara el archivo (E-VIS-004) y confirma",
+  "semilla": 1006,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "commit_ambiguo",
+        "captura_falla"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla commit_ambiguo",
+    "marca_confirmada"
+  ]
+}

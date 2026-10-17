@@ -1,0 +1,20 @@
+{
+  "nombre": "falla-commit-ambiguo-json",
+  "por": "commit ambiguo sin fotos: el GET la encuentra completa y confirma",
+  "semilla": 1005,
+  "acciones": [
+    {
+      "accion": "capturar"
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "commit_ambiguo"
+      ]
+    }
+  ],
+  "exige": [
+    "falla commit_ambiguo",
+    "marca_confirmada"
+  ]
+}

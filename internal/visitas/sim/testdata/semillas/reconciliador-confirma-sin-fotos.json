@@ -1,0 +1,22 @@
+{
+  "nombre": "reconciliador-confirma-sin-fotos",
+  "por": "el reconciliador de pendientes confirma por by-ids una visita sin fotos",
+  "semilla": 1026,
+  "acciones": [
+    {
+      "accion": "capturar"
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "perder_respuesta"
+      ]
+    },
+    {
+      "accion": "reconciliar_pendientes"
+    }
+  ],
+  "exige": [
+    "marca_confirmada"
+  ]
+}

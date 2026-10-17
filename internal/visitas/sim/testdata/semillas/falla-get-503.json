@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-get-503",
+  "por": "201 con fotos y el GET da 503: reintenta",
+  "semilla": 1012,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "get_503"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla get_503",
+    "marca_confirmada"
+  ]
+}

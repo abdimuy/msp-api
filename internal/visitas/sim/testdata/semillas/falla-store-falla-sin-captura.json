@@ -1,0 +1,28 @@
+{
+  "nombre": "falla-store-falla-sin-captura",
+  "por": "el disco falla y la captura también: reintenta",
+  "semilla": 1024,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 2
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "store_falla",
+        "captura_falla"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla store_falla",
+    "marca_confirmada"
+  ]
+}

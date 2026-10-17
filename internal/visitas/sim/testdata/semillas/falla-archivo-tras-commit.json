@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-archivo-tras-commit",
+  "por": "el archivo desaparece entre el commit y la respuesta: opción A no suelta con el 201; el replay repara",
+  "semilla": 1001,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "archivo_tras_commit"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla archivo_tras_commit",
+    "marca_confirmada"
+  ]
+}

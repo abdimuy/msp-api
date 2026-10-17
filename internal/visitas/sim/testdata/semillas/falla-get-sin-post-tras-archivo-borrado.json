@@ -1,0 +1,37 @@
+{
+  "nombre": "falla-get-sin-post-tras-archivo-borrado",
+  "por": "un proxy contesta 200 ajeno y decide el GET sin que el POST repare: el GET no debe listar la foto sin archivo (E-VIS-022)",
+  "semilla": 1014,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "perder_respuesta"
+      ]
+    },
+    {
+      "accion": "borrar_archivo"
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "proxy_200_ajeno"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "archivo_borrado",
+    "falla proxy_200_ajeno",
+    "marca_confirmada"
+  ]
+}

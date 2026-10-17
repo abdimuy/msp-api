@@ -1,0 +1,26 @@
+{
+  "nombre": "reconciliador-retiene-con-fotos",
+  "por": "by-ids no confirma una visita con foto sin subir (retención de VisitDao)",
+  "semilla": 1027,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "perder_respuesta"
+      ]
+    },
+    {
+      "accion": "reconciliar_pendientes"
+    },
+    {
+      "accion": "reconciliacion_inversa"
+    }
+  ],
+  "exige": [
+    "marca_confirmada"
+  ]
+}
