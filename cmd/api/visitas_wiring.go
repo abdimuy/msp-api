@@ -10,6 +10,7 @@ import (
 	ventasoutbound "github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	visitasfb "github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasstorage"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
@@ -90,4 +91,19 @@ func (a *visitasStorageAdapter) Get(ctx context.Context, key string) (visitasout
 
 func (a *visitasStorageAdapter) Delete(ctx context.Context, key string) error {
 	return a.inner.Delete(ctx, key)
+}
+
+// Exists reports whether the blob at key is on disk right now (E-VIS-022).
+// The logic — Get, close the body at once, storage_object_not_found → false,
+// any other failure → error, and its two costs — lives in
+// visitasstorage.ExistsViaGet, shared with the E2E test adapter so the two
+// cannot diverge.
+func (a *visitasStorageAdapter) Exists(ctx context.Context, key string) (bool, error) {
+	return visitasstorage.ExistsViaGet(ctx, key, func(ctx context.Context, key string) (io.ReadCloser, error) {
+		obj, err := a.inner.Get(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		return obj.Body, nil
+	})
 }

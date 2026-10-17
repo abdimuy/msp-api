@@ -74,7 +74,10 @@ func secVisitasRouter(cu *auth.CurrentUser) http.Handler {
 // they need a real service to be observable as a status code at all.
 func secVisitasRealRouter(cu auth.CurrentUser) http.Handler {
 	repo := newFakeVisitasRepo()
-	svc := visitasapp.NewService(repo, &fakeClock{t: time.Now().UTC()})
+	// Wired like production (visitas_wiring.go): GET /visitas/{id} reads
+	// imagen_ids, so a service without the photo side would 5xx on any hit.
+	svc := visitasapp.NewService(repo, &fakeClock{t: time.Now().UTC()},
+		visitasapp.WithImagenes(newHTTPFakeImagenesRepo(), newHTTPFakeStorage(), &httpFakeTx{}))
 	r := chi.NewRouter()
 	r.Use(planter(cu))
 	visitashttp.MountRouter(r, svc)

@@ -199,12 +199,160 @@ ramas y worktrees el 2026-10-17.)
 
 ### E-VIS-004 · `cleanupBlobs` puede borrar el archivo de una fila confirmada por otro intento (H11)
 
-- **Nivel:** INFERIDO · **Estado:** VIGENTE
+- **Nivel:** MEDIDO (dev: en proceso con fallas inyectadas y contra el API dev
+  real con Firebird dev, medición d) · **Estado:** VIGENTE (cerrado en código
+  por la P1 Tarea 4; lo que sigue sin medir está abajo). Compuerta "antes"
+  2026-10-17: PARCIAL con el mecanismo solo, SOSTIENE tras la medición (d).
 - **Leído:** 2026-10-15, clave determinista `RCI:72-77`; limpieza
-  `RCI:126-128`, `:245-250`.
-- **Qué lo vuelve MEDIDO:** prueba de concurrencia con falla inyectada en la
-  segunda transacción y verificación del archivo (P1 Tarea 4).
-- **Lo usa:** P1 Tarea 4.
+  `RCI:126-128`, `:245-250`. Releído 2026-10-17 sobre `ba4d6cb`: la clave la
+  arma la capa HTTP sin nada por intento
+  (`internal/visitas/infra/visitashttp/multipart_helpers.go:341-346`,
+  `"visitas/<visita_id>/<imagen_id><ext>"`); la lectura previa no toma candado
+  (`RCI:106`, `:139-167`); la limpieza borra **todas** las claves que el
+  intento escribió (`RCI:121`, `:127`, `:245-250`).
+- **La colisión sola NO lo produce (LEÍDO 2026-10-17):** la transacción es
+  READ COMMITTED **WAIT** (`internal/platform/firebird/transaction.go:67` →
+  `sql.LevelReadCommitted` → `isc_tpb_wait` en
+  `nakagami/firebirdsql@v0.9.19/transaction.go:44-51`), así que el segundo
+  intento espera al primero; el PK duplicado vuelve `ErrVisitaYaExiste`
+  (`visitasfb/repo.go:91-96`) y se recarga la fila (`RCI:292-295`), y
+  `ErrImagenYaExiste` se absorbe (`RCI:320-323`). Para borrar el archivo del
+  otro, el intento tiene que fallar por **otra** causa después de escribir su
+  blob. `TestRegistrarVisitaConImagenes_CarreraConcurrenteSeAbsorbe` solo
+  cubre la colisión.
+- **Medido:** 2026-10-17, Mac del desarrollador, sin base (fakes en proceso),
+  rama `feat/visitas-p1-t04` sobre `ba4d6cb`, tras `go clean -testcache`:
+  `go test ./internal/visitas/app/ ./internal/visitas/infra/visitashttp/ ./cmd/api/ -run EVIS004 -count=1 -v`
+  → `PASS`. Interleaving: el intento A guarda su foto en la clave K; dentro de
+  la ventana de A (antes de su transacción, o en el `Store` de una foto
+  posterior) corre completo el intento B —misma visita, misma foto—, cuya
+  lectura previa no ve nada, guarda en la **misma** K y confirma su fila; luego
+  A falla y su limpieza borra K.
+  - Capa HTTP, con la clave determinista de entonces
+    (`TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado`,
+    renombrada en el arreglo a `…IntentoFallidoNoBorraElBlobConfirmado`):
+    - `A vence esperando conexión del pool`: `A=500 B=201 claveConfirmada=visitas/<v>/<i>.jpg blobsEnDisco=[] deletes=1 blobDeBSigue=false`
+    - `A falla al guardar una foto posterior` (`io.ErrShortWrite` en el 2.º
+      `Store`): `A=500 B=201 … blobsEnDisco=[] deletes=1 blobDeBSigue=false`
+  - Servicio
+    (`TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado`),
+    misma clave: `ctx` vencido esperando conexión del pool, error de Firebird
+    antes del insert y `Store` fallido en la 2.ª foto → las tres con
+    `borradas=[K] blobDeBSigue=false`.
+  - **Rótulos corregidos (2026-10-17, verificador):** la primera versión decía
+    "A se corta esperando el candado" y "lock conflict". En el orden simulado B
+    ya confirmó antes de que A abra su transacción, y la transacción es WAIT:
+    A no tiene candado que esperar. Lo que sí tiene esa forma es el contexto
+    vencido esperando conexión del pool o un error de Firebird antes del
+    INSERT. Los datos medidos no cambian; cambian los nombres.
+  En todos los casos con falla, la única fila de imagen es la de B y apunta a
+  K, y K ya no está.
+- **Control positivo (misma corrida):** sin falla inyectada, el mismo
+  interleaving deja `A=201 B=201 blobsEnDisco=[K] deletes=0 blobDeBSigue=true`
+  (HTTP) y `borradas=[] blobDeBSigue=true` (servicio): la prueba sí ve el
+  archivo cuando está. Y con una clave distinta para A (`…-0123456789abcdef.jpg`)
+  y la misma falla, el servicio borra solo la de A (`borradas=[claveA]`) y el
+  archivo de B sigue (`blobDeBSigue=true`): el servicio ya borra solo lo que
+  el intento escribió; el defecto es que la clave sea compartida.
+- **Control del arreglo (experimento, no versionado):** con un sufijo
+  aleatorio puesto a mano en `newStorageKeyVisita` las dos filas con falla de
+  la prueba HTTP salen `blobDeBSigue=true` (la prueba FALLA, como debe al
+  afirmar hoy el defecto); revertido con `git checkout`, `git diff` limpio.
+- **Variante en el propio `Store` (MEDIDO 2026-10-17, misma corrida):**
+  `FilesystemProvider.Store` reemplaza el archivo de la clave con `rename` y,
+  si después falla el `.meta`, hace `os.Remove(target)`
+  (`internal/ventas/infra/storage/filesystem.go:119-126`, el proveedor que usa
+  visitas por `cmd/api/visitas_wiring.go:42-44`). Si la clave ya era la de una
+  fila confirmada, ese `Remove` borra el archivo de esa fila sin pasar por
+  `cleanupBlobs`.
+  `TestFilesystemProvider_EVIS004_SidecarFallidoBorraElBlobQueYaEstabaEnLaClave`
+  (proveedor real sobre `t.TempDir()`, falla del `.meta` por un directorio en
+  su ruta, EISDIR). Esa prueba vivía en `internal/ventas/infra/storage`, que
+  la guardia de aislamiento veda: se movió a
+  `cmd/api/visitas_wiring_test.go` como
+  `TestVisitasStorageAdapter_EVIS004_SidecarFallidoBorraElBlobQueYaEstabaEnLaClave`
+  (el adaptador de producción sobre el mismo proveedor) con la misma salida:
+  - `fallaElMeta=true errA=storage_meta_write_failed: … is a directory blobSigue=false`
+  - **Control:** `fallaElMeta=false errA=<nil> blobSigue=true`.
+  En producción la causa del `.meta` fallido sería otra (disco lleno,
+  permisos); no se midió. Con una clave por intento, el `Remove` solo afecta a
+  la del intento.
+- **Orden (c) MEDIDO contra el API dev real (medición d, 2026-10-17):** la
+  corrió el coordinador con `h11-medir.sh` (scratchpad de la sesión), respaldo
+  previo `antes-visitas-p1-a-h11`, ids de prueba con prefijo
+  `e7c40004-0000-4000-8000-`, retenedor isql con el PK de la foto sin
+  confirmar.
+  - **Defecto** (A cortado por `curl --max-time 5`): `12:56:15 A retenido`,
+    `K EXISTE bytes=14` (bytes de A) y `MON$STATEMENTS` con el
+    `INSERT INTO MSP_VISITAS_IMAGENES` de A en espera; `12:56:18 B esperando a
+    A`, `K EXISTE bytes=24` (B sobrescribió) y el `INSERT INTO MSP_VISITAS` de
+    B en espera; luego `A curl_exit=28`, `B http=201`, **`12:56:20 K NO
+    EXISTE`**, y en la base la fila de la foto con
+    `STORAGE_KEY=visitas/…d001/…d0a1.jpg SIZE_BYTES 24`: la fila confirmada
+    apunta a un archivo que no existe. A dejó además una fila
+    `MSP_FAILED_INTENTS` (`HTTP_STATUS 500`).
+  - **Control** (A no se corta): `A http=201`, `B http=201`, `K EXISTE bytes=24
+    md5=4a12…` (el de B).
+  - **Medido de paso:** en el control la fila confirmada es la de A y dice
+    `SIZE_BYTES 14`, pero el archivo en K es el de B (24 B). Una fila
+    confirmada puede apuntar a bytes de otro intento **aunque nada falle**. La
+    clave por intento también cierra eso.
+  - **Texto original de este punto (era INFERIDO, se conserva):** A está dentro de su transacción con
+  el INSERT de la visita hecho y sin confirmar; la lectura previa de B (READ
+  COMMITTED) no lo ve; B guarda K encima del archivo de A y espera el candado
+  de A; A se cancela, revierte y su limpieza borra K; B confirma una fila que
+  apunta a nada. LEÍDO para diseñar su medición en dev (medición d): el driver
+  no ve la cancelación (`internal/platform/firebird/driverwrap.go:370`, `:383`,
+  `:403`), así que la sentencia de A sigue esperando hasta que el candado se
+  suelte, y luego `database/sql` rechaza el `Commit` con el `ctx` cancelado.
+  INFERIDO (Go 1.25, `net/http/server.go:701-734`): el `ctx` de una petición
+  también se cancela al cerrar el cliente y al vencer `HTTP_READ_TIMEOUT`
+  (10 s en dev), porque la lectura de fondo falla por el plazo de lectura. Lo
+  volvería MEDIDO la medición (d) del coordinador.
+- **Hallazgo de la revisión de la Tarea 5 (MEDIDO por ese revisor,
+  2026-10-17, copia contra Firebird dev):** POST con 2 fotos, se borra a mano
+  el archivo de una, se repite el POST: el servidor contestaba 201 por replay
+  puro (`existing != nil && len(pendientes) == 0`) sin reponer nada y el GET
+  listaba 1 id. El teléfono v3 suelta con cualquier 2xx de ese id (spec
+  §4.2-2): la foto se perdía. Es lo que H11 deja en disco.
+- **El arreglo (P1 Tarea 4, 2026-10-17):**
+  1. **Clave por petición:** `newStorageKeyVisita` arma
+     `visitas/<visita_id>/<imagen_id>-<nonce><ext>` con 16 hex de
+     `crypto/rand`, uno por petición (`multipart_helpers.go`). Guardas:
+     `TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoNoBorraElBlobConfirmado`
+     (las filas con falla pasan a `wantBlobDeB: true`) y
+     `…_EVIS004_ClaveDeBlobLlevaNoncePorIntento`. Rojo al revertir el sufijo:
+     las dos, más las cuatro que afirmaban la clave (reescritas con regex).
+  2. **Reparación en el reenvío:** `planImagenes` lee `ListImagenes` y mira
+     `Exists` de cada foto ya adjunta; sin archivo, la foto cuenta como
+     pendiente, se guarda con la clave nueva y la fila se actualiza en la
+     misma transacción con `ReemplazarStorageImagen` (UPDATE condicionado a la
+     clave vieja; 0 filas = `ErrImagenStorageCambiado`, se absorbe). Un error
+     de `Exists` aborta antes de escribir. `UPDATED_AT/UPDATED_BY` vienen de
+     `Imagen.ReponerArchivo` (Go). Guardas:
+     `TestE2E_VisitasMultipart_E_VIS_004_ReenvioReponeArchivoFaltante` (roja
+     antes del arreglo: la fila seguía en la clave vieja y no había archivo),
+     `TestE2E_VisitasImagenes_EVIS004_ReemplazarStorageEsCondicionalALaClaveVieja`
+     y las pruebas de servicio `…_EVIS004_*`.
+  3. **Huérfanos:** después del commit, con `context.WithoutCancel`, se borran
+     la clave propia de una foto que ganó otro intento y la clave vieja de una
+     reparación, **solo si la fila ya no la nombra** (se relee la fila antes de
+     borrar). Guarda:
+     `TestRegistrarVisitaConImagenes_EVIS004_DosIntentosConcurrentesDejanUnSoloArchivo`.
+- **Sin verificar:** la frecuencia en producción (cuánto tiempo queda A
+  retenido y de dónde sale B); cuántas filas de `MSP_VISITAS_IMAGENES` apuntan
+  hoy a un archivo inexistente (Q4c, E-VIS-008); la cancelación por
+  `HTTP_READ_TIMEOUT` (INFERIDO arriba); qué hace Firebird con dos
+  reparaciones concurrentes de la misma foto (con READ CONSISTENCY el UPDATE
+  perdedor debería reevaluar y dar 0 filas; si en cambio diera un conflicto de
+  actualización, la petición sería 5xx y el teléfono reintentaría: no medido);
+  y si el teléfono reenvía bytes idénticos (la reparación toma tamaño y MIME
+  del archivo nuevo).
+- **Qué la refutaría:** que con la clave determinista la prueba HTTP deje
+  `blobDeBSigue=true` en las filas con falla, o que la medición (d) repetida
+  deje K en disco con A cortado.
+- **Lo usa:** P1 Tarea 4 (cerrada en código). Las filas con falla de la prueba
+  HTTP son la prueba roja al revertir el nonce.
 
 ### E-VIS-005 · Cuántas visitas rechazadas hay en la bandeja, por código, y cuántas no están en `MSP_VISITAS` (Q1)
 
@@ -662,6 +810,79 @@ ramas y worktrees el 2026-10-17.)
   del mismo cliente.
 - **Lo usa:** Tarea 6b y la decisión de recuperar pagos; P1 (qué hace el
   teléfono con `X-Intent-Captured`).
+
+---
+
+### E-VIS-022 · `imagen_ids` de `GET /v2/visitas/{id}` exige fila Y archivo en disco al momento del GET
+
+- **Nivel:** MEDIDO (dev, prueba) · **Estado:** VIGENTE
+- **Qué:** `ObtenerVisitaConImagenIDs` (`internal/visitas/app/obtener_visita.go`)
+  lista una foto sólo si su fila está en `MSP_VISITAS_IMAGENES` **y** su
+  archivo está en disco (`StorageProvider.Exists`). Una fila sin archivo no se
+  lista y deja un `warn` `visitas.imagen_sin_archivo` con `visita_id` e
+  `imagen_id`, sin datos personales. Un fallo de disco distinto de "no existe",
+  una clave insegura (`domain.IsSafeStorageKey`, validada antes del disco) o
+  un error al leer las filas dan 5xx, nunca una lista corta. `IsSafeStorageKey`
+  aplica las mismas reglas que `NewImagenStorage`: rechaza la clave vacía (o
+  sólo espacios), la de más de 500 caracteres y los patrones estructurales
+  (`TestIsSafeStorageKey_E_VIS_022`).
+- **Medido:** 2026-10-17, Firebird dev (`mueblera-firebird`) con
+  `fbtestutil.WithTestTransaction` y el `FilesystemProvider` real sobre
+  `t.TempDir()`:
+  `TestE2E_ObtenerVisita_FullChain_E_VIS_022_FotoSinArchivoNoSeLista`
+  (`internal/visitas/infra/visitashttp/obtener_visita_e2e_test.go`). Hace un POST
+  multipart con 2 fotos, borra a mano el archivo de una, comprueba que la tabla
+  sigue con 2 filas y hace el GET: `imagen_ids` = sólo la foto que tiene archivo.
+- **Control positivo:** en la misma prueba, **antes** de borrar, el GET lista las
+  dos. Rojo al revertir, comprobado 2026-10-17:
+  - listar aunque `Exists` diga falso pone rojas la prueba E2E, la HTTP y la de
+    servicio;
+  - tratar un error de disco como "falta" pone rojas `…ErrorDeDisco…`
+    (servicio y HTTP);
+  - quitar la validación de la clave pone roja `…ClaveInsegura…`;
+  - quitar el `warn` pone roja `…FilaSinArchivoNoSeListaYSeRegistra`;
+  - en el adaptador, convertir "no existe" en error pone roja
+    `…ExistsSinArchivoEsFalseSinError`, y convertir todo error en falso pone
+    rojas `…SinPermiso…`, `…MetaMalformado…` y `…ClaveInsegura…`
+    (`cmd/api/visitas_wiring_test.go`).
+- **Cómo se verifica el disco (LEÍDO):** `internal/ventas/**` está vedado por la
+  guardia (`scripts/guardia-aislamiento.lista`) y el `FilesystemProvider` de
+  ventas no tiene `Exists`. Por eso `Exists` se construye sobre `Get`, en
+  `visitasstorage.ExistsViaGet` (`internal/visitas/infra/visitasstorage`). Esa
+  función es la única implementación y la llaman los dos adaptadores: el de
+  producción (`cmd/api/visitas_wiring.go`) y el de la prueba E2E, así que no
+  pueden divergir. La función cierra el cuerpo de
+  inmediato, `storage_object_not_found` → falso, cualquier otro error → error.
+  Tiene dos costos: **dos aperturas por foto** (blob y `.meta`) en lugar de un
+  stat, y un **`.meta` malformado o ilegible da 5xx** aunque el archivo esté.
+  Es más estricto, nunca un falso positivo. Los dos están MEDIDOS en las pruebas
+  del adaptador de producción contra el `FilesystemProvider` real
+  (`cmd/api/visitas_wiring_test.go`), y la traducción de errores también en
+  `TestExistsViaGet_E_VIS_022`.
+- **Límite:** prueba fila y archivo **en el momento del GET**, no después.
+  Mientras la clave del blob sea determinista, el archivo puede borrarse
+  después del GET (E-VIS-004/H11, y la variante de
+  `internal/ventas/infra/storage/filesystem.go:121-126`). Eso lo cierra la
+  Tarea 4. Ningún teléfono debe soltar visitas con este campo hasta que la
+  Tarea 4 esté en el mismo binario de servidor y E-VIS-008 esté medido en
+  producción.
+- **Consecuencia abierta: reenviar no repara, y la foto se PIERDE.** MEDIDO por
+  el revisor independiente el 2026-10-17, en una copia de la rama, contra
+  Firebird dev. Hizo un POST con 2 fotos, borró a mano el archivo de una y
+  repitió el mismo POST: contestó **201 con el mismo id** (replay), el archivo
+  siguió sin existir y el GET devolvió 1 id. La causa (LEÍDO) es `planImagenes`
+  (`internal/visitas/app/registrar_visita_con_imagenes.go:139`): compara por
+  `imagen_id`, ve la foto ya adjunta y no reescribe el blob. Con spec §4.2-2,
+  el teléfono v3 suelta la visita con un 2xx que trae el mismo id, así que **la
+  foto se pierde**. Este GET sólo evita que se suelte por existencia; el replay
+  del POST la suelta igual. *(Corrige la versión anterior de esta viñeta, que
+  decía, como INFERIDO, que la visita "queda atascada del lado seguro". Era
+  falso.)* El arreglo va con la Tarea 4, en `registrar_visita_con_imagenes.go`.
+- **Telemetría:** no hay contador de métricas en el API (`git grep` de
+  `Int64Counter|otel/metric|Meter(`: 0 resultados; control positivo: la
+  búsqueda sí encuentra `go.opentelemetry.io/otel` en `go.mod` y en
+  `internal/platform/firebird/firebird.go`). Sólo queda el `warn`.
+- **Lo usa:** Tarea 9 (existencia completa en el teléfono), E-VIS-004, E-VIS-008.
 
 ---
 
