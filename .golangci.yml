@@ -252,6 +252,8 @@ linters:
           alias: ventasoutbound
         - pkg: github.com/abdimuy/msp-api/internal/cobranza/infra/failedintents
           alias: cobranzafailedintents
+        - pkg: github.com/abdimuy/msp-api/internal/visitas/infra/failedintents
+          alias: visitasfailedintents
         - pkg: github.com/abdimuy/msp-api/internal/cobranza/app
           alias: cobranzaapp
         - pkg: github.com/abdimuy/msp-api/internal/cobranza/infra/ventfb
