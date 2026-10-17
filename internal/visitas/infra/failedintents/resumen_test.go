@@ -168,3 +168,41 @@ func TestResumenVisita_PropiedadTotalYSinNota(t *testing.T) {
 		}
 	})
 }
+
+// multipartCon arma un envoltorio con un solo campo y frontera fija.
+func multipartCon(t *testing.T, campo, valor string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	require.NoError(t, mw.SetBoundary("frontera"))
+	require.NoError(t, mw.WriteField(campo, valor))
+	require.NoError(t, mw.Close())
+	return buf.Bytes(), mw.FormDataContentType()
+}
+
+// Sólo el campo `datos` es la visita: un JSON válido en otro campo no se lee.
+func TestResumenVisita_MultipartSinCampoDatosDaNil(t *testing.T) {
+	t.Parallel()
+	body, ct := multipartCon(t, "otro", cuerpoCompleto)
+	assert.Nil(t, failedintents.NewResumenExtractor().Extraer("/v2/visitas", body, ct))
+}
+
+// El campo `datos` se lee hasta 64 KiB: uno más grande queda cortado, deja de
+// ser JSON y degrada a nil en vez de leerse entero.
+func TestResumenVisita_DatosMayorA64KiBDaNil(t *testing.T) {
+	t.Parallel()
+	grande := `{"cliente_id":4521,"cobrador":"Rosa Méndez","tipo_visita":"No se encontraba","nota":"` +
+		strings.Repeat("x", 64*1024) + `"}`
+	body, ct := multipartCon(t, "datos", grande)
+	assert.Nil(t, failedintents.NewResumenExtractor().Extraer("/v2/visitas", body, ct))
+}
+
+// Un envoltorio cortado justo después del JSON de `datos` (sin la frontera
+// que cierra la parte) no prueba que el campo terminara ahí: nil.
+func TestResumenVisita_EnvoltorioCortadoTrasDatosDaNil(t *testing.T) {
+	t.Parallel()
+	body, ct := multipartCon(t, "datos", cuerpoCompleto)
+	fin := bytes.Index(body, []byte(cuerpoCompleto)) + len(cuerpoCompleto)
+	require.Greater(t, fin, len(cuerpoCompleto))
+	assert.Nil(t, failedintents.NewResumenExtractor().Extraer("/v2/visitas", body[:fin], ct))
+}
