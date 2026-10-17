@@ -45,7 +45,8 @@ func TestContratoV22_Tablero_E_INF_018(t *testing.T) {
 	assert.True(t, esNumero, "visitas del promedio es número JSON")
 	_, esTexto := p["pagos_importe"].(string)
 	assert.True(t, esTexto, "pagos_importe es dinero en string")
-	assert.Nil(t, u["ultimo_movimiento"])
+	um := claves(t, u["ultimo_movimiento"], []string{"hora", "id", "tipo"}, "ultimo_movimiento (E-INF-020)")
+	assert.Equal(t, "pago", um["tipo"])
 	assert.Equal(t, false, u["semana_vencida"])
 	fixture(t, "tablero_semana_v22", getCrudo(t, "/desempeno/usuarios?periodo=semana&contrato=2.2"))
 }

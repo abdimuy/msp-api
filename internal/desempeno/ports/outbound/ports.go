@@ -75,6 +75,33 @@ type CobrosLote interface {
 	CobrosSemana(ctx context.Context, us []domain.UsuarioCobranza) ([]domain.CobroSemana, error)
 }
 
+// ConsultaMovimientos pide, para un lote de usuarios, lo que registraron en
+// [Desde, Hasta] (ambos incluidos). Un movimiento es de un usuario si coincide
+// su COBRADOR_ID o su FIREBASE_UID (la atribución final la hace el servicio).
+type ConsultaMovimientos struct {
+	CobradorIDs []int
+	UIDs        []string
+	Desde       time.Time
+	Hasta       time.Time
+}
+
+// MovimientosRepo lee el último movimiento de los usuarios que el lote por
+// zona no cubre (semanas vencidas, D19, E-INF-020, E-INF-023). Opcional como
+// los lotes: el servicio lo detecta por aserción de tipo y, si hace falta y no
+// está, falla con domain.ErrLoteIncompleto.
+type MovimientosRepo interface {
+	// MovimientosRecientes: lo que la app registró con hora en [Desde, Hasta],
+	// de más reciente a más antigua. Fuentes: capturas de pago
+	// (MSP_PAGOS_RECIBIDOS) y visitas (MSP_VISITAS). Se atribuye como
+	// domain.RegistradaPor: una captura con FIREBASE_UID (CREATED_BY) cuenta
+	// para ese uid; una sin uid, para su COBRADOR_ID; una visita, para su
+	// COBRADOR_ID. Basta con devolver, de cada clave pedida (uid o cobrador), su
+	// movimiento más reciente de cada fuente: el servicio se queda con el
+	// primero que le corresponde a cada usuario. Cada Actividad trae ID, Tipo,
+	// Hora y RegistradoPor{UsuarioUID, CobradorID, Origen: app}; nada más.
+	MovimientosRecientes(ctx context.Context, c ConsultaMovimientos) ([]domain.Actividad, error)
+}
+
 // Clock abstrae time.Now() para las pruebas.
 type Clock interface {
 	Now() time.Time
