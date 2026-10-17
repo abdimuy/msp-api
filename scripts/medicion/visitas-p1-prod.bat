@@ -1,5 +1,5 @@
 @echo off
-REM Mediciones P1 visitas (E-VIS-001, E-VIS-005, E-VIS-008, E-VIS-011). SOLO LECTURA.
+REM Mediciones P1 visitas (E-VIS-001, -005, -008, -011, -021, -024, -025). SOLO LECTURA.
 REM Lo corre el dueño o con su autorización. No escribe en la base ni en disco
 REM salvo los .out junto a este .bat.
 REM
@@ -20,6 +20,10 @@ if "%STORAGE%"=="" (
 
 "%ISQL%" -user %ISC_USER% -password %ISC_PASSWORD% -ch UTF8 -i "%AQUI%visitas-p1-prod.sql" -o "%AQUI%visitas-p1-prod.out" -m "%BASE%"
 "%ISQL%" -user %ISC_USER% -password %ISC_PASSWORD% -ch UTF8 -i "%AQUI%visitas-p1-prod-claves.sql" -o "%AQUI%visitas-p1-prod-claves.out" -m "%BASE%"
+REM Tarea 6b (E-VIS-024): filas 401/403 sin usuario y truncadas, por ruta.
+"%ISQL%" -user %ISC_USER% -password %ISC_PASSWORD% -ch UTF8 -i "%AQUI%visitas-p1-t06b-prod.sql" -o "%AQUI%visitas-p1-t06b-prod.out" -m "%BASE%"
+REM E-VIS-025: los 401 de pagos y ventas, ¿llegaron por otro camino, por la bandeja o nunca?
+"%ISQL%" -user %ISC_USER% -password %ISC_PASSWORD% -ch UTF8 -i "%AQUI%visitas-p1-prod-401.sql" -o "%AQUI%visitas-p1-prod-401.out" -m "%BASE%"
 
 REM Q4c: cada clave de MSP_VISITAS_IMAGENES contra el disco. Se agrega una clave
 REM inventada como control positivo: tiene que salir "SIN ARCHIVO".
@@ -52,4 +56,8 @@ echo ==== Q4c disco ====
 type "%AQUI%visitas-p1-prod-disco.out"
 type "%AQUI%visitas-p1-prod-muestreo.out"
 type "%AQUI%visitas-p1-prod-minversion.out"
+echo ==== Tarea 6b ====
+type "%AQUI%visitas-p1-t06b-prod.out"
+echo ==== 401 pagos y ventas ====
+type "%AQUI%visitas-p1-prod-401.out"
 endlocal

@@ -43,10 +43,11 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-022`.** (`E-VIS-018` lo reserva el
-plan P1 para el caos, `E-VIS-019` el plan P2 para `MON$TIMESTAMP`, y
-`E-VIS-020` ya lo citan las ramas de las Tareas 5 y 6b; verificado con
-`grep` en todas las ramas y worktrees el 2026-10-17.)
+**Siguiente identificador libre: `E-VIS-026`.** (`E-VIS-018` lo reserva el
+plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
+y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
+`E-VIS-023` sin asignar por el coordinador; verificado con `grep` en todas las
+ramas y worktrees el 2026-10-17.)
 
 ---
 
@@ -508,6 +509,72 @@ plan P1 para el caos, `E-VIS-019` el plan P2 para `MON$TIMESTAMP`, y
   `scripts/medicion/visitas-p1-prod.sql`. La comparación dev contra
   producción es la que decide P2.
 - **Lo usa:** P2 (migraciones sobre `MSP_VISITAS`), E-VIS-016.
+
+
+### E-VIS-025 · ¿Las filas 401 sin usuario de pagos y ventas sirvieron para recuperar algo? (antes de quitar esa captura, Tarea 6b)
+
+- **Nivel:** LEÍDO (consulta lista; cruce con control en dev) · **Estado:** PENDIENTE de producción
+- **Pregunta:** antes de dejar de capturar los 401, cuántas filas 401 sin
+  usuario de `/v2/cobranza/pagos` y `/v2/ventas` hay, por `STATUS` y mes, y
+  en cuál de tres grupos cae cada una: (a) el pago o la venta llegó después
+  por otro camino; (b) la oficina la trabajó desde la bandeja; (c) nunca
+  llegó.
+- **Leído 2026-10-17, lo que decide cómo leer la salida:**
+  - **Un 401 sin usuario no se puede reprocesar desde la bandeja.** Los tres
+    caminos de replay rechazan `intent_has_no_usuario`
+    (`internal/platform/failedintent/http/handlers.go:469-475`, `:542-548`;
+    `replay_with_multipart_handler.go:173-178`; el porqué en
+    `failedintent.go:721-730`). Por eso `retried_ok` debe dar 0 en esas filas,
+    y una (b) solo puede ser que una persona la cerró a mano (`RESOLVED_BY`
+    no nulo; `UpdateStatus`, `failedintent.go:305-320`).
+  - **El cierre automático no deja autor.** Un 2xx posterior con la misma
+    llave cierra el intento como `resolved_manual` con `RESOLVED_BY` nulo
+    (`failedintent/firebird/store.go:708-741`, llamado desde
+    `cerrarPorExito`, `failedintent.go:1142-1160`); para ventas, además, el
+    janitor con `ResolutionChecker` (`cmd/api/failedintent_wiring.go:350-352`).
+    Pagos no tiene `ResolutionChecker`.
+  - **La huella del UUID:** pagos guarda el UUID del teléfono como
+    `MSP_PAGOS_RECIBIDOS.ID` (`Idempotency-Key` = `datos.id`,
+    `cobranzahttp/handlers_pago_recibido.go:70`;
+    `ventfb/pagos_recibidos_repo.go:93-110`); ventas como `MSP_VENTAS.ID`
+    (`ventas/infra/failedintents/resolution_checker.go:36-40`).
+  - **El janitor borra.** Los intentos cerrados se borran 7 días después de
+    `RECEIVED_AT` y todos a los 90 días (`failedintent/janitor.go:14-31`,
+    `:408-416`, `PurgeOlderThan` por `RECEIVED_AT`). La medición ve solo lo
+    que sobrevive: una muestra reciente. **Un (b) histórico pudo existir y ya
+    no estar.**
+  - Estados reales: `new`, `retried_ok`, `retried_fail`, `ignored`,
+    `resolved_manual` (`failedintent.go:101-110`). Columnas de la resolución:
+    `RESOLVED_AT`, `RESOLVED_BY`, `NOTES` (no hay `RESOLUTION_NOTE`). La
+    consulta no imprime `NOTES` (pueden traer datos personales); solo cuenta
+    cuántas la tienen.
+- **Consulta:** `scripts/medicion/visitas-p1-prod-401.sql`, llamada desde
+  `visitas-p1-prod.bat` con su propio `.out`. Por ruta: Q401-*-1 (por
+  `STATUS` y mes, con llave, cerradas por persona, con nota, con blob),
+  Q401-*-2 (grupos `a_llego_por_otro_camino`, `b_bandeja_y_existe`,
+  `b_bandeja_sin_fila_con_ese_id`, `c_nunca_llego`, `z_sin_llave`), Q401-*-3
+  (FIRST 20 de (b) y (c), solo ids, fecha y estado) y Q401-*-ctl.
+- **Corrida en dev, solo lectura,** 2026-10-17 18:36 UTC, sin `SQLSTATE`,
+  `ATORADAS 0`: **dev no tiene ninguna fila 401** (ni 403) en
+  `MSP_FAILED_INTENTS`: Q401-*-1/2/3 vacías. No hay fila real para el control
+  positivo de ningún grupo de 401; no se escribió nada para fabricarla.
+- **Control del cruce (Q401-*-ctl, misma clasificación sobre todas las filas
+  de la ruta):** pagos en dev, 422: `a_llego_por_otro_camino 1`,
+  `c_nunca_llego 2`, `z_sin_llave 1`. El cruce con `MSP_PAGOS_RECIBIDOS.ID`
+  distingue. Ventas en dev: solo `c_nunca_llego 1` (422): con una fila no se
+  prueba que el cruce de ventas distinga; el `ResolutionChecker` de ventas lo
+  midió antes con 4 de 12 (`resolution_checker.go:36-40`, LEÍDO).
+- **Corrida en dev de la medición de la Tarea 6b** (`visitas-p1-t06b-prod.sql`,
+  E-VIS-024, copiada a esta rama): 0 filas 401/403 sin usuario; 0 truncadas
+  (`BODY_TRUNCATED`: `N` 6, ninguna `S`); por código: 409 → 1, 422 → 5. **El
+  original de la Tarea 6b tenía un error:** compara `BODY_TRUNCATED = 1` y la
+  columna es `CHAR(1)` `'S'`/`'N'`
+  (`000031_create_msp_failed_intents.up.sql:55,71`); en dev esa sentencia
+  abortó con `SQLSTATE 22018 conversion error from string "N"`. La copia de
+  esta rama usa `= 'S'`; el original de la rama 6b sigue con el error.
+- **Producción:** pendiente (dueño). Lo que importa es `b_*`: si hay filas
+  ahí, esas capturas sirvieron para que la oficina actuara.
+- **Lo usa:** Tarea 6b (quitar la captura de los 401).
 
 ---
 
