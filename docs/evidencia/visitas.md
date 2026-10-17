@@ -43,11 +43,11 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-027`.** (`E-VIS-018` lo reserva el
+**Siguiente identificador libre: `E-VIS-028`.** (`E-VIS-018` lo reserva el
 plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
 y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
-`E-VIS-023` sin asignar por el coordinador; verificado con `grep` en todas las
-ramas y worktrees el 2026-10-17.)
+`E-VIS-023` sin asignar por el coordinador, `E-VIS-027` de la Tarea 16;
+verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
 
 ---
 
@@ -883,6 +883,69 @@ ramas y worktrees el 2026-10-17.)
   búsqueda sí encuentra `go.opentelemetry.io/otel` en `go.mod` y en
   `internal/platform/firebird/firebird.go`). Sólo queda el `warn`.
 - **Lo usa:** Tarea 9 (existencia completa en el teléfono), E-VIS-004, E-VIS-008.
+
+---
+
+### E-VIS-027 · Simulación determinista del envío (P1 Tarea 16): I1–I4 se sostienen con el servidor de hoy, y un commit ambiguo deja una fila sin su archivo
+
+- **Nivel:** MEDIDO (simulación en proceso con el router y el servicio
+  reales sobre fakes; subconjunto contra Firebird dev revertido) · **Estado:**
+  VIGENTE
+- **Qué se corre:** `internal/visitas/sim/` (solo `_test.go`). El servidor es
+  `visitashttp.MountRouter` + `app.Service` reales: la clave con nonce, la
+  reparación del reenvío (E-VIS-004) e `imagen_ids` con fila Y archivo
+  (E-VIS-022) son código de producción. Modelado: la base (con transacciones,
+  aislamiento READ COMMITTED, candados con espera, rollback y commit fallido
+  o ambiguo), la bandeja (`Save` que puede fallar; `X-Intent-Captured` solo con
+  fila entera, E-VIS-024 de la rama 6b, aún sin integrar), el 413 con y sin
+  resguardo (E-VIS-020, sin integrar) y el teléfono (worker v3 de la Tarea 11
+  con la opción A; la tabla de decisión replica `DecisionDeEnvio.kt` y
+  `ExistenciaCompleta.kt` caso por caso, 52 casos en
+  `internal/visitas/sim/testdata/casos-decision-envio.json` para la Tarea 17).
+  Invariantes: I1–I3 del spec §2.3 y I4 del dueño ("nunca CONFIRMADA con una
+  foto local que el servidor no tiene en disco"), verificados después de cada
+  acción por `Verificar`, que lee solo el historial JSONL.
+- **Medido:** 2026-10-17, Mac del desarrollador, tras `go clean -testcache`:
+  `FB_* go test ./internal/visitas/sim/ -race -p 1 -count=1 -rapid.checks=2000`
+  → PASS (rapid 2,000 corridas con todas las fallas; 400 guiones
+  deterministas; 33 semillas congeladas; 20 guiones y 22 semillas contra
+  Firebird dev dentro de `WithTestTransaction`). Residuo en dev:
+  `SELECT COUNT(*) FROM MSP_VISITAS WHERE COBRADOR LIKE '%SIM_VISITAS_T16%'`
+  → 0.
+- **Control positivo:** (a) once historiales malos hechos a mano ponen rojo a
+  `Verificar` con el invariante esperado; (b) la simulación se pone roja con
+  el clasificador de hoy (E-VIS-001, I3), sin la opción A (I4) y con la
+  cabecera sobre una fila cortada (I3); (c) cobertura exigida: cada falla del
+  catálogo, la retenida resuelta por candado (orden (c) de H11), la foto
+  repuesta en una fila existente y la confirmación con fotos.
+- **Rojo al revertir (mutaciones dirigidas al código real, 2026-10-17, cada
+  una revertida con `git checkout` y `git diff` vacío):**
+  | Mutación | Qué la caza |
+  |---|---|
+  | quitar el nonce de `newStorageKeyVisita` | I4: A retenida antes de su transacción, B confirma, A se cancela y su limpieza borra el archivo de B (`mut-sin-nonce-h11`, `falla-retenida-antes-de-tx-se-cancela-h11`, guion 47, rapid) |
+  | quitar la reparación del reenvío (`planImagenes`) | vivacidad: la visita queda pendiente para siempre con la red reparada (6 semillas, guion 2, rapid; también la versión Firebird) |
+  | listar `imagen_ids` sin mirar el disco | I4: confirma una visita sin su archivo (5 semillas, guion 3, rapid; también la versión Firebird con `falla-get-sin-post-tras-archivo-borrado`) |
+  | quitar la opción A del teléfono | I4 y los 8 casos E-VIS-022 de la tabla |
+  | quitar la relectura de `borrarClavesSinReferencia` | **no la caza**: mutante equivalente mientras haya nonce (la clave candidata nunca es la que nombra una fila confirmada); INFERIDO |
+- **Hallazgo (MEDIDO en la simulación, INFERIDO para Firebird real):** si el
+  COMMIT confirma y el cliente recibe error, `RegistrarVisitaConImagenes`
+  trata el error como fallo y `cleanupBlobs` borra el archivo de una fila ya
+  confirmada. Nada se pierde: el GET no lista la foto, el teléfono no la
+  confirma; con resguardo queda RESGUARDADA con la visita entera en la bandeja
+  (la fila de `MSP_VISITAS` existe sin su archivo hasta que la oficina la
+  reaplique); sin resguardo, el reenvío la repara. Fijado por
+  `TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda`. Lo volvería
+  MEDIDO en Firebird cortar la conexión a la base justo después del COMMIT
+  (Toxiproxy, Tarea 18).
+- **Sin verificar:** el middleware real de captura y el tope de 413 (son las
+  ramas 6b sin integrar; aquí van modelados); el worker Kotlin real (Tarea
+  17); en la versión Firebird no hay retenidas, candados ni commits que
+  fallen (dentro de la transacción de prueba `RunInTx` es reentrante); el
+  tiempo virtual con `testing/synctest` del spec §8.1 no se usó (la
+  simulación no depende del reloj); reloj adelantado/atrasado y fallas de
+  Android del catálogo §8.1 no se modelan.
+- **Lo usa:** P1 Tareas 17 (casos compartidos y formato de historial), 18 y
+  21.
 
 ---
 
