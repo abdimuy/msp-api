@@ -149,6 +149,17 @@ type actividadesMedidas struct {
 	c *cronometro
 }
 
+func (r actividadesMedidas) MovimientosRecientes(ctx context.Context, c outbound.ConsultaMovimientos) ([]domain.Actividad, error) {
+	var out []domain.Actividad
+	err := r.c.medir(fmt.Sprintf("movimientos (%d cobradores, %d uids)", len(c.CobradorIDs), len(c.UIDs)),
+		func() int { return len(out) }, func() error {
+			var err error
+			out, err = r.ActividadesRepo.MovimientosRecientes(ctx, c)
+			return err
+		})
+	return out, err
+}
+
 func (r actividadesMedidas) ActividadesZonas(ctx context.Context, cs []outbound.ConsultaActividades) ([][]domain.Actividad, error) {
 	var out [][]domain.Actividad
 	err := r.c.medir(fmt.Sprintf("actividades (%d ventanas)", len(cs)), func() int { return contarFilas(out) }, func() error {
@@ -286,6 +297,14 @@ func armarEscenarioMed(t *testing.T) escenarioMed {
 		viejo := medAhora.Add(-30 * 24 * time.Hour)
 		us[0].InicioSemana = &viejo
 	}
+	if os.Getenv("MEDIR_TODOS_VIEJOS") != "" {
+		// E-INF-023: toda la flota con la semana de hace 338 días (spec §8.4).
+		viejo := medAhora.Add(-338 * 24 * time.Hour)
+		for i := range us {
+			v := viejo
+			us[i].InicioSemana = &v
+		}
+	}
 	rutasSvc := rutasapp.NewService(rutasfb.NewRutasRepo(pool), rutasfb.NewCobranzaRepo(pool), nil)
 	usu := usuariosMedidos{UsuariosCobranza: desempenoclients.NewRutasUsuariosClient(lectorMed{rutasSvc}), us: us, c: c}
 	svc := desempenoapp.NewService(usu, actividadesMedidas{NewActividadesRepo(pool), c},
@@ -303,7 +322,7 @@ func TestMedirTablero(t *testing.T) {
 	for _, corrida := range []string{"1", "2"} {
 		for _, periodo := range []string{"hoy", "semana"} {
 			s0, t0 := sentencias.Load(), time.Now()
-			tab, err := e.svc.Tablero(ctx, desempenoapp.TableroInput{Periodo: periodo})
+			tab, err := e.svc.Tablero(ctx, desempenoapp.TableroInput{Periodo: periodo, Contrato: os.Getenv("MEDIR_CONTRATO")})
 			require.NoError(t, err)
 			e.c.informe(t, fmt.Sprintf("Tablero periodo=%s corrida=%s filas=%d", periodo, corrida, len(tab.Filas)),
 				time.Since(t0), sentencias.Load()-s0)
@@ -483,3 +502,56 @@ func pctTexto(p *decimal.Decimal) string {
 	}
 	return p.StringFixed(2)
 }
+
+// TestMedirUltimoMovimiento (E-INF-023, spec §3.2): costo de MovimientosRecientes
+// para los cobradores de la medición (todos, y cinco), en frío y en tibio, con
+// las filas leídas. El PLAN de las dos sentencias se obtiene aparte con isql
+// (SET PLANONLY ON) sobre el texto exacto: ver docs/evidencia/infra.md E-INF-023.
+func TestMedirUltimoMovimiento(t *testing.T) {
+	e := armarEscenarioMed(t)
+	ctx := context.Background()
+	pool := poolContador(t)
+	repo := NewActividadesRepo(pool)
+	// Los COBRADOR_ID sintéticos (900000+) no existen: darían 0 filas y la
+	// medición no probaría nada (control positivo). Se usan los 55 cobradores
+	// REALES con más visitas en el rango, y los UID sintéticos de la flota.
+	desde := medAhora.Add(-RangoMaximoMed)
+	reales := cobradoresConVisitas(t, pool, desde, medAhora)
+	require.NotEmpty(t, reales, "control positivo: la base de dev debe tener visitas en el rango")
+	for _, n := range []int{len(reales), 5} {
+		c := outbound.ConsultaMovimientos{Desde: desde, Hasta: medAhora, CobradorIDs: reales[:n]}
+		for _, u := range e.us[:n] {
+			c.UIDs = append(c.UIDs, u.UID)
+		}
+		for _, corrida := range []string{"fría", "tibia"} {
+			s0, t0 := sentencias.Load(), time.Now()
+			acts, err := repo.MovimientosRecientes(ctx, c)
+			require.NoError(t, err)
+			t.Logf("movimientos usuarios=%d %s: %v, %d sentencias, %d filas",
+				n, corrida, time.Since(t0).Round(time.Millisecond), sentencias.Load()-s0, len(acts))
+		}
+	}
+}
+
+func cobradoresConVisitas(t *testing.T, pool *firebird.Pool, desde, hasta time.Time) []int {
+	t.Helper()
+	rows, err := pool.QueryContext(context.Background(), `
+SELECT FIRST 55 v.COBRADOR_ID FROM MSP_VISITAS v
+WHERE v.FECHA >= ? AND v.FECHA <= ? AND v.COBRADOR_ID > 0
+GROUP BY v.COBRADOR_ID ORDER BY COUNT(*) DESC, v.COBRADOR_ID`,
+		firebird.ToWallClock(desde), firebird.ToWallClock(hasta))
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var ids []int
+	for rows.Next() {
+		var id int
+		require.NoError(t, rows.Scan(&id))
+		ids = append(ids, id)
+	}
+	require.NoError(t, rows.Err())
+	return ids
+}
+
+// RangoMaximoMed es desempenoapp.RangoMaximo (92 días), repetido para no
+// depender del símbolo desde una medición.
+const RangoMaximoMed = 92 * 24 * time.Hour
