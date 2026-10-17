@@ -707,4 +707,24 @@ func TestEVIS020_ResiduoSinContentLengthLaCapturaConfirmaUnaFilaIncompleta(t *te
 		assert.Empty(t, fila.BodyBlobPath, "y no tiene blob")
 		assert.NotEmpty(t, got.capturada, "residuo: la captura la confirma igual")
 	})
+	// E-VIS-024: con el techo de 20 MiB y la bandeja en 50 MiB, el límite raíz
+	// corta en 20 MiB + 1 un cuerpo sin Content-Length; la captura guarda ese
+	// blob corto como si fuera entero y lo confirma con cabecera.
+	t.Run("multipart sin Content-Length sobre el techo por omision (20 MiB)", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		blob := blobReal(t)
+		id := uuid.NewString()
+		b, ct, _ := multipartDeTamano(t, id, uuid.NewString(), 21<<20)
+		got := postCadenaSinLargo(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blob}), id, ct, b)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, got.code)
+		require.Equal(t, 1, st.n())
+		fila := st.filas[0]
+		guardado := leerBlob(t, blob, fila.BodyBlobPath)
+		t.Logf("MEDICION E-VIS-024 residuo 20 MiB: enviado=%d B blob=%d B BodyTruncated=%v cabecera=%q",
+			len(b), len(guardado), fila.BodyTruncated, got.capturada)
+		assert.Len(t, guardado, (20<<20)+1, "residuo: blob cortado en el límite raíz")
+		assert.False(t, fila.BodyTruncated, "residuo: la fila no lo dice")
+		assert.NotEmpty(t, got.capturada, "residuo: y la confirma")
+	})
 }

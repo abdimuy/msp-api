@@ -43,7 +43,8 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-023`.** (E-VIS-018 reservado para el caos
+**Siguiente identificador libre: `E-VIS-025`.** (E-VIS-023 sin asignar por el
+coordinador; E-VIS-024 asignado a la Tarea 6b. E-VIS-018 reservado para el caos
 de P1, Tarea 18; E-VIS-019 reservado por P2 para `MON$TIMESTAMP`; E-VIS-020 es de la
 Tarea 6b; E-VIS-021 de la Tarea 2 (esquema) y E-VIS-022 de la Tarea 5, asignados por el
 coordinador el 2026-10-17.)
@@ -525,6 +526,64 @@ coordinador el 2026-10-17.)
   el peso real de las visitas en producción (E-VIS-008).
 - **Lo usa:** P1 Tarea 11 (el 413 con cabecera es `RESGUARDADA`; sin cabecera,
   `REINTENTA`).
+
+### E-VIS-024 · La bandeja guarda en disco peticiones sin autenticación, y confirma filas con el cuerpo cortado
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (es el estado de hoy; el arreglo en
+  `internal/platform/failedintent/**` está autorizado y espera a la compuerta
+  "antes")
+- **Regla del dueño (2026-10-17):** ninguna petición sin autenticación válida
+  se guarda en disco, ni blob ni fila, de ningún tamaño y en ninguna ruta.
+- **Medido 1 · un 401 deja fila y, en multipart, el cuerpo entero en disco:**
+  2026-10-17 18:28 UTC, Mac del desarrollador, en proceso sin base,
+  `go test ./cmd/api/ -run TestEVIS024 -count=1 -v` tras `go clean -testcache`
+  → PASS. Cadena por módulo con lo real de `cmd/api`: `limiteDeCuerpoRaiz`,
+  `provideFailedIntentCapturas`, `captureAroundAuth`, `authn` (sin
+  `Authorization` → 401), `skipAuthForPublicDocs` en ventas, el rechazo previo
+  de visitas, y `blobfs` en un directorio temporal recorrido para contar
+  archivos y bytes. El `Store` es falso (memoria). Ventas no lleva el
+  middleware de idempotencia: va después de `InsideAuth` y un 401 no llega a él
+  (`server.go:261-266`).
+
+  | Ruta | Formato | Cuerpo | HTTP | Filas | Archivos | Bytes en disco | Cabecera |
+  |---|---|---|---|---|---|---|---|
+  | `/v2/visitas` | multipart | 15,729,041 B | 401 | 1 (sin usuario) | 1 | 15,729,041 | no |
+  | `/v2/cobranza/pagos` | multipart | 5,243,281 B | 401 | 1 | 1 | 5,243,281 | no |
+  | `/v2/ventas` | multipart | 5,243,281 B | 401 | 1 | 1 | 5,243,281 | no |
+  | `/v2/cobranza/pagos` | JSON | 5,242,932 B | 401 | 1, truncada, 262,153 B en la fila | 0 | 0 | no |
+  | `/v2/ventas` | JSON | 5,242,932 B | 401 | 1, truncada, 262,153 B en la fila | 0 | 0 | no |
+  | `/v2/visitas` | JSON | 204,852 B | 401 | 1, 204,852 B en la fila | 0 | 0 | no |
+
+  Mecanismo (LEÍDO): la instancia de afuera, `captureAroundAuth`
+  (`cmd/api/failedintent_wiring.go:287-295`) con
+  `StatusesOutsideAuth = {401, 403}` (`failedintent.go:574`), lee el cuerpo
+  después del 401 y lo escribe al blob (`handleMultipartDeferred`,
+  `failedintent.go:836-866`, `saveUnreadBody` `:947-965`) o a la fila
+  (`handleJSONDeferred`, `:895-914`). Tope por petición: el límite raíz
+  (10 MiB; 20 MiB + 1 en `POST /v2/visitas` desde E-VIS-020).
+- **Control positivo** (misma corrida, `TestEVIS024_ControlesDeLaMedicion`):
+  autenticado y aceptado (201) en las tres rutas → 0 filas, 0 archivos (el
+  blob del éxito se borra); autenticado y rechazado (422) → 1 fila con usuario,
+  `X-Intent-Captured`, 1 archivo de 5,243,281 B. El instrumento ve lo que guarda.
+- **Medido 2 · fila confirmada con el cuerpo cortado:**
+  - Antes de E-VIS-020, el 500 de multipart sobre 10 MiB: `enviado=10487572 B
+    blob=10485760 B BodyTruncated=false`, con cabecera (ver E-VIS-020).
+  - Hoy, con el techo de 20 MiB, sin `Content-Length`:
+    `enviado=22020096 B blob=20971521 B BodyTruncated=false`, 413 con
+    cabecera (`TestEVIS020_ResiduoSinContentLength…` › "sobre el techo por
+    omision (20 MiB)").
+  - JSON sin `Content-Length` sobre 256 KiB: 422, `BodyTruncated=true`, con
+    cabecera; multipart sobre un techo igual al tope de blob: 413,
+    `BodyTruncated=true`, sin blob, con cabecera (misma prueba).
+  Mecanismo (LEÍDO): el tee copia solo lo que el handler lee y cierra la
+  tubería con `Close` (`failedintent.go:1005-1035`, `:781`), así que el blob
+  queda "completo" aunque falte el final; `confirmationFor` emite la cabecera
+  con solo haber guardado (`:732-740`).
+- **Producción:** sin medir. `scripts/medicion/visitas-p1-t06b-prod.sql`
+  (solo lectura) cuenta filas 401/403 sin usuario con y sin blob, y filas
+  truncadas, por ruta. No se corrió en ningún lado.
+- **Lo usa:** el PR acotado en `internal/platform/failedintent/**`
+  (autorizado por el dueño el 2026-10-17, pendiente de la compuerta "antes").
 
 ## Compuerta antes P1 (2026-10-17)
 
