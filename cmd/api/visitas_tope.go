@@ -13,18 +13,24 @@ import (
 // rutaCrearVisita is the path whose POST gets its own root BodyLimit.
 const rutaCrearVisita = "/v2/visitas"
 
+// techoVisitasMultipart caps how much of a multipart visita the server will
+// read and hold in MSP_FAILED_INTENTS: 20 MiB, decided by the owner on
+// 2026-10-17 to bound what one request can write to disk (E-VIS-020). The
+// capture's own blob limit still applies when it is lower.
+const techoVisitasMultipart int64 = 20 << 20
+
 // topesVisitas are the body sizes that decide what POST /v2/visitas answers
 // when the body is large (E-VIS-020):
 //
 //   - up to aceptado: the request goes through as always (HTTP_MAX_BODY_SIZE_MB).
 //   - over aceptado, up to the capture's own limit: 413 visita_body_too_large,
 //     with the WHOLE body in MSP_FAILED_INTENTS and X-Intent-Captured.
-//   - over the capture's limit (techoJSON / techoMultipart): 413
+//   - over what the desk may hold (techoJSON / techoMultipart): 413
 //     visita_body_too_large_to_capture, before the capture, without a row.
 //
-// The capture limits are read from the visitas capture config itself, so the
-// two sides cannot drift: if failedintent_wiring.go ever sets BodyCapBytes or
-// MaxMultipartBytes for visitas, these follow.
+// techoJSON is the capture's own JSON limit, read from the visitas capture
+// config so the two cannot drift. techoMultipart is the lower of the
+// capture's blob limit and techoVisitasMultipart (20 MiB).
 type topesVisitas struct {
 	aceptado       int64
 	techoJSON      int64
@@ -33,18 +39,21 @@ type topesVisitas struct {
 
 func topesDeVisitas(cfg *config.Config, captura failedintent.Config) topesVisitas {
 	return topesVisitas{
-		aceptado:       int64(cfg.HTTP.MaxBodySizeMB) * 1024 * 1024,
-		techoJSON:      cmp.Or(captura.BodyCapBytes, failedintent.DefaultBodyCapBytes),
-		techoMultipart: cmp.Or(captura.MaxMultipartBytes, failedintent.DefaultMaxMultipartBytes),
+		aceptado:  int64(cfg.HTTP.MaxBodySizeMB) * 1024 * 1024,
+		techoJSON: cmp.Or(captura.BodyCapBytes, failedintent.DefaultBodyCapBytes),
+		techoMultipart: min(
+			cmp.Or(captura.MaxMultipartBytes, failedintent.DefaultMaxMultipartBytes),
+			techoVisitasMultipart,
+		),
 	}
 }
 
 // limiteDeCuerpoRaiz is the root BodyLimit. Every route keeps
 // HTTP_MAX_BODY_SIZE_MB except POST /v2/visitas, whose limit is one byte past
-// the capture's blob limit: the route's own limit (WithMaxBodyBytes) has to
-// read a large visita to the end so the capture keeps it whole, and the extra
-// byte makes a body without Content-Length that overflows reach the blob
-// limit, so its row comes out marked truncated instead of as a complete blob.
+// techoMultipart: the route's own limit (WithMaxBodyBytes) has to read a large
+// visita to the end so the capture keeps it whole. A body without
+// Content-Length past that point is cut here, and today the capture stores
+// the cut blob as if it were whole (residue measured in E-VIS-024).
 func limiteDeCuerpoRaiz(cfg *config.Config, t topesVisitas) func(http.Handler) http.Handler {
 	global := middleware.BodyLimit(int64(cfg.HTTP.MaxBodySizeMB) * 1024 * 1024)
 	visitas := middleware.BodyLimit(max(t.techoMultipart, t.aceptado) + 1)

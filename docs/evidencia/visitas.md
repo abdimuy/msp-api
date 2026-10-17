@@ -453,11 +453,14 @@ coordinador el 2026-10-17.)
 - **Diseño (sin tocar vedados):**
   1. `limiteDeCuerpoRaiz` (`cmd/api/visitas_tope.go`): todas las rutas
      conservan `HTTP_MAX_BODY_SIZE_MB`; solo `POST /v2/visitas` sube a
-     `FAILEDINTENT_MAX_MULTIPART_BYTES + 1` (50 MiB + 1 por omisión).
+     techo + 1. El techo es **20 MiB** (`techoVisitasMultipart`, decisión del
+     dueño 2026-10-17, para acotar lo que una petición escribe a disco), o el
+     tope de blob de la bandeja si es menor. Antes de esa decisión era el tope
+     de blob, 50 MiB.
   2. `visitashttp.RejectUncapturableBody`, **antes** de la captura: con
      `Content-Length` mayor que lo que la bandeja guarda entero (JSON:
-     `BodyCapBytes` de la captura de visitas = 256 KiB; multipart: el tope de
-     blob) responde 413 `visita_body_too_large_to_capture`, **sin fila y sin
+     `BodyCapBytes` de la captura de visitas = 256 KiB; multipart: el techo de
+     20 MiB) responde 413 `visita_body_too_large_to_capture`, **sin fila y sin
      cabecera**: el teléfono la conserva.
   3. `visitashttp.WithMaxBodyBytes(HTTP_MAX_BODY_SIZE_MB)`, **dentro** de la
      captura: por encima, **lee el cuerpo hasta el final** y responde 413
@@ -470,7 +473,7 @@ coordinador el 2026-10-17.)
   real `blobfs` en directorio temporal), tras `go clean -testcache`:
   `go test ./cmd/api/ -run TestEVIS0 -count=1 -v` → PASS (4 pruebas nuevas
   E-VIS-020 con 12 subcasos, más las 4 de E-VIS-001/003).
-  - Multipart `10485761 B` (tope + 1) y `20971520 B`: **413**
+  - Multipart `10485761 B` (tope + 1) y `20971520 B` (exactamente el techo): **413**
     `visita_body_too_large`, 1 fila, `X-Intent-Captured` = id de la fila,
     `HTTP_STATUS=413`, `ERROR_CODE=visita_body_too_large`,
     `BodyTruncated=false`, **blob byte por byte igual a lo enviado**; al
@@ -479,7 +482,10 @@ coordinador el 2026-10-17.)
   - Multipart exactamente `12582912 B` con techo de bandeja 12 MiB: 413 con
     resguardo entero. Un byte más: 413 `visita_body_too_large_to_capture`, 0
     llamadas a `Store.Save`, sin cabecera. Igual con el techo por omisión
-    (`50 MiB + 1`).
+    (`20 MiB + 1`, 2026-10-17 tras la decisión del dueño;
+    `TestEVIS020_TechoDeVisitasEsVeinteMiB` fija 20 MiB y que una bandeja más
+    chica manda; rojo comprobado quitando el `min`: fallan esa prueba y el
+    subcaso 20 MiB + 1).
   - JSON `262145 B` (256 KiB + 1): 413 `visita_body_too_large_to_capture`, sin
     fila, sin cabecera (antes: 422 con fila truncada y cabecera).
   - `TestEVIS020_LimiteRaizSoloSeAbreParaCrearVisita`: el límite raíz solo se
@@ -513,9 +519,9 @@ coordinador el 2026-10-17.)
   `X-Intent-Captured` cuando `BodyTruncated` — decisión del dueño, PR aparte.
 - **Sin verificar:** el cableado de `server.go` mismo (ninguna prueba arma
   `provideRootHandler`; la cadena replica su orden, LEÍDO
-  `server.go:191-218`, `:366-388`); la exposición nueva: hasta 50 MiB por
-  petición no autenticada a `POST /v2/visitas` (la captura de afuera guarda a
-  disco el cuerpo de un 401, `handleMultipartDeferred`) contra 10 MiB antes;
+  `server.go:191-218`, `:366-388`). La exposición antes de autenticar (hasta
+  20 MiB por petición a `POST /v2/visitas`, contra 10 MiB antes) está medida
+  en E-VIS-024;
   el peso real de las visitas en producción (E-VIS-008).
 - **Lo usa:** P1 Tarea 11 (el 413 con cabecera es `RESGUARDADA`; sin cabecera,
   `REINTENTA`).

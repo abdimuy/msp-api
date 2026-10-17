@@ -569,7 +569,7 @@ func TestEVIS020_MultipartSobreElTopeDa413ConLaVisitaEnteraEnLaBandeja(t *testin
 		total  int
 	}{
 		{"un byte sobre el tope", limiteVisitas + 1},
-		{"20 MiB", 20 << 20},
+		{"exactamente el techo (20 MiB)", 20 << 20},
 	} {
 		t.Run(caso.nombre, func(t *testing.T) {
 			t.Parallel()
@@ -632,11 +632,11 @@ func TestEVIS020_LoQueLaBandejaNoGuardaEnteroDa413SinFila(t *testing.T) {
 		assert.Equal(t, 0, st.llamado, "no pasa por la captura")
 		assert.Empty(t, got.capturada, "sin X-Intent-Captured")
 	})
-	t.Run("multipart sobre el techo por omision (50 MiB)", func(t *testing.T) {
+	t.Run("multipart un byte sobre el techo por omision (20 MiB)", func(t *testing.T) {
 		t.Parallel()
 		st := &cadenaStore{}
 		id := uuid.NewString()
-		b, ct, _ := multipartDeTamano(t, id, uuid.NewString(), (50<<20)+1)
+		b, ct, _ := multipartDeTamano(t, id, uuid.NewString(), (20<<20)+1)
 		got := postCadena(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blobReal(t)}), id, ct, b, "")
 		assert.Equal(t, http.StatusRequestEntityTooLarge, got.code)
 		assert.Contains(t, got.cuerpo, `"code":"visita_body_too_large_to_capture"`)

@@ -45,3 +45,17 @@ func TestEVIS020_LimiteRaizSoloSeAbreParaCrearVisita(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, leer(http.MethodPost, "/v2/visitas/by-ids", 1<<20+1),
 		"otra ruta de visitas conserva el tope global")
 }
+
+// E-VIS-020: el techo de visitas es 20 MiB (decisión del dueño 2026-10-17),
+// aunque la bandeja admita 50; si la bandeja admite menos, manda la bandeja.
+func TestEVIS020_TechoDeVisitasEsVeinteMiB(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{}
+	cfg.HTTP.MaxBodySizeMB = 10
+	porOmision := topesDeVisitas(cfg, failedintent.Config{MaxMultipartBytes: 50 << 20})
+	assert.Equal(t, int64(20<<20), porOmision.techoMultipart)
+	assert.Equal(t, int64(10<<20), porOmision.aceptado)
+	assert.Equal(t, failedintent.DefaultBodyCapBytes, porOmision.techoJSON)
+	assert.Equal(t, int64(12<<20), topesDeVisitas(cfg, failedintent.Config{MaxMultipartBytes: 12 << 20}).techoMultipart,
+		"control: una bandeja más chica manda")
+}
