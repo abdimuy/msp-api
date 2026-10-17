@@ -1,5 +1,5 @@
 @echo off
-REM Mediciones P1 visitas (E-VIS-005, E-VIS-008, E-VIS-011). SOLO LECTURA.
+REM Mediciones P1 visitas (E-VIS-001, E-VIS-005, E-VIS-008, E-VIS-011). SOLO LECTURA.
 REM Lo corre el dueño o con su autorización. No escribe en la base ni en disco
 REM salvo los .out junto a este .bat.
 REM
@@ -32,7 +32,21 @@ powershell -NoProfile -Command ^
   "'SIN_ARCHIVO (incluye el control) ' + $faltan.Count;" ^
   "$faltan | ForEach-Object { 'SIN ARCHIVO ' + $_ }" > "%AQUI%visitas-p1-prod-disco.out"
 
+REM Q6f: 30 muestras de quién toca MSP_VISITAS, una cada ~10 s (~5 min).
+REM ping como espera: timeout /t falla cuando la consola viene de ssh.
+echo ==== Q6f muestreo ==== > "%AQUI%visitas-p1-prod-muestreo.out"
+for /L %%i in (1,1,30) do (
+  "%ISQL%" -user %ISC_USER% -password %ISC_PASSWORD% -ch UTF8 -i "%AQUI%visitas-p1-prod-muestreo.sql" -m "%BASE%" >> "%AQUI%visitas-p1-prod-muestreo.out" 2>&1
+  ping -n 11 127.0.0.1 > nul
+)
+
+REM E-VIS-001: el valor de MIN_APP_VERSION con que corre el API (solo esa línea).
+echo ==== MIN_APP_VERSION en run.bat ==== > "%AQUI%visitas-p1-prod-minversion.out"
+findstr /i "MIN_APP_VERSION" C:\msp-api\run.bat >> "%AQUI%visitas-p1-prod-minversion.out" 2>&1
+
 type "%AQUI%visitas-p1-prod.out"
 echo ==== Q4c disco ====
 type "%AQUI%visitas-p1-prod-disco.out"
+type "%AQUI%visitas-p1-prod-muestreo.out"
+type "%AQUI%visitas-p1-prod-minversion.out"
 endlocal
