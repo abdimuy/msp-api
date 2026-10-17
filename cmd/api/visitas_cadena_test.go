@@ -728,3 +728,57 @@ func TestEVIS020_ResiduoSinContentLengthLaCapturaConfirmaUnaFilaIncompleta(t *te
 		assert.NotEmpty(t, got.capturada, "residuo: y la confirma")
 	})
 }
+
+// postComoReplay arma la petición como la arma el replay en proceso de la
+// bandeja (failedintent/http/handlers.go:584): http.NewRequestWithContext con
+// un io.Reader que no es bytes/strings, así que ContentLength queda en 0
+// aunque el cuerpo no esté vacío.
+func postComoReplay(t *testing.T, h http.Handler, id, contentType string, body []byte) respuestaCadena {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "/v2/visitas",
+		io.MultiReader(bytes.NewReader(body)))
+	require.NoError(t, err)
+	require.Equal(t, int64(0), req.ContentLength, "así sale la petición del replay")
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Idempotency-Key", id)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	out := respuestaCadena{
+		code: rec.Code, capturada: rec.Header().Get(failedintent.HeaderIntentCaptured), cuerpo: rec.Body.String(),
+	}
+	t.Logf("MEDICION replay ContentLength=0 cuerpo=%d B -> HTTP %d %s=%q", len(body), out.code,
+		failedintent.HeaderIntentCaptured, out.capturada)
+	return out
+}
+
+// E-VIS-020: una petición con ContentLength 0 y cuerpo no vacío (el replay en
+// proceso de la bandeja) no se salta el tope de la ruta.
+func TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope(t *testing.T) {
+	t.Parallel()
+
+	t.Run("20 MiB por replay da 413", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		blob := blobReal(t)
+		id, imagenID := uuid.NewString(), uuid.NewString()
+		b, ct, foto := multipartDeTamano(t, id, imagenID, 20<<20)
+		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blob}), id, ct, b)
+		exigirResguardoEntero(t, got, st, blob, b, id, imagenID, foto)
+	})
+	t.Run("control: el tope exacto por replay entra", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		id := uuid.NewString()
+		b, ct, _ := multipartDeTamano(t, id, uuid.NewString(), limiteVisitas)
+		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blobReal(t)}), id, ct, b)
+		assert.Equal(t, http.StatusCreated, got.code)
+		assert.Equal(t, 0, st.n())
+	})
+	t.Run("control: JSON chico por replay entra", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		id := uuid.NewString()
+		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st}), id, "application/json", []byte(visitaJSON(id)))
+		assert.Equal(t, http.StatusCreated, got.code)
+	})
+}

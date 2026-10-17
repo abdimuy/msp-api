@@ -501,6 +501,17 @@ coordinador el 2026-10-17.)
   el techo; (c) dejar el límite raíz global para visitas → fallan 5 subcasos
   más la prueba del límite raíz; (d) `WithMaxBodyBytes(0)` → fallan tope+1,
   20 MiB, sin `Content-Length` y techo exacto.
+- **Replay con `ContentLength` 0 (hallado por la revisión independiente de
+  `8d53d97`, NO APTO):** el replay en proceso de la bandeja arma la petición
+  con `http.NewRequestWithContext` y un `io.Reader` cualquiera
+  (`failedintent/http/handlers.go:584`), así que sale con `ContentLength=0` y
+  cuerpo; `limitBody` lo tomaba como largo conocido y se saltaba el tope.
+  MEDIDO 2026-10-17 por el autor, en proceso:
+  `replay ContentLength=0 cuerpo=20971520 B -> HTTP 201` antes del arreglo;
+  después `-> HTTP 413` con resguardo entero
+  (`TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope`; controles: el tope
+  exacto y un JSON chico por replay dan 201). Arreglo: `ContentLength <= 0`
+  con cuerpo se trata como desconocido.
 - **El teléfono** (LEÍDO 2026-10-17, `msp-app-kt` `feat/diagnostico-envio`
   `eaa87e5c`, `core/upload/.../UploadDecision.kt` `classifyUpload`, igual en
   `feat/visitas-envio-blindado` `511d0e67`): 413 **con** `X-Intent-Captured` →
@@ -572,11 +583,19 @@ coordinador el 2026-10-17.)
     `enviado=22020096 B blob=20971521 B BodyTruncated=false`, 413 con
     cabecera (`TestEVIS020_ResiduoSinContentLength…` › "sobre el techo por
     omision (20 MiB)").
+  - **Conexión real, cliente que se corta o se cuelga** (MEDIDO por el
+    verificador independiente el 2026-10-17, no reproducido por el autor):
+    `Content-Length` 11,534,336, se mandan 11,010,048 B y luego medio cierre,
+    o el cliente se cuelga hasta el `ReadTimeout` del servidor → 413 con
+    `X-Intent-Captured` **que el cliente recibe** y blob de 11,010,048 B con
+    `BodyTruncated=false`. Basta una red lenta. Mismo mecanismo para el 500 de
+    ≤ 10 MiB anterior a E-VIS-020.
   - JSON sin `Content-Length` sobre 256 KiB: 422, `BodyTruncated=true`, con
     cabecera; multipart sobre un techo igual al tope de blob: 413,
     `BodyTruncated=true`, sin blob, con cabecera (misma prueba).
-  Mecanismo (LEÍDO): el tee copia solo lo que el handler lee y cierra la
-  tubería con `Close` (`failedintent.go:1005-1035`, `:781`), así que el blob
+  Mecanismo (LEÍDO): el tee copia solo lo que el handler lee; ante un error de
+  lectura que no es EOF no cierra la tubería con error, y al final la cierra
+  limpia con `Close` (`failedintent.go:1005-1035`, `:781`), así que el blob
   queda "completo" aunque falte el final; `confirmationFor` emite la cabecera
   con solo haber guardado (`:732-740`).
 - **Producción:** sin medir. `scripts/medicion/visitas-p1-t06b-prod.sql`

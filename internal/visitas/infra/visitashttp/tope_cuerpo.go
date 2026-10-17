@@ -96,12 +96,16 @@ func limitBody(maxBytes int64) func(http.Handler) http.Handler {
 				rejectAfterDraining(w, r, maxBytes)
 				return
 			}
-			if r.ContentLength >= 0 {
+			if r.ContentLength > 0 {
 				// net/http never yields more than the declared length.
 				next.ServeHTTP(w, r)
 				return
 			}
-			// Unknown length: read up to one byte past the limit to decide.
+			// Unknown length, read up to one byte past the limit to decide.
+			// ContentLength 0 with a body counts as unknown: it is how a
+			// request built in process arrives, notably the failed-intent
+			// replay (failedintent/http/handlers.go:584), which would
+			// otherwise skip this limit (E-VIS-020).
 			head, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 			if err == nil && int64(len(head)) > maxBytes {
 				rejectAfterDraining(w, r, maxBytes)
@@ -123,9 +127,15 @@ func limitBody(maxBytes int64) func(http.Handler) http.Handler {
 func rejectAfterDraining(w http.ResponseWriter, r *http.Request, maxBytes int64) {
 	n, err := io.Copy(io.Discard, r.Body)
 	if err != nil {
-		// The body could not be read to the end (client hung up, or the root
-		// BodyLimit cut it): the capture's copy is incomplete. Nothing here can
-		// stop it from confirming custody; logged so it can be found.
+		// The body could not be read to the end: the client hung up or
+		// half-closed, the server's ReadTimeout fired mid-upload (a slow
+		// network is enough), or the root BodyLimit cut it. The capture's
+		// copy is then SHORT, yet today it is stored as whole
+		// (BodyTruncated=false) and confirmed with X-Intent-Captured, and the
+		// client does receive that header: measured on a real connection
+		// (E-VIS-024). Nothing in this package can prevent it; the fix
+		// belongs to the failed-intent capture (pending PR). Logged so the
+		// row can be found.
 		slog.WarnContext(r.Context(), "visitas: cuerpo sobre el tope no se pudo leer completo",
 			"error", err, "leidos", n, "limite", maxBytes)
 	}
