@@ -195,7 +195,9 @@ ramas y worktrees el 2026-10-17.)
 - **Qué la volvería cierta:** declarar `MaxBodyBytes` en la operación
   `crear-visita` (`RTS:194-207`).
 - **Lo usa:** P1 Tarea 6 (`MaxBodyBytes` explícito, condicionado a esta
-  entrada): el supuesto que la justificaba no se sostiene.
+  entrada): el supuesto que la justificaba no se sostiene. La reemplaza la
+  Tarea 6b (E-VIS-020). Las dos pruebas `TestEVIS003_Cadena*` siguen midiendo
+  la cadena de antes (`opcionesCadena{sinTope: true}`).
 
 ### E-VIS-004 · `cleanupBlobs` puede borrar el archivo de una fila confirmada por otro intento (H11)
 
@@ -885,6 +887,323 @@ ramas y worktrees el 2026-10-17.)
 - **Lo usa:** Tarea 9 (existencia completa en el teléfono), E-VIS-004, E-VIS-008.
 
 ---
+
+### E-VIS-020 · Por encima del tope, `POST /v2/visitas` responde 413 con la visita entera en la bandeja (Tarea 6b)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Decisión del dueño (2026-10-17):** una visita por encima del tope recibe
+  **413 con resguardo** (fila en `MSP_FAILED_INTENTS` + `X-Intent-Captured`),
+  para que el teléfono la suelte con prueba. Reemplaza a la Tarea 6.
+- **Lo que había antes (MEDIDO, cadena sin tope):** el 500 de multipart sobre
+  10 MiB deja una fila **más corta que lo enviado que no dice estar
+  truncada**, con cabecera: `enviado=10487572 B blob=10485760 B
+  BodyTruncated=false` y `X-Intent-Captured` lleno
+  (`TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit`). Mecanismo
+  (LEÍDO): la captura copia al blob solo lo que el handler lee (`teeReadCloser`,
+  `failedintent.go:748-811`) y al cerrar la tubería con `Close` el blob se
+  guarda como completo (`:1023-1035`, `buildMultipartIntent` solo marca
+  truncado si `Blob.Save` falla, `:1041-1090`); `confirmationFor` emite la
+  cabecera con solo haber guardado, sin mirar `BodyTruncated` (`:732-740`).
+  **Consecuencia:** un tope de ruta que corte la lectura (p. ej. el
+  `MaxBodyBytes` de Huma de la Tarea 6) produciría un 413 con fila corta y
+  cabecera — el teléfono la soltaría y la oficina no podría reconstruirla.
+- **Diseño (sin tocar vedados):**
+  1. `limiteDeCuerpoRaiz` (`cmd/api/visitas_tope.go`): todas las rutas
+     conservan `HTTP_MAX_BODY_SIZE_MB`; solo `POST /v2/visitas` con
+     `Authorization: Bearer <token>` sube al techo exacto (antes techo + 1;
+     el requisito del token es la decisión B, ver E-VIS-024). El techo es **20 MiB** (`techoVisitasMultipart`, decisión del
+     dueño 2026-10-17, para acotar lo que una petición escribe a disco), o el
+     tope de blob de la bandeja si es menor. Antes de esa decisión era el tope
+     de blob, 50 MiB.
+  2. `visitashttp.RejectUncapturableBody`, **antes** de la captura: con
+     `Content-Length` mayor que lo que la bandeja guarda entero (JSON:
+     `BodyCapBytes` de la captura de visitas = 256 KiB; multipart: el techo de
+     20 MiB) responde 413 `visita_body_too_large_to_capture`, **sin fila y sin
+     cabecera**: el teléfono la conserva.
+  3. `visitashttp.WithMaxBodyBytes(HTTP_MAX_BODY_SIZE_MB)`, **dentro** de la
+     captura: por encima, **lee el cuerpo hasta el final** y responde 413
+     `visita_body_too_large`. Leerlo es lo que hace que el blob sea la
+     petición entera.
+  Los topes salen de la config de captura de visitas
+  (`topesDeVisitas`), así que no pueden divergir de ella.
+- **Medido:** 2026-10-17 18:20 UTC, Mac del desarrollador, en proceso sin base
+  (`cmd/api/visitas_cadena_test.go`, cadena con el orden de `server.go`, Blob
+  real `blobfs` en directorio temporal), tras `go clean -testcache`:
+  `go test ./cmd/api/ -run TestEVIS0 -count=1 -v` → PASS (4 pruebas nuevas
+  E-VIS-020 con 12 subcasos, más las 4 de E-VIS-001/003).
+  - Multipart `10485761 B` (tope + 1) y `20971520 B` (exactamente el techo): **413**
+    `visita_body_too_large`, 1 fila, `X-Intent-Captured` = id de la fila,
+    `HTTP_STATUS=413`, `ERROR_CODE=visita_body_too_large`,
+    `BodyTruncated=false`, **blob byte por byte igual a lo enviado**; al
+    abrirlo salen el JSON de la visita (`JSONEq`), la foto y su `id_0`
+    enteros. Igual sin `Content-Length`.
+  - Multipart exactamente `12582912 B` con techo de bandeja 12 MiB: 413 con
+    resguardo entero. Un byte más: 413 `visita_body_too_large_to_capture`, 0
+    llamadas a `Store.Save`, sin cabecera. Igual con el techo por omisión
+    (`20 MiB + 1`, 2026-10-17 tras la decisión del dueño;
+    `TestEVIS020_TechoDeVisitasEsVeinteMiB` fija 20 MiB y que una bandeja más
+    chica manda; rojo comprobado quitando el `min`: fallan esa prueba y el
+    subcaso 20 MiB + 1).
+  - JSON `262145 B` (256 KiB + 1): 413 `visita_body_too_large_to_capture`, sin
+    fila, sin cabecera (antes: 422 con fila truncada y cabecera).
+  - `TestEVIS020_LimiteRaizSoloSeAbreParaCrearVisita`: el límite raíz solo se
+    abre para `POST /v2/visitas`; `POST /v2/ventas`, `PUT /v2/visitas` y
+    `POST /v2/visitas/by-ids` conservan el global.
+- **Control positivo:** exactamente 10 MiB multipart → 201 sin fila (con y sin
+  `Content-Length`); exactamente 256 KiB JSON → 201 sin fila; la cadena sin
+  tope (`sinTope`) reproduce los 500/422 de E-VIS-003.
+- **Rojo al revertir (comprobado 2026-10-17):** (a) quitar el drenado →
+  falla "el blob mide lo enviado" en tope+1, 20 MiB y techo exacto; (b) quitar
+  `RejectUncapturableBody` → fallan JSON 256 KiB+1 y los dos multipart sobre
+  el techo; (c) dejar el límite raíz global para visitas → fallan 5 subcasos
+  más la prueba del límite raíz; (d) `WithMaxBodyBytes(0)` → fallan tope+1,
+  20 MiB, sin `Content-Length` y techo exacto.
+- **Replay con `ContentLength` 0 (hallado por la revisión independiente de
+  `8d53d97`, NO APTO):** el replay en proceso de la bandeja arma la petición
+  con `http.NewRequestWithContext` y un `io.Reader` cualquiera
+  (`failedintent/http/handlers.go:584`), así que sale con `ContentLength=0` y
+  cuerpo; `limitBody` lo tomaba como largo conocido y se saltaba el tope.
+  MEDIDO 2026-10-17 por el autor, en proceso:
+  `replay ContentLength=0 cuerpo=20971520 B -> HTTP 201` antes del arreglo;
+  después `-> HTTP 413` con resguardo entero
+  (`TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope`; controles: el tope
+  exacto y un JSON chico por replay dan 201). Arreglo: `ContentLength <= 0`
+  con cuerpo se trata como desconocido.
+- **El teléfono** (LEÍDO 2026-10-17, `msp-app-kt` `feat/diagnostico-envio`
+  `eaa87e5c`, `core/upload/.../UploadDecision.kt` `classifyUpload`, igual en
+  `feat/visitas-envio-blindado` `511d0e67`): 413 **con** `X-Intent-Captured` →
+  `RELEASE` (fila "4xx o 5xx con cabecera"), que `salidaTrasError` (Tarea 9)
+  convierte en `RESGUARDADA`; 413 **sin** cabecera → `RETRY`. El 413 no está
+  en `ALWAYS_RETRY` (401/408/409/425/429). El clasificador de hoy
+  (`VisitUploadClassifier`, E-VIS-001) marca cualquier 413 en el intento 1,
+  con o sin cabecera. El teléfono manda `Content-Length` siempre: JSON por
+  `toRequestBody`, fotos por `File.asRequestBody` (largo conocido,
+  `ComprobantesDeLaVisita.kt:91-94`), y `MultipartBody` lo suma (LEÍDO; no
+  medido en cable).
+- **Residuo que este cambio NO cierra (MEDIDO, fijado por
+  `TestEVIS020_ResiduoSinContentLength…`):** sin `Content-Length` el rechazo
+  previo no ve el tamaño. JSON > 256 KiB: 422 con fila truncada **y
+  cabecera**; multipart sobre el techo: 413 con fila `BodyTruncated=true`,
+  sin blob **y con cabecera**. Cerrarlo pide que la captura (vedada) no emita
+  `X-Intent-Captured` cuando `BodyTruncated` — decisión del dueño, PR aparte.
+- **Sin verificar:** el cableado de `server.go` mismo (ninguna prueba arma
+  `provideRootHandler`; la cadena replica su orden, LEÍDO
+  `server.go:191-218`, `:366-388`). La exposición antes de autenticar (hasta
+  20 MiB por petición a `POST /v2/visitas`, contra 10 MiB antes) está medida
+  en E-VIS-024;
+  el peso real de las visitas en producción (E-VIS-008).
+- **Lo usa:** P1 Tarea 11 (el 413 con cabecera es `RESGUARDADA`; sin cabecera,
+  `REINTENTA`).
+
+### E-VIS-024 · La bandeja guarda en disco peticiones sin autenticación, y confirma filas con el cuerpo cortado
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE. Lo de abajo hasta "Prototipo" es
+  el estado ANTES del arreglo. Las partes (a) y (b) están **aplicadas**
+  (2026-10-17, ver "Arreglo (a)+(b) aplicado"); la (c), quitar el 401, espera
+  la medición de producción de los 401 de pagos.
+- **Regla del dueño (2026-10-17):** ninguna petición sin autenticación válida
+  se guarda en disco, ni blob ni fila, de ningún tamaño y en ninguna ruta.
+- **Medido 1 · un 401 deja fila y, en multipart, el cuerpo entero en disco:**
+  2026-10-17 18:28 UTC, Mac del desarrollador, en proceso sin base,
+  `go test ./cmd/api/ -run TestEVIS024 -count=1 -v` tras `go clean -testcache`
+  → PASS. Cadena por módulo con lo real de `cmd/api`: `limiteDeCuerpoRaiz`,
+  `provideFailedIntentCapturas`, `captureAroundAuth`, `authn` (sin
+  `Authorization` → 401), `skipAuthForPublicDocs` en ventas, el rechazo previo
+  de visitas, y `blobfs` en un directorio temporal recorrido para contar
+  archivos y bytes. El `Store` es falso (memoria). Ventas no lleva el
+  middleware de idempotencia: va después de `InsideAuth` y un 401 no llega a él
+  (`server.go:261-266`).
+
+  | Ruta | Formato | Cuerpo | HTTP | Filas | Archivos | Bytes en disco | Cabecera |
+  |---|---|---|---|---|---|---|---|
+  | `/v2/visitas` | multipart | 15,729,041 B | 401 | 1 (sin usuario) | 1 | 15,729,041 | no |
+  | `/v2/cobranza/pagos` | multipart | 5,243,281 B | 401 | 1 | 1 | 5,243,281 | no |
+  | `/v2/ventas` | multipart | 5,243,281 B | 401 | 1 | 1 | 5,243,281 | no |
+  | `/v2/cobranza/pagos` | JSON | 5,242,932 B | 401 | 1, truncada, 262,153 B en la fila | 0 | 0 | no |
+  | `/v2/ventas` | JSON | 5,242,932 B | 401 | 1, truncada, 262,153 B en la fila | 0 | 0 | no |
+  | `/v2/visitas` | JSON | 204,852 B | 401 | 1, 204,852 B en la fila | 0 | 0 | no |
+
+  Mecanismo (LEÍDO): la instancia de afuera, `captureAroundAuth`
+  (`cmd/api/failedintent_wiring.go:287-295`) con
+  `StatusesOutsideAuth = {401, 403}` (`failedintent.go:574`), lee el cuerpo
+  después del 401 y lo escribe al blob (`handleMultipartDeferred`,
+  `failedintent.go:836-866`, `saveUnreadBody` `:947-965`) o a la fila
+  (`handleJSONDeferred`, `:895-914`). Tope por petición: el límite raíz
+  (10 MiB; 20 MiB + 1 en `POST /v2/visitas` desde E-VIS-020).
+- **Control positivo** (misma corrida, `TestEVIS024_ControlesDeLaMedicion`):
+  autenticado y aceptado (201) en las tres rutas → 0 filas, 0 archivos (el
+  blob del éxito se borra); autenticado y rechazado (422) → 1 fila con usuario,
+  `X-Intent-Captured`, 1 archivo de 5,243,281 B. El instrumento ve lo que guarda.
+- **Medido 2 · fila confirmada con el cuerpo cortado:**
+  - Antes de E-VIS-020, el 500 de multipart sobre 10 MiB: `enviado=10487572 B
+    blob=10485760 B BodyTruncated=false`, con cabecera (ver E-VIS-020).
+  - Hoy, con el techo de 20 MiB, sin `Content-Length`:
+    `enviado=22020096 B blob=20971521 B BodyTruncated=false`, 413 con
+    cabecera (`TestEVIS020_ResiduoSinContentLength…` › "sobre el techo por
+    omision (20 MiB)").
+  - **Conexión real, cliente que se corta o se cuelga** (MEDIDO por el
+    verificador independiente el 2026-10-17, no reproducido por el autor):
+    `Content-Length` 11,534,336, se mandan 11,010,048 B y luego medio cierre,
+    o el cliente se cuelga hasta el `ReadTimeout` del servidor → 413 con
+    `X-Intent-Captured` **que el cliente recibe** y blob de 11,010,048 B con
+    `BodyTruncated=false`. Basta una red lenta. Mismo mecanismo para el 500 de
+    ≤ 10 MiB anterior a E-VIS-020.
+  - JSON sin `Content-Length` sobre 256 KiB: 422, `BodyTruncated=true`, con
+    cabecera; multipart sobre un techo igual al tope de blob: 413,
+    `BodyTruncated=true`, sin blob, con cabecera (misma prueba).
+  Mecanismo (LEÍDO): el tee copia solo lo que el handler lee; ante un error de
+  lectura que no es EOF no cierra la tubería con error, y al final la cierra
+  limpia con `Close` (`failedintent.go:1005-1035`, `:781`), así que el blob
+  queda "completo" aunque falte el final; `confirmationFor` emite la cabecera
+  con solo haber guardado (`:732-740`).
+- **Medido 3 · 403 `user_inactive` (instancia de afuera), máximos y caminos con
+  cabecera** (2026-10-17, en proceso, portado de la verificación independiente
+  `TestVerifQ2`/`TestVerif403Inactivo` a `cmd/api/captura_caminos_test.go`;
+  coincide con lo que midió el verificador):
+  - **403 de cobrador dado de baja** (`authn` real con Firebase y repo falsos,
+    usuario `Activo=false`), en visitas, pagos y ventas: multipart 5,243,281 B
+    → 403, 1 fila sin usuario, 1 archivo de 5,243,281 B, **sin cabecera**;
+    JSON 204,810 B → 1 fila con 204,810 B en línea, sin archivo, sin cabecera.
+    La instancia de afuera nunca confirma (`confirmationFor`,
+    `failedintent.go:736-738`): el invariante "cuerpo completo o sin cabecera"
+    ya se cumple ahí.
+  - **Caminos con cabecera y fila incompleta, hoy:**
+
+    | Camino | Enviado | HTTP | En disco | `BodyTruncated` | Cabecera |
+    |---|---|---|---|---|---|
+    | pagos 11 MiB, cortado por el límite raíz | 11,534,737 B | 422 | 10,485,760 B | false | sí |
+    | ventas 11 MiB, cortado por el límite raíz | 11,534,737 B | 422 | 10,485,760 B | false | sí |
+    | pagos 1 MiB, 403 de permisos sin leer el cuerpo | 1,048,977 B | 403 | 0 B (archivo vacío) | false | sí |
+    | ventas 1 MiB, 403 sin leer | 1,048,977 B | 403 | 0 B | false | sí |
+    | visitas 1 MiB, 403 sin leer | 1,048,977 B | 403 | 0 B | false | sí |
+    | pagos 1 MiB, `Blob.Save` falla | 1,048,977 B | 422 | sin archivo | true | sí |
+
+  - **Máximo en disco de un 401, por ruta** (`TestEVIS024_MaximoEnDisco…`):
+    visitas 20,971,520 B (con `Content-Length` exacto; el rechazo previo
+    corta lo que declara más), pagos y ventas 10,485,760 B; un byte más sin
+    `Content-Length` → la lectura falla y no queda archivo (fila sí). JSON:
+    hasta 256 KiB en la fila.
+  - **Cable real** (`TestRevisorCable` del verificador, corrido por el autor
+    sobre una copia de la rama): `Content-Length` 11,534,336, se mandan
+    11,010,048 B y medio cierre, o el cliente se cuelga con `ReadTimeout` 3 s →
+    `HTTP/1.1 413` con `X-Intent-Captured` recibido por el cliente.
+- **403 de baja con el cuerpo cortado** (decisión C del dueño: se captura,
+  pero "fila completa o sin cabecera";
+  `TestEVIS024_CobradorDadoDeBajaConCuerpoCortado`, 2026-10-17, en proceso):
+  sin `Content-Length` y más allá del límite raíz → hoy 403, fila
+  `BodyTruncated=true` **sin archivo** (blobfs borra lo parcial al fallar la
+  lectura), sin cabecera; con el cuerpo completo (5,242,880 B) → fila completa,
+  archivo entero, sin cabecera. Con el prototipo: cortado → fila `true` con lo
+  que llegó conservado (10,485,760 B en pagos/ventas, 20,971,521 B en
+  visitas), sin cabecera; completo → igual que hoy.
+- **Prototipo del PR, en una COPIA (no en la rama), con "blob parcial
+  conservado"** (2026-10-17): `StatusesOutsideAuth = {403}`; `confirmationFor`
+  no confirma si `BodyTruncated`; `handleMultipart` lee lo que el handler dejó
+  sin leer cuando la fila se va a guardar, y si el cuerpo no llega a EOF
+  conserva lo que llegó y marca truncado; `saveUnreadBody` igual en la
+  instancia de afuera. Resultado medido:
+  - 401 en las tres rutas, JSON y multipart, 1/10/15/20 MiB: **0 filas, 0
+    archivos, 0 B**.
+  - 403 de baja: igual que hoy (fila + cuerpo entero, sin cabecera).
+  - 403 de permisos sin leer: **blob de 1,048,977 B = lo enviado**, con
+    cabecera (la fila quedó completa).
+  - Cortado por el límite raíz: 10,485,760 B conservados, `true`, **sin
+    cabecera**. `Blob.Save` falla: `true`, sin cabecera.
+  - Cable real, medio cierre y `ReadTimeout`: 413 **sin** cabecera, blob de
+    11,010,048 B conservado, `true`. Control (cuerpo entero): con cabecera.
+  - Integraciones con base (abajo): solo se ponen rojas las pruebas que fijan
+    el estado de hoy.
+- **Integraciones con base** (2026-10-17, dev `mueblera-firebird`, todas
+  `WithTestTransaction`; se excluyó `TestSave_Dedup_Concurrente…`, que
+  confirma, y de `cobranzahttp` solo se corrió
+  `capture_replay_lifecycle_e2e_test.go`, porque
+  `handlers_sync_by_ids_integration_test.go` confirma en `MSP_PAGOS_VENTAS`):
+  `cmd/api`, `internal/platform/failedintent/...`, las 5 pruebas de
+  `capture_replay_lifecycle_e2e_test.go` y
+  `TestE2E_CapturaDeVentaMultipart_DejaModuloYResumenEnLaFila`.
+  - **Rama (hoy):** todo verde salvo `TestList_FiltraPorModuloEnSQL`
+    (`failedintent/firebird`), que falla igual con el prototipo: espera 2
+    filas de ventas y lee 4 porque en dev hay filas sueltas de otros worktrees
+    (`.wt-visitas-api`). Ajeno a este cambio: el código de failedintent de la
+    rama es el de la base.
+  - **Copia con prototipo:** se ponen rojas exactamente
+    `status_filter_test.go` › `TestCaptureMiddleware_CaptureStatuses_CapturesOnlyTheListedStatus/401_is_captured`;
+    `cmd/api` › `TestCapture_PagoWithExpiredSession_LeavesEvidence` (con base),
+    `TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit` (la fila sin
+    tope ahora sale `true`), `TestEVIS024_UnCuatrocientosUnoHoyDejaFilaYArchivo`,
+    `TestEVIS024_MaximoEnDisco…`, `TestEVIS024_CaminosQueHoyConfirman…` y
+    `TestEVIS020_Residuo…` (3 subcasos). Todas fijan el estado de hoy y se
+    invierten a propósito. Siguen verdes las e2e de pagos y ventas con base y
+    el resto de `failedintent`.
+- **Arreglo (a)+(b) aplicado** (2026-10-17, compuerta "antes" SOSTIENE en
+  las preguntas 2-4; la 5 la resolvió el coordinador: lo parcial se conserva
+  solo para el 403 de la instancia de afuera):
+  - (a) `confirmationFor` no emite `X-Intent-Captured` si `BodyTruncated`.
+  - (b) `handleMultipart` lee lo que el handler dejó sin leer cuando la fila
+    se va a guardar; si el cuerpo no llega a EOF conserva lo que llegó y marca
+    truncado (`teeReadCloser.sawEOF/failed`, `multipartSaveResult.incomplete`).
+    En la instancia de afuera, `saveUnreadBody` conserva lo parcial solo en el
+    403 (`stopAtReadError`); el 401 sigue sin dejar nada en disco.
+  - Pruebas nuevas en `failedintent` (`capture_confirm_test.go`,
+    `multipart_test.go`): rojas antes del arreglo (6 pruebas, 12 casos). Rojo
+    al revertir cada pieza, comprobado: sin (a) → JSON truncado, `Blob.Save`
+    que falla, lectura fallida y 2 casos del invariante; sin el drenado →
+    handler que no lee (ventas y pagos) y 2 casos del invariante; sin la marca
+    de incompleto → lectura fallida y "403 sin leer, cuerpo corto"; sin lo
+    parcial en el 403 → instancia de afuera 403; con lo parcial también en el
+    401 → instancia de afuera 401.
+  - `cmd/api`, invertidas a propósito y rojas con el `failedintent.go` de la
+    base: `TestEVIS003_CadenaMultipart…`, `TestEVIS024_SinContentLength…` (3),
+    `TestEVIS024_LaCabeceraSoloSaleConLaFilaCompleta` (6),
+    `TestEVIS024_CobradorDadoDeBajaConCuerpoCortado` (3 cortados) y la nueva
+    `TestEVIS024_CableRealCuerpoIncompletoNoSeConfirma`: medio cierre y
+    `ReadTimeout` 2 s → `HTTP/1.1 413` **sin** cabecera, blob de 11,010,048 B
+    conservado, `truncada=true`; control con el cuerpo entero → con cabecera.
+    `TestEVIS024_MaximoEnDisco…` "más sin largo" sigue en 0 B.
+  - Corridas: `go test -race -short ./...` sin `FB_DATABASE` → 116 paquetes
+    ok; integraciones con base (mismo conjunto que arriba) → verde salvo
+    `TestList_FiltraPorModuloEnSQL`, el residuo de dev ya descrito;
+    `golangci-lint run ./...` → 0 issues.
+- **Ajustes tras la revisión de `c13ce47` (APTO CON CAMBIOS) y decisión B del
+  dueño** (2026-10-17):
+  - **Mutante que sobrevivía:** quitar `t.failed.Store(true)` no ponía roja
+    ninguna prueba. El flag no es redundante: tras un error de lectura el
+    flujo no es confiable y la captura no debe seguir drenándolo y presentar
+    el resultado como entero. Prueba nueva
+    `TestMultipart_EVIS024_TrasUnErrorDeLecturaNoSigueLeyendo` (un lector que
+    falla una vez y luego daría el resto): con el flag, fila truncada con solo
+    lo que llegó antes del error y sin cabecera; sin él, roja (comprobado).
+  - **Borde sin `Content-Length`:** el límite raíz de `POST /v2/visitas` era
+    techo + 1, así que 20,971,521 B sin `Content-Length` se aceptaban con
+    custodia. Ahora es el techo exacto: 20,971,520 B se resguardan enteros y
+    20,971,521 B quedan truncados y sin cabecera (subcasos nuevos en
+    `TestEVIS020_LoQueLaBandejaNoGuardaEnteroDa413SinFila`; rojo con `+ 1`).
+  - **Decisión B, el 401 de visitas:** hasta que entre (c), el límite de
+    20 MiB de `POST /v2/visitas` solo aplica con una cabecera `Authorization`
+    con la forma que `authn` lee antes de preguntar a Firebase
+    (`authhttp.extractBearer`): empieza con `Bearer ` (mayúsculas exactas, un
+    espacio) y lo que sigue no está en blanco (`traeBearer`). Sin cabecera,
+    `Bearer` vacío o en blanco, `Basic …`, `bearer …`, `BEARER …` → el límite
+    global de 10 MiB, como antes de E-VIS-020. Medido
+    (`TestEVIS024_MaximoEnDisco…`, `TestEVIS024_ElLimiteDeVisitasSoloSubeConBearer`):
+    401 anónimo de 15 MiB → 0 B en disco, fila sin archivo, sin cabecera
+    (`TestEVIS024_VisitaAnonimaDeQuinceMiBNoQuedaEnDisco`; control: autenticado,
+    413 con la fila completa); el máximo anónimo vuelve a 10,485,760 B.
+    **Límite conocido hasta (c): un token basura (`Bearer x`) todavía puede
+    subir 20 MiB**, y su 401 guarda hasta 20,971,520 B en disco (medido). El
+    replay en proceso de la bandeja va sin `Authorization`, así que tiene el
+    límite global; un replay de más de 10 MiB no entra (tampoco podía
+    aplicarse: lo aceptado es 10 MiB).
+  - Rojo al revertir, comprobado: siempre 20 MiB → fallan la tabla de
+    cabeceras, la visita anónima de 15 MiB y el caso de `captura_preauth`;
+    nunca 20 MiB → fallan los casos con `Bearer`; sin distinguir mayúsculas →
+    fallan `bearer`/`BEARER`; aceptar `Bearer` vacío → fallan `Bearer ` y
+    `Bearer    `.
+- **Producción:** sin medir. `scripts/medicion/visitas-p1-t06b-prod.sql`
+  (solo lectura) cuenta filas 401/403 sin usuario con y sin blob, y filas
+  truncadas, por ruta. No se corrió en ningún lado.
+- **Lo usa:** el PR acotado en `internal/platform/failedintent/**`
+  (autorizado por el dueño el 2026-10-17, pendiente de la compuerta "antes").
 
 ## Compuerta antes P1 (2026-10-17)
 

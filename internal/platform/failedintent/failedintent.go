@@ -715,7 +715,15 @@ func aplicarResumen(ctx context.Context, cfg Config, intent *Intent) {
 }
 
 // confirmationFor persists the intent and returns the value for
-// HeaderIntentCaptured — the Intent UUID when it is in custody, "" otherwise.
+// HeaderIntentCaptured — the Intent UUID when it is in COMPLETE custody, ""
+// otherwise.
+//
+// Complete custody (E-VIS-024): the row was saved AND it holds the whole
+// request. A row with BodyTruncated set — a JSON body past BodyCapBytes, a
+// blob that failed to save, a multipart body that did not arrive to its end —
+// is still saved, so the office sees it, but it is never confirmed: the phone
+// releases its own copy on this header, and a row it cannot be rebuilt from
+// would lose the capture. Without the header the phone retries.
 //
 // A narrowed instance saves but never confirms. The header means "this is
 // stored AND recoverable" — it is what a client is allowed to release its own
@@ -734,6 +742,9 @@ func confirmationFor(ctx context.Context, cfg Config, intent Intent) string {
 		return ""
 	}
 	if statusFiltered(cfg) {
+		return ""
+	}
+	if intent.BodyTruncated {
 		return ""
 	}
 	return intent.ID.String()
@@ -776,16 +787,31 @@ func handleMultipart(cfg Config, next http.Handler, w http.ResponseWriter, r *ht
 	cw := newCaptureWriter(w)
 	next.ServeHTTP(cw, r)
 
+	// E-VIS-024: the blob must be the whole request or say it is not. The
+	// tee only copies what the handler read, so when this response is going
+	// to be kept, read what the handler left (a 403 that never looked at
+	// the body, an early validation). Bounded by the root BodyLimit. If the
+	// body does not reach EOF — the client hung up, a ReadTimeout, the
+	// BodyLimit cut it — what arrived is kept and the row is marked
+	// truncated, which confirmationFor never confirms.
+	persist := shouldPersist(r.Context(), cfg, cw)
+	if persist && !tee.sawEOF.Load() && !tee.failed.Load() {
+		_, _ = io.Copy(io.Discard, tee)
+	}
+	incomplete := !tee.sawEOF.Load()
+
 	// Ensure the pipe writer is closed even when the handler did not drain
-	// the body — without this the Save goroutine blocks on its read.
+	// the body — without this the Save goroutine blocks on its read. Closed
+	// cleanly even when the body failed: what arrived is kept on disk.
 	tee.closeWriterOnce()
 
 	saveResult := <-saveDone
+	saveResult.incomplete = incomplete
 
 	// Nothing to persist here: best-effort cleanup of the blob, because the
 	// request either succeeded or its evidence belongs to somebody else, and
 	// either way there is no audit row to anchor the blob to.
-	if !shouldPersist(r.Context(), cfg, cw) {
+	if !persist {
 		if saveResult.err == nil && saveResult.path != "" {
 			//nolint:contextcheck // detached so a client disconnect does not abort cleanup.
 			_ = cfg.Blob.Delete(saveCtx, saveResult.path)
@@ -850,8 +876,13 @@ func handleMultipartDeferred(cfg Config, next http.Handler, w http.ResponseWrite
 	// Detached from r.Context(), like handleMultipart: a phone that hung up
 	// must still leave its evidence.
 	saveCtx := context.WithoutCancel(r.Context())
+	// What arrived of a body that fails mid-read is kept only for the 403
+	// (a cobrador given de baja: the office needs that pago), marked
+	// truncated. A 401's partial body is not retained (E-VIS-024, owner
+	// decision 2026-10-17).
+	keepPartial := cw.status == http.StatusForbidden
 	//nolint:contextcheck // saveCtx is already detached from r.Context().
-	saveResult := saveUnreadBody(saveCtx, cfg, intentID, body)
+	saveResult := saveUnreadBody(saveCtx, cfg, intentID, body, keepPartial)
 
 	intent := buildMultipartIntent(cfg, r, intentID, contentType, saveResult, cw)
 	//nolint:contextcheck // saveCtx is already detached from r.Context().
@@ -944,13 +975,22 @@ var errBodyUnavailable = errors.New(
 )
 
 // saveUnreadBody streams the still-unread request body into blob storage.
+//
+// With keepPartial, a body that fails mid-read is saved up to the failure and
+// reported incomplete (the row is marked truncated); without it the failure
+// fails the save, and BlobStorage discards what it had written.
 func saveUnreadBody(
-	ctx context.Context, cfg Config, intentID uuid.UUID, body *countingReadCloser,
+	ctx context.Context, cfg Config, intentID uuid.UUID, body *countingReadCloser, keepPartial bool,
 ) multipartSaveResult {
 	if body.bytesRead() > 0 {
 		return multipartSaveResult{err: errBodyAlreadyConsumed}
 	}
-	path, err := cfg.Blob.Save(ctx, intentID, body, cfg.MaxMultipartBytes)
+	var source io.Reader = body
+	cut := &stopAtReadError{r: body}
+	if keepPartial {
+		source = cut
+	}
+	path, err := cfg.Blob.Save(ctx, intentID, source, cfg.MaxMultipartBytes)
 	if err != nil {
 		return multipartSaveResult{err: err}
 	}
@@ -961,7 +1001,24 @@ func saveUnreadBody(
 		_ = cfg.Blob.Delete(ctx, path)
 		return multipartSaveResult{err: errBodyUnavailable}
 	}
-	return multipartSaveResult{path: path}
+	return multipartSaveResult{path: path, incomplete: cut.err != nil}
+}
+
+// stopAtReadError ends the stream at the first read error, as if it were
+// EOF, and remembers the error. It lets BlobStorage keep what arrived of a
+// body that was cut, while the caller still knows it was cut.
+type stopAtReadError struct {
+	r   io.Reader
+	err error
+}
+
+func (s *stopAtReadError) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+		return n, io.EOF
+	}
+	return n, err
 }
 
 // countingReadCloser counts the bytes the downstream handler read from the
@@ -997,6 +1054,9 @@ func isIdempotentReplay(cw *captureWriter) bool {
 type multipartSaveResult struct {
 	path string
 	err  error
+	// incomplete reports that the body did not reach EOF: path holds what
+	// arrived, and the row must be marked truncated (E-VIS-024).
+	incomplete bool
 }
 
 // teeReadCloser wraps a TeeReader so its Close also closes the underlying
@@ -1007,11 +1067,19 @@ type teeReadCloser struct {
 	closer      io.Closer
 	writer      *io.PipeWriter
 	writerClose sync.Once
+	// sawEOF and failed record how the body ended, so the caller knows
+	// whether the blob holds the whole request (E-VIS-024).
+	sawEOF atomic.Bool
+	failed atomic.Bool
 }
 
 func (t *teeReadCloser) Read(p []byte) (int, error) {
 	n, err := t.reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		t.failed.Store(true)
+	}
 	if errors.Is(err, io.EOF) {
+		t.sawEOF.Store(true)
 		// EOF on the source — close the pipe writer so Save returns.
 		t.closeWriterOnce()
 	}
@@ -1037,7 +1105,8 @@ func (t *teeReadCloser) closeWriterOnce() {
 // buildMultipartIntent assembles the Intent for a multipart capture. When the
 // blob save failed (overflow / I/O error) the audit row is still produced
 // with BodyTruncated=true and an empty BodyBlobPath — the promise "evidence
-// remains" matters more than the body.
+// remains" matters more than the body. When the body did not arrive whole the
+// row keeps the partial blob and is also marked truncated (E-VIS-024).
 func buildMultipartIntent(
 	cfg Config,
 	r *http.Request,
@@ -1055,7 +1124,7 @@ func buildMultipartIntent(
 		IdempotencyKey:  r.Header.Get(idempotency.HeaderKey),
 		RequestID:       requestIDOrNew(r.Context()),
 		Body:            json.RawMessage(`null`),
-		BodyTruncated:   save.err != nil,
+		BodyTruncated:   save.err != nil || save.incomplete,
 		BodyBlobPath:    save.path,
 		BodyContentType: contentType,
 		HTTPStatus:      cw.status,
