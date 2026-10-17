@@ -177,6 +177,30 @@ func (m *mundo) insertarFoto(v *VisitaLocal, archivo bool) {
 	m.evento(evFotoAgregada, v.ID, "foto="+f+" archivo="+btoa(archivo))
 }
 
+// perderFotoLocal: el teléfono pierde el archivo de una foto que tenía
+// archivo y todavía no tiene SUBIDA_EN (la galería la borró, se llenó el
+// almacenamiento). Distinto de capturar con sin_archivo: la foto pudo haber
+// viajado ya en un intento que no confirmó. El worker real la omite desde
+// el siguiente envío, no la estampa ni la borra (ComprobantesDeLaVisita.kt:
+// 84-89). Que esto ocurra en la flota es INFERIDO, no medido (E-VIS-027).
+func (m *mundo) perderFotoLocal(cual int) {
+	m.guion.Acciones = append(m.guion.Acciones, Accion{Nombre: "perder_foto_local", N: cual})
+	type cand struct{ visita, foto string }
+	var cs []cand
+	for _, id := range m.tel.orden {
+		v := m.tel.salida[id]
+		for _, f := range v.viajan(v.pendientes()) {
+			cs = append(cs, cand{id, f})
+		}
+	}
+	if len(cs) == 0 {
+		return
+	}
+	c := cs[cual%len(cs)]
+	m.tel.salida[c.visita].Fotos[c.foto].Archivo = false
+	m.evento(evFalla, c.visita, fallaFotoSinArchivo+" foto="+c.foto)
+}
+
 // fotoTardia arma la carrera: en el próximo intento se inserta una foto
 // después de leer las pendientes y antes de la marca.
 func (m *mundo) fotoTardia() {
@@ -576,7 +600,7 @@ func (m *mundo) marcar(v *VisitaLocal, s SalidaDeEnvio, estampar []string) {
 		for _, f := range estampar {
 			v.Fotos[f].Subida, v.Fotos[f].Archivo = true, false
 		}
-		m.evento(evConfirmada, v.ID, "")
+		m.evento(evConfirmada, v.ID, "estampadas="+strings.Join(slices.Sorted(slices.Values(estampar)), ","))
 	case Resguardada:
 		v.Guardado, v.ResguardadaEn = true, &t
 		m.evento(evResguardo, v.ID, "")
@@ -692,6 +716,8 @@ func (m *mundo) aplicar(a Accion) {
 		m.agregarFoto(a.N, a.Si)
 	case "foto_tardia":
 		m.fotoTardia()
+	case "perder_foto_local":
+		m.perderFotoLocal(a.N)
 	case "intentar":
 		m.intentarUna(a.N, a.Fallas)
 	case "matar":
@@ -745,6 +771,10 @@ func (q *maquina) ReconciliarPendientes(*rapid.T) { q.m.reconciliarPendientes() 
 
 // AgregarFoto inserta una foto (con o sin archivo) en una visita pendiente
 // entre intentos.
+func (q *maquina) PerderFotoLocal(t *rapid.T) {
+	q.m.perderFotoLocal(rapid.IntRange(0, 1000).Draw(t, "cual"))
+}
+
 func (q *maquina) AgregarFoto(t *rapid.T) {
 	q.m.agregarFoto(rapid.IntRange(0, 1000).Draw(t, "cual"), rapid.IntRange(0, 3).Draw(t, "sin_archivo") != 0)
 }
@@ -928,6 +958,9 @@ func TestSim_EnvioDeVisitas(t *testing.T) {
 // petición retenida.
 func guionAleatorio(semilla uint64, pasos int, fallas []Falla, retener bool) Guion {
 	r := rand.New(rand.NewPCG(semilla, 77))
+	// perder_foto_local sale de su propio RNG y se intercala: las acciones que
+	// sortea r son las mismas que antes de agregarla.
+	rp := rand.New(rand.NewPCG(semilla, 2027))
 	g := Guion{Nombre: "aleatorio-" + strconv.FormatUint(semilla, 10), Semilla: semilla, Prob: map[string]float64{}}
 	for _, f := range fallas {
 		g.Prob[f.String()] = float64(r.IntN(25)) / 100
@@ -959,6 +992,9 @@ func guionAleatorio(semilla uint64, pasos int, fallas []Falla, retener bool) Gui
 			a = Accion{Nombre: []string{"reconciliar_pendientes", "reconciliacion_inversa"}[r.IntN(2)]}
 		}
 		g.Acciones = append(g.Acciones, a)
+		if rp.IntN(12) == 0 {
+			g.Acciones = append(g.Acciones, Accion{Nombre: "perder_foto_local", N: rp.IntN(1000)})
+		}
 	}
 	return g
 }
@@ -991,6 +1027,7 @@ func TestSim_Cobertura(t *testing.T) {
 		"respuesta:io", "falla:retenida_resuelta sigue=0", "falla:retenida_resuelta sigue=1",
 		"falla:retenida_resuelta_por_candado", "falla:proceso_muerto_antes_de_marcar", "falla:archivo_borrado",
 		"servidor:foto_puesta_en_fila_existente", "salida:confirmada_con_foto_sin_archivo", "foto_agregada",
+		"falla:" + fallaFotoSinArchivo,
 	}
 	for f := range numFallas {
 		req = append(req, "falla:"+f.String())
@@ -1243,4 +1280,67 @@ func TestSim_FotoTardia_SemillaPendiente(t *testing.T) {
 			t.Errorf("%s: con la relectura no ejerció %q", g.Nombre, falta)
 		}
 	}
+}
+
+// guionFotoQueViajoYPierdeSuArchivo: una foto con archivo viaja, el servidor
+// pierde su archivo tras el commit (la opción A no confirma: el GET no la
+// lista), el teléfono pierde el archivo local y el reenvío ya no la lleva. El
+// 2xx con eco confirma con lo que viajó (nada), como el worker real.
+func guionFotoQueViajoYPierdeSuArchivo(m *mundo) string {
+	id := m.capturar(false, pesoNormal, 1, 0)
+	m.intentarUna(0, []string{ArchivoTrasCommit.String()})
+	m.perderFotoLocal(0)
+	m.intentarUna(0, []string{"ninguna"})
+	return id
+}
+
+// TestSim_EVIS027_FotoQuePierdeSuArchivoTrasViajarNoSeCuentaComoPerdidaPorElEnvio
+// fija la exención de la nota del 2026-10-17 de E-VIS-027. La foto viajó en el
+// primer intento y no quedó; después el TELÉFONO pierde el archivo (fuera del
+// envío) y el worker real la omite (ComprobantesDeLaVisita.kt:84-89) y
+// confirma con lo que viajó (PendingVisitsWorker.tras2xx, 06f2d937). La foto
+// SÍ se pierde, pero no por el envío: el verificador ya no la cuenta. Con el
+// verificador de 9aac4ad (que exige toda foto que tuvo archivo) este mismo
+// historial es I3-foto: es el control positivo de que el caso se ve.
+func TestSim_EVIS027_FotoQuePierdeSuArchivoTrasViajarNoSeCuentaComoPerdidaPorElEnvio(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(27, [numFallas]float64{})
+	id := guionFotoQueViajoYPierdeSuArchivo(m)
+	if err := m.verificar(); err != nil {
+		t.Fatalf("E-VIS-027: la pérdida local no debe contar como pérdida del envío: %v\n%s", err, volcar(m.finales()))
+	}
+	v := m.tel.salida[id]
+	fila, enDisco := m.srv.estadoDe(id)
+	if v.estado() != "confirmada" || !fila || len(enDisco) != 0 || len(v.pendientes()) != 1 {
+		t.Fatalf("se esperaba confirmada con la foto pendiente y fuera del servidor: estado=%s fila=%v disco=%v pend=%v", v.estado(), fila, enDisco, v.pendientes())
+	}
+	if falta := faltantes(m.finales(), []string{fallaFotoSinArchivo, "falla " + ArchivoTrasCommit.String(), "envio intento=2 multipart=0"}); len(falta) > 0 {
+		t.Fatalf("el guion no ejerció %v:\n%s", falta, volcar(m.finales()))
+	}
+}
+
+// TestSim_EVIS027_ControlPositivo_FotoQueViajaEnElEnvioQueConfirmaYNoQuedaSeCaza:
+// la exención no tapa a la foto CON archivo que viaja en el envío que
+// confirma. Una foto pierde su archivo local, la otra viaja; el servidor
+// pierde el archivo de la que viajó y el teléfono sin la opción A confirma
+// con el eco. Debe salir I3-foto; sin la falla del servidor, verde.
+func TestSim_EVIS027_ControlPositivo_FotoQueViajaEnElEnvioQueConfirmaYNoQuedaSeCaza(t *testing.T) {
+	t.Parallel()
+	correr := func(fallas []string) (*mundo, error) {
+		m := nuevoMundo(27, [numFallas]float64{})
+		opcionesMundo{sinOpcionA: true}.aplicar(m)
+		m.capturar(false, pesoNormal, 2, 0)
+		m.perderFotoLocal(0)
+		m.intentarUna(0, fallas)
+		return m, m.verificar()
+	}
+	if m, err := correr([]string{"ninguna"}); err != nil {
+		t.Fatalf("sin la falla el guion debe pasar: %v\n%s", err, volcar(m.finales()))
+	}
+	m, err := correr([]string{ArchivoTrasCommit.String()})
+	var ei *InvarianteError
+	if err == nil || !asInv(err, &ei) || ei.Inv != "I3-foto" {
+		t.Fatalf("la foto que viajó y no quedó debe ser I3-foto; salió %v\n%s", err, volcar(m.finales()))
+	}
+	t.Logf("rojo como debe: %v", err)
 }

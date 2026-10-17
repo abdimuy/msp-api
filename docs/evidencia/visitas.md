@@ -980,6 +980,37 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   semilla a `testdata/semillas`. Que la carrera ocurra en el teléfono real
   (que se pueda insertar una foto en una visita mientras el worker la envía)
   es INFERIDO.
+- **Nota 2026-10-17 (rama `feat/visitas-p1-t16b`): la foto que pierde su
+  archivo local después de capturada.** Es la acción `perder_foto_local`. Se
+  distingue de la foto capturada sin archivo porque pudo haber viajado ya en
+  un intento que no confirmó. El historial la registra como
+  `falla foto_sin_archivo_local foto=<id>` y la marca dice qué estampó
+  (`marca_confirmada estampadas=a,b`). Si la pérdida ocurre antes de la marca
+  y la foto no se estampa, I3-foto deja de exigirla, igual que a la capturada
+  sin archivo. La que se estampa (y por lo tanto se borra del teléfono) se
+  sigue exigiendo siempre, y una pérdida después de confirmar no cambia lo
+  que la marca exigió.
+  - **Lo que fija, MEDIDO en la simulación:** con el verificador de `9aac4ad`,
+    el guion "viaja, el servidor pierde el archivo tras el commit, el teléfono
+    pierde el archivo local, el reenvío confirma sin fotos" sale I3-foto. Con
+    el de esta nota sale verde
+    (`TestSim_EVIS027_FotoQuePierdeSuArchivoTrasViajarNoSeCuentaComoPerdidaPorElEnvio`).
+  - **Ojo: la foto SÍ se pierde.** No está en el servidor ni en el teléfono.
+    El verificador solo deja de atribuírsela al envío. La fila local se queda
+    con `SUBIDA_EN` nulo.
+  - **Controles positivos:** la foto que viaja en el envío que confirma y no
+    queda en el servidor sigue saliendo I3-foto
+    (`TestSim_EVIS027_ControlPositivo_FotoQueViajaEnElEnvioQueConfirmaYNoQuedaSeCaza`),
+    y lo mismo la estampada sin servidor y la pérdida tras confirmar (tres
+    historiales a mano).
+  - **Rojo al revertir:** sin la exención se ponen rojos el guion fijo y su
+    historial bueno. Sin exigir `estampadas=`, el historial "estampada y
+    borrada sin estar en el servidor" deja de salir I3-foto.
+  - **INFERIDO:** que un teléfono de la flota pierda el archivo de una foto
+    pendiente entre dos intentos. Lo volvería MEDIDO contar en Room las filas
+    de `visita_imagenes` con `SUBIDA_EN` nulo cuyo `URI` no existe.
+  - **Tarea 17:** el historial Kotlin debe emitir esa falla y `estampadas=`.
+    Si no lo hace, el verificador sigue exigiendo toda foto que tuvo archivo.
 - **Sin verificar:** el middleware real de captura y el tope de 413 (son las
   ramas 6b sin integrar; aquí van modelados); el worker Kotlin real (Tarea
   17); en la versión Firebird no hay retenidas, candados ni commits que
