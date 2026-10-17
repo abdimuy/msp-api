@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	authapp "github.com/abdimuy/msp-api/internal/auth/app"
 	configapp "github.com/abdimuy/msp-api/internal/config/app"
 	"github.com/abdimuy/msp-api/internal/config/infra/clients"
@@ -28,5 +30,5 @@ func provideConfigService(
 	repo *configfb.ConfigRepo,
 	usuarios configoutbound.UsuariosReader,
 ) *configapp.Service {
-	return configapp.NewService(repo, repo, usuarios, repo, repo)
+	return configapp.NewService(repo, repo, usuarios, repo, repo, repo, time.Now)
 }
