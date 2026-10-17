@@ -284,3 +284,63 @@ func TestEVIS024_MaximoEnDiscoDeUnCuatrocientosUnoPorRuta(t *testing.T) {
 		}
 	}
 }
+
+// E-VIS-024, decisión C del dueño: el 403 user_inactive se sigue capturando,
+// pero bajo "fila completa o sin cabecera". Con el cuerpo completo la fila
+// queda completa; con el cuerpo cortado (sin Content-Length y más allá del
+// límite raíz) la fila queda truncada y sin cabecera. Mide el estado de hoy:
+// hoy el corte deja la fila SIN el archivo (blobfs borra lo parcial al fallar
+// la lectura); el PR conserva lo que llegó.
+func TestEVIS024_CobradorDadoDeBajaConCuerpoCortado(t *testing.T) {
+	t.Parallel()
+	for _, modulo := range []string{"visitas", "cobranza", "ventas"} {
+		for _, cortado := range []bool{false, true} {
+			t.Run(modulo+map[bool]string{false: " completo", true: " cortado"}[cortado], func(t *testing.T) {
+				t.Parallel()
+				st := &cadenaStore{}
+				d := nuevoDisco(t)
+				repo := httptesting.NewFakeUsuarioRepo()
+				repo.AddUsuario(httptesting.AddUsuarioParams{
+					FirebaseUID: "uid-de-baja", Email: "ernesto.vazquez@muebleriamsp.mx",
+					Nombre: "Ernesto Vázquez Luna", Activo: false,
+				})
+				authn := authhttp.NewAuthnMiddleware(httptesting.NewFakeFirebase("uid-de-baja"), repo, nil)
+				h := cadenaCaminos(modulo, st, d.blobs, authn, nil, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusCreated)
+				})
+				limite := 10 << 20
+				if modulo == "visitas" {
+					limite = 20<<20 + 1
+				}
+				total := 5 << 20
+				if cortado {
+					total = limite + 1024
+				}
+				body, ct, _ := multipartDeTamano(t, uuid.NewString(), uuid.NewString(), total)
+				var lector io.Reader = bytes.NewReader(body)
+				if cortado {
+					lector = io.MultiReader(lector) // sin Content-Length: el límite raíz corta
+				}
+				req := httptest.NewRequest(http.MethodPost, rutasCapturadas[modulo], lector)
+				req.Header.Set("Content-Type", ct)
+				req.Header.Set("Authorization", "Bearer token-de-prueba")
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				archivos, enDisco := d.enDisco(t)
+				require.Equal(t, 1, st.n())
+				fila := st.filas[0]
+				t.Logf("MEDICION E-VIS-024 403 de baja %s cortado=%v: enviado=%d B -> HTTP %d truncada=%v blob=%v archivos=%d bytes_en_disco=%d cabecera=%q",
+					modulo, cortado, len(body), rec.Code, fila.BodyTruncated, fila.BodyBlobPath != "", archivos, enDisco,
+					rec.Header().Get(failedintent.HeaderIntentCaptured))
+				assert.Equal(t, http.StatusForbidden, rec.Code)
+				assert.Empty(t, rec.Header().Get(failedintent.HeaderIntentCaptured), "nunca con cabecera")
+				if cortado {
+					assert.True(t, fila.BodyTruncated, "cortado: truncada")
+				} else {
+					assert.False(t, fila.BodyTruncated)
+					assert.Equal(t, int64(len(body)), enDisco, "completo: entero en disco")
+				}
+			})
+		}
+	}
+}

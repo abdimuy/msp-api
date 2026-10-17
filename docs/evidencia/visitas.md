@@ -629,6 +629,15 @@ coordinador el 2026-10-17.)
     sobre una copia de la rama): `Content-Length` 11,534,336, se mandan
     11,010,048 B y medio cierre, o el cliente se cuelga con `ReadTimeout` 3 s →
     `HTTP/1.1 413` con `X-Intent-Captured` recibido por el cliente.
+- **403 de baja con el cuerpo cortado** (decisión C del dueño: se captura,
+  pero "fila completa o sin cabecera";
+  `TestEVIS024_CobradorDadoDeBajaConCuerpoCortado`, 2026-10-17, en proceso):
+  sin `Content-Length` y más allá del límite raíz → hoy 403, fila
+  `BodyTruncated=true` **sin archivo** (blobfs borra lo parcial al fallar la
+  lectura), sin cabecera; con el cuerpo completo (5,242,880 B) → fila completa,
+  archivo entero, sin cabecera. Con el prototipo: cortado → fila `true` con lo
+  que llegó conservado (10,485,760 B en pagos/ventas, 20,971,521 B en
+  visitas), sin cabecera; completo → igual que hoy.
 - **Prototipo del PR, en una COPIA (no en la rama), con "blob parcial
   conservado"** (2026-10-17): `StatusesOutsideAuth = {403}`; `confirmationFor`
   no confirma si `BodyTruncated`; `handleMultipart` lee lo que el handler dejó
