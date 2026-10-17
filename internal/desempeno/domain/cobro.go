@@ -28,5 +28,10 @@ func CalcularCobro(cs CobroSemana) Cobro {
 		}
 	}
 	c.Falta = decimal.Max(decimal.Zero, c.Esperado.Sub(c.Cobrado))
+	// D20, E-INF-019: sin nada esperado no hay porcentaje (null, no "0.00").
+	// Local a desempeño: rutas y Cobranza semanal no cambian.
+	if c.Esperado.IsZero() {
+		c.Pct = nil
+	}
 	return c
 }

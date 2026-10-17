@@ -458,7 +458,12 @@ func TestMedirCobradoContraRutas(t *testing.T) {
 		}
 		require.True(t, abono.Equal(f.Cobro.Cobrado), "%s: cobrado desempeño %s ≠ rutas %s", u.UID, f.Cobro.Cobrado, abono)
 		require.True(t, esperado.Equal(f.Cobro.Esperado), "%s: esperado desempeño %s ≠ rutas %s", u.UID, f.Cobro.Esperado, esperado)
-		require.Equal(t, pctTexto(cu.PctPonderado), pctTexto(f.Cobro.Pct), "%s: pct", u.UID)
+		// E-INF-019: con esperado = 0 desempeño da null aunque rutas diga "0.00".
+		pctRutas := pctTexto(cu.PctPonderado)
+		if esperado.IsZero() {
+			pctRutas = "null"
+		}
+		require.Equal(t, pctRutas, pctTexto(f.Cobro.Pct), "%s: pct", u.UID)
 		razon := "—"
 		if f.Cobro.Esperado.IsPositive() {
 			razon = f.Cobro.Cobrado.Div(f.Cobro.Esperado).Mul(decimal.NewFromInt(100)).StringFixed(0) + " %"
