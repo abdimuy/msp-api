@@ -598,6 +598,76 @@ coordinador el 2026-10-17.)
   limpia con `Close` (`failedintent.go:1005-1035`, `:781`), así que el blob
   queda "completo" aunque falte el final; `confirmationFor` emite la cabecera
   con solo haber guardado (`:732-740`).
+- **Medido 3 · 403 `user_inactive` (instancia de afuera), máximos y caminos con
+  cabecera** (2026-10-17, en proceso, portado de la verificación independiente
+  `TestVerifQ2`/`TestVerif403Inactivo` a `cmd/api/captura_caminos_test.go`;
+  coincide con lo que midió el verificador):
+  - **403 de cobrador dado de baja** (`authn` real con Firebase y repo falsos,
+    usuario `Activo=false`), en visitas, pagos y ventas: multipart 5,243,281 B
+    → 403, 1 fila sin usuario, 1 archivo de 5,243,281 B, **sin cabecera**;
+    JSON 204,810 B → 1 fila con 204,810 B en línea, sin archivo, sin cabecera.
+    La instancia de afuera nunca confirma (`confirmationFor`,
+    `failedintent.go:736-738`): el invariante "cuerpo completo o sin cabecera"
+    ya se cumple ahí.
+  - **Caminos con cabecera y fila incompleta, hoy:**
+
+    | Camino | Enviado | HTTP | En disco | `BodyTruncated` | Cabecera |
+    |---|---|---|---|---|---|
+    | pagos 11 MiB, cortado por el límite raíz | 11,534,737 B | 422 | 10,485,760 B | false | sí |
+    | ventas 11 MiB, cortado por el límite raíz | 11,534,737 B | 422 | 10,485,760 B | false | sí |
+    | pagos 1 MiB, 403 de permisos sin leer el cuerpo | 1,048,977 B | 403 | 0 B (archivo vacío) | false | sí |
+    | ventas 1 MiB, 403 sin leer | 1,048,977 B | 403 | 0 B | false | sí |
+    | visitas 1 MiB, 403 sin leer | 1,048,977 B | 403 | 0 B | false | sí |
+    | pagos 1 MiB, `Blob.Save` falla | 1,048,977 B | 422 | sin archivo | true | sí |
+
+  - **Máximo en disco de un 401, por ruta** (`TestEVIS024_MaximoEnDisco…`):
+    visitas 20,971,520 B (con `Content-Length` exacto; el rechazo previo
+    corta lo que declara más), pagos y ventas 10,485,760 B; un byte más sin
+    `Content-Length` → la lectura falla y no queda archivo (fila sí). JSON:
+    hasta 256 KiB en la fila.
+  - **Cable real** (`TestRevisorCable` del verificador, corrido por el autor
+    sobre una copia de la rama): `Content-Length` 11,534,336, se mandan
+    11,010,048 B y medio cierre, o el cliente se cuelga con `ReadTimeout` 3 s →
+    `HTTP/1.1 413` con `X-Intent-Captured` recibido por el cliente.
+- **Prototipo del PR, en una COPIA (no en la rama), con "blob parcial
+  conservado"** (2026-10-17): `StatusesOutsideAuth = {403}`; `confirmationFor`
+  no confirma si `BodyTruncated`; `handleMultipart` lee lo que el handler dejó
+  sin leer cuando la fila se va a guardar, y si el cuerpo no llega a EOF
+  conserva lo que llegó y marca truncado; `saveUnreadBody` igual en la
+  instancia de afuera. Resultado medido:
+  - 401 en las tres rutas, JSON y multipart, 1/10/15/20 MiB: **0 filas, 0
+    archivos, 0 B**.
+  - 403 de baja: igual que hoy (fila + cuerpo entero, sin cabecera).
+  - 403 de permisos sin leer: **blob de 1,048,977 B = lo enviado**, con
+    cabecera (la fila quedó completa).
+  - Cortado por el límite raíz: 10,485,760 B conservados, `true`, **sin
+    cabecera**. `Blob.Save` falla: `true`, sin cabecera.
+  - Cable real, medio cierre y `ReadTimeout`: 413 **sin** cabecera, blob de
+    11,010,048 B conservado, `true`. Control (cuerpo entero): con cabecera.
+  - Integraciones con base (abajo): solo se ponen rojas las pruebas que fijan
+    el estado de hoy.
+- **Integraciones con base** (2026-10-17, dev `mueblera-firebird`, todas
+  `WithTestTransaction`; se excluyó `TestSave_Dedup_Concurrente…`, que
+  confirma, y de `cobranzahttp` solo se corrió
+  `capture_replay_lifecycle_e2e_test.go`, porque
+  `handlers_sync_by_ids_integration_test.go` confirma en `MSP_PAGOS_VENTAS`):
+  `cmd/api`, `internal/platform/failedintent/...`, las 5 pruebas de
+  `capture_replay_lifecycle_e2e_test.go` y
+  `TestE2E_CapturaDeVentaMultipart_DejaModuloYResumenEnLaFila`.
+  - **Rama (hoy):** todo verde salvo `TestList_FiltraPorModuloEnSQL`
+    (`failedintent/firebird`), que falla igual con el prototipo: espera 2
+    filas de ventas y lee 4 porque en dev hay filas sueltas de otros worktrees
+    (`.wt-visitas-api`). Ajeno a este cambio: el código de failedintent de la
+    rama es el de la base.
+  - **Copia con prototipo:** se ponen rojas exactamente
+    `status_filter_test.go` › `TestCaptureMiddleware_CaptureStatuses_CapturesOnlyTheListedStatus/401_is_captured`;
+    `cmd/api` › `TestCapture_PagoWithExpiredSession_LeavesEvidence` (con base),
+    `TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit` (la fila sin
+    tope ahora sale `true`), `TestEVIS024_UnCuatrocientosUnoHoyDejaFilaYArchivo`,
+    `TestEVIS024_MaximoEnDisco…`, `TestEVIS024_CaminosQueHoyConfirman…` y
+    `TestEVIS020_Residuo…` (3 subcasos). Todas fijan el estado de hoy y se
+    invierten a propósito. Siguen verdes las e2e de pagos y ventas con base y
+    el resto de `failedintent`.
 - **Producción:** sin medir. `scripts/medicion/visitas-p1-t06b-prod.sql`
   (solo lectura) cuenta filas 401/403 sin usuario con y sin blob, y filas
   truncadas, por ruta. No se corrió en ningún lado.

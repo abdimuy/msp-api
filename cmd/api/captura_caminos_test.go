@@ -1,0 +1,286 @@
+//nolint:misspell // vocabulario en español (visita, cobrador) por convención del proyecto.
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/abdimuy/msp-api/internal/auth"
+	"github.com/abdimuy/msp-api/internal/auth/infra/authhttp"
+	"github.com/abdimuy/msp-api/internal/platform/config"
+	"github.com/abdimuy/msp-api/internal/platform/failedintent"
+	"github.com/abdimuy/msp-api/internal/platform/httptesting"
+)
+
+// E-VIS-024: los caminos por los que la captura de hoy deja una fila con el
+// cuerpo incompleto y AUN ASÍ emite X-Intent-Captured, más el 403 de un
+// cobrador dado de baja (instancia de afuera). Portado de la verificación
+// independiente (TestVerifQ2, TestVerif403Inactivo) con aserciones que fijan
+// el estado de hoy: el PR de failedintent las vuelve rojas a propósito.
+
+var rutasCapturadas = map[string]string{
+	"cobranza": "/v2/cobranza/pagos", "ventas": "/v2/ventas", "visitas": "/v2/visitas",
+}
+
+type blobQueFalla struct{}
+
+func (blobQueFalla) Save(_ context.Context, _ uuid.UUID, body io.Reader, _ int64) (string, error) {
+	_, _ = io.Copy(io.Discard, body)
+	return "", errors.New("disco lleno")
+}
+
+func (blobQueFalla) Open(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("sin blob")
+}
+func (blobQueFalla) Delete(context.Context, string) error { return nil }
+
+// cadenaCaminos arma la cadena de un módulo como provideRootHandler, con authn
+// y el handler del módulo a elección.
+func cadenaCaminos(
+	modulo string, st *cadenaStore, blob failedintent.BlobStorage,
+	authn *authhttp.AuthnMiddleware, plantado *auth.CurrentUser, handler http.HandlerFunc,
+) http.Handler {
+	cfg := &config.Config{}
+	cfg.HTTP.MaxBodySizeMB = maxBodyMBPorOmision
+	cfg.FailedIntent.MaxMultipartBytes = 52428800 // envDefault (config.go:191)
+	capturas := provideFailedIntentCapturas(st, blob, nil, cfg)
+	topes := topesDeVisitas(cfg, capturas.Visitas)
+
+	r := chi.NewRouter()
+	r.Use(limiteDeCuerpoRaiz(cfg, topes))
+	r.Route("/v2", func(r chi.Router) {
+		r.Group(func(r chi.Router) {
+			if plantado != nil {
+				r.Use(txInjectorFor(context.Background(), plantado))
+			}
+			var p capturePair
+			switch modulo {
+			case "cobranza":
+				p = captureAroundAuth(capturas.Cobranza)
+			case "ventas":
+				p = captureAroundAuth(capturas.Ventas)
+			case "visitas":
+				p = captureAroundAuth(capturas.Visitas)
+				r.Use(topes.fueraDeLaCaptura())
+			}
+			r.Use(p.OutsideAuth, authn.Handler, p.InsideAuth)
+			r.Post(rutasCapturadas[modulo][len("/v2"):], handler)
+		})
+	})
+	return r
+}
+
+func handlerQueRechaza(code int, leer bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if leer {
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(`{"code":"handler_falso"}`))
+	}
+}
+
+type resultadoCamino struct {
+	code      int
+	capturada string
+	fila      *failedintent.Intent
+	archivos  int
+	bytes     int64
+}
+
+func correrCamino(t *testing.T, h http.Handler, ruta, ct string, body []byte, bearer bool) resultadoCamino {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, ruta, bytes.NewReader(body))
+	req.Header.Set("Content-Type", ct)
+	if bearer {
+		req.Header.Set("Authorization", "Bearer token-de-prueba")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return resultadoCamino{code: rec.Code, capturada: rec.Header().Get(failedintent.HeaderIntentCaptured)}
+}
+
+func (r *resultadoCamino) leer(t *testing.T, st *cadenaStore, d *disco) {
+	t.Helper()
+	if len(st.filas) > 0 {
+		r.fila = &st.filas[0]
+	}
+	if d != nil {
+		r.archivos, r.bytes = d.enDisco(t)
+	}
+}
+
+// Hoy: con cabecera aunque la fila esté incompleta.
+func TestEVIS024_CaminosQueHoyConfirmanUnaFilaIncompleta(t *testing.T) {
+	t.Parallel()
+	cobrador := &auth.CurrentUser{
+		ID: uuid.New(), FirebaseUID: "fb-uid-camino", Email: "rosa.martinez@muebleriamsp.mx",
+		Permisos: []string{string(auth.PermCobranzaVerPagos)},
+	}
+	authn := authhttp.NewAuthnMiddleware(nil, nil, nil)
+
+	for _, c := range []struct {
+		nombre, modulo string
+		n              int
+		leer, falla    bool
+		code           int
+		blobEsperado   func(enviado int) int64 // -1 = sin archivo
+		truncada       bool
+	}{
+		{
+			"pagos 11 MiB cortado por el limite raiz", "cobranza", 11 << 20, true, false, http.StatusUnprocessableEntity,
+			func(int) int64 { return 10 << 20 }, false,
+		},
+		{
+			"ventas 11 MiB cortado por el limite raiz", "ventas", 11 << 20, true, false, http.StatusUnprocessableEntity,
+			func(int) int64 { return 10 << 20 }, false,
+		},
+		{
+			"pagos 1 MiB, 403 de permisos sin leer", "cobranza", 1 << 20, false, false, http.StatusForbidden,
+			func(int) int64 { return 0 }, false,
+		},
+		{
+			"ventas 1 MiB, 403 de permisos sin leer", "ventas", 1 << 20, false, false, http.StatusForbidden,
+			func(int) int64 { return 0 }, false,
+		},
+		{
+			"visitas 1 MiB, 403 de permisos sin leer", "visitas", 1 << 20, false, false, http.StatusForbidden,
+			func(int) int64 { return 0 }, false,
+		},
+		{
+			"pagos 1 MiB, Blob.Save falla", "cobranza", 1 << 20, true, true, http.StatusUnprocessableEntity,
+			func(int) int64 { return -1 }, true,
+		},
+	} {
+		t.Run(c.nombre, func(t *testing.T) {
+			t.Parallel()
+			st := &cadenaStore{}
+			d := nuevoDisco(t)
+			var blob failedintent.BlobStorage = d.blobs
+			if c.falla {
+				blob = blobQueFalla{}
+			}
+			h := cadenaCaminos(c.modulo, st, blob, authn, cobrador, handlerQueRechaza(c.code, c.leer))
+			body, ct := multipartDe(t, c.n)
+			res := correrCamino(t, h, rutasCapturadas[c.modulo], ct, body, false)
+			res.leer(t, st, &d)
+			require.NotNil(t, res.fila)
+			t.Logf("MEDICION E-VIS-024 %s: enviado=%d B -> HTTP %d cabecera=%q truncada=%v blob=%v archivos=%d bytes_en_disco=%d",
+				c.nombre, len(body), res.code, res.capturada, res.fila.BodyTruncated, res.fila.BodyBlobPath != "",
+				res.archivos, res.bytes)
+			assert.Equal(t, c.code, res.code)
+			assert.Equal(t, c.truncada, res.fila.BodyTruncated)
+			if esperado := c.blobEsperado(len(body)); esperado < 0 {
+				assert.Equal(t, 0, res.archivos)
+			} else {
+				assert.Equal(t, esperado, res.bytes, "lo que quedó en disco")
+				assert.Less(t, res.bytes, int64(len(body)), "menos de lo enviado")
+			}
+			assert.NotEmpty(t, res.capturada, "hoy: con X-Intent-Captured aunque la fila esté incompleta")
+		})
+	}
+}
+
+// Hoy: el 403 user_inactive (instancia de afuera) deja fila sin usuario y el
+// cuerpo entero, y NUNCA lleva cabecera (confirmationFor no confirma en la
+// instancia de afuera, failedintent.go:732-740).
+func TestEVIS024_CobradorDadoDeBajaDejaFilaYCuerpoSinCabecera(t *testing.T) {
+	t.Parallel()
+	for _, modulo := range []string{"visitas", "cobranza", "ventas"} {
+		for _, multi := range []bool{true, false} {
+			t.Run(modulo+map[bool]string{true: " multipart", false: " json"}[multi], func(t *testing.T) {
+				t.Parallel()
+				st := &cadenaStore{}
+				d := nuevoDisco(t)
+				repo := httptesting.NewFakeUsuarioRepo()
+				repo.AddUsuario(httptesting.AddUsuarioParams{
+					FirebaseUID: "uid-de-baja", Email: "ernesto.vazquez@muebleriamsp.mx",
+					Nombre: "Ernesto Vázquez Luna", Activo: false,
+				})
+				authn := authhttp.NewAuthnMiddleware(httptesting.NewFakeFirebase("uid-de-baja"), repo, nil)
+				h := cadenaCaminos(modulo, st, d.blobs, authn, nil, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusCreated)
+				})
+				body := append(bytes.Repeat([]byte(" "), 200<<10), []byte(`{"id":"x"}`)...)
+				ct := "application/json"
+				if multi {
+					body, ct = multipartDe(t, 5<<20)
+				}
+				res := correrCamino(t, h, rutasCapturadas[modulo], ct, body, true)
+				res.leer(t, st, &d)
+				require.NotNil(t, res.fila)
+				t.Logf("MEDICION E-VIS-024 403 de baja %s multipart=%v: enviado=%d B -> HTTP %d usuario=%v en_fila=%d B archivos=%d bytes_en_disco=%d cabecera=%q",
+					modulo, multi, len(body), res.code, res.fila.UsuarioID != nil, len(res.fila.Body),
+					res.archivos, res.bytes, res.capturada)
+				assert.Equal(t, http.StatusForbidden, res.code)
+				assert.Nil(t, res.fila.UsuarioID)
+				assert.Empty(t, res.capturada, "la instancia de afuera nunca confirma")
+				if multi {
+					assert.Equal(t, 1, res.archivos)
+					assert.Equal(t, int64(len(body)), res.bytes, "cuerpo entero en disco")
+				} else {
+					assert.Equal(t, 0, res.archivos)
+					assert.Len(t, res.fila.Body, len(body), "cuerpo entero en la fila")
+				}
+			})
+		}
+	}
+}
+
+// Máximos de hoy de lo que un 401 deja en disco, por ruta: el límite raíz
+// manda (10 MiB; 20 MiB en POST /v2/visitas, donde el rechazo previo corta lo
+// que declara más). Con Content-Length exacto en el límite queda entero; sin
+// Content-Length y un byte más, la lectura falla y no queda archivo.
+func TestEVIS024_MaximoEnDiscoDeUnCuatrocientosUnoPorRuta(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		modulo string
+		limite int
+	}{
+		{"visitas", 20 << 20}, {"cobranza", 10 << 20}, {"ventas", 10 << 20},
+	} {
+		for _, sinLargo := range []bool{false, true} {
+			total := c.limite
+			if sinLargo {
+				total = c.limite + 2 // pasa el límite raíz de visitas (techo + 1) y el global
+			}
+			t.Run(c.modulo+map[bool]string{false: " exacto con largo", true: " mas sin largo"}[sinLargo], func(t *testing.T) {
+				t.Parallel()
+				st := &cadenaStore{}
+				d := nuevoDisco(t)
+				h := cadenaCaminos(c.modulo, st, d.blobs, authhttp.NewAuthnMiddleware(nil, nil, nil), nil,
+					func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
+				body, ct, _ := multipartDeTamano(t, uuid.NewString(), uuid.NewString(), total)
+				var lector io.Reader = bytes.NewReader(body)
+				if sinLargo {
+					lector = io.MultiReader(lector)
+				}
+				req := httptest.NewRequest(http.MethodPost, rutasCapturadas[c.modulo], lector)
+				req.Header.Set("Content-Type", ct)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				archivos, enDisco := d.enDisco(t)
+				t.Logf("MEDICION E-VIS-024 maximo 401 %s: enviado=%d B sin_largo=%v -> HTTP %d filas=%d archivos=%d bytes_en_disco=%d",
+					c.modulo, len(body), sinLargo, rec.Code, st.n(), archivos, enDisco)
+				assert.Equal(t, http.StatusUnauthorized, rec.Code)
+				assert.Equal(t, 1, st.n(), "hoy: el 401 deja fila")
+				if sinLargo {
+					assert.Equal(t, int64(0), enDisco, "un byte más: la lectura falla y no queda archivo")
+				} else {
+					assert.Equal(t, int64(len(body)), enDisco, "hoy: hasta el límite, entero en disco")
+				}
+			})
+		}
+	}
+}
