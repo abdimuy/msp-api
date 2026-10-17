@@ -43,18 +43,39 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-018`.**
+**Siguiente identificador libre: `E-VIS-027`.** (`E-VIS-018` lo reserva el
+plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
+y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
+`E-VIS-023` sin asignar por el coordinador; verificado con `grep` en todas las
+ramas y worktrees el 2026-10-17.)
 
 ---
 
 ### E-VIS-001 · El teléfono marca enviada una visita sin prueba del servidor (H1)
 
 - **Nivel:** MEDIDO · **Estado:** VIGENTE
-- **Leído:** 2026-10-15, `VUC:66-100` (409 → DONE en :86, 5xx →
-  RETRY_THEN_DONE en :92, 4xx → DONE en :95); `PVW:116-147`;
-  `DEFAULT_MAX_ATTEMPTS = 10` (`PVW:297`). Pruebas que fijan el defecto:
-  `PendingVisitsWorkerV2Test` `v2_422_validation_marks_done_because_captured_server_side`,
+- **Leído:** 2026-10-15 (spec §3.2) y re-leído 2026-10-17 en `msp-app-kt`
+  `feat/diagnostico-envio` (`eaa87e5c`): `VUC:66-100` (409 → DONE en :86,
+  5xx → RETRY_THEN_DONE en :92, 4xx → DONE en :95); el camino v2 del worker
+  está en `PVW:113-195` (antes citado como `:116-147`, se movió);
+  `DEFAULT_MAX_ATTEMPTS = 10` en `PVW:362` (antes `:297`). Pruebas que fijan
+  el defecto: `PendingVisitsWorkerV2Test`
+  `v2_422_validation_marks_done_because_captured_server_side`,
   `v2_403_marks_done`, `v2_5xx_at_cap_marks_done`.
+- **Qué marca y en qué intento** (LEÍDO en `VUC:66-100` y `PVW:113-195`; la
+  fila del 500 está MEDIDA abajo):
+
+  | Respuesta | Marca `GUARDADO_EN_MICROSIP = 1` | Cuándo |
+  |---|---|---|
+  | 2xx | sí | intento 1 |
+  | 409 | sí | intento 1 |
+  | 4xx salvo 401/408/425/429 | sí | intento 1 |
+  | 5xx | sí | intento 10 (`DEFAULT_MAX_ATTEMPTS`); antes, `retry` |
+  | 401, 408, 425, 429 | nunca | `retry` y, en el tope, `failure` (la visita sigue pendiente) |
+  | `IOException` / otra excepción | nunca | `retry` |
+
+  El worker no mira `X-Intent-Captured` ni hace GET de existencia en ninguna
+  fila.
 - **Medido:** 2026-10-17, Robolectric en la Mac del desarrollador, `msp-app-kt`
   rama `feat/visitas-p1-t02` (base `feat/diagnostico-envio` `eaa87e5c`),
   `MedicionesEnvioVisitasTest` › `E-VIS-001 un 500 sin cabecera en el intento 10 marca la visita enviada`
@@ -64,8 +85,37 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   - `MEDICION E-VIS-001 500 intento 10 -> Success {mOutputData=Data {}} GUARDADO=1`
 - **Control positivo:** el mismo 500 en el intento 1 no marca (arriba), y un
   2xx sí marca: `MEDICION E-VIS-001 control 2xx -> Success … GUARDADO=1`.
+- **Dos caminos en que el servidor rechaza y no deja fila** (MEDIDO
+  2026-10-17, en proceso, sin base, `cmd/api/visitas_cadena_test.go`, cadena
+  `BodyLimit → MinAppVersion → captura afuera → authn → captura adentro →
+  router de visitas` con la config real de captura de visitas, ver E-VIS-003):
+  - **(a) `MinAppVersion`.** Va en la cadena raíz, antes de la captura
+    (`internal/platform/middleware/appversion.go:50`; montado en
+    `cmd/api/server.go:210`, la captura de visitas en `:364`; el verificador citó `:211`). Con
+    `MIN_APP_VERSION=9.0.0` y `X-App-Version: 2.20.0`:
+    `HTTP 409 X-Intent-Captured="" {… "code":"app_version_no_soportada"}` y
+    **0 llamadas** a `Store.Save`
+    (`TestEVIS001_MinAppVersionRechazaConConflictoSinFilaEnLaBandeja`).
+    Controles en la misma prueba: con `MIN_APP_VERSION` vacío la visita da
+    201; y la misma cadena **sí** captura un 422 (`visita_tipo_invalido`,
+    1 fila, `X-Intent-Captured` con el id de la fila). Rojo comprobado: con
+    `MinAppVersion` movido detrás de la captura, la prueba falla ("el 409 de
+    versión no pasa por la captura"). El teléfono de hoy marca ese 409 en el
+    intento 1 (tabla de arriba): la visita se pierde sin fila.
+  - **(b) `Store.Save` falla.** `saveIntent` registra el error y devuelve
+    `false` (`internal/platform/failedintent/failedintent.go:1092-1106`); la
+    respuesta sale igual. Con un `Store` que falla:
+    `HTTP 422 X-Intent-Captured=""`, `Save` llamado, **0 filas**
+    (`TestEVIS001_StoreQueFallaDejaElRechazoSinFila`). Control: con `Store`
+    sano el mismo cuerpo da 422 con 1 fila y `X-Intent-Captured` lleno. El
+    teléfono marca ese 4xx en el intento 1.
+- **Corrige un comentario:** `VUC:76` dice "POST /v2/visitas cannot currently
+  return HTTP 409 at all". Es falso: `MinAppVersion` lo devuelve (camino (a)).
+- **Sin verificar:** el valor de `MIN_APP_VERSION` en producción es
+  **SUPUESTO** (vacío desactiva el filtro, `appversion.go:40-44`). Lo lee
+  `visitas-p1-prod.bat` (`findstr /i MIN_APP_VERSION C:\msp-api\run.bat`).
 - **Lo usa:** P1 (quitar `VisitUploadClassifier` del modo v3; Tareas 9 y 11).
-  El tiempo hasta ese décimo intento es E-APP-071 (~4.26 h).
+  El tiempo hasta el décimo intento es E-APP-071 (≥ 4.26 h).
 
 ### E-VIS-002 · Reenvío del mismo id con datos distintos devuelve 201 con la fila vieja y descarta lo nuevo (H6)
 
@@ -102,21 +152,46 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
     tipado y el mismo cuerpo da `/control: 1048575 bytes -> HTTP 204` y
     `1048576 bytes -> HTTP 413 … "request body is too large limit=1048576 bytes"`.
     La medición sí ve el 413 de Huma cuando existe.
-- **Lo que sí rige (MEDIDO, misma corrida):**
+- **Lo que sí rige, sin la captura (MEDIDO, misma corrida):**
   `TestE2E_EVIS003_PostVisitasSobreElBodyLimitGlobal`, con
-  `middleware.BodyLimit(10 MiB)` delante del router (el de `cmd/api/server.go:203`,
-  `HTTP_MAX_BODY_SIZE_MB` = 10 por omisión, `config.go:428`):
-  `10485760 bytes -> HTTP 422` (control: cabe) y
+  `middleware.BodyLimit(10 MiB)` delante del router solo (el de
+  `cmd/api/server.go:203`, `HTTP_MAX_BODY_SIZE_MB` = 10 por omisión,
+  `config.go:428`): `10485760 bytes -> HTTP 422` (control: cabe) y
   `10485761 bytes -> HTTP 500 … "cannot read request body"`. **No es 413**:
   `http.MaxBytesReader` corta y Huma convierte el error en 500
   (`HUMA:2131-2137`), aunque el comentario de `middleware.go:170-171` promete
-  413. Con E-VIS-001, hoy ese 500 se reintenta y en el intento 10 **suelta** la
-  visita.
-- **Sin verificar:** la cadena completa de producción (la captura de failed
-  intents de `/v2/visitas` va entre el `BodyLimit` y el router y lee el cuerpo
-  con su propio tope, `failedintent.go:1224`); qué código ve el teléfono y si
-  queda fila en la bandeja para un cuerpo > 10 MiB no se midió. Tampoco cuánto
-  pesa hoy la visita más grande (Q4, E-VIS-008).
+  413.
+- **Lo que sí rige en la cadena de `server.go`, por formato (MEDIDO
+  2026-10-17, en proceso, sin base):** `cmd/api/visitas_cadena_test.go`
+  arma `BodyLimit(10 MiB) → MinAppVersion → captura afuera → authn (usuario
+  plantado) → captura adentro → visitashttp.MountRouter` con lo real de
+  `cmd/api`: `provideFailedIntentCapturas(...).Visitas` (con
+  `FAILEDINTENT_MAX_MULTIPART_BYTES` = 50 MiB por omisión, `config.go:191`),
+  `captureAroundAuth`, `authhttp.NewAuthnMiddleware`, `MinAppVersion` y
+  `BodyLimit`; `Store`, `Blob` y repos de visitas son falsos en memoria.
+  **No monta `provideRootHandler`** (pide 25 dependencias de todos los
+  módulos): replica su orden de montaje para visitas (`server.go:196-211`
+  y `:364-378`); si ese orden cambia, la réplica no se entera.
+  `go test ./cmd/api/ -run TestEVIS00 -v -count=1` → 4 pruebas PASS.
+  - **JSON** (`TestEVIS003_CadenaJSONSeRompeEnLos256KiBDeLaCaptura`): la
+    captura lee el cuerpo con tope de 256 KiB (`DefaultBodyCapBytes`,
+    `failedintent.go:79`) y **le pasa al handler el cuerpo ya truncado**
+    (`failedintent.go:664-676`, `:1220-1235`). `204800 B -> HTTP 201`, sin
+    fila (control); `262208 B -> HTTP 422 visita_body_json_invalido`, con
+    `X-Intent-Captured` y **1 fila con `BodyTruncated=true`** cuyo cuerpo
+    guardado son 256 KiB exactos (`normaliseBody` lo envuelve como cadena,
+    `failedintent.go:1382-1397`). Con la tabla de E-VIS-001, el teléfono
+    marca ese 422 en el intento 1, y la fila no basta para reenviar la
+    visita (le falta el final del cuerpo). Coincide con lo que midió el
+    verificador independiente en su copia (`verif_cadena_test.go`).
+  - **Multipart** (`TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit`):
+    la captura no trunca (va a blob). `10482452 B -> HTTP 201`, sin fila
+    (control); `10487572 B -> HTTP 500 "cannot read request body"
+    ("http: request body too large")`, con `X-Intent-Captured` y **1 fila**.
+    El teléfono reintenta el 500 y lo suelta en el intento 10.
+- **Sin verificar:** cuánto pesa hoy la visita más grande en producción (Q4,
+  E-VIS-008), y si algún teléfono manda JSON de más de 256 KiB (una visita
+  JSON sin fotos con `NOTA` ≤ 10,000 caracteres no llega ahí: INFERIDO).
 - **Qué la volvería cierta:** declarar `MaxBodyBytes` en la operación
   `crear-visita` (`RTS:194-207`).
 - **Lo usa:** P1 Tarea 6 (`MaxBodyBytes` explícito, condicionado a esta
@@ -231,12 +306,24 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   17:16 UTC, contenedor `mueblera-firebird`, `scripts/medicion/visitas-p1-dev.sql`,
   sin ningún `SQLSTATE`: Q1a sin filas; Q1b `FILAS 0`, `LLAVES 0`; Q1c
   `PERDIDAS_EN_BANDEJA 0`. Un cero sin control no prueba nada.
-- **Control positivo pendiente (escribe en dev; no autorizado aún):** provocar
+- **Control A no se pudo correr (2026-10-17):** el API dev no arranca
+  (`fb-event-listener`, timeout en `MaxSeqID`); se diagnostica aparte. Sigue
+  pendiente.
+- **Control positivo pendiente (escribe en dev):** provocar
   un 422 de visita contra el API dev con `Idempotency-Key`
   `11111111-1111-4111-8111-111111111111` y ver que aparece en Q1a, sube Q1b y
   Q1c en 1; luego borrar la fila con
   `scripts/medicion/visitas-p1-dev-control-a-limpieza.sql` (previo
   `visitas-p1-dev-control-a-ver.sql` para descartar conexiones zombi).
+- **Control estructural de apoyo (MEDIDO por el verificador, dev,
+  2026-10-17 17:35 UTC):** el mismo predicado de Q1b sobre
+  `PATH STARTING WITH '/v2/cobranza/pagos'` da 6 filas con 3 llaves: la
+  consulta sí cuenta filas y llaves cuando existen. **No reemplaza** al
+  control A, que es el único que prueba el camino de visitas de punta a
+  punta.
+- **Q1c es una COTA INFERIOR.** Solo ve los rechazos que dejaron fila. Los
+  dos caminos sin fila de E-VIS-001 (409 de `MinAppVersion` y `Store.Save`
+  que falla) no aparecen aquí aunque el teléfono haya soltado la visita.
 - **Producción:** pendiente (dueño), `scripts/medicion/visitas-p1-prod.bat`.
 - **Lo usa:** P1 (cuántas visitas soltó H1 sin que nadie las tenga).
 
@@ -292,19 +379,132 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
 ### E-VIS-011 · Nadie más que este API escribe en `MSP_VISITAS` (Q6)
 
-- **Nivel:** LEÍDO (consulta lista) · **Estado:** PENDIENTE de control positivo en dev y de producción
-- **Consulta:** Q6a/Q6b en `scripts/medicion/visitas-p1-prod.sql`.
-- **Corrida en dev (sin control positivo, no es hallazgo):** 2026-10-17
-  17:16 UTC, sin `SQLSTATE`: Q6a `N 0`, `DESDE <null>`, `HASTA <null>`; Q6b
-  `MON$REMOTE_PROCESS <null>`, `N 3` (conexiones internas del motor). Contexto
-  (consulta suelta, misma hora): `MSP_VISITAS` en dev tiene 226,759 filas de
-  todas las fechas, versión `4` = 226,753 y `3` = 6.
-- **Control positivo pendiente (escribe y revierte en dev; no autorizado
-  aún):** `scripts/medicion/visitas-p1-dev-control-b.sql` inserta un id con
-  versión `1` dentro de una transacción, corre Q6a (debe subir en 1), hace
-  `ROLLBACK` y verifica que no quedó nada.
-- **Producción:** pendiente (dueño). Un proceso de Node en Q6b es señal de
-  alerta.
+- **Nivel:** MEDIDO en dev (controles B y C con control positivo; sensibilidad de Q6c) · **Estado:** PENDIENTE de producción
+- **Afirmación, acotada:** "en producción no se detectó otro escritor de
+  `MSP_VISITAS`, con una sensibilidad de ~91 % por fila (Q6c) y una ventana
+  de muestreo de ~5 min (Q6f)". **No** "nadie más escribe": eso no lo puede
+  probar ninguna de estas consultas (ver falsos negativos abajo).
+- **Por qué Q6a no basta:** Q6a busca ids que no sean versión 3 ni 4. Las
+  filas que escribió Node también son UUID v4 (medido en dev por el
+  verificador; consulta suelta de este autor, 2026-10-17: `MSP_VISITAS` dev
+  tiene 226,759 filas, versión `4` = 226,753 y `3` = 6). Un Node escribiendo
+  hoy pasaría Q6a en limpio. Q6a se queda como control barato, no como
+  prueba.
+- **Huella del API por cada POST (LEÍDO 2026-10-17):** no hay. El grupo de
+  visitas monta solo captura y authn, sin el middleware de idempotencia
+  (`cmd/api/server.go:364-378`), así que `MSP_IDEMPOTENCY_KEYS` no registra
+  visitas; el módulo no tiene outbox (`grep` de `outbox|Enqueue|idempotency`
+  en `internal/visitas` sin código que escriba). La única escritura es el
+  `INSERT INTO MSP_VISITAS` (`visitasfb/repo.go:56-63`, y
+  `MSP_VISITAS_IMAGENES` con fotos). El discriminador tiene que salir de la
+  fila misma o del motor.
+- **Discriminador 1, la forma de la fila (Q6c):** el API Go no puede escribir
+  `COBRADOR`/`TIPO_VISITA`/`NOTA` con espacios al inicio o al final, ni `NOTA`
+  vacía (la escribe `NULL`), ni `CLIENTE_ID <= 0`
+  (`domain/safe_string.go:64-90`, `domain/visita.go:98-130`,
+  `visitasfb/repo.go:255-260`; igual en `f7765c7`, el binario de agosto, y
+  desde que nació el módulo el 2026-07-29). Se compara con `CHAR_LENGTH`
+  porque Firebird ignora los espacios finales en `<>`.
+  - **Sensibilidad MEDIDA en dev, solo lectura**, 2026-10-17 17:49 UTC,
+    filas con `FECHA` anterior al cutover (2024-09-12 … 2026-02-19, era de
+    Node): **206,501 de 226,746 (91.1 %)** tienen una forma que Go no
+    produce; solo 2026: 27,120 de 29,929 (90.6 %). Lo que más pesa es
+    `NOTA = ''` (172,030) y `NOTA` con espacios (34,380); `COBRADOR` con
+    espacios 4,970; `TIPO_VISITA` con espacios 0. Que esas filas sean de Node
+    es INFERIDO (son anteriores al primer despliegue de Go). Desde el cutover,
+    en dev: 13 filas, **0** con forma imposible para Go.
+  - Node nunca escribió `NOTA` nula: 0 de 226,746 filas de la era Node en
+    dev (medido por el verificador de la compuerta, 2026-10-17). Go escribe
+    `NULL` cuando no hay nota; es la diferencia que más pesa.
+  - Lectura: un Node que escriba unas pocas visitas tiene ~90 % de
+    probabilidad por fila de salir aquí.
+- **Discriminador 2, el motor (Q6b, Q6e, Q6f):** Q6b agrupa conexiones por
+  `MON$REMOTE_PROCESS`, `MON$REMOTE_ADDRESS` y `MON$REMOTE_PID`; Q6e lista,
+  por proceso, las sentencias de otras conexiones cuyo texto contiene
+  `MSP_VISITAS`. `visitas-p1-prod.bat` corre las dos **en cada una de las 30
+  muestras** (`visitas-p1-prod-muestreo.sql`, una cada ~10 s).
+  - **Hay que correrlo como SYSDBA o con `MONITOR_ANY_ATTACHMENT`.** Sin eso
+    MON$ solo ve las conexiones propias y todo sale limpio por ceguera. Cada
+    muestra imprime `CURRENT_USER`.
+  - **Control positivo dentro de producción:** cada muestra cuenta
+    `CONEXIONES_DEL_API` (conexiones con `MON$REMOTE_PROCESS CONTAINING
+    'msp-api'`). El driver manda como proceso la ruta del ejecutable
+    (`firebirdsql@v0.9.19/wireprotocol.go:965-985`) y el API vive en
+    `C:\msp-api\`. **Una muestra sin el API (`CONEXIONES_DEL_API = 0`) es
+    inválida**: o no se ven conexiones ajenas, o el API no estaba
+    conectado. En dev, 2026-10-17 17:59 UTC, la muestra dio 0, como debe
+    con el API dev apagado; que el marcador cuente 1 con el API arriba no se
+    midió (requiere levantar el API dev).
+  - **Control positivo MEDIDO en dev, solo lectura**, 2026-10-17 17:50 UTC:
+    sin carga, Q6f sin filas; con otra conexión TCP corriendo un `SELECT` de
+    solo lectura sobre `MSP_VISITAS`, Q6f devolvió
+    `MON$REMOTE_PROCESS /usr/local/firebird/bin/isql`,
+    `MON$REMOTE_ADDRESS 127.0.0.1/44276`, `MON$STATE 1`, `N 1`; al terminar,
+    sin filas de nuevo. El muestreo sí ve a otro proceso tocando la tabla.
+  - Solo ve lo que ocurre durante las ~5 min de muestreo, más las
+    sentencias preparadas que un pool mantenga abiertas.
+- **Falsos negativos conocidos** (enumerados por el verificador; ninguno
+  medido):
+  1. El 8.9 % de las filas de Node tiene forma limpia: Q6c no las ve.
+  2. La mezcla de teléfonos (versiones, notas vacías o no) que mandaría un
+     Node hoy no se midió; el 91 % es de la era Node, no de la flota actual.
+  3. Q6c filtra por `FECHA` de negocio (la del teléfono), no por el momento
+     de escritura: una fila escrita hoy con una fecha anterior al cutover no
+     entra.
+  4. Un escritor que normalice como Go (recorte, `NOTA` nula) es invisible
+     a Q6c.
+  5. La fecha de Q6d (2026-09-22) es REPORTADA, no verificada.
+  6. Q6f solo ve ~5 min.
+  7. Una conexión que escribe y cierra entre muestras no deja sentencia
+     ociosa que ver.
+  8. `MON$REMOTE_PROCESS` puede llegar nulo (en dev las conexiones internas
+     del motor lo dan nulo); en ese caso hay que mirar `MON$REMOTE_ADDRESS`
+     y `MON$REMOTE_PID`, por eso Q6b los trae.
+- **Discriminador auxiliar (Q6d):** `TIPO_VISITA` fuera del catálogo cerrado
+  desde el 2026-09-25. El catálogo cerrado entró con `677618a` y está en
+  `92acc4a`, desplegado el 2026-09-22 según la bitácora del dueño (fecha
+  **REPORTADA**, no verificada en el servidor). Va agrupado por valor para
+  descartar falsos positivos por acentos o charset.
+- **Corrida en dev de `visitas-p1-dev.sql` (solo lectura, sin `SQLSTATE`),**
+  2026-10-17 17:50 UTC: Q6a `N 0`; Q6b `<null>`/`<null>` `N 3` (conexiones
+  internas del motor); Q6c `NO_GO 0`; Q6d y Q6e sin filas.
+- **Control positivo de Q6c, MEDIDO en dev:** 2026-10-17, lo corrió el
+  coordinador de la Tarea 2 con autorización del dueño, después del respaldo
+  `antes-visitas-p1-controles-abc` (2.7 GB, terminado sin error).
+  `scripts/medicion/visitas-p1-dev-control-c.sql` (versión 1: fila "como
+  Node" con `NOTA = ''` y `COBRADOR` con espacio final, insert directo sin el
+  API, en una transacción que se revierte): **`NO_GO 1` dentro de la
+  transacción** (la línea base era 0) y **`CONTROL 0` tras el `ROLLBACK`**.
+  Q6c sí ve una fila escrita fuera del API.
+- **Controles B y C versión 2, MEDIDOS en dev:** 2026-10-17, los corrió el
+  coordinador de la Tarea 2 con autorización del dueño, sobre el mismo
+  respaldo `antes-visitas-p1-controles-abc` (sin escrituras entre medio):
+  - **B v2 (Q6a, id versión 1):** dentro de la transacción
+    `CONTROL_DENTRO_OK 1` y **`N 1`** (`DESDE`/`HASTA` 2026-10-17 12:00:00,
+    la fila de control); tras el `ROLLBACK`, `CONTROL 0` y `N 0`. Sin
+    `EL_CONTROL_NO_ENTRO`. Q6a sí ve un id que no es v3 ni v4.
+  - **C v2 (Q6c, fila "como Node"):** dentro `CONTROL_DENTRO_OK 1` y
+    **`NO_GO 1`**; después `CONTROL 0`. Repite el resultado de C v1 con la
+    fila completa.
+- **Control positivo de Q6a, versión 1: INVÁLIDO (se queda como registro).** La misma
+  corrida de `visitas-p1-dev-control-b.sql` (versión 1) falló en el INSERT con
+  `SQLSTATE 23000 validation error for column "MSP_VISITAS"."LAT", value
+  null`: `N` quedó en 0 dentro de la transacción y no probó nada; `CONTROL` 0,
+  no se escribió nada. Causa (LEÍDO 2026-10-17 en `RDB$RELATION_FIELDS` de
+  dev, solo lectura): en dev `MSP_VISITAS` es la tabla heredada, con
+  `COBRADOR_ID`, `FORMA_COBRO_ID`, `LAT`, `LNG` y `ZONA_CLIENTE_ID` **NOT
+  NULL**, no la de `000047_create_msp_visitas.up.sql:70-84` (que solo crea la
+  tabla si no existe). El esquema real de producción no se leyó.
+  - **Versión 2** de `control-b` y `control-c`: la fila de control copia
+    todas las columnas de la visita más reciente escrita por el API desde el
+    cutover y solo cambia `ID` y `FECHA` (y, en `c`, `COBRADOR` y `NOTA`).
+    Traen un chequeo visible: `CONTROL_DENTRO_OK` truena con
+    `conversion error from string "EL_CONTROL_NO_ENTRO"` si el INSERT no
+    entró. Verificado en solo lectura, 2026-10-17 18:15 UTC: la fila fuente
+    no tiene nulos en las columnas NOT NULL, y el chequeo truena con 0 filas
+    y da 1 con una fila existente.
+- **Producción:** pendiente (dueño). Un `NO_GO` > 0 desde el cutover, o un
+  proceso que no sea el API en Q6e/Q6f, es señal de alerta.
 - **Lo usa:** P1 (confía en que solo este API escribe) y P2.
 
 ### E-VIS-012 · Desfase de reloj Go↔Firebird en el servidor de producción
@@ -336,9 +536,14 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
 ### E-VIS-016 · El orden de `ID` es igual en `CHARACTER SET NONE` (prod) y `ASCII` (dev)
 
-- **Nivel:** INFERIDO · **Estado:** VIGENTE
-- **Leído:** dev `CHAR(36) CHARACTER SET ASCII` (`000047_create_msp_visitas.up.sql:71`);
-  producción `NONE` según spec §9.2.
+- **Nivel:** INFERIDO · **Estado:** VIGENTE (premisa corregida)
+- **Leído:** la migración crea `CHAR(36) CHARACTER SET ASCII`
+  (`000047_create_msp_visitas.up.sql:71`); producción `NONE` según spec §9.2
+  y `000063_create_msp_visitas_imagenes.up.sql:33-40`.
+- **Corrección (MEDIDO 2026-10-17, ver E-VIS-021):** en dev `MSP_VISITAS.ID`
+  **también es `NONE`**, no `ASCII`: dev tiene la tabla heredada. Comparar
+  el orden en dev no prueba la diferencia NONE/ASCII; haría falta una base
+  recién sembrada por la migración.
 - **Qué lo vuelve MEDIDO:** consulta de orden en ambos.
 - **Lo usa:** P2 (cursor par).
 
@@ -350,3 +555,225 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
   en dev. Solo se registra; no se arregla aquí.
 - **Cruce:** se registra también como E-COB-031 en cobranza.md cuando se mida; no se arregla en este trabajo
 - **Lo usa:** nadie en visitas; aviso para cobranza.
+
+
+### E-VIS-021 · El `MSP_VISITAS` real de dev no es el de la migración 000047: es la tabla heredada de Node
+
+- **Nivel:** MEDIDO (dev) · **Estado:** VIGENTE · producción PENDIENTE
+- **Por qué importa:** `000047_create_msp_visitas.up.sql:60-84` solo crea la
+  tabla **si no existe**. Donde ya existía (la creó Node) quedó la heredada,
+  y la migración no la toca. P2 hace `ALTER TABLE` sobre `MSP_VISITAS`: tiene
+  que partir del esquema real de cada base, no del texto de la migración.
+- **Medido:** 2026-10-17 18:17 UTC, dev (`mueblera-firebird`), Q-ESQ1…5 al
+  final de `scripts/medicion/visitas-p1-dev.sql` (solo lectura, sin
+  `SQLSTATE`). Diferencias contra 000047 / 000065:
+
+  | Columna u objeto | 000047 | Dev real |
+  |---|---|---|
+  | `ID` | `CHAR(36) CHARACTER SET ASCII` | `CHAR(36)` charset **NONE** |
+  | `COBRADOR` | `VARCHAR(150) UTF8 NOT NULL` | `VARCHAR(150)` **NONE** `NOT NULL` **`DEFAULT ''`** |
+  | `COBRADOR_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `FORMA_COBRO_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `LAT`, `LNG` | `DOUBLE PRECISION` nulables | **`NOT NULL`** |
+  | `NOTA` | `VARCHAR(10000) UTF8` | `VARCHAR(10000)` **NONE** |
+  | `TIPO_VISITA` | `VARCHAR(100) UTF8 NOT NULL` | `VARCHAR(100)` **NONE** `NOT NULL` |
+  | `ZONA_CLIENTE_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `FECHA`, `CLIENTE_ID`, `IMPTE_DOCTO_CC_ID` | igual | igual |
+  | Índices | PK (+ `IDX_MSP_VISITAS_ZONA_FECHA` de 000065) | PK, `IDX_MSP_VISITAS_ZONA_FECHA` **y `IDX_MSP_VISITAS (FECHA, ZONA_CLIENTE_ID, ID, CLIENTE_ID)`** heredado |
+  | Triggers | ninguno | solo `CHECK_1130`, de sistema: el de la FK `FK_MSP_VISITAS_IMG_VISITA` (borrado en cascada desde `MSP_VISITAS_IMAGENES`) |
+  | Charset de la base | — | `NONE` |
+
+  `MSP_VISITAS_IMAGENES` en dev **sí coincide** con
+  `000063_create_msp_visitas_imagenes.up.sql:64-76`: columnas, charsets
+  ASCII/UTF8, NOT NULL, PK y FK `ON DELETE CASCADE` a `PK_MSP_VISITAS`.
+- **Control positivo:** la misma lectura sí ve diferencias cuando las hay
+  (las de arriba) e igualdades cuando no (`MSP_VISITAS_IMAGENES`); y el
+  `NOT NULL` de `LAT` es el que tumbó el control B v1 (E-VIS-011,
+  `SQLSTATE 23000`), que es la otra cara de la misma medición.
+- **Consecuencias para P2 (INFERIDO):** una columna nueva `NOT NULL` sin
+  default fallaría sobre filas existentes; las columnas de texto nuevas
+  serían `NONE` si no se declara el charset, porque la base es `NONE`
+  (`ENCODING_HANDLING.md` pide UTF8 explícito en `MSP_*`); y las
+  comparaciones de `ID` con tablas `ASCII` cruzan charsets (000063 ya lo
+  probó para la FK).
+- **Producción:** pendiente; Q-ESQ1…5 van al final de
+  `scripts/medicion/visitas-p1-prod.sql`. La comparación dev contra
+  producción es la que decide P2.
+- **Lo usa:** P2 (migraciones sobre `MSP_VISITAS`), E-VIS-016.
+
+
+### E-VIS-025 · ¿Las filas 401 sin usuario de pagos y ventas sirvieron para recuperar algo? (antes de quitar esa captura, Tarea 6b)
+
+- **Nivel:** LEÍDO (consulta lista; cruce con control en dev) · **Estado:** PENDIENTE de producción
+- **Pregunta:** antes de dejar de capturar los 401, cuántas filas 401 sin
+  usuario de `/v2/cobranza/pagos` y `/v2/ventas` hay, por `STATUS` y mes, y
+  en cuál de tres grupos cae cada una: (a) el pago o la venta llegó después
+  por otro camino; (b) la oficina la trabajó desde la bandeja; (c) nunca
+  llegó.
+- **Leído 2026-10-17, lo que decide cómo leer la salida:**
+  - **Un 401 sin usuario no se puede reprocesar desde la bandeja.** Los tres
+    caminos de replay rechazan `intent_has_no_usuario`
+    (`internal/platform/failedintent/http/handlers.go:469-475`, `:542-548`;
+    `replay_with_multipart_handler.go:173-178`; el porqué en
+    `failedintent.go:721-730`). Por eso `retried_ok` debe dar 0 en esas filas,
+    y una (b) solo puede ser que una persona la cerró a mano (`RESOLVED_BY`
+    no nulo; `UpdateStatus`, `failedintent.go:305-320`).
+  - **El cierre automático no deja autor.** Un 2xx posterior con la misma
+    llave cierra el intento como `resolved_manual` con `RESOLVED_BY` nulo
+    (`failedintent/firebird/store.go:708-741`, llamado desde
+    `cerrarPorExito`, `failedintent.go:1142-1160`); para ventas, además, el
+    janitor con `ResolutionChecker` (`cmd/api/failedintent_wiring.go:350-352`).
+    Pagos no tiene `ResolutionChecker`.
+  - **La huella del UUID:** pagos guarda el UUID del teléfono como
+    `MSP_PAGOS_RECIBIDOS.ID` (`Idempotency-Key` = `datos.id`,
+    `cobranzahttp/handlers_pago_recibido.go:70`;
+    `ventfb/pagos_recibidos_repo.go:93-110`); ventas como `MSP_VENTAS.ID`
+    (`ventas/infra/failedintents/resolution_checker.go:36-40`).
+  - **El janitor borra.** Los intentos cerrados se borran 7 días después de
+    `RECEIVED_AT` y todos a los 90 días (`failedintent/janitor.go:14-31`,
+    `:408-416`, `PurgeOlderThan` por `RECEIVED_AT`). La medición ve solo lo
+    que sobrevive: una muestra reciente. **Un (b) histórico pudo existir y ya
+    no estar.**
+  - Estados reales: `new`, `retried_ok`, `retried_fail`, `ignored`,
+    `resolved_manual` (`failedintent.go:101-110`). Columnas de la resolución:
+    `RESOLVED_AT`, `RESOLVED_BY`, `NOTES` (no hay `RESOLUTION_NOTE`). La
+    consulta no imprime `NOTES` (pueden traer datos personales); solo cuenta
+    cuántas la tienen.
+- **Consulta:** `scripts/medicion/visitas-p1-prod-401.sql`, llamada desde
+  `visitas-p1-prod.bat` con su propio `.out`. Por ruta: Q401-*-1 (por
+  `STATUS` y mes, con llave, cerradas por persona, con nota, con blob),
+  Q401-*-2 (grupos `a_llego_por_otro_camino`, `b_bandeja_y_existe`,
+  `b_bandeja_sin_fila_con_ese_id`, `c_nunca_llego`, `z_sin_llave`), Q401-*-3
+  (FIRST 20 de (b) y (c), solo ids, fecha y estado) y Q401-*-ctl.
+- **Corrida en dev, solo lectura,** 2026-10-17 18:36 UTC, sin `SQLSTATE`,
+  `ATORADAS 0`: **dev no tiene ninguna fila 401** (ni 403) en
+  `MSP_FAILED_INTENTS`: Q401-*-1/2/3 vacías. No hay fila real para el control
+  positivo de ningún grupo de 401; no se escribió nada para fabricarla.
+- **Control del cruce (Q401-*-ctl, misma clasificación sobre todas las filas
+  de la ruta):** pagos en dev, 422: `a_llego_por_otro_camino 1`,
+  `c_nunca_llego 2`, `z_sin_llave 1`. El cruce con `MSP_PAGOS_RECIBIDOS.ID`
+  distingue. Ventas en dev: solo `c_nunca_llego 1` (422): con una fila no se
+  prueba que el cruce de ventas distinga; el `ResolutionChecker` de ventas lo
+  midió antes con 4 de 12 (`resolution_checker.go:36-40`, LEÍDO).
+- **Corrida en dev de la medición de la Tarea 6b** (`visitas-p1-t06b-prod.sql`,
+  E-VIS-024, copiada a esta rama): 0 filas 401/403 sin usuario; 0 truncadas
+  (`BODY_TRUNCATED`: `N` 6, ninguna `S`); por código: 409 → 1, 422 → 5. **El
+  original de la Tarea 6b tenía un error:** compara `BODY_TRUNCATED = 1` y la
+  columna es `CHAR(1)` `'S'`/`'N'`
+  (`000031_create_msp_failed_intents.up.sql:55,71`); en dev esa sentencia
+  abortó con `SQLSTATE 22018 conversion error from string "N"`. La copia de
+  esta rama usa `= 'S'`; el original de la rama 6b sigue con el error.
+- **Producción:** pendiente (dueño). Lo que importa es `b_*`: si hay filas
+  ahí, esas capturas sirvieron para que la oficina actuara.
+- **Lo usa:** Tarea 6b (quitar la captura de los 401).
+
+
+### E-VIS-026 · ¿Hay en producción pagos, ventas o visitas con `X-Intent-Captured` y un cuerpo que no se puede reconstruir?
+
+- **Nivel:** LEÍDO (consulta y clasificador listos; clasificador con controles en dev) · **Estado:** PENDIENTE de producción · **URGENTE**
+- **Por qué (MEDIDO en proceso por otros, no por este autor):** la bandeja
+  emite `X-Intent-Captured` sobre filas con el cuerpo incompleto: multipart
+  cortado por el límite raíz (blob corto con `BODY_TRUNCATED = 'N'`), handler
+  que rechaza sin leer (blob de 0 B), `Blob.Save` que falla, `Content-Length`
+  mentido o `ReadTimeout`. Con esa cabecera el teléfono suelta: pagos
+  `markDone`, ventas `PERMANENT`. Si pasó en producción, hay pagos que solo
+  existen en una fila que no se puede reconstruir.
+- **Leído 2026-10-17, lo que decide cómo se mide:**
+  - `BODY_BLOB_PATH` guarda la **ruta absoluta** del archivo
+    (`failedintent/blobfs/store.go:94`, `<FAILEDINTENT_BLOB_DIR o
+    STORAGE_DIR\failed-intents>\<intento>.bin`, `config.go:194-201`).
+  - **La tabla no guarda `Content-Length` ni cabeceras** (columnas en
+    `000031_create_msp_failed_intents.up.sql`): no hay tamaño esperado contra
+    qué comparar. El clasificador usa el tamaño real y, en multipart, si el
+    archivo termina con el cierre `--<boundary>--` (el boundary sale de
+    `BODY_CONTENT_TYPE`).
+  - Si `Blob.Save` falla, la fila queda sin blob y con `BODY_TRUNCATED = 'S'`
+    (`failedintent.go:1057-1058`).
+  - El resumen de la fila (`RESUMEN`, JSON `titulo/monto/referencia/cliente_id`,
+    `firebird/resumen_codec.go:28-34`) se extrae al capturar, del cuerpo o del
+    `datos` del multipart (`resumen.go:201-251`): con blob de 0 B no hay
+    resumen.
+  - Huella de "llegó por otro camino": pagos `MSP_PAGOS_RECIBIDOS.ID` y, si el
+    pago existe, su `DOCTO_CC_ID` en `DOCTOS_CC` (lo escribe
+    `cobranza/infra/microsip/pago_writer.go:118-122`; enlace en
+    `ventfb/pagos_recibidos_repo.go:119`); ventas `MSP_VENTAS.ID` (solo la ruta
+    exacta `/v2/ventas`); visitas `MSP_VISITAS.ID`.
+  - Para un pago que no aparece con su UUID se buscan **capturas del mismo
+    importe** (pudo recapturarse con otro UUID o en Microsip directo): en
+    `MSP_PAGOS_RECIBIDOS` por cargo o por cliente, y en `IMPORTES_DOCTOS_CC`
+    (`TIPO_IMPTE = 'R'`, no cancelado) por cargo o por cliente del
+    `DOCTOS_CC`, de 7 días antes a 30 después. Es indicio, no prueba.
+  - El janitor borra intentos cerrados a los 7 días y todos a los 90
+    (`janitor.go:14-31`, `:408-416`): lo anterior ya no se ve. La línea va fija
+    en la salida.
+- **Cómo se corre (producción):** `visitas-p1-prod.bat` ejecuta
+  `visitas-p1-prod-blobs.sql` (lista las filas a `…-blobs-filas.out`), luego
+  `visitas-p1-prod-blobs.ps1` (Windows PowerShell 5.1: clasifica con
+  `Get-Item` y lectura del archivo, lee `datos` del blob o los fragmentos del
+  cuerpo en línea, y escribe los conteos), y por último las consultas de
+  apoyo que genera el `.ps1` (nombre del cliente, folio del cargo, capturas del
+  mismo importe), solo con enteros y decimales validados.
+  - `visitas-p1-prod-blobs.out`: **conteos sin datos personales** por base ×
+    clase × en negocio × en Microsip × estado. Es lo único que va a
+    evidencia.
+  - `visitas-p1-prod-pagos-perdidos.out`: **lista con datos personales** de
+    pagos y ventas con cuerpo incompleto (`SIN_CIERRE`, `CERO_BYTES`,
+    `SIN_ARCHIVO`, `SIN_BLOB_TRUNCADA`, `JSON_TRUNCADO`) que no llegaron con
+    su UUID: fecha de captura, intento, llave, estado, clase, bytes, fecha del
+    teléfono, cliente, cargo, cobrador e importe ("no legible" si no se
+    puede), más las consultas de apoyo. Por instrucción del dueño, para
+    recuperar pagos con la nota física. **No se versiona ni se pega aquí.**
+- **Versión dev (MEDIDA 2026-10-17, solo lectura):**
+  `visitas-p1-prod-blobs.sql` corre limpio en dev (sin `SQLSTATE`; un primer
+  intento falló porque `BLOB` es palabra reservada como alias, corregido a
+  `BLOB_RUTA`). No hay PowerShell en la Mac: `visitas-p1-dev-blobs.py` es la
+  misma lógica en Python, línea por línea.
+  - **Filas reales de dev:** 4. `pagos | SIN_ARCHIVO | N` 2, `pagos |
+    SIN_ARCHIVO | S (en Microsip S)` 1, `ventas | COMPLETO | N` 1. Los
+    `SIN_ARCHIVO` de dev son residuo del entorno (los blobs se escribieron en
+    otro checkout y ya no están), no el defecto; sirven de control real de esa
+    clase y del cruce `EN_NEGOCIO`/`EN_MICROSIP` (uno sí llegó, dos no).
+  - **Controles del clasificador** (filas sintéticas en el scratchpad,
+    apuntando a archivos de prueba; nada en la base): un multipart completo
+    → `COMPLETO`; el mismo cortado a la mitad → `SIN_CIERRE` y aun así lee
+    `datos` (cliente, cargo, cobrador con coma, importe 150.00); archivo de 0 B
+    → `CERO_BYTES`; ruta inexistente → `SIN_ARCHIVO`; sin blob, JSON en línea
+    truncado con comillas escapadas → `JSON_TRUNCADO` con los cinco campos
+    leídos; sin blob multipart con `BODY_TRUNCATED = 'S'` → `SIN_BLOB_TRUNCADA`.
+    Las seis clases salen; `ERRORES_AL_LEER 0`.
+  - **Control de las consultas de apoyo** en dev: con el cargo, cliente e
+    importe de un pago real aplicado (150.00), las cuatro búsquedas del mismo
+    importe dan 1 y el folio del cargo sale; con el importe cambiado a 151.37
+    dan 0.
+- **Sin verificar:** el `.ps1` **nunca corrió en Windows PowerShell**; su
+  lógica es la del `.py` probado, pero un error de sintaxis o de 5.1 aparece
+  en `visitas-p1-prod-blobs-ps.log` y deja sin conteos. Si `datos` no es la
+  primera parte del multipart y el corte cae antes, el importe sale "no
+  legible". Las capturas "del mismo importe" pueden ser otro pago legítimo
+  del mismo cliente.
+- **Lo usa:** Tarea 6b y la decisión de recuperar pagos; P1 (qué hace el
+  teléfono con `X-Intent-Captured`).
+
+---
+
+## Compuerta antes P1 (2026-10-17)
+
+Verificador: agente independiente (no el autor de estas entradas), que
+recibió las nueve preguntas del plan P1 (Tarea 2, paso 10) sin las
+conclusiones, el 2026-10-17. Resultado final, después de dos rondas de
+corrección:
+
+| Pregunta | Entrada | Resultado | Qué lo volvería SOSTIENE |
+|---|---|---|---|
+| Q1 · ¿El worker marca sin prueba? ¿En qué códigos e intento? | E-VIS-001 | SOSTIENE | — |
+| Q2 · Retraso acumulado hasta el intento 10 | E-APP-071 | SOSTIENE | — |
+| Q3 · Tope de cuerpo de `POST /v2/visitas` y su respuesta | E-VIS-003 | SOSTIENE | — |
+| Q4 · ¿La limpieza de blobs puede borrar el archivo de otra fila? | E-VIS-004 | PARCIAL | Mecanismo MEDIDO; alcance real INFERIDO. Medir en dev con dos HTTP reales (espera el permiso (d) del dueño). Además, el arreglo con nonce deja huérfanos (`huerfanos=1`, medido) y el conserje que los barrería no existe: hay que resolverlo en la Tarea 4. |
+| Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (no se pudo el 2026-10-17: el API dev no arranca). |
+| Q6 · ¿El reencolado tiene tope y orden? | E-APP-072 | SOSTIENE | — |
+| Q7 · ¿La base de Room entra en Auto Backup? | E-APP-073 | FALTA EVIDENCIA | Medir en emulador (`bmgr backupnow` + reinstalación) antes de la Tarea 15. |
+| Q8 · ¿OkHttp reintenta el POST por su cuenta? | E-APP-075 | SOSTIENE | — |
+| Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Controles B y C MEDIDOS en dev (2026-10-17). Solo falta producción: Q6 y el muestreo como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0). |
+
+Mientras Q4, Q5, Q7 o Q9 no lleguen a SOSTIENE, la compuerta sigue
+**DETENIDA** para lo que dependa de esas entradas (`CLAUDE.md` §8).

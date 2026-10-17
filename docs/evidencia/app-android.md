@@ -1924,6 +1924,13 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
 - **Control positivo:** un request con `setBackoffCriteria(LINEAR, 60 s)` leído
   por el mismo camino da `MEDICION E-APP-071 control -> LINEAR 60000 ms`: la
   lectura distingue.
+- **Respaldo independiente (MEDIDO por el verificador de la compuerta "antes",
+  2026-10-17):** con `WorkSpec.calculateNextRunTime` de work-runtime 2.10.2
+  el acumulado antes del intento 10 sale 15,330 s; controles: LINEAR con
+  k = 3 → 180 s, y con k = 12 el tope de WorkManager → 18,000 s.
+- **Es un MÍNIMO:** las 4.26 h no cuentan la espera por la restricción de
+  red, Doze ni la planificación de JobScheduler; en un teléfono real el
+  décimo intento llega igual o más tarde.
 - **Lo usa:** P1 (spec H1b: con el tope de 10 intentos, una caída de > 4.3 h
   del servidor suelta visitas; ver E-VIS-001).
 
@@ -1942,6 +1949,13 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
 - **Control positivo:** la prueba compara contra dos órdenes calculados; con
   60 filas en orden de inserción descendente las dos listas candidatas son
   distintas, así que "coincide con una y no con la otra" no es vacío.
+- **Política de encolado (LEÍDO 2026-10-17):** el encolador real usa
+  `ExistingWorkPolicy.KEEP` (`WorkManagerUtils.kt:161`), no `REPLACE` como
+  dice el KDoc de `VisitUploadClassifier.kt:49`.
+- **Riesgo (INFERIDO):** si el orden es estable, en cada sesión salen las
+  mismas 50 pendientes y de la 51 en adelante nunca se encolan; lo volvería
+  MEDIDO correr dos sesiones seguidas sobre las mismas 60 y comparar los
+  ids encolados.
 - **Sin verificar:** el orden sin `ORDER BY` depende del plan de SQLite; que en
   un teléfono con la tabla grande también salga el orden de inserción es
   INFERIDO. Para P1 basta que no sea `FECHA ASC`.
@@ -1984,7 +1998,7 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
 - **Nivel:** MEDIDO · **Estado:** VIGENTE
 - **Medido:** 2026-10-17, JVM, prueba
   `E-APP-075 el cliente v2 reintenta el POST al cortarse la conexion`.
-  `RetrofitClientFactory(...).v2()` real (`RetrofitClientFactory.kt:64-78`,
+  `RetrofitClientFactory(...).v2()` real (`RetrofitClientFactory.kt:79-89`,
   OkHttp 4.12.0) + `V2VisitsApi.crearVisita` contra `MockWebServer` con
   `DISCONNECT_AFTER_REQUEST` y luego 201:
   - `MEDICION E-APP-075 cliente v2: retryOnConnectionFailure=true`
@@ -1998,6 +2012,9 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   INFERIDO; ahora es MEDIDO que OkHttp **sí** reenvía el POST ya enviado,
   pero solo con otra ruta disponible. Con una sola ruta y conexión nueva no
   reenvía. Inofensivo para el servidor por idempotencia (id de la visita).
+- **Tercera capa (LEÍDO 2026-10-17):** `BearerAuthInterceptor.kt:41-53`
+  reenvía el POST una vez ante un 401 cuando había token (fuerza la
+  renovación y repite la petición).
 - **Sin verificar:** el caso de una conexión del pool que el servidor cerró
   (keep-alive vencido), que OkHttp también reintenta, no se midió; tampoco
   cuántas direcciones resuelve el host de producción.
