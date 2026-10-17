@@ -1,0 +1,36 @@
+-- Versión dev de visitas-p1-prod.sql (mismas consultas). Mediciones P1 visitas (spec 2026-10-15-visitas-compromisos-avisos-design.md §10:
+-- Q1, Q4a/b, Q6). SOLO LECTURA: ningún INSERT/UPDATE/DELETE/DDL.
+-- Leer los errores (SQLSTATE) ANTES que los números: un bloque vacío puede ser
+-- "no hay datos" o una sentencia abortada (memoria reference_isql_produccion_trampas).
+-- Corrido limpio en dev (mueblera-firebird) el 2026-10-17 antes de entregarlo.
+-- Evidencia: E-VIS-005 (Q1), E-VIS-008 (Q4), E-VIS-011 (Q6) en docs/evidencia/visitas.md.
+SET TRANSACTION READ ONLY ISOLATION LEVEL READ COMMITTED;
+SET LIST ON;
+-- == Q1a rechazos por código ==
+SELECT HTTP_STATUS, ERROR_CODE, STATUS, COUNT(*) AS N
+FROM MSP_FAILED_INTENTS
+WHERE PATH STARTING WITH '/v2/visitas' AND METHOD = 'POST'
+GROUP BY HTTP_STATUS, ERROR_CODE, STATUS;
+-- == Q1b filas y llaves ==
+SELECT COUNT(*) AS FILAS, COUNT(DISTINCT IDEMPOTENCY_KEY) AS LLAVES
+FROM MSP_FAILED_INTENTS WHERE PATH STARTING WITH '/v2/visitas' AND METHOD = 'POST';
+-- == Q1c rechazadas que NO estan en MSP_VISITAS ==
+SELECT COUNT(DISTINCT f.IDEMPOTENCY_KEY) AS PERDIDAS_EN_BANDEJA
+FROM MSP_FAILED_INTENTS f
+WHERE f.PATH STARTING WITH '/v2/visitas' AND f.METHOD = 'POST'
+  AND f.IDEMPOTENCY_KEY IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM MSP_VISITAS v WHERE v.ID = f.IDEMPOTENCY_KEY);
+-- == Q4a fotos ==
+SELECT COUNT(*) AS FOTOS, MAX(SIZE_BYTES) AS MAX_FOTO FROM MSP_VISITAS_IMAGENES;
+-- == Q4b maximo por visita ==
+SELECT MAX(T) AS MAX_POR_VISITA FROM (SELECT VISITA_ID, SUM(SIZE_BYTES) AS T FROM MSP_VISITAS_IMAGENES GROUP BY VISITA_ID);
+-- == Q6a ids que no son v3 ni v4 desde el cutover ==
+SELECT COUNT(*) AS N, MIN(FECHA) AS DESDE, MAX(FECHA) AS HASTA FROM MSP_VISITAS
+WHERE FECHA >= TIMESTAMP '2026-08-13 00:00:00' AND SUBSTRING(ID FROM 15 FOR 1) NOT IN ('3', '4');
+-- == Q6b procesos conectados ==
+SELECT MON$REMOTE_PROCESS, COUNT(*) AS N FROM MON$ATTACHMENTS GROUP BY MON$REMOTE_PROCESS;
+COMMIT;
+-- == cierre: debe dar 0 ==
+SET TRANSACTION READ ONLY ISOLATION LEVEL READ COMMITTED;
+SELECT COUNT(*) AS ATORADAS FROM MON$STATEMENTS WHERE MON$STATE = 2;
+COMMIT;
