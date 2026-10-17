@@ -191,10 +191,15 @@ func TestEVIS024_UnCuatrocientosUnoHoyDejaFilaYArchivo(t *testing.T) {
 			require.Len(t, m.filas, 1, "hoy: el 401 deja una fila")
 			assert.Nil(t, m.filas[0].UsuarioID, "sin usuario")
 			assert.Empty(t, m.capturada, "sin X-Intent-Captured (la de afuera no confirma)")
-			if c.formato == "multipart" {
+			switch {
+			case c.formato == "multipart" && c.n > 10<<20:
+				// Decisión B (E-VIS-024): sin Authorization, POST /v2/visitas
+				// tiene el límite raíz de la base (10 MiB): no queda archivo.
+				assert.Equal(t, 0, m.archivos, "sin token no se suben más de 10 MiB")
+			case c.formato == "multipart":
 				assert.Equal(t, 1, m.archivos, "hoy: el cuerpo queda en disco")
 				assert.Greater(t, m.bytes, int64(c.n), "hoy: entero")
-			} else {
+			default:
 				assert.Equal(t, 0, m.archivos, "JSON va en la fila, no en disco")
 				assert.True(t, m.filas[0].BodyTruncated || len(m.filas[0].Body) > 0)
 			}

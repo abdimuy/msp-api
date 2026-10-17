@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"net/http"
+	"strings"
 
 	"github.com/abdimuy/msp-api/internal/platform/config"
 	"github.com/abdimuy/msp-api/internal/platform/failedintent"
@@ -49,25 +50,44 @@ func topesDeVisitas(cfg *config.Config, captura failedintent.Config) topesVisita
 }
 
 // limiteDeCuerpoRaiz is the root BodyLimit. Every route keeps
-// HTTP_MAX_BODY_SIZE_MB except POST /v2/visitas, whose limit is one byte past
-// techoMultipart: the route's own limit (WithMaxBodyBytes) has to read a large
-// visita to the end so the capture keeps it whole. A body without
-// Content-Length past that point is cut here, and today the capture stores
-// the cut blob as if it were whole (residue measured in E-VIS-024).
+// HTTP_MAX_BODY_SIZE_MB. POST /v2/visitas gets techoMultipart instead (20 MiB),
+// exactly — not one byte more — so the route's own limit (WithMaxBodyBytes)
+// can read a large visita to the end and the capture keeps it whole. A body
+// without Content-Length past techoMultipart is cut here; since E-VIS-024 the
+// capture marks that row truncated and does not confirm it.
+//
+// The larger limit applies only to a request that carries a bearer token the
+// way authn reads one (traeBearer), owner decision B of 2026-10-17: until the
+// 401 stops being captured (E-VIS-024 part c), an anonymous request must not
+// be able to leave more on disk than it could before E-VIS-020 (10 MiB).
+// Known limit, accepted until (c): a garbage token ("Bearer x") passes this
+// check — only Firebase can tell it apart — so a garbage token can still
+// upload 20 MiB, and its 401 row can keep up to 20 MiB on disk.
 func limiteDeCuerpoRaiz(cfg *config.Config, t topesVisitas) func(http.Handler) http.Handler {
 	global := middleware.BodyLimit(int64(cfg.HTTP.MaxBodySizeMB) * 1024 * 1024)
-	visitas := middleware.BodyLimit(max(t.techoMultipart, t.aceptado) + 1)
+	visitas := middleware.BodyLimit(max(t.techoMultipart, t.aceptado))
 	return func(next http.Handler) http.Handler {
 		porOmision := global(next)
 		crearVisita := visitas(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPost && r.URL.Path == rutaCrearVisita {
+			if r.Method == http.MethodPost && r.URL.Path == rutaCrearVisita && traeBearer(r) {
 				crearVisita.ServeHTTP(w, r)
 				return
 			}
 			porOmision.ServeHTTP(w, r)
 		})
 	}
+}
+
+// traeBearer mirrors the shape authn accepts before it asks Firebase
+// (authhttp.extractBearer): the Authorization header starts with "Bearer "
+// (case-sensitive, one space) and what follows is not blank. Anything authn
+// rejects on its own — no header, an empty token, "Basic …", "bearer …" —
+// gets the global limit.
+func traeBearer(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	token, ok := strings.CutPrefix(h, "Bearer ")
+	return ok && strings.TrimSpace(token) != ""
 }
 
 // fueraDeLaCaptura goes in the visitas group BEFORE the capture pair.

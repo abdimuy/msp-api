@@ -45,7 +45,8 @@ func enviarCrudo(t *testing.T, addr string, declarado int, cuerpo []byte, mandar
 	require.NoError(t, err)
 	defer func() { _ = c.Close() }()
 	_, err = fmt.Fprintf(c, "POST /v2/visitas HTTP/1.1\r\nHost: msp\r\nContent-Type: multipart/form-data; boundary=%s\r\n"+
-		"Content-Length: %d\r\nIdempotency-Key: %s\r\nConnection: close\r\n\r\n", boundaryFijo, declarado, uuid.NewString())
+		"Content-Length: %d\r\nIdempotency-Key: %s\r\nAuthorization: %s\r\nConnection: close\r\n\r\n",
+		boundaryFijo, declarado, uuid.NewString(), tokenDePrueba)
 	require.NoError(t, err)
 	go func() { _, _ = c.Write(cuerpo[:mandar]) }()
 	if modo == "medio-cierre" {

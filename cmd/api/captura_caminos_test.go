@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/abdimuy/msp-api/internal/auth"
 	"github.com/abdimuy/msp-api/internal/auth/infra/authhttp"
+	"github.com/abdimuy/msp-api/internal/auth/ports/outbound"
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/config"
 	"github.com/abdimuy/msp-api/internal/platform/failedintent"
 	"github.com/abdimuy/msp-api/internal/platform/httptesting"
@@ -104,7 +107,7 @@ func correrCamino(t *testing.T, h http.Handler, ruta, ct string, body []byte, be
 	req := httptest.NewRequest(http.MethodPost, ruta, bytes.NewReader(body))
 	req.Header.Set("Content-Type", ct)
 	if bearer {
-		req.Header.Set("Authorization", "Bearer token-de-prueba")
+		req.Header.Set("Authorization", tokenDePrueba)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -158,7 +161,7 @@ func TestEVIS024_LaCabeceraSoloSaleConLaFilaCompleta(t *testing.T) {
 			}
 			h := cadenaCaminos(c.modulo, st, blob, authn, cobrador, handlerQueRechaza(c.code, c.leer))
 			body, ct := multipartDe(t, c.n)
-			res := correrCamino(t, h, rutasCapturadas[c.modulo], ct, body, false)
+			res := correrCamino(t, h, rutasCapturadas[c.modulo], ct, body, true)
 			res.leer(t, st, &d)
 			require.NotNil(t, res.fila)
 			t.Logf("MEDICION E-VIS-024 %s: enviado=%d B -> HTTP %d cabecera=%q truncada=%v blob=%v archivos=%d bytes_en_disco=%d",
@@ -226,28 +229,48 @@ func TestEVIS024_CobradorDadoDeBajaDejaFilaYCuerpoSinCabecera(t *testing.T) {
 	}
 }
 
-// Máximos de hoy de lo que un 401 deja en disco, por ruta: el límite raíz
-// manda (10 MiB; 20 MiB en POST /v2/visitas, donde el rechazo previo corta lo
-// que declara más). Con Content-Length exacto en el límite queda entero; sin
-// Content-Length y un byte más, la lectura falla y no queda archivo.
+// Máximo de lo que un 401 deja en disco, por ruta y por cabecera
+// Authorization (decisión B del dueño, 2026-10-17): POST /v2/visitas solo sube
+// a 20 MiB con una cabecera "Bearer <algo>" con la forma que authn lee
+// (traeBearer); sin ella, como antes de E-VIS-020, el límite raíz es 10 MiB.
+// Con Content-Length exacto en el límite queda entero; un byte más sin
+// Content-Length y la lectura falla: no queda archivo. Límite conocido hasta
+// (c): un token basura ("Bearer x") todavía sube 20 MiB y su 401 los guarda.
 func TestEVIS024_MaximoEnDiscoDeUnCuatrocientosUnoPorRuta(t *testing.T) {
 	t.Parallel()
+	basura := httptesting.NewFakeFirebase("nadie")
+	// Como el cliente real (firebase/real.go classifyVerifyError): un token que
+	// Firebase rechaza es un 401 firebase_token_invalid.
+	basura.Verify = func(string) (*outbound.FirebaseToken, error) {
+		return nil, apperror.NewUnauthorized("firebase_token_invalid", "token inválido")
+	}
 	for _, c := range []struct {
-		modulo string
-		limite int
+		modulo, authorization string
+		limite                int
 	}{
-		{"visitas", 20 << 20}, {"cobranza", 10 << 20}, {"ventas", 10 << 20},
+		{"visitas", "", 10 << 20},
+		{"visitas", "Bearer token-basura", 20 << 20},
+		{"visitas", "Bearer ", 10 << 20},
+		{"visitas", "Bearer    ", 10 << 20},
+		{"visitas", "Basic dXN1YXJpbzpjbGF2ZQ==", 10 << 20},
+		{"visitas", "bearer token-basura", 10 << 20},
+		{"visitas", "BEARER token-basura", 10 << 20},
+		{"cobranza", "", 10 << 20},
+		{"cobranza", "Bearer token-basura", 10 << 20},
+		{"ventas", "", 10 << 20},
 	} {
 		for _, sinLargo := range []bool{false, true} {
 			total := c.limite
 			if sinLargo {
-				total = c.limite + 2 // pasa el límite raíz de visitas (techo + 1) y el global
+				total = c.limite + 1 // un byte sobre el límite raíz
 			}
-			t.Run(c.modulo+map[bool]string{false: " exacto con largo", true: " mas sin largo"}[sinLargo], func(t *testing.T) {
+			nombre := fmt.Sprintf("%s auth=%q %s", c.modulo, c.authorization,
+				map[bool]string{false: "exacto con largo", true: "mas sin largo"}[sinLargo])
+			t.Run(nombre, func(t *testing.T) {
 				t.Parallel()
 				st := &cadenaStore{}
 				d := nuevoDisco(t)
-				h := cadenaCaminos(c.modulo, st, d.blobs, authhttp.NewAuthnMiddleware(nil, nil, nil), nil,
+				h := cadenaCaminos(c.modulo, st, d.blobs, authhttp.NewAuthnMiddleware(basura, nil, nil), nil,
 					func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
 				body, ct, _ := multipartDeTamano(t, uuid.NewString(), uuid.NewString(), total)
 				var lector io.Reader = bytes.NewReader(body)
@@ -256,21 +279,64 @@ func TestEVIS024_MaximoEnDiscoDeUnCuatrocientosUnoPorRuta(t *testing.T) {
 				}
 				req := httptest.NewRequest(http.MethodPost, rutasCapturadas[c.modulo], lector)
 				req.Header.Set("Content-Type", ct)
+				if c.authorization != "" {
+					req.Header.Set("Authorization", c.authorization)
+				}
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, req)
 				archivos, enDisco := d.enDisco(t)
-				t.Logf("MEDICION E-VIS-024 maximo 401 %s: enviado=%d B sin_largo=%v -> HTTP %d filas=%d archivos=%d bytes_en_disco=%d",
-					c.modulo, len(body), sinLargo, rec.Code, st.n(), archivos, enDisco)
+				t.Logf("MEDICION E-VIS-024 maximo 401 %s: enviado=%d B -> HTTP %d filas=%d archivos=%d bytes_en_disco=%d cabecera=%q",
+					nombre, len(body), rec.Code, st.n(), archivos, enDisco, rec.Header().Get(failedintent.HeaderIntentCaptured))
 				assert.Equal(t, http.StatusUnauthorized, rec.Code)
-				assert.Equal(t, 1, st.n(), "hoy: el 401 deja fila")
+				assert.Equal(t, 1, st.n(), "hasta (c): el 401 deja fila")
+				assert.Empty(t, rec.Header().Get(failedintent.HeaderIntentCaptured), "un 401 nunca se confirma")
 				if sinLargo {
 					assert.Equal(t, int64(0), enDisco, "un byte más: la lectura falla y no queda archivo")
 				} else {
-					assert.Equal(t, int64(len(body)), enDisco, "hoy: hasta el límite, entero en disco")
+					assert.Equal(t, int64(len(body)), enDisco, "hasta el límite, entero en disco")
 				}
 			})
 		}
 	}
+}
+
+// Decisión B: 15 MiB a POST /v2/visitas sin Authorization no deja 15 MiB en
+// disco (como en la base, el límite raíz es 10 MiB) y nunca lleva cabecera.
+// Control: autenticado, los mismos 15 MiB dan 413 con la fila completa.
+func TestEVIS024_VisitaAnonimaDeQuinceMiBNoQuedaEnDisco(t *testing.T) {
+	t.Parallel()
+	body, ct, _ := multipartDeTamano(t, uuid.NewString(), uuid.NewString(), 15<<20)
+
+	t.Run("sin Authorization", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		d := nuevoDisco(t)
+		h := cadenaCaminos("visitas", st, d.blobs, authhttp.NewAuthnMiddleware(nil, nil, nil), nil,
+			func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
+		res := correrCamino(t, h, rutasCapturadas["visitas"], ct, body, false)
+		res.leer(t, st, &d)
+		t.Logf("MEDICION E-VIS-024 visita anónima 15 MiB: -> HTTP %d filas=%d archivos=%d bytes_en_disco=%d cabecera=%q",
+			res.code, st.n(), res.archivos, res.bytes, res.capturada)
+		assert.Equal(t, http.StatusUnauthorized, res.code)
+		assert.Less(t, res.bytes, int64(len(body)), "no quedan los 15 MiB")
+		assert.LessOrEqual(t, res.bytes, int64(10<<20), "a lo más el límite de la base")
+		assert.Empty(t, res.capturada)
+		if res.fila != nil {
+			assert.True(t, res.fila.BodyTruncated || res.fila.BodyBlobPath == "", "la fila no se presenta entera")
+		}
+	})
+	t.Run("control: autenticado da 413 con la fila completa", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		blob := blobReal(t)
+		id := uuid.NewString()
+		got := postCadena(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blob}), id, ct, body, "")
+		assert.Equal(t, http.StatusRequestEntityTooLarge, got.code)
+		require.Equal(t, 1, st.n())
+		assert.False(t, st.filas[0].BodyTruncated)
+		assert.Equal(t, body, leerBlob(t, blob, st.filas[0].BodyBlobPath))
+		assert.Equal(t, st.filas[0].ID.String(), got.capturada)
+	})
 }
 
 // E-VIS-024, decisión C del dueño: el 403 user_inactive se sigue capturando,
@@ -297,7 +363,7 @@ func TestEVIS024_CobradorDadoDeBajaConCuerpoCortado(t *testing.T) {
 				})
 				limite := 10 << 20
 				if modulo == "visitas" {
-					limite = 20<<20 + 1
+					limite = 20 << 20
 				}
 				total := 5 << 20
 				if cortado {
@@ -310,7 +376,7 @@ func TestEVIS024_CobradorDadoDeBajaConCuerpoCortado(t *testing.T) {
 				}
 				req := httptest.NewRequest(http.MethodPost, rutasCapturadas[modulo], lector)
 				req.Header.Set("Content-Type", ct)
-				req.Header.Set("Authorization", "Bearer token-de-prueba")
+				req.Header.Set("Authorization", tokenDePrueba)
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, req)
 				archivos, enDisco := d.enDisco(t)

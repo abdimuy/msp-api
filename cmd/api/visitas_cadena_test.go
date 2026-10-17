@@ -50,6 +50,10 @@ import (
 // dependencias de todos los módulos; esta función replica su ORDEN de montaje
 // para visitas, y si server.go cambia el orden esta réplica no se entera.
 
+// tokenDePrueba es la cabecera Authorization que manda el teléfono en estas
+// pruebas. authn respeta al usuario ya plantado y no la verifica.
+const tokenDePrueba = "Bearer token-de-prueba"
+
 // maxBodyMBPorOmision es el envDefault de HTTP_MAX_BODY_SIZE_MB (config.go:428).
 const maxBodyMBPorOmision = 10
 
@@ -264,6 +268,9 @@ func postCadena(t *testing.T, h http.Handler, id, contentType string, body []byt
 	req := httptest.NewRequest(http.MethodPost, "/v2/visitas", bytes.NewReader(body))
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Idempotency-Key", id)
+	// El teléfono manda su token; el límite raíz de 20 MiB de visitas solo
+	// aplica con él (decisión B, E-VIS-024). El usuario lo planta la cadena.
+	req.Header.Set("Authorization", tokenDePrueba)
 	if appVersion != "" {
 		req.Header.Set(middleware.HeaderAppVersion, appVersion)
 	}
@@ -493,6 +500,7 @@ func postCadenaSinLargo(t *testing.T, h http.Handler, id, contentType string, bo
 	require.Equal(t, int64(-1), req.ContentLength, "la petición va sin Content-Length")
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Idempotency-Key", id)
+	req.Header.Set("Authorization", tokenDePrueba)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	out := respuestaCadena{
@@ -648,6 +656,28 @@ func TestEVIS020_LoQueLaBandejaNoGuardaEnteroDa413SinFila(t *testing.T) {
 		js := visitaJSON(id)
 		return []byte(strings.Repeat(" ", n-len(js)) + js)
 	}
+	// E-VIS-020: sin Content-Length el borde es el mismo que con él. Exactamente
+	// el techo se resguarda entero; un byte más queda truncado y sin cabecera.
+	t.Run("sin Content-Length: exactamente el techo por omision se resguarda entero", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		blob := blobReal(t)
+		id, imagenID := uuid.NewString(), uuid.NewString()
+		b, ct, foto := multipartDeTamano(t, id, imagenID, 20<<20)
+		got := postCadenaSinLargo(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blob}), id, ct, b)
+		exigirResguardoEntero(t, got, st, blob, b, id, imagenID, foto)
+	})
+	t.Run("sin Content-Length: un byte sobre el techo por omision no se confirma", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		id := uuid.NewString()
+		b, ct, _ := multipartDeTamano(t, id, uuid.NewString(), (20<<20)+1)
+		got := postCadenaSinLargo(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blobReal(t)}), id, ct, b)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, got.code)
+		require.Equal(t, 1, st.n())
+		assert.True(t, st.filas[0].BodyTruncated, "techo + 1 no cabe")
+		assert.Empty(t, got.capturada, "sin custodia")
+	})
 	t.Run("control JSON: exactamente 256 KiB entra", func(t *testing.T) {
 		t.Parallel()
 		st := &cadenaStore{}
@@ -703,8 +733,8 @@ func TestEVIS024_SinContentLengthLaFilaIncompletaNoSeConfirma(t *testing.T) {
 		t.Logf("MEDICION E-VIS-024 multipart sobre el tope de blob: BodyTruncated=%v BodyBlobPath=%q cabecera=%q",
 			fila.BodyTruncated, fila.BodyBlobPath, got.capturada)
 		assert.True(t, fila.BodyTruncated, "la fila se marca truncada")
-		// Pasa el tope de blob de la bandeja: BlobStorage descarta lo escrito.
-		assert.Empty(t, fila.BodyBlobPath, "y no tiene blob")
+		// El límite raíz es el techo exacto: corta ahí y se conserva lo que llegó.
+		assert.NotEmpty(t, fila.BodyBlobPath, "con lo que llegó")
 		assert.Empty(t, got.capturada, "y no se confirma")
 	})
 	// E-VIS-024: con el techo de 20 MiB y la bandeja en 50 MiB, el límite raíz
@@ -723,7 +753,7 @@ func TestEVIS024_SinContentLengthLaFilaIncompletaNoSeConfirma(t *testing.T) {
 		guardado := leerBlob(t, blob, fila.BodyBlobPath)
 		t.Logf("MEDICION E-VIS-024 20 MiB sin largo: enviado=%d B blob=%d B BodyTruncated=%v cabecera=%q",
 			len(b), len(guardado), fila.BodyTruncated, got.capturada)
-		assert.Len(t, guardado, (20<<20)+1, "lo que llegó hasta el límite raíz")
+		assert.Len(t, guardado, 20<<20, "lo que llegó hasta el límite raíz (el techo)")
 		assert.True(t, fila.BodyTruncated, "la fila dice que está incompleta")
 		assert.Empty(t, got.capturada, "y no se confirma")
 	})
@@ -733,7 +763,7 @@ func TestEVIS024_SinContentLengthLaFilaIncompletaNoSeConfirma(t *testing.T) {
 // bandeja (failedintent/http/handlers.go:584): http.NewRequestWithContext con
 // un io.Reader que no es bytes/strings, así que ContentLength queda en 0
 // aunque el cuerpo no esté vacío.
-func postComoReplay(t *testing.T, h http.Handler, id, contentType string, body []byte) respuestaCadena {
+func postComoReplay(t *testing.T, h http.Handler, id, contentType string, body []byte, authorization string) respuestaCadena {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "/v2/visitas",
 		io.MultiReader(bytes.NewReader(body)))
@@ -741,6 +771,9 @@ func postComoReplay(t *testing.T, h http.Handler, id, contentType string, body [
 	require.Equal(t, int64(0), req.ContentLength, "así sale la petición del replay")
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Idempotency-Key", id)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	out := respuestaCadena{
@@ -756,21 +789,32 @@ func postComoReplay(t *testing.T, h http.Handler, id, contentType string, body [
 func TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope(t *testing.T) {
 	t.Parallel()
 
-	t.Run("20 MiB por replay da 413", func(t *testing.T) {
+	t.Run("20 MiB con ContentLength 0 y token da 413", func(t *testing.T) {
 		t.Parallel()
 		st := &cadenaStore{}
 		blob := blobReal(t)
 		id, imagenID := uuid.NewString(), uuid.NewString()
 		b, ct, foto := multipartDeTamano(t, id, imagenID, 20<<20)
-		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blob}), id, ct, b)
+		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blob}), id, ct, b, tokenDePrueba)
 		exigirResguardoEntero(t, got, st, blob, b, id, imagenID, foto)
+	})
+	// El replay real va sin Authorization (planta al usuario en proceso), así
+	// que tiene el límite raíz global (decisión B): 20 MiB tampoco entran.
+	t.Run("20 MiB por replay sin Authorization no entra", func(t *testing.T) {
+		t.Parallel()
+		st := &cadenaStore{}
+		id := uuid.NewString()
+		b, ct, _ := multipartDeTamano(t, id, uuid.NewString(), 20<<20)
+		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blobReal(t)}), id, ct, b, "")
+		assert.NotEqual(t, http.StatusCreated, got.code)
+		assert.Empty(t, got.capturada, "lo cortado no se confirma")
 	})
 	t.Run("control: el tope exacto por replay entra", func(t *testing.T) {
 		t.Parallel()
 		st := &cadenaStore{}
 		id := uuid.NewString()
 		b, ct, _ := multipartDeTamano(t, id, uuid.NewString(), limiteVisitas)
-		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blobReal(t)}), id, ct, b)
+		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st, blob: blobReal(t)}), id, ct, b, "")
 		assert.Equal(t, http.StatusCreated, got.code)
 		assert.Equal(t, 0, st.n())
 	})
@@ -778,7 +822,7 @@ func TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope(t *testing.T) {
 		t.Parallel()
 		st := &cadenaStore{}
 		id := uuid.NewString()
-		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st}), id, "application/json", []byte(visitaJSON(id)))
+		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st}), id, "application/json", []byte(visitaJSON(id)), "")
 		assert.Equal(t, http.StatusCreated, got.code)
 	})
 }

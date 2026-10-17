@@ -355,6 +355,57 @@ func TestMultipart_EVIS024_ErrorDeLecturaConservaLoQueLlegoTruncadoYSinCabecera(
 	assert.Empty(t, rw.Header().Get(failedintent.HeaderIntentCaptured))
 }
 
+// lectorQueFallaUnaVez fails once and would then go on yielding data. After a
+// read error the stream is not trusted: the capture must not keep reading it
+// and present the result as whole.
+type lectorQueFallaUnaVez struct {
+	antes, despues []byte
+	fallo          bool
+}
+
+func (l *lectorQueFallaUnaVez) Read(p []byte) (int, error) {
+	if len(l.antes) > 0 {
+		n := copy(p, l.antes)
+		l.antes = l.antes[n:]
+		return n, nil
+	}
+	if !l.fallo {
+		l.fallo = true
+		return 0, errors.New("timeout pasajero")
+	}
+	if len(l.despues) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, l.despues)
+	l.despues = l.despues[n:]
+	return n, nil
+}
+
+// E-VIS-024: once a read failed, the capture does not drain the rest. A
+// stream that "recovers" after an error is not evidence that nothing was
+// lost; the row stays truncated and unconfirmed.
+func TestMultipart_EVIS024_TrasUnErrorDeLecturaNoSigueLeyendo(t *testing.T) {
+	t.Parallel()
+	store := &fakeStore{}
+	blobs := newFakeBlobStore()
+	mw := failedintent.CaptureMiddleware(newMultipartTestConfig(store, blobs))
+
+	body, ct := multipartBody(t, bytes.Repeat([]byte{0xFF}, 64<<10))
+	mitad := len(body) / 2
+	req := httptest.NewRequest(http.MethodPost, "/v2/ventas", &lectorQueFallaUnaVez{
+		antes: append([]byte(nil), body[:mitad]...), despues: append([]byte(nil), body[mitad:]...),
+	})
+	req.Header.Set("Content-Type", ct)
+	rw := httptest.NewRecorder()
+	mw(handlerConCodigo(http.StatusUnprocessableEntity, true)).ServeHTTP(rw, req)
+
+	require.Equal(t, 1, store.count())
+	got := store.first()
+	assert.True(t, got.BodyTruncated, "a failed read makes the row incomplete")
+	assert.Equal(t, body[:mitad], blobs.blobBytes(got.BodyBlobPath), "only what arrived before the error")
+	assert.Empty(t, rw.Header().Get(failedintent.HeaderIntentCaptured))
+}
+
 // The invariant, over every way a handler can treat the body: with the
 // header, the blob is the request byte for byte.
 func TestMultipart_EVIS024_ConCabeceraElBlobEsLaPeticionEntera(t *testing.T) {

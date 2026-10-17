@@ -453,8 +453,9 @@ coordinador el 2026-10-17.)
   cabecera — el teléfono la soltaría y la oficina no podría reconstruirla.
 - **Diseño (sin tocar vedados):**
   1. `limiteDeCuerpoRaiz` (`cmd/api/visitas_tope.go`): todas las rutas
-     conservan `HTTP_MAX_BODY_SIZE_MB`; solo `POST /v2/visitas` sube a
-     techo + 1. El techo es **20 MiB** (`techoVisitasMultipart`, decisión del
+     conservan `HTTP_MAX_BODY_SIZE_MB`; solo `POST /v2/visitas` con
+     `Authorization: Bearer <token>` sube al techo exacto (antes techo + 1;
+     el requisito del token es la decisión B, ver E-VIS-024). El techo es **20 MiB** (`techoVisitasMultipart`, decisión del
      dueño 2026-10-17, para acotar lo que una petición escribe a disco), o el
      tope de blob de la bandeja si es menor. Antes de esa decisión era el tope
      de blob, 50 MiB.
@@ -707,6 +708,41 @@ coordinador el 2026-10-17.)
     ok; integraciones con base (mismo conjunto que arriba) → verde salvo
     `TestList_FiltraPorModuloEnSQL`, el residuo de dev ya descrito;
     `golangci-lint run ./...` → 0 issues.
+- **Ajustes tras la revisión de `c13ce47` (APTO CON CAMBIOS) y decisión B del
+  dueño** (2026-10-17):
+  - **Mutante que sobrevivía:** quitar `t.failed.Store(true)` no ponía roja
+    ninguna prueba. El flag no es redundante: tras un error de lectura el
+    flujo no es confiable y la captura no debe seguir drenándolo y presentar
+    el resultado como entero. Prueba nueva
+    `TestMultipart_EVIS024_TrasUnErrorDeLecturaNoSigueLeyendo` (un lector que
+    falla una vez y luego daría el resto): con el flag, fila truncada con solo
+    lo que llegó antes del error y sin cabecera; sin él, roja (comprobado).
+  - **Borde sin `Content-Length`:** el límite raíz de `POST /v2/visitas` era
+    techo + 1, así que 20,971,521 B sin `Content-Length` se aceptaban con
+    custodia. Ahora es el techo exacto: 20,971,520 B se resguardan enteros y
+    20,971,521 B quedan truncados y sin cabecera (subcasos nuevos en
+    `TestEVIS020_LoQueLaBandejaNoGuardaEnteroDa413SinFila`; rojo con `+ 1`).
+  - **Decisión B, el 401 de visitas:** hasta que entre (c), el límite de
+    20 MiB de `POST /v2/visitas` solo aplica con una cabecera `Authorization`
+    con la forma que `authn` lee antes de preguntar a Firebase
+    (`authhttp.extractBearer`): empieza con `Bearer ` (mayúsculas exactas, un
+    espacio) y lo que sigue no está en blanco (`traeBearer`). Sin cabecera,
+    `Bearer` vacío o en blanco, `Basic …`, `bearer …`, `BEARER …` → el límite
+    global de 10 MiB, como antes de E-VIS-020. Medido
+    (`TestEVIS024_MaximoEnDisco…`, `TestEVIS024_ElLimiteDeVisitasSoloSubeConBearer`):
+    401 anónimo de 15 MiB → 0 B en disco, fila sin archivo, sin cabecera
+    (`TestEVIS024_VisitaAnonimaDeQuinceMiBNoQuedaEnDisco`; control: autenticado,
+    413 con la fila completa); el máximo anónimo vuelve a 10,485,760 B.
+    **Límite conocido hasta (c): un token basura (`Bearer x`) todavía puede
+    subir 20 MiB**, y su 401 guarda hasta 20,971,520 B en disco (medido). El
+    replay en proceso de la bandeja va sin `Authorization`, así que tiene el
+    límite global; un replay de más de 10 MiB no entra (tampoco podía
+    aplicarse: lo aceptado es 10 MiB).
+  - Rojo al revertir, comprobado: siempre 20 MiB → fallan la tabla de
+    cabeceras, la visita anónima de 15 MiB y el caso de `captura_preauth`;
+    nunca 20 MiB → fallan los casos con `Bearer`; sin distinguir mayúsculas →
+    fallan `bearer`/`BEARER`; aceptar `Bearer` vacío → fallan `Bearer ` y
+    `Bearer    `.
 - **Producción:** sin medir. `scripts/medicion/visitas-p1-t06b-prod.sql`
   (solo lectura) cuenta filas 401/403 sin usuario con y sin blob, y filas
   truncadas, por ruta. No se corrió en ningún lado.
