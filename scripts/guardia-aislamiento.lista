@@ -1,0 +1,32 @@
+# Archivos de dinero. Spec 2026-10-15-visitas-compromisos-avisos-design.md §7.1.
+# Quitar una línea es un PR aparte que aprueba el dueño. No hay bandera para saltar esta guardia.
+internal/cobranza/**
+internal/ventas/**
+internal/rutas/**
+internal/clientes/**
+internal/desempeno/domain/cobro.go
+internal/desempeno/domain/formas_cobro.go
+internal/platform/firebird/**
+internal/platform/idempotency/**
+internal/platform/failedintent/**
+migrations-firebird/*pagos*
+migrations-firebird/*saldos*
+migrations-firebird/*sync_epoch*
+docs/COBRANZA-SYNC.md
+cmd/api/failedintent_wiring.go
+# Atributos de git: pueden esconder un diff (-diff, binary, textconv).
+.gitattributes
+**/.gitattributes
+# Autoprotección: la guardia, sus ganchos y el CI que la corre.
+# «@base» = rige desde que la lista ya está en la base; en la rama que introduce
+# la guardia (la base aún no tiene lista) no aplica, porque esa rama los crea.
+@base scripts/guardia-aislamiento*
+@base lefthook.yml
+@base .github/workflows/**
+# Enmienda puntual: rutas exactas que se pueden MODIFICAR (no crear, borrar ni
+# renombrar), cada una con su motivo. Vence al fusionarse el PR que la usa;
+# volver a vedar requiere otro PR del dueño.
+@permitir internal/platform/failedintent/failedintent.go # E-VIS-024, aprobado por el dueño 2026-10-17, PR failedintent
+@permitir internal/platform/failedintent/status_filter_test.go # E-VIS-024, aprobado por el dueño 2026-10-17, PR failedintent
+@permitir internal/platform/failedintent/capture_confirm_test.go # E-VIS-024, aprobado por el dueño 2026-10-17, PR failedintent
+@permitir internal/platform/failedintent/multipart_test.go # E-VIS-024, aprobado por el dueño 2026-10-17, PR failedintent

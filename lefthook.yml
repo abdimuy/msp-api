@@ -5,6 +5,9 @@
 pre-commit:
   parallel: true
   commands:
+    guardia-aislamiento:
+      run: bash scripts/guardia-aislamiento.sh --staged
+
     format-check:
       glob: "*.go"
       run: |
@@ -129,6 +132,14 @@ pre-commit:
 pre-push:
   parallel: true
   commands:
+    guardia-aislamiento:
+      # Revisa los refs que se empujan (stdin del gancho), no HEAD: estar en
+      # main y empujar otra rama no esconde lo que esa rama trae. La base local
+      # es el merge-base de cada ref con main (en CI, origin/main). LEFTHOOK=0
+      # la salta igual que --no-verify: por eso también corre en CI.
+      use_stdin: true
+      run: bash scripts/guardia-aislamiento.sh --pre-push
+
     lint-full:
       glob:
         - "*.go"
