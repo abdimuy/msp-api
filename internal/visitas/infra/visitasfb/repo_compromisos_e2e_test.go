@@ -3,10 +3,10 @@
 // transacción (spec §5.4.4-2), CREATED_BY, relleno compare-and-set (tabla
 // 5.2.3) y lectura tolerante de filas legadas.
 //
-// Casi todas corren en fbtestutil.WithTestTransaction (se revierten). La
-// excepción es TestE2E_Estampa_DentroDeLaTransaccion, que necesita que el
-// repositorio abra SU transacción: usa un UPDATE compare-and-set sobre un id
-// que no existe, así que confirma una transacción sin cambiar ninguna fila.
+// Todas se revierten: casi todas corren en fbtestutil.WithTestTransaction, y
+// TestE2E_Estampa_DentroDeLaTransaccion_EVIS043, que necesita que el
+// repositorio abra SU transacción, la hace fallar después de leer el reloj
+// para que RunInTx la revierta. Ninguna prueba de este archivo confirma.
 //
 //nolint:misspell // vocabulario español por convención del proyecto.
 package visitasfb_test
@@ -14,6 +14,7 @@ package visitasfb_test
 import (
 	"context"
 	"database/sql"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -402,16 +403,20 @@ VALUES (?, ?, ?, ?, ?, 42, 87327, 19.43, -99.13, 7, ?, ?, ?, ?, ?)`, id.String()
 	}
 }
 
-// TestE2E_Estampa_DentroDeLaTransaccion_EVIS043 — spec §5.4.4-2: el reloj del repo se
-// lee DESPUÉS de que su transacción existe en el servidor. El reloj de prueba,
-// al ser llamado, mira MON$TRANSACTIONS desde otra conexión: debe haber una
-// transacción de lectura-escritura nueva (respecto de una foto tomada justo
-// antes) con MON$TIMESTAMP ≤ el now que devuelve. MON$TIMESTAMP se lee crudo
-// con .UTC() (E-VIS-019).
+// TestE2E_Estampa_DentroDeLaTransaccion_EVIS043 — spec §5.4.4-2: el reloj del
+// repo se lee DESPUÉS de que su transacción existe en el servidor. El reloj de
+// prueba, al ser llamado, mira MON$TRANSACTIONS desde otra conexión: debe
+// haber una transacción de lectura-escritura nueva (respecto de una foto
+// tomada justo antes) con MON$TIMESTAMP ≤ el now que devuelve. MON$TIMESTAMP
+// se lee crudo con .UTC() (E-VIS-019).
 //
-// Se ejerce con RellenarCompromiso sobre un id que no existe: el repo abre y
-// confirma su transacción, pero el compare-and-set no toca ninguna fila.
-// Insert y RellenarCompromiso estampan por el mismo camino (enTxConEstampa).
+// Sin COMMIT: el repo tiene que abrir SU transacción (dentro de
+// WithTestTransaction el reloj vería la de la prueba y pasaría siempre), así
+// que la escritura se hace fallar DESPUÉS de leer el reloj y RunInTx revierte.
+// La falla: COBRADOR_ID = MaxInt32+1 en una columna INTEGER, que el dominio
+// no acota y el servidor rechaza al ejecutar el INSERT (-303). Si algún día el
+// dominio acota COBRADOR_ID, esta prueba falla en NewVisita y hay que buscar
+// otra forma de fallar después del reloj — nunca convertirla en COMMIT.
 //
 //nolint:paralleltest // serial: observa MON$TRANSACTIONS.
 func TestE2E_Estampa_DentroDeLaTransaccion_EVIS043(t *testing.T) {
@@ -419,21 +424,35 @@ func TestE2E_Estampa_DentroDeLaTransaccion_EVIS043(t *testing.T) {
 	pool := fbtestutil.NewTestFirebirdPool(t)
 	ctx := context.Background()
 
+	v, err := domain.NewVisita(domain.CrearVisitaParams{
+		ID:           uuid.New(),
+		Cobrador:     markedCobrador("Gutiérrez Ortega, Rosa"),
+		CobradorID:   math.MaxInt32 + 1,
+		Fecha:        t1.Add(-time.Hour),
+		TipoVisita:   string(testTipoVisita),
+		ClienteID:    11486,
+		Now:          t1,
+		PromesaFecha: p("2026-10-20"),
+	})
+	require.NoError(t, err)
+
 	antes := transaccionesRW(ctx, t, pool)
 	espia := &relojEspia{t: t, pool: pool, antes: antes}
 	repo := visitasfb.New(pool, espia)
 
-	n, err := repo.RellenarCompromiso(ctx, uuid.New(), promesaDe(t, "2026-10-20"), nil)
-	require.NoError(t, err)
-	assert.Equal(t, int64(0), n, "id inexistente: ninguna fila")
+	err = repo.Insert(ctx, v)
+	require.Error(t, err, "el INSERT tiene que fallar después del reloj para que la transacción se revierta")
+	require.NotErrorIs(t, err, domain.ErrVisitaYaExiste)
 
-	require.Equal(t, 1, espia.llamadas, "un solo now por escritura")
+	require.Equal(t, 1, espia.llamadas, "el reloj se leyó una vez, antes de la sentencia que falla")
 	require.NotEmpty(t, espia.nuevas, "cuando se leyó el reloj NO había transacción nueva: el now se tomó antes de abrirla")
 	for id, inicio := range espia.nuevas {
 		assert.False(t, inicio.After(espia.devuelto.Add(time.Second)),
 			"tx %d empezó %s, después del now %s", id, inicio, espia.devuelto)
 	}
-	t.Logf("MEDICION estampa: transacciones nuevas al leer el reloj=%v now=%s", espia.nuevas, espia.devuelto)
+	_, err = repo.FindByID(ctx, v.ID())
+	require.ErrorIs(t, err, domain.ErrVisitaNoEncontrada, "revertida: no quedó fila")
+	t.Logf("MEDICION estampa: transacciones nuevas al leer el reloj=%v now=%s error=%v", espia.nuevas, espia.devuelto, err)
 }
 
 type relojEspia struct {
