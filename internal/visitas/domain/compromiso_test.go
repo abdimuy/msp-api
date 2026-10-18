@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,10 @@ func TestNuevaPromesa_Reglas_EVIS034(t *testing.T) {
 		{"monto negativo", nil, ptrS("2026-10-20"), ptrC(-1), domain.ErrVisitaPromesaMontoInvalido},
 		{"venta cero", ptrI(0), ptrS("2026-10-20"), nil, domain.ErrVisitaPromesaVentaInvalida},
 		{"venta negativa", ptrI(-5), ptrS("2026-10-20"), nil, domain.ErrVisitaPromesaVentaInvalida},
+		// PROMESA_VENTA_ID es INTEGER (int32): un id que no cabe era un 500
+		// del driver al escribir; es un dato inválido del cliente, 422.
+		{"venta en el tope de INTEGER se acepta", ptrI(math.MaxInt32), ptrS("2026-10-20"), nil, nil},
+		{"venta que no cabe en INTEGER", ptrI(math.MaxInt32 + 1), ptrS("2026-10-20"), nil, domain.ErrVisitaPromesaVentaInvalida},
 		{"fecha del pasado se acepta", nil, ptrS("2019-01-01"), nil, nil},
 		{"fecha muy lejana se acepta", nil, ptrS("2099-12-31"), nil, nil},
 	}

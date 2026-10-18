@@ -156,7 +156,8 @@ var (
 		"el monto prometido debe ser mayor a cero",
 	)
 
-	// ErrVisitaPromesaVentaInvalida: promesa_venta_id <= 0.
+	// ErrVisitaPromesaVentaInvalida: promesa_venta_id <= 0 o que no cabe en
+	// INTEGER (> MaxInt32; PROMESA_VENTA_ID es int32).
 	ErrVisitaPromesaVentaInvalida = apperror.NewValidation(
 		"visita_promesa_venta_invalida",
 		"la venta de la promesa no es válida",

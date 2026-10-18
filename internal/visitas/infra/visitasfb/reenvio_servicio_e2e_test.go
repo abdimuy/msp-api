@@ -7,6 +7,7 @@ package visitasfb_test
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 	"github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
@@ -128,4 +130,31 @@ func inputDeServicio(id uuid.UUID) app.RegistrarVisitaInput {
 		ZonaClienteID: 7,
 		ClienteID:     11486,
 	}
+}
+
+// TestE2E_PromesaVentaQueNoCabeEnInteger_Es422 — PROMESA_VENTA_ID es INTEGER.
+// Un promesa_venta_id mayor que MaxInt32 llegaba al INSERT y el driver lo
+// rechazaba: 500. Es un dato inválido del cliente: 422
+// visita_promesa_venta_invalida (§5.2.2), antes de tocar la base.
+//
+//nolint:paralleltest // serial: shares rollback-only tx.
+func TestE2E_PromesaVentaQueNoCabeEnInteger_Es422(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		repo := visitasfb.New(pool, reloj(t1))
+		svc := app.NewService(repo, reloj(t1))
+		in := inputDeServicio(uuid.New())
+		in.PromesaVentaID, in.PromesaFecha = p(math.MaxInt32+1), p("2026-10-20")
+
+		v, err := svc.RegistrarVisita(ctx, in, uuid.New())
+
+		require.ErrorIs(t, err, domain.ErrVisitaPromesaVentaInvalida)
+		assert.Nil(t, v)
+		var ae *apperror.Error
+		require.ErrorAs(t, err, &ae)
+		assert.Equal(t, apperror.KindValidation, ae.Kind, "validación = 422")
+		_, err = repo.FindByID(ctx, in.ID)
+		require.ErrorIs(t, err, domain.ErrVisitaNoEncontrada, "no se escribió nada")
+	})
 }

@@ -1,6 +1,8 @@
 //nolint:misspell // vocabulario español por convención del proyecto.
 package domain
 
+import "math"
+
 // Bloques de compromiso de una visita (spec §5.2.2, E-VIS-034): la promesa y la cita son
 // dos bloques INDEPENDIENTES que viajan con la visita y se comparan enteros en
 // el reenvío (tabla 5.2.3). Su estado (vigente, cumplida, incumplida…) no vive
@@ -35,7 +37,9 @@ func NuevaPromesa(ventaID *int, fecha *string, montoCentavos *int64) (*Promesa, 
 	if montoCentavos != nil && *montoCentavos <= 0 {
 		return nil, ErrVisitaPromesaMontoInvalido
 	}
-	if ventaID != nil && *ventaID <= 0 {
+	// PROMESA_VENTA_ID es INTEGER: un id que no cabe en int32 no es una venta
+	// de Microsip, y sin esta regla llegaba al INSERT como un 500 del driver.
+	if ventaID != nil && (*ventaID <= 0 || *ventaID > math.MaxInt32) {
 		return nil, ErrVisitaPromesaVentaInvalida
 	}
 	return &Promesa{ventaID: copiaInt(ventaID), fecha: f, montoCentavos: copiaInt64(montoCentavos)}, nil
