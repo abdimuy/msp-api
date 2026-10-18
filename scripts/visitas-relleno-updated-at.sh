@@ -19,6 +19,17 @@
 # docs/module-standards/DATETIME_HANDLING.md), así que el valor es coherente
 # con lo que Go escribe con firebird.ToWallClock.
 #
+# Rompe §5.4.4-2 a propósito: ese requisito (UPDATED_AT estampado en Go dentro
+# de la transacción, para la marca segura por tiempo) es para las escrituras
+# del API; este relleno de dato lo pide §5.1.2 y pone valores del pasado.
+#
+# Cuándo es seguro: UPDATED_AT = FECHA solo es seguro ANTES de que algún
+# teléfono tenga cursor de visitas (paso 7 del spec §11). Con un cursor ya
+# adelante, una fila rellenada con su FECHA queda por detrás y el sync no la
+# entrega. Se corre en el paso 4 y se VUELVE A CORRER después del paso 5 y
+# antes del 7: las visitas que mete el binario viejo entre 4 y 5 quedan con
+# UPDATED_AT en NULL. Después del paso 7 no se corre.
+#
 # Uso:
 #   scripts/visitas-relleno-updated-at.sh <desde YYYY-MM-DD> <hasta YYYY-MM-DD> [horas_por_tanda]
 #     desde            primer día incluido (spec: hoy - V, V = 92 días, DA-3)

@@ -27,11 +27,12 @@
 -- lleva el repositorio: ligar texto YYYY-MM-DD o un time.Time con los campos
 -- civiles, y nunca pasar una fecha civil por ToWallClock ni ScanUTCTime.
 --
--- UPDATED_AT lo pone Go en cada INSERT y en cada relleno, estampado DENTRO de
--- la transacción (spec §5.4.4-2) y ligado con firebird.ToWallClock. Queda NULL
--- en las filas viejas hasta el relleno en tandas
--- (scripts/visitas-relleno-updated-at.sh, spec §5.1.2), y una fila con NULL
--- no la entrega el canal de bajada (predicado de spec §5.4.2).
+-- UPDATED_AT lo pone Go en cada INSERT y en cada relleno desde el teléfono
+-- (spec §5.2.5), estampado DENTRO de la transacción (spec §5.4.4-2) y ligado
+-- con firebird.ToWallClock. Queda NULL en las filas viejas hasta el relleno
+-- en tandas (scripts/visitas-relleno-updated-at.sh, spec §5.1.2), que lo pone
+-- desde el SQL (UPDATED_AT = FECHA), no desde Go. Una fila con NULL no la
+-- entrega el canal de bajada (predicado de spec §5.4.2).
 --
 -- Índice IDX_MSP_VISITAS_ZONA_UPD (ZONA_CLIENTE_ID, UPDATED_AT, ID): el
 -- cursor par del canal de bajada ordena por (UPDATED_AT, ID) dentro de una
