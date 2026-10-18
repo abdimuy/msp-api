@@ -103,15 +103,28 @@ func (s *Service) RegistrarVisitaConImagenes(
 		return nil, err
 	}
 
+	// now feeds the domain constructor and the images' audit only. It is
+	// taken BEFORE the blobs and the transaction, so it must never become
+	// MSP_VISITAS.UPDATED_AT: the repository stamps that one itself, inside
+	// its transaction (spec §5.4.4-2, RCI:100).
 	now := s.clock.Now()
 	visita, err := domain.NewVisita(crearVisitaParams(in, by, now))
 	if err != nil {
 		return nil, err
 	}
+	s.contarFechaAtipica(ctx, visita, diaDelNegocio(now))
 
 	existing, pendientes, err := s.planImagenes(ctx, in.ID, imgs)
 	if err != nil {
 		return nil, err
+	}
+	if existing != nil {
+		// Same id again: table 5.2.3 decides BEFORE any blob is written, so
+		// a 422 visita_compromiso_distinto leaves nothing behind.
+		existing, err = s.resolverReenvio(ctx, existing, visita)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if existing != nil && len(pendientes) == 0 {
 		// Pure replay: the visita and every one of its photos are already
@@ -357,8 +370,8 @@ func (s *Service) persistVisitaConImagenes(
 
 // insertOrLoadVisita inserts the visita, or — when a concurrent identical
 // request beat this one to it between the pre-flight read and here — loads
-// the row that request committed. Either way the caller gets the aggregate
-// the images must hang off.
+// the row that request committed, resolved through the reenvío table. Either
+// way the caller gets the aggregate the images must hang off.
 func (s *Service) insertOrLoadVisita(
 	ctx context.Context, visita *domain.Visita, visitaID uuid.UUID,
 ) (*domain.Visita, error) {
@@ -369,7 +382,14 @@ func (s *Service) insertOrLoadVisita(
 	if !errors.Is(err, domain.ErrVisitaYaExiste) {
 		return nil, err
 	}
-	return s.repo.FindByID(ctx, visitaID)
+	existing, err := s.repo.FindByID(ctx, visitaID)
+	if err != nil {
+		return nil, err
+	}
+	// The concurrent request may have carried a different compromiso: the
+	// same table 5.2.3 applies here, inside this transaction, so a 422 rolls
+	// back the images of this attempt too.
+	return s.resolverReenvio(ctx, existing, visita)
 }
 
 // attachAllImagenes validates each stored upload through the aggregate root
