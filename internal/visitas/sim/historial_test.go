@@ -259,6 +259,9 @@ func verificar(h []Evento, exigirEstampadas bool) error {
 				return err
 			}
 			v.estado = "pendiente"
+			// Una fila de bandeja anterior ya no prueba nada: resguardar otra
+			// vez exige una bandeja nueva (R4 del revisor, E-APP-079).
+			v.bandejaEntera = false
 			// La deuda vuelve a ser una foto pendiente normal: el reenvío la exige.
 			for _, f := range v.deuda {
 				if !slices.Contains(v.fotos, f) {
@@ -425,6 +428,16 @@ var historialesMalos = []struct {
 		{4, evFotoAgregada, "a", "foto=f9 archivo=1"},
 		// E-APP-079: la deuda se cobra en el final, no en el acto.
 		{5, evFinal, "a", "confirmada"},
+	}},
+	{"devuelta y resguardada con una bandeja vieja (R4 del revisor, E-APP-079)", "I3", []Evento{
+		{1, evCaptura, "a", "fotos= sin_archivo="},
+		{2, evBandeja, "a", "http=422 entera=1 cabecera=1"},
+		{3, evServidor, "a", "filas=1 fotos="},
+		{4, evConfirmada, "a", "estampadas="},
+		{5, evFotoAgregada, "a", "foto=f9 archivo=1"},
+		{6, evDevuelta, "a", ""},
+		{7, evResguardo, "a", ""},
+		{8, evFinal, "a", "resguardada"},
 	}},
 	{"devuelta y confirmada otra vez sin la foto agregada tras confirmar (E-APP-079)", "I3-foto", []Evento{
 		{1, evCaptura, "a", "fotos= sin_archivo="},

@@ -2250,16 +2250,26 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
     agregaría una escritura a un camino de dinero que ya está medido.
 - **Tope contra el bucle:** se devuelve solo si la foto se creó hace
   `ReglaDePoda.FOTOS_SIN_ENVIAR_DIAS` = 7 días o menos. Es la misma semana en
-  que `VisitsLocalDataSource.RETENCION_DE_COMPROBANTES` bloquea la poda.
-  - Con la corrida diaria, una foto que nunca se estampa reabre su visita a lo
-    sumo una vez por día durante esa semana. Después se cuenta como abandonada
-    y se reporta cada día, hasta que la poda se lleva la visita.
+  que `VisitsLocalDataSource.RETENCION_DE_COMPROBANTES` bloquea la poda
+  (desde la corrección del revisor, esa constante se DERIVA de
+  `FOTOS_SIN_ENVIAR_DIAS`: no pueden divergir).
+  - El tope es de TIEMPO, no de veces: la inversa puede correr varias veces
+    al día (el trabajo periódico y la apertura de la app) y la ventana es
+    inclusiva (una foto creada justo hace 7 días todavía devuelve). Una foto
+    que nunca se estampa puede reabrir su visita en cada corrida dentro de
+    esa semana; después se cuenta como abandonada y se reporta en cada
+    corrida, hasta que la poda se lleva la visita. (Corrige la versión
+    anterior de esta entrada, que decía "a lo sumo una vez por día".)
   - Una `CREADA_EN` ilegible también se abandona: sin fecha no hay tope.
   - Un tipo que nunca viaja o una foto sin archivo ni siquiera entran al
     barrido.
   - Un 413: si hay custodia, la visita queda RESGUARDADA y deja de estar
     confirmada; sin custodia, queda pendiente y se reintenta sin tope. En
-    ninguno de los dos casos hay devolución diaria.
+    ninguno de los dos casos hay devolución diaria. **Pero** (INFERIDO,
+    corrección del revisor): el 413 con custodia deja RESGUARDADA una visita
+    que el servidor YA tiene en `MSP_VISITAS`, y a los 90 días dispara una
+    alarma `resguardadas_por_podar` falsa. Lo volvería MEDIDO un guion con un
+    servidor que conteste 413 con cabecera a una visita existente.
 - **El verificador (Kotlin y Go, msp-api `feat/visitas-p1-hallazgo-api`):**
   una foto con archivo agregada a una visita YA confirmada deja de ser
   violación en el acto y pasa a ser **deuda**. La deuda se cobra en el evento
@@ -2276,8 +2286,14 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
     con y sin archivo (`otro_camino_confirma_con_archivo=499`,
     `barrido_devuelve=59` corridas del barrido que devolvieron algo). Verde, y
     con drenado y verificación final estricta.
-  - Verificador Go ESTRICTO sobre los 500 historiales Kotlin (305 traen la
-    foto con archivo tras confirmar): `historiales verificados=500 … buenos=500`.
+  - Verificador Go ESTRICTO sobre los 500 historiales Kotlin:
+    `historiales verificados=500 … buenos=500`. **Corrección del revisor:**
+    la cifra de "305 historiales con la foto con archivo tras confirmar" que
+    daba esta entrada contaba el evento `otro_camino_confirma_con_archivo`,
+    no la deuda real. El revisor independiente la midió sobre los mismos
+    historiales con `scratchpad/rev079/deuda.py`: **69 historiales y 74 fotos
+    con deuda real**; 61 se cobran por `devuelta`, 13 se perdonan porque la
+    foto perdió su archivo y **0 quedan vivas** al final.
   - Control positivo: con `v2_actual`, 154 de 200 semillas violan I3/I3-foto.
   - El salto de reloj de la simulación ahora avanza de a 3 días y en cada
     salto corre la inversa y la poda (el trabajo diario de un teléfono en
@@ -2294,6 +2310,34 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
     `E-APP-079 fotos sin enviar de confirmadas con archivo y tipo permitido`.
   - Sin reencolar en el worker diario: rojo
     `E-APP-079 devueltas por foto reencolan las pendientes`.
+- **Residuo MEDIDO (pruebas R1 y R2 del revisor independiente,
+  `scratchpad/rev079/RevisorEapp079DesechableTest.kt`, desechables):** un
+  teléfono que no corre la inversa durante más de 7 días (sin red,
+  WorkManager diferido o el modo `v2_actual`, en el que la inversa no corre)
+  **abandona una foto que todavía tiene archivo**: R1, 8 días sin inversa y
+  luego drenar → la foto nunca viaja, I3-foto; R2, 31 días sin inversa y la
+  poda se lleva la visita con la foto sin enviar, I3-foto. Control R3: con 6
+  días se cobra. La alerta `visitas.conciliacion.fotos_abandonadas` solo
+  aparece cuando la inversa vuelve a correr: mientras el teléfono no la
+  corre, nadie se entera. Es el precio del tope; el dueño decide si lo
+  acepta.
+- **INFERIDO, anterior a este arreglo y fuera de su alcance:** una legada
+  (`GUARDADO_EN_MICROSIP = 1`, `CONFIRMADA_EN` nulo) con una foto sin enviar
+  que tiene archivo no entra al barrido (no está confirmada). La inversa la
+  pregunta, el servidor la nombra y `confirmar` la RETIENE por la foto para
+  siempre, sin reenviarla. Lo volvería MEDIDO un guion con una legada con
+  foto (la simulación no las trae).
+- **Correcciones del revisor (2026-10-18, compuerta "después"):**
+  - Vuelve el guion "poda sin inversa en medio no borra legadas ni
+    pendientes" (`avanzarYPodar(…, conInversa = false)`): con la mutación
+    "la poda también borra legadas" se pone ROJO (y también las semillas).
+  - Los dos verificadores apagan `bandejaEntera` en cada `devuelta`:
+    resguardar otra vez exige una bandeja nueva. El historial R4 del revisor
+    (bandeja vieja, confirmada, deuda, devuelta, resguardada) es historial
+    malo en Go y Kotlin y sale I3; quitando el arreglo, los dos se ponen
+    rojos.
+  - El KDoc de `VisitImageDao.marcarSubida` vuelve a estar encima de su
+    función.
 - **Sin verificar:**
   - La carrera real en un teléfono. Medirla es contar en Room fotos con
     `SUBIDA_EN` nulo y archivo presente en visitas con `CONFIRMADA_EN`; la
