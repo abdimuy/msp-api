@@ -1,12 +1,14 @@
 package domain_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"pgregory.net/rapid"
 
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
@@ -85,6 +87,13 @@ func TestReenvio_Tabla523_EVIS035(t *testing.T) {
 		},
 		{"ninguno trae nada: nada", base, base, domain.DecisionReenvio{}},
 		{"bloque igual: nada", prom, prom, domain.DecisionReenvio{}},
+		{"cita igual: nada", cita, visitaDePrueba(t, nil, citaDe(t, "2026-10-18", "16:30")), domain.DecisionReenvio{}},
+		{
+			"promesa y cita iguales: nada",
+			visitaDePrueba(t, promesa(t, "2026-10-20"), citaDe(t, "2026-10-18", "")),
+			visitaDePrueba(t, promesa(t, "2026-10-20"), citaDe(t, "2026-10-18", "")),
+			domain.DecisionReenvio{},
+		},
 		{"bloque igual en otra instancia: nada", prom, visitaDePrueba(t, promesa(t, "2026-10-20"), nil), domain.DecisionReenvio{}},
 		{"bloque presente, llega ausente: nada (I10)", prom, base, domain.DecisionReenvio{}},
 		{"cita presente, llega ausente: nada (I10)", cita, base, domain.DecisionReenvio{}},
@@ -333,4 +342,28 @@ func TestRehydrateVisita_NoAliasaPunteros(t *testing.T) {
 	by = uuid.Nil
 	assert.Equal(t, time.Date(2026, 10, 16, 17, 0, 5, 0, time.UTC), *v.UpdatedAt())
 	assert.NotEqual(t, uuid.Nil, *v.CreatedBy())
+}
+
+// Reenviar exactamente lo que ya está nunca rellena ni da 422 (E-VIS-035):
+// fija las filas "igual → nada" de la tabla 5.2.3 para los dos bloques.
+func TestReenvio_Propiedad_MismoContenidoNoHaceNada(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(rt *rapid.T) {
+		var p *domain.Promesa
+		if rapid.Bool().Draw(rt, "conPromesa") {
+			f := fmt.Sprintf("2026-10-%02d", rapid.IntRange(1, 31).Draw(rt, "dp"))
+			p, _ = domain.NuevaPromesa(nil, &f, nil)
+		}
+		var c *domain.Cita
+		if rapid.Bool().Draw(rt, "conCita") {
+			f := fmt.Sprintf("2026-10-%02d", rapid.IntRange(1, 31).Draw(rt, "dc"))
+			c, _ = domain.NuevaCita(&f, nil)
+		}
+		r := rehidratarBase()
+		r.Promesa, r.Cita = p, c
+		a, b := domain.RehydrateVisita(r), domain.RehydrateVisita(r)
+		if d := domain.CompararReenvio(a, b); !assert.ObjectsAreEqual(domain.DecisionReenvio{}, d) {
+			rt.Fatalf("mismo contenido dio %+v", d)
+		}
+	})
 }
