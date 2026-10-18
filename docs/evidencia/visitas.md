@@ -1332,6 +1332,11 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
     de `visita_imagenes` con `SUBIDA_EN` nulo cuyo `URI` no existe.
   - **Tarea 17:** el historial Kotlin debe emitir esa falla y `estampadas=`.
     Si no lo hace, el verificador sigue exigiendo toda foto que tuvo archivo.
+  - **Nota 2026-10-17 (Tarea 17, E-APP-076):** el historial Kotlin emite la
+    falla desde el inyector y `estampadas=` en cada marca, y
+    `TestVerificarHistorialesEnDisco` verifica todo historial de simulación
+    con `VerificarEstricto`, que rechaza (`formato`) una `marca_confirmada`
+    sin `estampadas=`. Rojo comprobado quitando la exigencia.
 - **Nota 2026-10-17, segunda (rama `feat/visitas-p1-t16b`): las dos defensas
   contra la foto tardía.** Esta nota no borra la de la carrera de arriba; la
   actualiza.
