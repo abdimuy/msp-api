@@ -1475,8 +1475,8 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 
 ### E-VIS-043 · Una transacción de lectura-escritura abierta entre sentencias se ve con `MON$STATE = 0`, no 1
 
-- **Nivel:** MEDIDO (base desechable restaurada del artefacto, FB 4.0.2) ·
-  **Estado:** VIGENTE · confirmado por el revisor independiente de la Tarea 7
+- **Nivel:** MEDIDO (bases desechables restauradas del artefacto, FB 4.0.2) ·
+  **Estado:** VIGENTE
 - **Medido:** 2026-10-18, contenedor desechable `msp-vis-p2-t07-desechable`
   (artefacto `msp-test-db.fbk.gz` + migraciones 47–68), prueba
   `visitasfb.TestE2E_Estampa_DentroDeLaTransaccion_EVIS043`. Con el repo dentro
@@ -1488,6 +1488,16 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
   estado=0 att=109`. Ninguna transacción con `estado=1` salvo la propia. Con `MON$STATE = 1` la prueba **no** veía la
   transacción del repo (mapa vacío); con `MON$STATE IN (0, 1)` sí (p. ej.
   `1077` iniciada 4 ms antes del `now`).
+- **Medido por el revisor independiente de la Tarea 7:** 2026-10-18,
+  contenedor desechable propio (puerto 3058), lectura de `MON$TRANSACTIONS`
+  desde otra conexión: la transacción 1120, ociosa entre sentencias, dio
+  `MON$STATE = 0`, y la misma transacción ejecutando una sentencia dio `1`; la
+  transacción de la propia lectura dio `1` en las dos lecturas. Tras un
+  `BeginTx` sin ninguna sentencia, `MAX(MON$TRANSACTION_ID)` ya era 1120: el
+  driver abre la transacción en el servidor al empezar
+  (`firebirdsql@v0.9.19/transaction.go:96-108`). Por eso quitar la lectura
+  trivial de `enTxConEstampa` no se pone rojo (mutación R4 de la Tarea 7): la
+  lectura queda como defensa, no como lo que hace correcta la estampa.
 - **Control positivo:** la propia consulta aparece con `MON$STATE = 1`: el
   filtro distingue "ejecutando" de "abierta"; y al leer el reloj antes de
   abrir la transacción (mutación R3) la prueba se pone roja.
