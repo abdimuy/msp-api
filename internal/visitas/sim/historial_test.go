@@ -92,6 +92,10 @@ type vistaVisita struct {
 	bandejaEntera bool
 	estado        string // pendiente | confirmada | resguardada
 	finalVisto    bool
+	// deuda: fotos con archivo agregadas DESPUÉS de confirmar (E-APP-079).
+	// Se cobran al final: la visita tiene que haber vuelto a pendiente
+	// (barrido de la reconciliación inversa) o la foto llegado al servidor.
+	deuda []string
 }
 
 func (v *vistaVisita) completaEnServidor() bool {
@@ -122,7 +126,8 @@ func (v *vistaVisita) completaEnServidor() bool {
 //   - I3-foto (pedido del dueño): nunca CONFIRMADA en el teléfono con una foto
 //     que tuvo archivo local y que el servidor no tiene en disco. Se mira en la
 //     marca, en cada cambio posterior del servidor mientras siga confirmada, y
-//     al agregar una foto con archivo a una visita ya confirmada. Una foto sin
+//     en el final si quedó una foto con archivo agregada después de confirmar
+//     que nunca se mandó (deuda, E-APP-079: el barrido de la inversa la cobra). Una foto sin
 //     archivo local (sin_archivo) no cuenta: el worker real la omite y no
 //     bloquea la confirmación (msp-app-kt 06f2d937, tras2xx), y ningún reenvío
 //     podría entregarla. Tampoco la que pierde su archivo antes de la marca
@@ -188,8 +193,11 @@ func verificar(h []Evento, exigirEstampadas bool) error {
 			if c["archivo"] != "1" {
 				continue
 			}
+			// E-APP-079: ya no es violación en el acto; es deuda que se cobra
+			// en el evento final (ver evFinal).
 			if v.estado == "confirmada" {
-				return &InvarianteError{"I3-foto", e.Paso, e.VisitaID, "foto con archivo agregada a una visita ya confirmada: nunca se enviará"}
+				v.deuda = append(v.deuda, c["foto"])
+				continue
 			}
 			v.fotos = append(v.fotos, c["foto"])
 		case evServidor:
@@ -234,6 +242,7 @@ func verificar(h []Evento, exigirEstampadas bool) error {
 			if !v.completaEnServidor() {
 				return &InvarianteError{"I3-foto", e.Paso, e.VisitaID, fmt.Sprintf("confirmada con fotos %v y en disco solo %v", v.fotos, v.enDisco)}
 			}
+			v.deuda = slices.DeleteFunc(v.deuda, func(f string) bool { return slices.Contains(v.fotos, f) })
 			v.estado = "confirmada"
 		case evResguardo:
 			v, err := get(e)
@@ -250,6 +259,13 @@ func verificar(h []Evento, exigirEstampadas bool) error {
 				return err
 			}
 			v.estado = "pendiente"
+			// La deuda vuelve a ser una foto pendiente normal: el reenvío la exige.
+			for _, f := range v.deuda {
+				if !slices.Contains(v.fotos, f) {
+					v.fotos = append(v.fotos, f)
+				}
+			}
+			v.deuda = nil
 		case evFinal:
 			v, err := get(e)
 			if err != nil {
@@ -258,6 +274,9 @@ func verificar(h []Evento, exigirEstampadas bool) error {
 			v.finalVisto = true
 			if e.Detalle != v.estado {
 				return &InvarianteError{"I3", e.Paso, e.VisitaID, "estado final " + e.Detalle + " no sale de las marcas (" + v.estado + ")"}
+			}
+			if v.estado == "confirmada" && len(v.deuda) > 0 {
+				return &InvarianteError{"I3-foto", e.Paso, e.VisitaID, fmt.Sprintf("foto con archivo agregada después de confirmar y nunca enviada: %v", v.deuda)}
 			}
 			if e.Detalle == "pendiente" || v.bandejaEntera || v.completaEnServidor() {
 				continue
@@ -279,6 +298,8 @@ func verificar(h []Evento, exigirEstampadas bool) error {
 			if v.estado != "confirmada" {
 				v.fotos = slices.DeleteFunc(v.fotos, func(f string) bool { return f == c["foto"] })
 			}
+			// Una deuda que pierde su archivo ya no la puede mandar nadie.
+			v.deuda = slices.DeleteFunc(v.deuda, func(f string) bool { return f == c["foto"] })
 		case evEnvio, evRespuesta, evGet:
 		default:
 			return &InvarianteError{"formato", e.Paso, e.VisitaID, "tipo desconocido " + strconv.Quote(e.Tipo)}
@@ -402,6 +423,16 @@ var historialesMalos = []struct {
 		{2, evServidor, "a", "filas=1 fotos="},
 		{3, evConfirmada, "a", ""},
 		{4, evFotoAgregada, "a", "foto=f9 archivo=1"},
+		// E-APP-079: la deuda se cobra en el final, no en el acto.
+		{5, evFinal, "a", "confirmada"},
+	}},
+	{"devuelta y confirmada otra vez sin la foto agregada tras confirmar (E-APP-079)", "I3-foto", []Evento{
+		{1, evCaptura, "a", "fotos= sin_archivo="},
+		{2, evServidor, "a", "filas=1 fotos="},
+		{3, evConfirmada, "a", "estampadas="},
+		{4, evFotoAgregada, "a", "foto=f9 archivo=1"},
+		{5, evDevuelta, "a", ""},
+		{6, evConfirmada, "a", "estampadas="},
 	}},
 	// Foto que pierde su archivo local DESPUÉS de capturada (perder_foto_local,
 	// E-VIS-027 nota 2026-10-17): la exención no tapa a la que sí viajó, ni a
@@ -470,6 +501,16 @@ var historialesBuenos = []struct {
 		{3, evServidor, "a", "filas=1 fotos=f1"},
 		{4, evConfirmada, "a", "estampadas=f1"},
 		{5, evFinal, "a", "confirmada"},
+	}},
+	{"foto agregada tras confirmar, barrida y reenviada (E-APP-079)", []Evento{
+		{1, evCaptura, "a", "fotos= sin_archivo="},
+		{2, evServidor, "a", "filas=1 fotos="},
+		{3, evConfirmada, "a", "estampadas="},
+		{4, evFotoAgregada, "a", "foto=f9 archivo=1"},
+		{5, evDevuelta, "a", ""},
+		{6, evServidor, "a", "filas=1 fotos=f9"},
+		{7, evConfirmada, "a", "estampadas=f9"},
+		{8, evFinal, "a", "confirmada"},
 	}},
 	{"una foto de más en el servidor no estorba", []Evento{
 		{1, evCaptura, "a", "fotos=f1"},

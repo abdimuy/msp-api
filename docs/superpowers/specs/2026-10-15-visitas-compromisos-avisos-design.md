@@ -368,6 +368,15 @@ Diseño:
   E-APP, prueba de que una excepción dentro del interceptor no cambia la decisión del worker, y prueba
   MockWebServer de que `X-Intent-Captured` sigue legible tras `peekBody`.
 
+> **Nota 2026-10-18 (cierre del hallazgo de E-APP-076, E-APP-079).** La foto
+> que entra a una visita ya confirmada (por otro camino o por el propio
+> worker, porque `RegistroDeVisitaAdapter.guardar` inserta las fotos después
+> de la visita) se rescata en P1 con la **opción A**: un barrido en la
+> reconciliación inversa diaria devuelve la visita a pendiente, acotado a
+> 7 días por foto. La **variante B** —insertar las fotos en la misma
+> transacción que la visita, para que la carrera no exista— se reconsidera
+> en P3. Es una nota, no una tarea.
+
 ## 5. Parte 2 — promesas y citas como hechos de la visita
 
 ### 5.1 Modelo de datos (sin lógica en la base)
