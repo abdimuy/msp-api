@@ -45,9 +45,12 @@ Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
 **Siguiente identificador libre: `E-VIS-051`.** (`E-VIS-046`…`E-VIS-050` son de la
 Tarea 8 de P2, 2026-10-18; verificado libre con `git grep` en todas las ramas ese día.
-`E-VIS-043`, `E-VIS-044` y `E-VIS-045` son de la Tarea 7 de P2, 2026-10-18. `E-VIS-030`…`E-VIS-042` viven en otras ramas
-de P1/P2 y no están en este archivo todavía; verificado con `git grep` en todas
-las ramas el 2026-10-18. Lo anterior: `E-VIS-029` es de la revisión
+`E-VIS-043`, `E-VIS-044` y `E-VIS-045` son de la Tarea 7 de P2, 2026-10-18.
+`E-VIS-034`…`E-VIS-038` son del dominio de compromisos de P2 y están en este
+archivo; `E-VIS-039` sigue reservado a ese dominio sin usarse. `E-VIS-030`…`E-VIS-033`
+son de T19, `E-VIS-040` y `E-VIS-041` de `feat/visitas-p2-t01` y `E-VIS-042` está
+reservado para T19: viven en otras ramas y no están en este archivo todavía.
+Lo anterior: `E-VIS-029` es de la revisión
 de la Tarea 14, 2026-10-18. `E-VIS-018` lo reserva el
 plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
 y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
@@ -1690,6 +1693,173 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
   id, el golden rojo; las fotos sin el filtro de archivo, el golden rojo; de
   vuelta a una lectura por id, rojo la E2E de conteo.
 - **Lo usa:** P2 Tarea 8; P2 Tarea 15 (reconciliador del teléfono).
+
+---
+
+### E-VIS-034 · Los bloques promesa y cita validan las reglas de §5.2.2; la fecha y la hora civiles solo aceptan la forma canónica (P2 Tarea 3)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, en dev (pruebas unitarias del dominio, sin base),
+  rama `feat/visitas-p2-dominio`, commit `014a519`.
+- **Qué se sostiene:** `NuevaPromesa` y `NuevaCita`
+  (`internal/visitas/domain/compromiso.go`) aplican las seis reglas de spec
+  §5.2.2, en orden incompleta → fecha → monto → venta, con los códigos y
+  mensajes exactos (`visita_promesa_*`, `visita_cita_*`,
+  `visita_compromiso_distinto`, todos 422). Una fecha pasada o lejana se
+  acepta. `ParseFechaCivil` y `ParseHoraCivil` (`calendario.go`) solo aceptan
+  `YYYY-MM-DD` y `HH:MM`. `FechaCivilDe` usa la zona inyectada: 05:30Z del 17
+  es el día 16 en CDMX (Review Focus 2).
+- **Pruebas que lo guardan:** `TestNuevaPromesa_Reglas_EVIS034`,
+  `TestNuevaCita_Reglas_EVIS034`, `TestFechaCivil_ParseEstricto_EVIS034`,
+  `TestFechaCivilDe_UsaLaZonaDelNegocio_EVIS034`,
+  `TestErroresDeCompromiso_CodigosYMensajes`, y las propiedades `rapid` de ida
+  y vuelta y de `DiasHasta`.
+- **Control positivo (rojo al revertir, medido):** 9 mutantes, todos ROJO:
+  hora no canónica aceptada, `FechaCivilDe` en UTC, monto 0 aceptado, venta 0
+  aceptada, promesa sin fecha, código de cita cambiado, igualdad que ignora la
+  hora, igualdad que ignora el monto, `DiasHasta` invertido.
+- **Mutante equivalente, medido:** quitar el chequeo de forma canónica de
+  `ParseFechaCivil` no cambia nada. `time.Parse("2006-01-02")` aceptó 656,926
+  variantes casi canónicas (sustituir, borrar o insertar un carácter) y todas
+  eran canónicas. El chequeo se queda como defensa.
+- **Lo usa:** P2 Tareas 4, 5, 7 y 8.
+
+---
+
+### E-VIS-035 · `CompararReenvio` implementa la tabla 5.2.3: la ausencia nunca borra (I10) y un bloque distinto da 422 sin rellenar (P2 Tarea 4)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, en dev (pruebas unitarias), commits `71e6a35` y
+  `50baff9`.
+- **Qué se sostiene:** `CompararReenvio` (`internal/visitas/domain/reenvio.go`)
+  decide cada bloque por separado:
+  - bloque nulo en el servidor y presente en la petición → rellenar;
+  - igual → nada;
+  - presente en el servidor y ausente en la petición → nada (I10, Review
+    Focus 3);
+  - distinto → `Distinto` (422 `visita_compromiso_distinto`, DA-1).
+  - Precisión de este dominio: si algún bloque es distinto, no se rellena
+    ninguno, porque el 422 deja la petición entera en la bandeja.
+  - Los campos base distintos solo se reportan (fase A, DA-12), con nota en
+    NFC, lat/lng con tolerancia 1e-7, impte nulo ≡ 0 y fecha al segundo UTC.
+    El nombre del cobrador no es base.
+- `NewVisita` valida los bloques después de las reglas de antes, no estampa
+  `UpdatedAt` (lo estampa el repositorio dentro de la transacción, §5.4.4-2) y
+  deja `CreatedBy` nulo si llega `uuid.Nil`.
+- **Pruebas que lo guardan:** `TestReenvio_Tabla523_EVIS035` (incluye "cita
+  igual: nada" y "promesa y cita iguales: nada", que pidió el revisor),
+  `TestReenvio_BloqueAusenteNoBorra`,
+  `TestReenvio_Propiedad_MismoContenidoNoHaceNada`, `TestReenvio_CadaCampoBase`,
+  `TestNewVisita_ConCompromiso_EVIS035`.
+- **Control positivo (rojo al revertir, medido):** 13 mutantes, todos ROJO:
+  - la ausencia borra;
+  - promesa distinta no detectada; cita distinta no detectada;
+  - relleno que ignora el bloque nulo del servidor (promesa y cita, los dos
+    mutantes que había visto sobrevivir el revisor);
+  - sin NFC; sin tolerancia; impte nulo distinto de 0; fecha con subsegundos;
+  - `NewVisita` sin validar bloques; "distinto anula relleno" quitado.
+- **Lo usa:** P2 Tarea 7 (`TestReenvio_BloqueAusenteNoBorra` del servicio) y
+  Tarea 19.
+
+---
+
+### E-VIS-036 · `DerivarCompromisos` es pura, sin reloj ni estado guardado, y coincide con los casos compartidos de `testdata/compromisos/` (I5, I9; P2 Tarea 5)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (lado Go; el lado Kotlin es P2 Tarea 17)
+- **Medido:** 2026-10-18, en dev, commits `76d16fd`, `50baff9` y `9ade965`.
+- **Qué se sostiene:**
+  - `DerivarCompromisos` (`internal/visitas/domain/derivar_compromisos.go`)
+    sigue los siete puntos del plan y da lo esperado en los 55 casos de
+    `testdata/compromisos/`, incluidos los obligatorios
+    `021-empate-mismo-segundo.json` (gana el menor id en orden de bytes) y
+    `022-visita-2330-local.json` ("hoy" y el día del pago sin hora en la zona
+    del negocio).
+  - El cargador exige `hoy == FechaCivilDe(ahora, zona)` en cada caso, claves
+    exactas y literales del catálogo; `VERSION` es el SHA-256 de los `.json`
+    ordenados.
+  - `AlcanceDe` coincide literal por literal con desempeño
+    (`cmd/api/alcance_visitas_paridad_test.go`).
+- **I9 / sin reloj:** prueba de forma sobre el AST de cada archivo no-prueba
+  del paquete (`time.Now`, `Since`, `Until` y `Local`, con alias). Control
+  positivo: el mismo buscador encuentra `time.Now` en
+  `internal/platform/idempotency/idempotency.go` y en un archivo sintético.
+- **Propiedades `rapid`:** solo aparecen ventas de `cuentas` con visita
+  aplicable; resultado idempotente e independiente del orden; no muta la
+  entrada; sin pagos no hay `cumplida`.
+- **Control positivo (rojo al revertir, medido):** todos ROJO, entre ellos:
+  - `After` cambiado por `!Before` (caso 031); desempate por id mayor (021);
+  - pago sin hora en UTC (022); inicio de la cita en UTC (034);
+  - rechazado que cierra; gracia de 15 días;
+  - promesa que aplica a otra venta; `>=` cambiado por `>`;
+  - quitar el punto 5; cita vieja que revive (042);
+  - cita que no fuerza alcance cliente; columna de cita futura;
+  - "hoy" calculado en UTC; un literal de alcance cambiado (paridad);
+  - visitas de venta filtradas por cliente, que sobrevivía y ya muere con el
+    caso 045;
+  - visita de venta sin venta pasada al cliente, que muere solo con el caso
+    046 de los compartidos.
+- **Pendiente fuera de esta rama:** `.gitattributes` no tiene
+  `testdata/compromisos/** -text`. El archivo está vedado por la guardia de
+  aislamiento (`scripts/guardia-aislamiento.lista:18-19`) y necesita un
+  `@permitir` aprobado por el dueño; msp-app-kt necesita la misma línea (T17).
+- **Lo usa:** P2 Tareas 11, 12, 17 y 21.
+
+---
+
+### E-VIS-037 · El monto de la promesa acompaña a la cita solo en la venta de la promesa; promesa y cita a la vez gana la cita, decidido por el dueño (P2, revisión)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, en dev, commits `1e3eba6` y `ab263a6`.
+- **Defecto encontrado por el revisor independiente:** una visita con promesa
+  y cita pegaba el monto de la promesa a la cita en todas las ventas del
+  cliente. Ahora va solo si `Promesa.VentaID` es nulo o es V (`promesaEsDe`).
+  Lo cubren los casos 043 (promesa a la otra venta: monto solo en la 101) y
+  044 (promesa sin venta: monto en las dos); 043 estuvo ROJO antes del arreglo.
+- **Decisión del dueño, 2026-10-17:** con promesa y cita a la vez, la cuenta
+  queda en "Por visitar" y gana la cita. Es el caso 050 del documento 1
+  (`testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json`, en
+  la rama `feat/desempeno-p2-t09b`). Su espejo es
+  `testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json`,
+  con la misma visita y el mismo hoy: da cita `vigente_futura` y
+  `por_visitar`, **equivalente al 050**. Registrado en spec §5.3.1/§5.3.2.
+- **Control positivo (rojo al revertir, medido):** pegar el monto siempre →
+  ROJO; no aceptar la promesa sin venta → ROJO; tratar promesa+cita como
+  promesa → ROJO (047).
+- **Lo usa:** P2 Tareas 11, 17 y 21; interfaz con el documento 1 (§5.6).
+
+---
+
+### E-VIS-038 · ¿Una visita posterior sin compromiso, anterior al inicio de la cita, la reemplaza? Aislada con sus dos opciones (P2, revisión)
+
+- **Nivel:** LEÍDO (las dos opciones están MEDIDAS con casos) · **Estado:**
+  **PENDIENTE DUEÑO**
+- **Medido:** 2026-10-18, en dev, commits `0a11a97` y `9ade965`.
+- **La pregunta:** el spec deja abierto si un "no estaba" previo a la hora de
+  la cita la reemplaza o no. La regla vive en una sola función,
+  `desenlaceCitaAnterior` (`internal/visitas/domain/derivar_compromisos.go`),
+  y se elige con una línea, `ReglaCitaAnteriorVigente`.
+  - **Opción 1 (`cualquier_visita`, vigente):** manda la visita más reciente.
+  - **Opción 2 (`desde_inicio`):** una visita sin compromiso anterior al inicio
+    no reemplaza la cita, que sigue con su estado por pago (medido desde la
+    visita de la cita) o por día.
+  - En las dos opciones, una visita aplicable con instante ≥ inicio la cumple.
+- **Lectura de este dominio para la opción 2, a confirmar:** una visita
+  intermedia **con** compromiso para V sí reemplaza la cita (caso 054,
+  `cita-reemplazada-por-promesa-intermedia`).
+- **Casos:** cada caso lleva `regla_cita_anterior` ("ambas" o una opción).
+  La prueba corre cada caso contra sus opciones con `DerivarCompromisosConRegla`,
+  y `DerivarCompromisos` contra la vigente. Son de una sola opción 018, 034,
+  042 y 051 (opción 1) y 048–050, 052, 053 y 055 (opción 2); 054 vale para las dos.
+- **Control positivo (rojo al revertir, medido):** todos ROJO:
+  - ignorar el compromiso intermedio; opción 2 igual a la opción 1;
+  - la cita que sigue ignora el pago; `>` en vez de `>=`; la cita vieja revive;
+  - medir el pago desde la visita más reciente en lugar de la de la cita. Este
+    lo encontró sobreviviendo el revisor y muere con el caso 055.
+- Cambiar `ReglaCitaAnteriorVigente` deja la suite en verde a propósito: esa
+  línea basta para cambiar de opción.
+- **Qué lo cerraría:** la decisión del dueño, el mismo cambio en Compromisos.kt
+  y quitar los casos de la opción descartada.
+- **Lo usa:** P2 Tareas 11, 17 y 21.
 
 ---
 
