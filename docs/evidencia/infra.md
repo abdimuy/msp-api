@@ -1021,8 +1021,15 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   capturas viejas ligadas sólo por `DOCTO_CC_ID`; `queryPagosPendientes` por `pr.ID`), de modo
   que cuentan la visibilidad (abono vivo, concepto 87327/27969, o `ESTADO='P'` sin abono vivo),
   el id (`pago:<impte>`), la `MIN(pr.ID)` y la zona. Si el candidato no es visible se retrocede
-  con `FECHA <` el más antiguo mirado, en lotes de 50 y **hasta 4 vueltas**; pasado el tope el
-  usuario queda sin último movimiento de pago y se registra un `slog.Warn` (límite conocido).
+  en lotes de 50 con cursor (FECHA, ID) (los empates no se saltan) y con el filtro de zona en la
+  propia sentencia de candidatos (`EXISTS … MSP_SALDOS_VENTAS … ZONA_CLIENTE_ID`: las capturas de
+  otra zona nunca ocupan el lote). Tras **4 vueltas** se cae a la lectura de Actividad de la zona
+  (`fallbackActividad`, la definición misma) con un `slog.Warn`; nunca se devuelve vacío si
+  Actividad tiene un item (la versión anterior sí: MEDIDO por el revisor con 260 capturas
+  invisibles posteriores). INFERIDO: que la zona del abono (`p.ZONA_CLIENTE_ID`) coincide con la del
+  saldo del cargo de la captura; el filtro de zona del SQL se apoya en eso (la validación posterior
+  usa la zona real, así que un desacuerdo sólo cuesta el respaldo, no un resultado distinto).
+  Entre las visibles de un lote gana la de (hora, id) mayor de Actividad, no la de FECHA mayor.
 - **Plan de las sentencias (MEDIDO, `isql` `SET PLANONLY ON`, 2026-10-17; de la versión 2, con
   `IN`):** pagos `PLAN JOIN (PR INDEX (IDX_MSP_PAGOS_RECIBIDOS), U INDEX (PK_MSP_USUARIOS))`;
   visitas `PLAN (V INDEX (IDX_MSP_VISITAS))`; ninguna `NATURAL`. Los `GROUP BY` vigentes
@@ -1062,9 +1069,29 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   rojas; sin el atajo de la ventana (`ultimoDe` siempre `nil`): `TestTablero_V22_UltimoMovimiento_E_INF_020`
   y `…EnHoySaleDeLaSemana…` rojas; sin el respaldo de la semana en hoy: `…EnHoySaleDeLaSemana…` roja;
   con `Desde` a 30 d en vez de 92: `…UltimoMovimiento…` y `…SemanaVencidaFueraDelLote…` rojas;
-  sin `RegistradaPor` en la asignación: `…SeAtribuyePorUsuario…` roja. Restaurado: verdes.
-  Integración: `TestMovimientosRecientes_E_INF_023` (última por clave, rango, atribución por uid y
-  por cobrador).
+  sin `RegistradaPor` en la asignación: `…SeAtribuyePorUsuario…` roja; sin `OrdenarActividades`
+  o sin la inversión en `app/movimientos.go`: `TestTablero_V22_UltimoMovimientoOrdenaComoActividad_E_INF_020`
+  roja (repositorio que devuelve en orden ascendente y empate de hora). Restaurado: verdes.
+  Integración (rollback): `TestMovimientosRecientes_VisibleComoActividad_E_INF_023` y la propiedad
+  `TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023` (9 usuarios sembrados: abono cancelado,
+  retroceso, otra zona, 260 capturas posteriores de otra zona, 55 empates de fecha, 260 invisibles
+  de su zona que agotan el tope, y un abono cuya fecha contradice la de su captura). Rojas al
+  revertir, cada una: sin respaldo con Actividad → caso H; sin respaldo y sin filtro de zona en
+  SQL → caso F (con respaldo, F pasa por él: el filtro de zona se ve en el costo, no en el
+  resultado); cursor sólo por fecha → caso G; sin validar visibilidad, sin zona en la validación,
+  sin retroceso → casos A, E y D.
+- **Abono con fecha distinta a la de su captura (caso I):** MEDIDO en el sembrado: la propiedad
+  contra Actividad da el mismo id con la captura de `pr.FECHA` mayor aunque su abono sea de un
+  día antes, es decir, Actividad ordena ese pago por la fecha de la captura. Sólo se probó con
+  fechas de abono a nivel de día; con otras combinaciones en producción queda no verificado.
+- **Costo con los candidatos filtrados (MEDIDO 2026-10-17, dev, máquina con ruido):**
+  `TestMedirUltimoMovimiento` 0.35–0.40 s (4 sentencias, sin retrocesos) con 39 o 5 cobradores. En
+  dev no hay cobradores con pagos propios (capturas con `CREATED_BY`/`COBRADOR_ID` nulos), así que
+  el costo de la rama de pagos con retrocesos y con respaldo (de 2 a 3 sentencias más hasta 4
+  vueltas por usuario, y una lectura de zona en el respaldo) queda **INFERIDO**; lo volvería MEDIDO
+  una corrida con cobradores reales con capturas propias. Tablero tibio: v2.1 1.8–2.5 s contra v2.2
+  1.95–2.4 s en esta tanda (dos tandas con máquina cargada; la anterior limpia dio 1.4 s contra
+  1.7 s): el criterio ±20 % sigue sin quedar MEDIDO a favor.
 - **Consumidores (LEÍDO, `grep -rn --include='*.go' -E 'UltimoMovimiento|MovimientosRepo|MovimientosRecientes|llenarUltimoMovimiento|ultimoDe' internal cmd`,
   sin pruebas; control positivo: el grep de `ClasificarTipoPago` encuentra sus 2 usos previos en
   `actividades_repo.go:459,514`):** `app/tablero.go` (3 puntos de asignación y la llamada a
@@ -1075,5 +1102,4 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   Ficha por usuario (`/usuarios/{uid}`) y los demás consumidores de `ultimo_movimiento` son de
   tareas posteriores.
 - **No medido:** producción; cobradores reales con actividad propia en el tablero completo; el
-  efecto del índice propuesto; `GUARDADO`/cancelaciones: el último movimiento cuenta capturas de la
-  app aunque Microsip haya cancelado el abono (el tablero de actividades sí las excluye).
+  efecto del índice propuesto; el costo de los retrocesos con pagos reales.
