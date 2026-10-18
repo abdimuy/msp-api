@@ -17,7 +17,8 @@ import "time"
 //  2. M = la aplicable más reciente: mayor Instante; empate → menor ID en orden
 //     de bytes (E-INF-014).
 //  3. Compromiso de una visita para V: si trae cita → tipo cita (con el monto
-//     de la promesa si también la trae); si no, si trae promesa y
+//     de la promesa si también la trae y la promesa es de V o del cliente,
+//     E-VIS-037); si no, si trae promesa y
 //     Promesa.VentaID es nil o V → tipo promesa.
 //  4. Si M tiene compromiso para V, es el vigente; su estado: cumplida /
 //     cita_cumplida si hay pago que cierra; si no, por día (futura, hoy,
@@ -181,17 +182,25 @@ func compromisoDe(v VisitaCompromiso, ventaID int) (CompromisoVigente, bool) {
 		cv.Tipo = TipoCita
 		cv.Dia = v.Cita.Fecha()
 		cv.Hora = v.Cita.Hora()
-		if v.Promesa != nil {
+		// El monto prometido viaja con la cita solo a la venta de la promesa (o
+		// a todas si la promesa es del cliente): la cita es de alcance cliente,
+		// la promesa no siempre (E-VIS-037).
+		if promesaEsDe(v.Promesa, ventaID) {
 			cv.MontoCentavos = v.Promesa.MontoCentavos()
 		}
 		return cv, true
-	case v.Promesa != nil && (v.Promesa.ventaID == nil || *v.Promesa.ventaID == ventaID):
+	case promesaEsDe(v.Promesa, ventaID):
 		cv.Tipo = TipoPromesa
 		cv.Dia = v.Promesa.Fecha()
 		cv.MontoCentavos = v.Promesa.MontoCentavos()
 		return cv, true
 	}
 	return CompromisoVigente{}, false
+}
+
+// promesaEsDe: la promesa existe y es de V (su VentaID es V o es nil, del cliente).
+func promesaEsDe(p *Promesa, ventaID int) bool {
+	return p != nil && (p.ventaID == nil || *p.ventaID == ventaID)
 }
 
 // hayPagoQueCierra es el punto 6.
