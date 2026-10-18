@@ -643,8 +643,11 @@ type Telefono struct {
 	releerAntesDeConfirmar bool
 	// marcaCondicional: la marca de confirmación es un UPDATE ... WHERE NOT
 	// EXISTS (foto pendiente de la visita fuera de las conocidas al empezar);
-	// con 0 filas el worker reintenta. Modela el arreglo de la Tarea 11 que
-	// está por entrar (no LEÍDO todavía en msp-app-kt): true por omisión.
+	// con 0 filas el worker reintenta. Modela el worker real, LEÍDO en
+	// msp-app-kt fd582172: VisitDao.confirmarTrasSubidaSiNoHayFotosNuevas
+	// (VisitDao.kt:305) y PendingVisitsWorker.confirmarConFotos
+	// (PendingVisitsWorker.kt:321), que estampa solo si filas > 0 (:337).
+	// True por omisión.
 	marcaCondicional bool
 	// estamparAntesDeLaMarca: solo para un control positivo. Estampa y borra
 	// las fotos que viajaron aunque el UPDATE condicional dé 0 filas.

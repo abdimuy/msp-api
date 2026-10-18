@@ -290,6 +290,18 @@ visita lleva datos (compromiso, fotos) que pueden faltar en una fila que sí exi
     por corrida, `visitas.pendientes` (conteo), `visitas.pendiente_mas_vieja_min`,
     `visitas.resguardadas`, `visitas.confirmadas_24h`, versión de app, y los cuatro permisos de §6.6.
 
+    > **Desviación (2026-10-17, decisión del coordinador, informada al dueño, que puede
+    > cambiarla):** la lista blanca cerrada rige el contenido del evento (`data`), pero el
+    > sobre de `RemoteLogger`, igual para todos los eventos de la app, sí manda el **uid del
+    > empleado como seudónimo** y el **correo del empleado**. El motivo del correo: hoy es la
+    > única medida de adopción del canario (runbook P1, paso 3, "versión por correo").
+    > `deviceInfo` (fabricante, modelo, marca, versión de Android) **se quitó** del sobre
+    > (msp-app-kt `1c62689b`). `visitas_estado` se manda solo si cambia o como latido de una
+    > hora (E-VIS-029).
+    >
+    > Nota, no tarea: en P3 se reconsidera quitar el correo junto con un tablero de adopción
+    > por uid.
+
 ### 4.3 Servidor
 
 1. **`MaxBodyBytes`** explícito en `POST /visitas` igual al tope global (`HTTP_MAX_BODY_SIZE_MB`),

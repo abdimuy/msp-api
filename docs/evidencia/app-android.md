@@ -49,10 +49,12 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 **Siguiente identificador libre: `E-APP-080`** (`E-APP-077` lo citan los
 planes de P2, `E-APP-078` la rama `feat/visitas-p1-salir` y `E-APP-079` el
-cierre del hallazgo de E-APP-076; `E-APP-076` lo tomó la Tarea 17 del plan
-de visitas P1; `E-APP-058 … E-APP-070` ya están tomados por trabajo sin fusionar aquí
-—precios, diagnóstico de envío, desempeño— en ramas de `msp-app-kt` y en los
-planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
+cierre del hallazgo de E-APP-076 en `feat/visitas-p1-hallazgo-api`;
+`E-APP-076` lo tomó la Tarea 17 del plan de visitas P1; `E-APP-058 … E-APP-070`
+ya están tomados por trabajo sin fusionar aquí —precios, diagnóstico de envío,
+desempeño— en ramas de `msp-app-kt` y en los planes; `git grep` en todas las
+ramas de los dos repos y en los árboles de trabajo, 2026-10-18: `E-APP-080`
+solo aparece como este mismo apuntador).
 
 > **Tercera tanda (2026-09-24).** `E-APP-029 … E-APP-047`. Es la primera tanda
 > con **mediciones en un aparato**: el teléfono de `javier.gil.perez@msp.com`
@@ -1938,7 +1940,7 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
 
 ### E-APP-072 · El reencolado de sesión encola 50 de 60 pendientes y no ordena: sale el orden de inserción, no `FECHA ASC` (H3)
 
-- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Nivel:** MEDIDO · **Estado:** CERRADA (2026-10-17, P1 Tarea 12); la medición de abajo es la del defecto
 - **Medido:** 2026-10-17, Robolectric + Room en memoria, prueba
   `E-APP-072 el reencolado de sesion toma 50 sin orden`. 60 visitas pendientes
   sembradas con `FECHA` descendente; `VisitsPendingSynchronizer`
@@ -1963,6 +1965,19 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   INFERIDO. Para P1 basta que no sea `FECHA ASC`.
 - **Lo usa:** P1 Tarea 12 (reencolado ordenado sin tope; la prueba se ajusta a
   esperar 60 y debe ponerse roja al volver a `take(50)`).
+- **Nota 2026-10-17: cerrada por la Tarea 12 (msp-app-kt `0fc6241f` y
+  `b2c9fcdc`).** El reencolado toma las 60 sin tope y en orden `FECHA, ID`.
+  Pruebas que lo guardan:
+  - `E-APP-072 el reencolado de sesion toma las 60 en orden FECHA ASC`
+  - `E-APP-072 encola las 60 sin tope y en el orden recibido`
+  - `E-APP-072 el reconciliador reencola las 60 pendientes en orden FECHA ID`
+  - las 2 de `VisitasParaElBarridoTest` (`el barrido de sesion lee las 60
+    pendientes en orden FECHA ID` y `el reconciliador lee por omision las 60
+    pendientes en orden FECHA ID`).
+  - **Mutante equivalente, MEDIDO:** quitar solo `CONFIRMADA_EN IS NOT NULL AND`
+    de la sentencia de la poda (`VisitDao.kt:403`) deja todo en verde, porque `NULL < x` es `NULL`
+    y la condición ya excluye esas filas. Va a la lista de equivalentes de la
+    Tarea 17 (`E-APP-076`).
 
 ### E-APP-073 · Auto Backup respalda la base de Room con reglas de ejemplo (H15)
 
@@ -2220,6 +2235,92 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   hace el `insertAll` (la foto llegaría a una visita ya confirmada).
 - **Lo usa:** P1 Tareas 18, 19 y 21.
 
+### E-APP-078 · Salir de la pantalla mientras se guarda una visita la pierde (9 de 9) y no dejaba rastro; ahora deja `visita_guardado_cancelado`
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (la pérdida sigue; solo se volvió visible)
+- **Medido:** 2026-10-18, emulador `Pixel_9_Pro` arrancado con
+  `-read-only -no-snapshot-load -dns-server 127.0.0.1` y en modo avión (ping a
+  8.8.8.8: red inalcanzable), APK devlocal `2.20.0-local+a70f1f58`, alcance
+  CLIENTE ("No estaba"). Room leído con `run-as` 25 s después de cada caso.
+  - Control positivo, sin tocar Atrás: **3 de 3** guardadas. La ubicación sin
+    fix devuelve null a 29.6–30.1 s del toque (telemetría
+    `visita_ubicacion_denegada`); la escritura (`Visit.FECHA`) cae 48–58 ms
+    después. Toda la espera es la ubicación (`RegistrarVisita.kt:109` →
+    `UbicacionDeVisitaAdapter.kt:45-47`).
+  - Atrás a 1, 3 y 6 s, tres veces cada uno: **9 de 9 perdidas**, sin
+    `Visit` y **sin ningún evento** (ni `visita_ubicacion_denegada` ni
+    `visita_no_se_guardo`). Control de la ausencia: las 6 corridas que sí
+    escribieron emitieron su evento.
+  - Atrás a ~30 s, en el borde de la escritura: 3 de 3 guardadas.
+  - Tiempos de las esperas (2026-10-18, misma configuración, prueba
+    instrumentada temporal ya borrada): `traerUsuario()` sin red sale de la
+    caché de Firestore con el documento en 18 de 18 llamadas (DEFAULT y
+    CACHE), la primera del proceso hasta 2.7 s y las demás < 0.4 s;
+    `getCurrentLocation` sin fix, null a ~30 s (34.0 s en la prueba), nunca
+    colgada; con fix, 0.04–11.1 s; con la app en fondo, null en < 0.2 s
+    (permiso solo de primer plano).
+- **Mecanismo (LEÍDO; líneas en msp-app-kt 3b8dea08):** el guardado corre en
+  `viewModelScope` (`RegistrarVisitaViewModel.kt:955-972`); la cancelación llega mientras se
+  espera la ubicación, ANTES de la escritura. La escritura misma ya va en
+  `withContext(NonCancellable)` (`RegistroDeVisitaAdapter.kt:174-186`) y toca
+  `Visit`, `sales` (`updateTotal` con 0.0, `ESTADO_COBRANZA`,
+  `DIA_TEMPORAL_COBRANZA`), `visita_recomendaciones`, `visita_imagenes` y el
+  encolado.
+- **Lo que cambió (msp-app-kt `feat/visitas-p1-salir`):** la conducta **no**
+  cambia. `RegistrarVisita` atrapa la `CancellationException`, anota
+  `visita_guardado_cancelado` (`escritas`, `cuentas`, `fase` =
+  `ubicacion`|`cuentas`), emite `visita_parcial_por_cuenta` con
+  `resultado=CANCELADO` si se cortó entre cuentas, y relanza **la misma
+  instancia**. Como el puerto `Telemetry` termina en `StubTelemetrySink` y no
+  sale del teléfono, el aviso va también por `TelemetriaDeVisitas`
+  (`RemoteLogger`): evento `visitas_guardado_cancelado` con
+  `visitas.guardado_cancelado.{escritas,cuentas,en_ubicacion}`, solo conteos.
+- **Pruebas (JVM, MEDIDO 2026-10-18):** `RegistrarVisitaTest` (5 casos
+  `E-APP-078 …`) y, sobre Room real, `GuardadoDeVisitaCanceladoTest` (4) y
+  `GuardadoDeVisitaFilasIdenticasTest` (1). Rojas al revertir: quitar el
+  reporte (6 rojas), quitar el parcial (3), relanzar otra instancia (3),
+  anular el cableado (1). La de filas idénticas compara todas las columnas de
+  `Visit` y `sales` contra la salida de la misma prueba con el código de la
+  base 3b8dea08; control positivo: alterar un carácter de la foto la pone
+  roja. Medido además en JVM: una cancelación dentro del bloque
+  `NonCancellable` de la primera cuenta deja esa cuenta completa y encolada, y
+  se observa al empezar la segunda (k=1 de 2).
+- **C1 de la compuerta DESPUÉS (MEDIDO por el revisor, 2026-10-18):** en el
+  primer commit, el `reportarParcial` del `catch` de la cancelación en
+  `registrarUnaPorCuenta` iba sin `try`; si la telemetría lanzaba
+  (`DurableTelemetry.error` inserta en Room de forma síncrona), su excepción
+  reemplazaba a la cancelación y se saltaba el aviso. Corregido en un commit
+  aparte: va envuelto como `reportarCancelado`. Prueba
+  `E-APP-078 telemetria rota con parcial entre cuentas relanza la misma
+  instancia`, roja al revertir el `try` (29 pruebas, 1 falla) y verde con él.
+- **Volumen:** el evento **no tiene tope**. Lo acota la mano del cobrador
+  (uno por guardado abandonado). INFERIDO: decenas al día en la flota; se
+  vuelve MEDIDO contando `visitas_guardado_cancelado` en Firestore la primera
+  semana.
+- **Fuera de alcance:** matar la app, quitarla de recientes, `DeviceBlocked`
+  y `VersionBlocked` (`popUpTo(0)`). Ahí no corre ningún `catch`; solo la
+  telemetría de cancelación cubre el caso de Atrás.
+- **El arreglo completo** va en la tarea aparte de abono y venta local, con
+  el diseño v3 (D1–D10: usuario leído una vez con tope y caché, tope de
+  ubicación, Atrás bloqueado mientras se guarda, `finally` que suelta el
+  guard) y los dos ajustes de la tercera compuerta: la consulta a la caché
+  dentro del presupuesto o con un tope total, y el tope de ubicación en
+  12–15 s.
+- **Notas para esa tarea:** con un scope de aplicación, el
+  `UPDATE sales SET ESTADO_COBRANZA` de una visita que termina tarde puede
+  pisar a otro escritor que ya cambió la fila; y al reingresar a la pantalla
+  con un guardado en vuelo puede quedar una doble visita.
+- **Mismo patrón (solo nota):** garantías (`CreateGuaranteeViewModel.kt:82`
+  y `GuaranteesViewModel.kt:162/175`) escriben en `viewModelScope` sin
+  protección. El abono (`RegistroDeAbonoAdapter.kt:160-161`, Firestore antes
+  del `NonCancellable` de :203) y la venta local
+  (`NewLocalSaleViewModel.kt:237`, cuatro tablas sin transacción) van en la
+  tarea aparte. LEÍDO por un subagente, no reverificado línea por línea.
+- **Sin verificar:** por qué T18 midió ~9 s de guardado y aquí ~30 s; la
+  ubicación con red y sin GPS; `traerUsuario()` con red degradada (con red,
+  la variante devlocal alcanza el API de dev en `10.0.2.2` y podría escribir).
+- **Lo usa:** P1 (visitas); tarea aparte de abono y venta local.
+
 ### E-APP-079 · El barrido de la conciliación inversa rescata la foto que entra a una visita ya confirmada (cierra el hallazgo de E-APP-076)
 
 - **Nivel:** MEDIDO (simulación Kotlin con el worker real y Room en memoria; pruebas de unidad y de adaptador) · **Estado:** VIGENTE
@@ -2418,3 +2519,46 @@ afirmación.
    no sale del teléfono. Sin una cuenta que llegue al servidor no hay forma de
    saber, después del hecho, si una corrida borró tres filas o tres mil — y ése
    es exactamente el dato que hace falta para poner la cota de E-APP-014.
+
+---
+
+### Adenda a E-APP-063 · `envio_fallido` manda una huella de la fila, no el UUID (2026-10-18, revisión de la Tarea 14 de visitas P1)
+
+> La entrada E-APP-063 vive hoy en el registro sin confirmar del checkout
+> principal (`### E-APP-063 · envio_diagnostico (Room v34) es tabla nueva…`);
+> esta adenda se escribe aparte para no pisarla y se junta con ella al fusionar.
+
+- **Cambio (msp-app-kt `b4995f9a`, rama `feat/visitas-p1-t14`):** el evento de
+  telemetría `envio_fallido` (`RegistradorDeEnvioDiagnostico.escribir`) llevaba
+  `fila_id` con el UUID crudo del pago o de la visita. Ahora lleva
+  `fila_huella` = **los primeros 12 caracteres hex de SHA-256 del id en
+  minúsculas, codificado en UTF-8** (`huellaDeFila`). Decisión del
+  coordinador, 2026-10-17 (opción b), informada al dueño.
+- **Vector de prueba:** `6f1c2a3b-0000-4000-8000-00000000000a` →
+  `2bc2aa3fac32` (también en mayúsculas: se pasa a minúsculas antes de
+  hashear). Lo fija `RegistradorDeEnvioDiagnosticoTest` "E-APP-063 la huella es
+  SHA-256 en minusculas truncado a 12 hex"; "E-APP-063 el evento nunca lleva el
+  UUID crudo" se pone roja si el evento vuelve a llevar el id.
+- **Cómo encuentra la oficina la fila:** con el `fila_huella` y el `tipo`
+  (`pago`/`visita`) del evento, y el `userId` del sobre para acotar al
+  cobrador, se toman los UUID candidatos del servidor (por ejemplo los de
+  `MSP_PAGOS_RECIBIDOS` o `MSP_VISITAS` del cobrador en la ventana del evento)
+  y se hashea cada uno con la misma función:
+
+  ```sh
+  printf '%s' "6f1c2a3b-0000-4000-8000-00000000000a" | tr 'A-F' 'a-f' | shasum -a 256 | cut -c1-12
+  # 2bc2aa3fac32
+  ```
+
+  Una fila que el servidor nunca recibió no aparece entre los candidatos; para
+  ella hace falta el teléfono (depurador remoto: `envio_diagnostico` guarda el
+  id completo en Room).
+- **Qué no es:** anonimización criptográfica. 12 hex son 48 bits y el espacio
+  de UUID de un cobrador es chico: quien tenga los candidatos encuentra la
+  fila. Evita que el id crudo salga del teléfono en el evento.
+- **Consumidores revisados (2026-10-17):** grep de `fila_id` y `envio_fallido` en
+  todas las ramas de msp-app-kt, msp-api, sistema-cobro-web y sys_msp_backend:
+  solo el productor (`RegistradorDeEnvioDiagnostico.kt:95`, control positivo).
+- **Pendiente:** hoy la huella solo se calcula en el teléfono. Si se calcula
+  también en Go, hace falta un caso compartido Go↔Kotlin con este vector.
+
