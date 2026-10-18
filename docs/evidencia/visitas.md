@@ -43,13 +43,15 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-030`.** (`E-VIS-029` es de la revisión
+**Siguiente identificador libre: `E-VIS-045`.** (`E-VIS-043` y `E-VIS-044` son
+de la Tarea 7 de P2, 2026-10-18. `E-VIS-030`…`E-VIS-042` viven en otras ramas
+de P1/P2 y no están en este archivo todavía; verificado con `git grep` en todas
+las ramas el 2026-10-18. Lo anterior: `E-VIS-029` es de la revisión
 de la Tarea 14, 2026-10-18. `E-VIS-018` lo reserva el
 plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
 y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 `E-VIS-023` sin asignar por el coordinador, `E-VIS-027` de la Tarea 16,
-`E-VIS-028` de la Tarea 13;
-verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
+`E-VIS-028` de la Tarea 13.)
 
 ---
 
@@ -1470,6 +1472,59 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   durante la primera semana del canario, comparado con el número de teléfonos
   activos.
 - **Lo usa:** P1 Tarea 14; spec §12-5.
+
+### E-VIS-043 · Una transacción de lectura-escritura abierta entre sentencias se ve con `MON$STATE = 0`, no 1
+
+- **Nivel:** MEDIDO (base desechable restaurada del artefacto, FB 4.0.2) ·
+  **Estado:** VIGENTE · confirmado por el revisor independiente de la Tarea 7
+- **Medido:** 2026-10-18, contenedor desechable `msp-vis-p2-t07-desechable`
+  (artefacto `msp-test-db.fbk.gz` + migraciones 47–68), prueba
+  `visitasfb.TestE2E_Estampa_DentroDeLaTransaccion_EVIS043`. Con el repo dentro
+  de su transacción (después de la lectura trivial), una consulta sin filtro de
+  estado desde otra conexión devolvió:
+  `1040 estado=0 ro=0 att=106` (la del repo, ociosa entre sentencias),
+  `1043 estado=1 ro=0 att=109` (la propia consulta, ejecutando), y otras dos
+  ociosas (`estado=0`). Con `MON$STATE = 1` la prueba **no** veía la
+  transacción del repo (mapa vacío); con `MON$STATE IN (0, 1)` sí (p. ej.
+  `1077` iniciada 4 ms antes del `now`).
+- **Control positivo:** la propia consulta aparece con `MON$STATE = 1`: el
+  filtro distingue "ejecutando" de "abierta"; y al leer el reloj antes de
+  abrir la transacción (mutación R3) la prueba se pone roja.
+- **Consecuencia:** un filtro `MON$STATE = 1` no ve las transacciones abiertas
+  ociosas, que son justo las que pueden confirmar tarde. El spec §5.4.4-1
+  copia ese filtro de la marca de pagos.
+- **Referencia cruzada:** **E-COB-033** (`docs/evidencia/cobranza.md` de la rama
+  `docs/cobranza-watermark-mon-state`): la misma causa en el watermark de pagos
+  (`internal/cobranza/infra/ventfb/watermark.go:71`), MEDIDA en FB 4.0.2 y
+  5.0.3 por otra compuerta. No se arregla aquí (capa 2).
+- **Nota para la Tarea 9:** la marca segura de visitas **no** usa
+  `MON$STATE = 1`. Debe contar como abiertas las transacciones de
+  lectura-escritura en estado 0 y 1 (distintas de la propia), con
+  `MON$TIMESTAMP` crudo y `.UTC()` (E-VIS-019).
+- **Lo usa:** P2 Tarea 7 (prueba de la estampa), P2 Tarea 9 (marca segura).
+
+### E-VIS-044 · En el artefacto de pruebas, `COBRADOR_ID`, `FORMA_COBRO_ID`, `LAT`, `LNG` y `ZONA_CLIENTE_ID` de `MSP_VISITAS` son NOT NULL
+
+- **Nivel:** MEDIDO (artefacto) · **Estado:** VIGENTE · dev y producción PENDIENTE
+- **Leído:** `000047_create_msp_visitas.up.sql` declara esas cinco columnas
+  nulables, pero solo crea la tabla si no existe (E-VIS-021): donde ya existía,
+  manda la definición heredada.
+- **Medido:** 2026-10-18, base desechable del artefacto `msp-test-db.fbk.gz`:
+  `RDB$RELATION_FIELDS.RDB$NULL_FLAG = 1` en las cinco (y en `ID`, `COBRADOR`,
+  `FECHA`, `TIPO_VISITA`, `CLIENTE_ID`); un `INSERT` con `LAT` nulo falla con
+  `validation error for column "MSP_VISITAS"."LAT", value "*** null ***"`.
+  `TestE2E_Lectura_ColumnasNulasDeFilasLegadas` registra
+  `columnas que admiten NULL en esta base: []` y se salta.
+- **Control positivo:** la misma consulta de catálogo da `<null>` (nulable) en
+  `NOTA`, `IMPTE_DOCTO_CC_ID` y las siete columnas de la 000067.
+- **Consecuencia:** la premisa del plan (Tarea 7, paso 3: "la tabla los permite
+  nulos") sale del texto de la migración, no de la tabla. El repo los escanea
+  como nulables de todos modos (defensa: no cuesta nada y una fila rara no
+  tumba una página); la lectura de una fila con esos campos en NULL quedó sin
+  ejercer.
+- **Qué lo volvería MEDIDO en dev y producción:** la misma consulta de
+  `RDB$RELATION_FIELDS` (solo lectura) en las dos bases.
+- **Lo usa:** P2 Tarea 7 (escaneo de filas legadas), Tarea 10 (canal de bajada).
 
 ---
 
