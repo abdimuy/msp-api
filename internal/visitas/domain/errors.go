@@ -121,6 +121,68 @@ var (
 		"imagen no encontrada",
 	)
 
+	// ─── Compromiso (promesa y cita, spec §5.2.2) ──────────────────────────.
+
+	// ErrFechaCivilInvalida: la cadena no es exactamente "YYYY-MM-DD" con un
+	// día que existe. Interno de ParseFechaCivil; los bloques lo traducen al
+	// código de su campo (ErrVisitaPromesaFechaInvalida, ErrVisitaCitaInvalida).
+	ErrFechaCivilInvalida = apperror.NewValidation(
+		"fecha_civil_invalida",
+		"la fecha no es válida",
+	)
+
+	// ErrHoraCivilInvalida: la cadena no es exactamente "HH:MM" en 00:00–23:59.
+	ErrHoraCivilInvalida = apperror.NewValidation(
+		"hora_civil_invalida",
+		"la hora no es válida",
+	)
+
+	// ErrVisitaPromesaFechaInvalida: promesa_fecha no es "YYYY-MM-DD" válida.
+	ErrVisitaPromesaFechaInvalida = apperror.NewValidation(
+		"visita_promesa_fecha_invalida",
+		"la fecha de la promesa no es válida",
+	)
+
+	// ErrVisitaPromesaIncompleta: llegó algún promesa_* sin promesa_fecha
+	// (DA-16: una promesa sin fecha no es compromiso).
+	ErrVisitaPromesaIncompleta = apperror.NewValidation(
+		"visita_promesa_incompleta",
+		"la promesa necesita fecha",
+	)
+
+	// ErrVisitaPromesaMontoInvalido: promesa_monto_centavos <= 0.
+	ErrVisitaPromesaMontoInvalido = apperror.NewValidation(
+		"visita_promesa_monto_invalido",
+		"el monto prometido debe ser mayor a cero",
+	)
+
+	// ErrVisitaPromesaVentaInvalida: promesa_venta_id <= 0.
+	ErrVisitaPromesaVentaInvalida = apperror.NewValidation(
+		"visita_promesa_venta_invalida",
+		"la venta de la promesa no es válida",
+	)
+
+	// ErrVisitaCitaIncompleta: llegó cita_hora sin cita_fecha.
+	ErrVisitaCitaIncompleta = apperror.NewValidation(
+		"visita_cita_incompleta",
+		"la hora de la cita necesita fecha",
+	)
+
+	// ErrVisitaCitaInvalida: cita_fecha o cita_hora mal formadas.
+	ErrVisitaCitaInvalida = apperror.NewValidation(
+		"visita_cita_invalida",
+		"la fecha u hora de la cita no es válida",
+	)
+
+	// ErrVisitaCompromisoDistinto: reenvío del mismo id con un bloque presente
+	// en el servidor y DISTINTO en la petición (tabla 5.2.3). 422 y no 409 por
+	// DA-1: un 409 el teléfono lo reintenta para siempre; con 422 suelta, la
+	// petición queda resguardada y la oficina decide.
+	ErrVisitaCompromisoDistinto = apperror.NewValidation(
+		"visita_compromiso_distinto",
+		"esta visita ya tiene otro compromiso registrado",
+	)
+
 	// ─── Imagen (hija de Visita) ───────────────────────────────────────────.
 
 	// ErrImagenIDRequerido is returned when the imagen UUID is the zero value.
