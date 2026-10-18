@@ -43,7 +43,8 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-029`.** (`E-VIS-018` lo reserva el
+**Siguiente identificador libre: `E-VIS-030`.** (`E-VIS-029` es de la revisión
+de la Tarea 14, 2026-10-18. `E-VIS-018` lo reserva el
 plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
 y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 `E-VIS-023` sin asignar por el coordinador, `E-VIS-027` de la Tarea 16,
@@ -1429,6 +1430,41 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   arreglo.
 - **Sin verificar:** en un teléfono.
 - **Lo usa:** P1 Tarea 13.
+
+---
+
+### E-VIS-029 · Sin límite, `visitas_estado` serían ~5,500 escrituras diarias a Firestore en la flota; con el límite, a lo más 24 por teléfono más los cambios (P1 Tarea 14)
+
+- **Nivel:** INFERIDO · **Estado:** VIGENTE (límite en msp-app-kt `556d7751`, rama `feat/visitas-p1-t14`)
+- **Leído (2026-10-17, msp-app-kt `feat/visitas-p1-t14`):** `VisitsReconcileWorker`
+  corre cada 15 min (`VISITS_RECONCILE_PERIOD_MINUTES = 15L`,
+  `WorkManagerUtils.kt:314`) y, desde la Tarea 14, manda `visitas_estado` por
+  `RemoteLogger.logEvent`, que hace un `add` en `app_events` por evento.
+- **Cuenta (INFERIDO):** 96 corridas al día por teléfono × 57 teléfonos
+  (flota de la 2.17.2, "37 de 57", memoria del despliegue del 2026-08-16) =
+  **5,472 escrituras al día** sin límite. Contra el plan gratuito de Firestore
+  (20,000 escrituras al día) son ~27 %, de un solo evento.
+- **Comparación (LEÍDO, grep 2026-10-17):** el resto de los emisores de
+  `RemoteLogger` en `app/src/main` escribe ante eventos (inicio de sesión de
+  sync, acciones de venta, errores, sync terminado, gemelos colapsados,
+  instantánea del reporte al abrirlo); ninguno escribe por reloj. Control
+  positivo: el mismo grep encuentra `TelemetriaDeVisitas.emitir` como el único
+  emisor periódico.
+- **Límite puesto:** `LimitadorDeEstadoDeVisitas` manda `visitas_estado` solo si
+  cambia el contenido (sin contar `visitas.pendiente_mas_vieja_min`) o, sin
+  cambio, como latido cada hora: techo de **24 al día por teléfono** más los
+  cambios reales (≤ 1,368 latidos al día en 57 teléfonos). La alerta §12-5
+  ("teléfono sin reporte > 24 h") sigue sirviendo. La memoria vive en
+  `SharedPreferences` `visitas_telemetria`, fuera del respaldo.
+- **Pruebas que lo guardan:** `LimitadorDeEstadoDeVisitasTest` "un dia sin
+  cambios manda a lo mas un latido por hora" (96 corridas → 24 envíos) y
+  `EstadoDeEnvioDeVisitasTest` "sin cambios no se vuelve a mandar en la
+  siguiente corrida"; las dos se ponen rojas al quitar el límite o el latido.
+- **Qué lo volvería MEDIDO:** el conteo diario de `app_events` con
+  `eventName = visitas_estado` en la consola de Firestore (uso por colección)
+  durante la primera semana del canario, comparado con el número de teléfonos
+  activos.
+- **Lo usa:** P1 Tarea 14; spec §12-5.
 
 ---
 

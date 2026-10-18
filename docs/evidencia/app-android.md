@@ -2101,3 +2101,46 @@ afirmación.
    no sale del teléfono. Sin una cuenta que llegue al servidor no hay forma de
    saber, después del hecho, si una corrida borró tres filas o tres mil — y ése
    es exactamente el dato que hace falta para poner la cota de E-APP-014.
+
+---
+
+### Adenda a E-APP-063 · `envio_fallido` manda una huella de la fila, no el UUID (2026-10-18, revisión de la Tarea 14 de visitas P1)
+
+> La entrada E-APP-063 vive hoy en el registro sin confirmar del checkout
+> principal (`### E-APP-063 · envio_diagnostico (Room v34) es tabla nueva…`);
+> esta adenda se escribe aparte para no pisarla y se junta con ella al fusionar.
+
+- **Cambio (msp-app-kt `b4995f9a`, rama `feat/visitas-p1-t14`):** el evento de
+  telemetría `envio_fallido` (`RegistradorDeEnvioDiagnostico.escribir`) llevaba
+  `fila_id` con el UUID crudo del pago o de la visita. Ahora lleva
+  `fila_huella` = **los primeros 12 caracteres hex de SHA-256 del id en
+  minúsculas, codificado en UTF-8** (`huellaDeFila`). Decisión del
+  coordinador, 2026-10-17 (opción b), informada al dueño.
+- **Vector de prueba:** `6f1c2a3b-0000-4000-8000-00000000000a` →
+  `2bc2aa3fac32` (también en mayúsculas: se pasa a minúsculas antes de
+  hashear). Lo fija `RegistradorDeEnvioDiagnosticoTest` "E-APP-063 la huella es
+  SHA-256 en minusculas truncado a 12 hex"; "E-APP-063 el evento nunca lleva el
+  UUID crudo" se pone roja si el evento vuelve a llevar el id.
+- **Cómo encuentra la oficina la fila:** con el `fila_huella` y el `tipo`
+  (`pago`/`visita`) del evento, y el `userId` del sobre para acotar al
+  cobrador, se toman los UUID candidatos del servidor (por ejemplo los de
+  `MSP_PAGOS_RECIBIDOS` o `MSP_VISITAS` del cobrador en la ventana del evento)
+  y se hashea cada uno con la misma función:
+
+  ```sh
+  printf '%s' "6f1c2a3b-0000-4000-8000-00000000000a" | tr 'A-F' 'a-f' | shasum -a 256 | cut -c1-12
+  # 2bc2aa3fac32
+  ```
+
+  Una fila que el servidor nunca recibió no aparece entre los candidatos; para
+  ella hace falta el teléfono (depurador remoto: `envio_diagnostico` guarda el
+  id completo en Room).
+- **Qué no es:** anonimización criptográfica. 12 hex son 48 bits y el espacio
+  de UUID de un cobrador es chico: quien tenga los candidatos encuentra la
+  fila. Evita que el id crudo salga del teléfono en el evento.
+- **Consumidores revisados (2026-10-17):** grep de `fila_id` y `envio_fallido` en
+  todas las ramas de msp-app-kt, msp-api, sistema-cobro-web y sys_msp_backend:
+  solo el productor (`RegistradorDeEnvioDiagnostico.kt:95`, control positivo).
+- **Pendiente:** hoy la huella solo se calcula en el teléfono. Si se calcula
+  también en Go, hace falta un caso compartido Go↔Kotlin con este vector.
+
