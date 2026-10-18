@@ -32,11 +32,21 @@
 #                      4, 3, 2 o 1 si algún día pasa de 10,000 filas).
 #
 # Contenedor y base FIJOS: mueblera-firebird y /firebird/data/MUEBLERA.FDB.
-# Ni el entorno ni el .env los desvían: si traen otro valor, el guion se
-# detiene (medido por el revisor: con FB_DATABASE=servidor-prod:/x/BASE.FDB
-# la versión anterior corría isql contra esa base remota). Una FB_DATABASE con
-# «:» (host remoto) se rechaza siempre. El .env solo se carga desde dentro del
-# repositorio.
+# Nada los desvía (medido por el revisor en versiones anteriores: un
+# FB_DATABASE en el entorno, un .env con «prueba=1», un MAKEFILES con
+# override y un .env que era enlace a otro archivo llevaron isql o gbak a otra
+# base). Por eso:
+#   - el guion NO ejecuta el .env: lee con grep solo FB_USER y FB_PASSWORD;
+#   - el .env tiene que ser $RAIZ/.env, archivo regular, no enlace (realpath
+#     del archivo mismo), y cada renglón tiene que ser comentario, vacío o
+#     CLAVE=valor sin «$», «`» ni «\»; el Makefile hace «include .env» y
+#     cualquier otra cosa sería sintaxis de make;
+#   - el .env no puede traer PATH, SHELL, MAKE*, GNUMAKEFLAGS, FB_CONTAINER ni
+#     un FB_DATABASE distinto del fijo;
+#   - make y docker se llaman con «env -i» (PATH mínimo, sin MAKEFILES,
+#     MAKEFLAGS ni GNUMAKEFLAGS), por ruta absoluta, con contenedor y base en
+#     la línea de comandos de make;
+#   - una FB_DATABASE con «:» (host remoto) se rechaza siempre.
 #
 # Variables:
 #   FB_SNAPSHOTS_DIR  /Volumes/M2-1TB/Developer/msp-api/data/firebird-snapshots
@@ -44,14 +54,15 @@
 #                     borre con él. Es la ruta que fija el arreglo del Makefile
 #                     (fix/makefile-migrate-bail); mientras no esté fusionado,
 #                     este guion la pasa a make por línea de comandos.
-#   FB_USER, FB_PASSWORD  los del .env (SYSDBA / masterkey en dev).
 #   MSP_GUION_PRUEBA=1    SOLO para la prueba automática (docker y make
-#                     falsos): permite FB_CONTAINER, FB_DATABASE y ENV_FILE
-#                     propios. Nunca se usa a mano.
+#                     falsos): permite FB_CONTAINER y FB_DATABASE propios
+#                     (sin «:»). Se lee una vez del entorno y queda readonly.
+#                     Nunca se usa a mano.
 
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly RAIZ
 cd "$RAIZ"
 
 alto() { # $1 = motivo
@@ -59,60 +70,73 @@ alto() { # $1 = motivo
   exit 1
 }
 
-CONTENEDOR_FIJO=mueblera-firebird
-BASE_FIJA=/firebird/data/MUEBLERA.FDB
-prueba=0
-[[ "${MSP_GUION_PRUEBA:-}" == "1" ]] && prueba=1
+readonly CONTENEDOR_FIJO=mueblera-firebird
+readonly BASE_FIJA=/firebird/data/MUEBLERA.FDB
+if [[ "${MSP_GUION_PRUEBA:-}" == "1" ]]; then readonly PRUEBA=1; else readonly PRUEBA=0; fi
 
-# fijos_o_alto <origen>: sin la bandera de prueba, contenedor y base solo
-# pueden valer lo fijo. Se revisa antes y después de cargar el .env, para que
-# ninguno de los dos los desvíe.
-fijos_o_alto() {
-  [[ $prueba -eq 1 ]] && return 0
-  [[ "${FB_CONTAINER:-$CONTENEDOR_FIJO}" == "$CONTENEDOR_FIJO" ]] \
-    || alto "FB_CONTAINER=$FB_CONTAINER ($1): este guion solo corre contra $CONTENEDOR_FIJO"
-  [[ "${FB_DATABASE:-$BASE_FIJA}" == "$BASE_FIJA" ]] \
-    || alto "FB_DATABASE=$FB_DATABASE ($1): este guion solo corre contra $BASE_FIJA"
-}
-fijos_o_alto "entorno"
-
-ENV_FILE="${ENV_FILE:-$RAIZ/.env}"
-if [[ $prueba -eq 0 && -e "$ENV_FILE" ]]; then
-  env_real="$(cd "$(dirname "$ENV_FILE")" && pwd -P)/$(basename "$ENV_FILE")"
-  case "$env_real" in
-    "$RAIZ"/*) ;;
-    *) alto "ENV_FILE fuera del repositorio: $ENV_FILE" ;;
-  esac
-fi
-if [[ -f "$ENV_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$ENV_FILE"
-  set +a
-fi
-
-fijos_o_alto "$ENV_FILE"
-if [[ $prueba -eq 0 ]]; then
-  FB_CONTAINER="$CONTENEDOR_FIJO"
-  FB_DATABASE="$BASE_FIJA"
+# ── contenedor y base ─────────────────────────────────────────────────────
+if [[ $PRUEBA -eq 1 ]]; then
+  contenedor="${FB_CONTAINER:-$CONTENEDOR_FIJO}"
+  base="${FB_DATABASE:-$BASE_FIJA}"
 else
-  FB_CONTAINER="${FB_CONTAINER:-$CONTENEDOR_FIJO}"
-  FB_DATABASE="${FB_DATABASE:-$BASE_FIJA}"
+  [[ "${FB_CONTAINER:-$CONTENEDOR_FIJO}" == "$CONTENEDOR_FIJO" ]] \
+    || alto "FB_CONTAINER=$FB_CONTAINER en el entorno: este guion solo corre contra $CONTENEDOR_FIJO"
+  [[ "${FB_DATABASE:-$BASE_FIJA}" == "$BASE_FIJA" ]] \
+    || alto "FB_DATABASE=$FB_DATABASE en el entorno: este guion solo corre contra $BASE_FIJA"
+  contenedor="$CONTENEDOR_FIJO"
+  base="$BASE_FIJA"
 fi
-[[ "$FB_DATABASE" != *:* ]] || alto "FB_DATABASE con host (lleva «:»): $FB_DATABASE"
-export FB_CONTAINER FB_DATABASE
+[[ "$base" != *:* ]] || alto "FB_DATABASE con host (lleva «:»): $base"
+readonly FB_CONTAINER="$contenedor" FB_DATABASE="$base"
+
+# ── .env: se valida y se lee, nunca se ejecuta ────────────────────────────
+readonly ENV_REPO="$RAIZ/.env"
+[[ -e "$ENV_REPO" ]] || alto "no hay $ENV_REPO (el Makefile lo incluye)"
+[[ ! -L "$ENV_REPO" ]] || alto "$ENV_REPO es un enlace; tiene que ser un archivo del repositorio"
+[[ "$(realpath "$ENV_REPO")" == "$ENV_REPO" ]] || alto "$ENV_REPO no resuelve a sí mismo"
+[[ -f "$ENV_REPO" ]] || alto "$ENV_REPO no es un archivo regular"
+if malos="$(grep -nvE '^[[:space:]]*(#.*)?$|^[A-Z][A-Z0-9_]*=[^$`\\]*$' "$ENV_REPO")"; then
+  alto ".env con renglones que no son CLAVE=valor simple (renglones: $(cut -d: -f1 <<<"$malos" | tr '\n' ' '))"
+fi
+if grep -qE '^(PATH|SHELL|MAKE[A-Z0-9_]*|GNUMAKEFLAGS|FB_CONTAINER)=' "$ENV_REPO"; then
+  alto ".env define PATH, SHELL, MAKE*, GNUMAKEFLAGS o FB_CONTAINER"
+fi
+if grep -E '^FB_DATABASE=' "$ENV_REPO" | grep -qvxF "FB_DATABASE=$BASE_FIJA"; then
+  alto ".env trae un FB_DATABASE distinto de $BASE_FIJA"
+fi
+# valor_env <CLAVE>: último valor de la clave, sin comillas que lo envuelvan.
+valor_env() {
+  local v
+  v="$(grep -E "^$1=" "$ENV_REPO" | tail -n 1 | cut -d= -f2-)" || true
+  v="${v%$'\r'}"
+  if [[ "$v" =~ ^\"(.*)\"$ || "$v" =~ ^\'(.*)\'$ ]]; then v="${BASH_REMATCH[1]}"; fi
+  printf '%s' "$v"
+}
+fb_user="$(valor_env FB_USER)"
+fb_password="$(valor_env FB_PASSWORD)"
+readonly FB_USER="${fb_user:-SYSDBA}" FB_PASSWORD="${fb_password:-masterkey}"
+
+# ── make y docker, aislados ───────────────────────────────────────────────
+unset MAKEFILES MAKEFLAGS GNUMAKEFLAGS
+DOCKER_BIN="$(command -v docker)" || alto "no encuentro docker"
+MAKE_BIN="$(command -v make)" || alto "no encuentro make"
+readonly DOCKER_BIN MAKE_BIN
+# PATH mínimo: los directorios de docker y make (las recetas del Makefile
+# llaman a docker) más /usr/bin:/bin.
+PATH_MIN="$(dirname "$DOCKER_BIN"):$(dirname "$MAKE_BIN"):/usr/bin:/bin"
+readonly PATH_MIN
+docker_() { env -i PATH="$PATH_MIN" HOME="$HOME" "$DOCKER_BIN" "$@"; }
+make_() { env -i PATH="$PATH_MIN" HOME="$HOME" "$MAKE_BIN" "$@"; }
 
 # Depende de fix/makefile-migrate-bail: ahí el Makefile toma esta misma ruta.
-FB_SNAPSHOTS_DIR="${FB_SNAPSHOTS_DIR:-/Volumes/M2-1TB/Developer/msp-api/data/firebird-snapshots}"
-FB_USER="${FB_USER:-SYSDBA}"
-FB_PASSWORD="${FB_PASSWORD:-masterkey}"
-ISQL=/usr/local/firebird/bin/isql
-SNAPSHOT=antes-000067
-TOPE_FILAS_POR_TANDA=10000
-# make recibe contenedor y base por línea de comandos: así ni el entorno ni
-# el Makefile los cambian.
-MAKE_FB=(FB_CONTAINER="$FB_CONTAINER" FB_DATABASE="$FB_DATABASE" FB_SNAPSHOTS_DIR="$FB_SNAPSHOTS_DIR")
-RESTAURAR="cd $(printf '%q' "$RAIZ") && make fb-restore NAME=$SNAPSHOT $(printf '%q ' "${MAKE_FB[@]}")"
+readonly FB_SNAPSHOTS_DIR="${FB_SNAPSHOTS_DIR:-/Volumes/M2-1TB/Developer/msp-api/data/firebird-snapshots}"
+readonly ISQL=/usr/local/firebird/bin/isql
+readonly SNAPSHOT=antes-000067
+readonly TOPE_FILAS_POR_TANDA=10000
+# make recibe contenedor y base por línea de comandos.
+readonly MAKE_FB=(FB_CONTAINER="$FB_CONTAINER" FB_DATABASE="$FB_DATABASE" FB_SNAPSHOTS_DIR="$FB_SNAPSHOTS_DIR")
+RESTAURAR="cd $(printf '%q' "$RAIZ") && env -u MAKEFILES -u MAKEFLAGS -u GNUMAKEFLAGS make fb-restore NAME=$SNAPSHOT $(printf '%q ' "${MAKE_FB[@]}")"
+readonly RESTAURAR
 
 ya_detuve=0
 horas=24
@@ -137,8 +161,8 @@ alto_con_restauracion() { # $1 = motivo
 
 # isql_archivo <archivo local> <nombre en el contenedor> <salida local>
 isql_archivo() {
-  docker cp "$1" "$FB_CONTAINER:/tmp/$2"
-  docker exec "$FB_CONTAINER" "$ISQL" -u "$FB_USER" -p "$FB_PASSWORD" -ch UTF8 \
+  docker_ cp "$1" "$FB_CONTAINER:/tmp/$2"
+  docker_ exec "$FB_CONTAINER" "$ISQL" -u "$FB_USER" -p "$FB_PASSWORD" -ch UTF8 \
     -i "/tmp/$2" "$FB_DATABASE" >"$3" 2>&1
 }
 
@@ -169,7 +193,7 @@ echo "▶ 1/5 snapshot $SNAPSHOT en $FB_SNAPSHOTS_DIR"
 if [[ -e "$FB_SNAPSHOTS_DIR/$SNAPSHOT.fbk" ]]; then
   alto "ya existe $FB_SNAPSHOTS_DIR/$SNAPSHOT.fbk; muévelo o bórralo antes de seguir (no se aplicó nada)"
 fi
-make fb-snapshot NAME="$SNAPSHOT" "${MAKE_FB[@]}" \
+make_ fb-snapshot NAME="$SNAPSHOT" "${MAKE_FB[@]}" \
   || alto "el snapshot falló; no se aplicó nada"
 [[ -s "$FB_SNAPSHOTS_DIR/$SNAPSHOT.fbk" ]] \
   || alto "no está el snapshot $FB_SNAPSHOTS_DIR/$SNAPSHOT.fbk; no se aplicó nada"
@@ -178,7 +202,7 @@ make fb-snapshot NAME="$SNAPSHOT" "${MAKE_FB[@]}" \
 echo "▶ 2/5 make fb-migrate-up"
 salida_mig="$trabajo/migrate.log"
 rc_mig=0
-make fb-migrate-up "${MAKE_FB[@]}" >"$salida_mig" 2>&1 || rc_mig=$?
+make_ fb-migrate-up "${MAKE_FB[@]}" >"$salida_mig" 2>&1 || rc_mig=$?
 cat "$salida_mig"
 [[ $rc_mig -eq 0 ]] || alto_con_restauracion "make fb-migrate-up salió con código $rc_mig"
 if grep -q 'SQLSTATE' "$salida_mig"; then

@@ -1524,31 +1524,56 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   - `TestRellenoScript_EVIS039_*`: solo `UPDATE MSP_VISITAS SET UPDATED_AT = FECHA`,
     `--conteo` solo con SELECT bajo READ ONLY, tandas sin huecos ni solapes,
     argumentos fuera de regla rechazados.
-  - `TestAplicarDev_EVIS039_*`: `scripts/visitas-p2-aplicar-dev.sh` corrido
-    contra `docker` y `make` falsos en el `PATH` (no toca nada real): orden
-    snapshot → migraciones → conteo → relleno → catálogo; sin confirmación no
-    llama a nada; se detiene si falla el snapshot o falta su archivo, ante un
-    SQLSTATE o un código distinto de 0 en las migraciones (y muestra
-    `make fb-restore NAME=antes-000067`), ante un día de más de 10,000 filas,
-    ante un SQLSTATE en el conteo o el relleno y ante una tanda atorada.
-    Rojo al revertir: 9 mutaciones del guion, todas rojas.
-  - Segunda revisión del guion (2026-10-18, commit `afa3287`), cuatro arreglos:
-    (1) contenedor y base fijos (`mueblera-firebird`,
-    `/firebird/data/MUEBLERA.FDB`): sin `MSP_GUION_PRUEBA=1` un valor distinto
-    en el entorno o en el `.env` detiene antes de cualquier llamada (se revisa
-    antes y después de cargar el `.env`); una `FB_DATABASE` con `:` se rechaza
-    siempre; un `ENV_FILE` fuera del repositorio se rechaza; `make` recibe
-    contenedor y base por línea de comandos. El revisor había medido que con
-    `FB_DATABASE=servidor-prod:/x/BASE.FDB` la versión anterior corría isql
-    contra esa base. (2) Un `antes-000067.fbk` ya existente detiene antes del
-    snapshot. (3) La restauración impresa empieza con `cd <raíz> &&`. (4) Con
-    `--horas` < 24 el tope de 10,000 se revisa por tanda: `--conteo` con horas
-    agrupa por `EXTRACT(HOUR FROM FECHA) / horas`. Pruebas
-    `TestAplicarDev_EVIS039_SinBanderaDePruebaNoSeDesvia` (un caso por desvío,
-    con control positivo sin bandera ni desvío), `_SnapshotViejoDetiene`,
-    `_RestauracionEmpiezaConCdALaRaiz` y `_ConHorasElTopeEsPorTanda`. Rojo al
-    revertir: 13 mutaciones, todas rojas (dos salieron verdes la primera vez
-    porque la prueba mezclaba dos desvíos; se separaron y quedaron rojas).
+  - `TestAplicarDev_EVIS039_*` (estado en `HEAD` de la rama): cada corrida
+    arma un repositorio temporal con una copia del guion, del generador, de
+    la consulta de catálogo y un `.env` propio, y pone `docker` y `make`
+    falsos al frente del `PATH`; no toca nada real. Lo que cubren, y nada más:
+    - orden snapshot → migraciones → conteo → relleno → catálogo; sin la
+      palabra `detenido` (ni `--ya-detuve-api`) no hay ninguna llamada;
+    - alto si falla el snapshot, si falta su archivo o si ya existía uno con
+      el mismo nombre; ante un SQLSTATE o un código distinto de 0 en las
+      migraciones, con la restauración `cd <raíz> && env -u MAKEFILES -u
+      MAKEFLAGS -u GNUMAKEFLAGS make fb-restore NAME=antes-000067 …`; ante una
+      tanda (o un día, con 24 h) de más de 10,000 filas; ante un SQLSTATE en
+      el conteo o el relleno; ante una tanda atorada o sin tandas;
+    - con `--horas` < 24, el conteo que se manda agrupa por
+      `EXTRACT(HOUR FROM FECHA) / horas`;
+    - sin llamada ninguna y con ALTO: `FB_DATABASE` o `FB_CONTAINER` distintos
+      en el entorno; `FB_DATABASE` con `:` aun con `MSP_GUION_PRUEBA=1`; un
+      `.env` con otro `FB_DATABASE`, con `FB_CONTAINER`, con `PATH`, con un
+      renglón `override …` o con `$(shell …)` (y el archivo que ese `$(shell)`
+      crearía no aparece: el `.env` no se ejecuta); sin `.env`; y dos de los
+      tres desvíos que el revisor midió con falsos sobre `afa3287`: (1) un
+      `.env` con `prueba=1` o `MSP_GUION_PRUEBA=1` que encendía el modo de
+      prueba y (3) un `.env` que es enlace a un archivo de fuera;
+    - el desvío (2) del revisor, `MAKEFILES` con un override (con make real
+      llevó gbak a `servidor-prod`): con `MAKEFILES`, `MAKEFLAGS` y
+      `GNUMAKEFLAGS` en el entorno, el `make` falso no recibe ninguno de los
+      tres (ni `FB_DATABASE` ni `FB_SNAPSHOTS_DIR`) en su entorno, y todas las
+      llamadas van a `mueblera-firebird` y `/firebird/data/MUEBLERA.FDB`;
+    - las credenciales de isql salen del `.env` leído con grep (sin comillas);
+    - controles positivos: sin desvío corre completo contra lo fijo; con
+      `MSP_GUION_PRUEBA=1` acepta un contenedor propio.
+    No cubren: el `make` ni el `docker` reales (que `make` real ignore la
+    línea de comandos por otra vía, o el `include .env` del Makefile con una
+    sintaxis que el patrón de renglones no prevea), ni la base de dev.
+  - **Corrección (2026-10-18, REFUTADO):** la versión de esta entrada de
+    `2f32c70` decía que, sin la bandera, «un valor distinto en el entorno o en
+    el `.env` detiene antes de cualquier llamada». Era falso: el revisor
+    midió con falsos que un `.env` con `prueba=1` encendía el modo de prueba,
+    que `MAKEFILES` con override le ganaba a la línea de comandos de make y
+    que un `.env` enlazado afuera pasaba la revisión. El guion ya no ejecuta
+    el `.env`; lo que vale hoy es la lista de arriba.
+  - Rojo al revertir, sobre el guion de `HEAD`: volver a ejecutar el `.env`
+    con una bandera mutable (desvío 1), quitar `unset` y `env -i` juntos
+    (desvío 2), quitar el rechazo de enlace y la comparación con `realpath`
+    (desvío 3), quitar solo `env -i` de make, la validación de renglones, las
+    claves vedadas, el `FB_DATABASE` del `.env`, la revisión del entorno para
+    base y para contenedor, el rechazo de `:`, el `env -u` de la restauración
+    y el rechazo del snapshot viejo: 13 mutaciones, todas rojas. Quedan
+    verdes, por defensa doble y no por hueco de la prueba: quitar solo el
+    `unset` (lo tapa `env -i`) y quitar solo la exigencia de que exista el
+    `.env` (lo tapa la comparación con `realpath`).
   - Conteo por tanda MEDIDO (2026-10-18, Firebird 5.0.4 desechable con base
     vacía y una tabla de 6 filas sintéticas; contenedor borrado después): con
     8 h, 07:59:59 cae en la tanda 0 y 08:00:00 en la 1; con 12 h y por día los
