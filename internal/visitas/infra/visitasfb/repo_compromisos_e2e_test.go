@@ -426,9 +426,11 @@ VALUES (?, ?, ?, ?, ?, 42, 87327, 19.43, -99.13, 7, ?, ?, ?, ?, ?)`, id.String()
 // WithTestTransaction el reloj vería la de la prueba y pasaría siempre), así
 // que la escritura se hace fallar DESPUÉS de leer el reloj y RunInTx revierte.
 // La falla: COBRADOR_ID = MaxInt32+1 en una columna INTEGER, que el dominio
-// no acota y el servidor rechaza al ejecutar el INSERT (-303). Si algún día el
-// dominio acota COBRADOR_ID, esta prueba falla en NewVisita y hay que buscar
-// otra forma de fallar después del reloj — nunca convertirla en COMMIT.
+// no acota y el servidor rechaza al ejecutar el INSERT (-303). Que eso sea un
+// 500 es el defecto E-VIS-045, cuyo arreglo va en P2 Tarea 8: cuando T8 acote
+// COBRADOR_ID, esta prueba fallará en NewVisita y la falla forzada tendrá que
+// buscarse por otro lado (otra sentencia que el servidor rechace después del
+// reloj) — nunca convertirla en COMMIT.
 //
 //nolint:paralleltest // serial: observa MON$TRANSACTIONS.
 func TestE2E_Estampa_DentroDeLaTransaccion_EVIS043(t *testing.T) {

@@ -43,8 +43,8 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-045`.** (`E-VIS-043` y `E-VIS-044` son
-de la Tarea 7 de P2, 2026-10-18. `E-VIS-030`…`E-VIS-042` viven en otras ramas
+**Siguiente identificador libre: `E-VIS-046`.** (`E-VIS-043`, `E-VIS-044` y
+`E-VIS-045` son de la Tarea 7 de P2, 2026-10-18. `E-VIS-030`…`E-VIS-042` viven en otras ramas
 de P1/P2 y no están en este archivo todavía; verificado con `git grep` en todas
 las ramas el 2026-10-18. Lo anterior: `E-VIS-029` es de la revisión
 de la Tarea 14, 2026-10-18. `E-VIS-018` lo reserva el
@@ -1536,6 +1536,29 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 - **Qué lo volvería MEDIDO en dev y producción:** la misma consulta de
   `RDB$RELATION_FIELDS` (solo lectura) en las dos bases.
 - **Lo usa:** P2 Tarea 7 (escaneo de filas legadas), Tarea 10 (canal de bajada).
+
+### E-VIS-045 · Un campo base INTEGER de la visita que no cabe en int32 responde 500, no 422
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE · arreglo PENDIENTE (P2 Tarea 8)
+- **Leído:** `NewVisita` (`internal/visitas/domain/visita.go`) no acota
+  `CobradorID`, `FormaCobroID`, `ZonaClienteID`, `ClienteID` (solo `> 0`) ni
+  `ImpteDoctoCCID`; las columnas de `MSP_VISITAS` son `INTEGER` (int32). El
+  valor llega al `INSERT` y el servidor lo rechaza con `-303 numeric value is
+  out of range` (la misma falla medida para `PROMESA_VENTA_ID` antes de
+  `b897ae3`, que ya responde 422 `visita_promesa_venta_invalida`).
+- **Medido:** 2026-10-18, revisor independiente de la Tarea 7, en su base
+  desechable: `cobrador_id`, `forma_cobro_id`, `zona_cliente_id`,
+  `cliente_id` e `impte_docto_cc_id` con `2147483648` → **HTTP 500
+  `firebird_error`**, uno por uno.
+- **Control positivo:** la misma petición con valores que caben → **201**.
+- **Por qué importa:** un 5xx el teléfono lo reintenta (y en el tope lo marca
+  enviado, E-VIS-001); un dato que nunca va a caber debe ser 422 con su
+  código, resguardado en la bandeja.
+- **Arreglo:** en P2 Tarea 8 (contrato HTTP), no en la Tarea 7. Cuando se
+  acote `COBRADOR_ID`, `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` (que
+  usa `COBRADOR_ID = MaxInt32+1` para hacer fallar el `INSERT` después de leer
+  el reloj) tiene que buscar otra falla forzada; nunca un `COMMIT`.
+- **Lo usa:** P2 Tarea 8.
 
 ---
 
