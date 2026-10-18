@@ -427,3 +427,68 @@ func TestRegistrarVisita_CamposDeCompromisoLleganAlDominio(t *testing.T) {
 	_, err = svc.RegistrarVisita(context.Background(), malo, uuid.New())
 	require.ErrorIs(t, err, domain.ErrVisitaCitaIncompleta)
 }
+
+// TestRegistrarVisitaConImagenes_CarreraPasaPorLaTabla523 — el camino de
+// carrera de insertOrLoadVisita: la lectura previa no ve la visita (otra
+// petición la confirma en medio), el Insert choca con ErrVisitaYaExiste y la
+// fila cargada pasa por la MISMA tabla 5.2.3 dentro de la transacción. Sin
+// eso, un compromiso distinto se tragaba en silencio con 201.
+func TestRegistrarVisitaConImagenes_CarreraPasaPorLaTabla523(t *testing.T) {
+	t.Parallel()
+	casos := []struct {
+		nombre    string
+		guardada  func(uuid.UUID) app.RegistrarVisitaInput
+		entrante  func(uuid.UUID) app.RegistrarVisitaInput
+		quiereErr error
+		rellenos  int
+		promesa   string // "" = sin promesa en la respuesta
+	}{
+		{
+			"distinto: 422 y nada adjuntado",
+			func(id uuid.UUID) app.RegistrarVisitaInput { return inputConPromesa(id, "2026-10-20") },
+			func(id uuid.UUID) app.RegistrarVisitaInput { return inputConPromesa(id, "2026-10-21") },
+			domain.ErrVisitaCompromisoDistinto, 0, "",
+		},
+		{
+			"bloque nulo: se rellena",
+			inputSinCompromiso,
+			func(id uuid.UUID) app.RegistrarVisitaInput { return inputConPromesa(id, "2026-10-20") },
+			nil, 1, "2026-10-20",
+		},
+		{
+			"bloque ausente: no borra",
+			func(id uuid.UUID) app.RegistrarVisitaInput { return inputConPromesa(id, "2026-10-20") },
+			inputSinCompromiso,
+			nil, 0, "2026-10-20",
+		},
+	}
+	for _, tc := range casos {
+		t.Run(tc.nombre, func(t *testing.T) {
+			t.Parallel()
+			f := newImagenesFixture(t)
+			id := uuid.New()
+			_, err := f.svc.RegistrarVisita(context.Background(), tc.guardada(id), uuid.New())
+			require.NoError(t, err)
+			f.repo.ocultarLecturas = 1 // la lectura previa de planImagenes no la ve
+			insertsAntes := f.repo.insertCalls
+
+			v, err := f.svc.RegistrarVisitaConImagenes(context.Background(), tc.entrante(id),
+				[]app.ImagenUploadInput{upload(id, uuid.New(), "jpeg-bytes")}, uuid.New())
+
+			assert.Equal(t, insertsAntes+1, f.repo.insertCalls, "se llegó al Insert (camino de carrera)")
+			assert.Equal(t, tc.rellenos, f.repo.rellenos)
+			if tc.quiereErr != nil {
+				require.ErrorIs(t, err, tc.quiereErr)
+				assert.Nil(t, v)
+				assert.Equal(t, 0, f.imgRepo.insertCalls, "el 422 no adjunta la foto")
+				assert.Empty(t, f.store.keys(), "el blob de este intento se limpia")
+				assert.Equal(t, "2026-10-20", f.repo.byID[id].Promesa().Fecha().String(), "la fila no cambia")
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, v.Promesa())
+			assert.Equal(t, tc.promesa, v.Promesa().Fecha().String())
+			assert.Len(t, f.imgRepo.porVisita[id], 1, "la foto cuelga de la visita existente")
+		})
+	}
+}

@@ -50,6 +50,10 @@ type fakeVisitasRepo struct {
 	// rellenoSinEfecto hace que el compare-and-set afecte 0 filas sin cambiar
 	// la fila: la forma de una columna no vacía que el dominio leyó nula.
 	rellenoSinEfecto bool
+	// ocultarLecturas hace que las primeras N llamadas a FindByID respondan
+	// ErrVisitaNoEncontrada aunque la fila exista: la forma de una petición
+	// concurrente que confirma entre la lectura previa y el Insert.
+	ocultarLecturas int
 }
 
 func newFakeVisitasRepo() *fakeVisitasRepo {
@@ -132,6 +136,10 @@ func (r *fakeVisitasRepo) FindByID(_ context.Context, id uuid.UUID) (*domain.Vis
 	r.findByIDCalls++
 	if r.findByIDErr != nil {
 		return nil, r.findByIDErr
+	}
+	if r.ocultarLecturas > 0 {
+		r.ocultarLecturas--
+		return nil, domain.ErrVisitaNoEncontrada
 	}
 	v, ok := r.byID[id]
 	if !ok {
