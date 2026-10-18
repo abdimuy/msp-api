@@ -230,6 +230,38 @@ func TestE2E_RellenarCompromiso_CASAfecta1YLuego0(t *testing.T) {
 	})
 }
 
+// TestE2E_RellenarCompromiso_CASCitaAfecta1YLuego0 — el mismo compare-and-set
+// para el bloque cita: la segunda vez, con otra hora, afecta 0 y la cita que
+// ganó primero se queda (sin esta prueba quitar "AND CITA_FECHA IS NULL"
+// sobrevivía).
+//
+//nolint:paralleltest // serial: shares rollback-only tx.
+func TestE2E_RellenarCompromiso_CASCitaAfecta1YLuego0(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		repo := visitasfb.New(pool, reloj(t1, t2, t2.Add(time.Minute)))
+		v := visitaCon(t, t1, uuid.New(), nil, nil, nil)
+		require.NoError(t, repo.Insert(ctx, v))
+
+		n, err := repo.RellenarCompromiso(ctx, v.ID(), nil, citaDe(t, "2026-10-18", p("16:30")))
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+
+		n, err = repo.RellenarCompromiso(ctx, v.ID(), nil, citaDe(t, "2026-10-19", p("09:00")))
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n, "la cita ya no es nula: el CAS no aplica")
+		assert.True(t, t2.Equal(updatedAtCrudo(ctx, t, pool, v.ID()).Time), "un CAS sin efecto no mueve UPDATED_AT")
+
+		got, err := repo.FindByID(ctx, v.ID())
+		require.NoError(t, err)
+		require.NotNil(t, got.Cita())
+		assert.Equal(t, "2026-10-18", got.Cita().Fecha().String(), "gana la primera")
+		assert.Equal(t, "16:30", got.Cita().Hora().String())
+		assert.Nil(t, got.Promesa())
+	})
+}
+
 // TestE2E_RellenarCompromiso_LosDosBloquesEnUnaTransaccion — promesa y cita
 // nulas: una llamada, dos UPDATE, 2 filas afectadas, un solo UPDATED_AT.
 //
