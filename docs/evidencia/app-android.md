@@ -2020,7 +2020,7 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   cuántas direcciones resuelve el host de producción.
 - **Lo usa:** P1 (dos capas que reintentan; conteo de intentos y bandeja).
 
-### E-APP-076 · Simulación Kotlin del worker real de visitas y mutación dirigida: I1–I3 e I3-foto se sostienen; los mutantes vivos que quedan son equivalentes, y la simulación encontró una foto que nadie reenvía
+### E-APP-076 · Simulación Kotlin del worker real de visitas y mutación dirigida: I1–I3 e I3-foto se sostienen; los mutantes vivos que quedan son equivalentes o van del lado seguro, y la simulación encontró una foto que nadie reenvía
 
 - **Nivel:** MEDIDO (Robolectric + Room en memoria en la Mac del
   desarrollador; servidor y red falsos) · **Estado:** VIGENTE
@@ -2059,7 +2059,10 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
     `devuelta=1475`, `diag=visita_foto_nueva=1699` (la relectura cazó una
     foto), `marca_condicional_sin_filas=2130` (el `NOT EXISTS` dio 0 filas y
     se reintentó), `otro_camino_confirma=1003` con
-    `diag=visita_confirmada_por_otro_camino_con_foto_nueva=161`,
+    `diag=visita_confirmada_por_otro_camino_con_foto_nueva=161` (ojo: la
+    familia aleatoria arma "otro camino" SOLO con fotos sin archivo,
+    `MundoSimulado.kt:475`; esos 161 son todos de fotos sin archivo y nunca
+    llegan al HALLAZGO de abajo, que solo lo ejerce su prueba dedicada),
     `proceso_muerto_antes_de_marcar=2415`, `foto_sin_archivo_local=3070`,
     `reloj_avanza=3985` (poda) y cada falla de red.
   - Verificación fuera de línea de los 500 historiales con el verificador Go
@@ -2114,12 +2117,15 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
     `PendingVisitsWorker*`; pruebas `PendingVisitsWorker*`,
     `ConsultaDeVisitaEnServidorTest` y la simulación con
     `-Dsim.semillas=60`; 1 h 29 min): 267 mutantes, 180 muertos + 10 por
-    tiempo, 67 vivos, 10 sin cobertura. **Ningún vivo es de decisión**; todos
-    caen en familias equivalentes, revisados uno por uno:
-    - unos 40 × `throwOnFailure` y unos 13 × `Intrinsics.checkNotNull*` (las
-      mismas razones de arriba; el reporte XML se borró con `app/build` antes
-      del conteo exacto por familia: la lista se revisó entera, las cuentas
-      por familia suman 68 contra los 67 que dio PIT);
+    tiempo, 67 vivos, 10 sin cobertura. Revisados uno por uno; la
+    compuerta "después" corrigió dos puntos (abajo, "Corrección del
+    revisor"):
+    - de los 59 vivos de tipo "removed call", 43 son `throwOnFailure`, 12
+      `Intrinsics.checkNotNull*` y 4 `anotar` (conteo exacto MEDIDO por el
+      revisor independiente con `-Dsim.semillas=10`; el del autor se perdió al
+      borrar `app/build` y daba 68 en total). Los `throwOnFailure` y los
+      `checkNotNull*` son equivalentes por las razones de arriba, con dos
+      excepciones que siguen;
     - 4 × quitar una llamada a `anotar` (`enviarV3:178`, `tras2xx:247`,
       lambda de `tras2xx` `:234`, `uploadLegacy:642`): solo
       diagnóstico (E-APP-065: nunca cambia la salida). Equivale para la
@@ -2137,6 +2143,32 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
     Sin cobertura: el camino legado (`uploadLegacy`, fuera de P1), los
     `getters` de `useV2`/`maxAttempts` que nadie llama y una reanudación de
     `tras2xx` que ninguna prueba suspende. Equivalentes o fuera de alcance.
+  - **Corrección del revisor (compuerta "después", 2026-10-18):**
+    - **No era equivalente:** quitar el `throwOnFailure` de la reanudación de
+      `imagenes.marcarSubida` en `marcarSubidas` (cerca de
+      `PendingVisitsWorker.kt:623`). Si Room suspende y luego falla, el
+      mutante se traga el error y BORRA el archivo con `SUBIDA_EN` nulo: una
+      foto pendiente que ya no se puede reenviar. El revisor emuló el mutante
+      y las 245 pruebas de `workers.*` y `visitas.*` siguieron verdes. **Ya
+      está muerto:** `PendingVisitsWorkerMarcarSubidasTest` (un
+      `VisitImageDao` cuyo `marcarSubida` hace `yield()` y luego lanza) exige
+      que el archivo siga y que la foto siga sin estampar. Verde con el código
+      real; con el mutante emulado (`runCatching` alrededor de
+      `marcarSubida`) sale ROJO: `el archivo NO se borra si no se pudo
+      estampar`. PIT de confirmación (2026-10-18,
+      `targetClasses` = solo `PendingVisitsWorker`, pruebas
+      `PendingVisitsWorker*` y `ConsultaDeVisitaEnServidorTest`, sin la
+      simulación, 31 min): 231 mutantes, 146 muertos + 13 por tiempo, 62
+      vivos, 10 sin cobertura. En `marcarSubidas:623` el `throwOnFailure` de
+      la reanudación sale **KILLED por
+      `PendingVisitsWorkerMarcarSubidasTest`**; el que sigue vivo en esa línea
+      es el de la entrada (etiqueta 0, siempre éxito: equivalente). Esa
+      configuración acotada fue solo para la corrida y no se commiteó.
+    - **No son equivalentes, pero van del lado seguro:** las supervivencias de
+      `uploadV2` sobre `markDone` y `markUploaded` (modo `v2_actual`). Si la
+      escritura falla tras suspender, el mutante no marca y la visita se queda
+      PENDIENTE: se reenvía, y el servidor la deduplica por UUID. No se suelta
+      nada sin prueba.
   - **DAO:** PIT no muta SQL (es una cadena). Los DAO de visitas se mutaron a
     mano en la tabla de rojo al revertir de arriba.
 - **gremlins (msp-api `feat/visitas-p1-t17-api`, `TMPDIR=/Volumes/M2-1TB/.go-cache/tmp`):**
@@ -2178,7 +2210,11 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   (el worker se llama directo, sin backoff ni restricciones), los DAO con el
   SQLite de Android (Robolectric usa el de escritorio), legadas con fotos (las
   legadas de la simulación no traen fotos), y el servidor real (eso lo cubre
-  la Tarea 16 en Go).
+  la Tarea 16 en Go). Tampoco está modelada la variante general de la
+  carrera de origen: `agregarFoto` solo agrega a visitas PENDIENTES
+  (`MundoSimulado.kt:337-343`), así que nunca se da el caso en que el propio
+  worker confirma con 0 fotos conocidas y DESPUÉS `RegistroDeVisitaAdapter`
+  hace el `insertAll` (la foto llegaría a una visita ya confirmada).
 - **Lo usa:** P1 Tareas 18, 19 y 21.
 
 ---
