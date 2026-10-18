@@ -27,6 +27,7 @@ const scriptAplicarDev = "../../../../scripts/visitas-p2-aplicar-dev.sh"
 
 const dockerFalso = `#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
+if [[ "$1" == "cp" ]]; then cp "$2" "$FAKE_CAPTURA/${3##*/}"; fi
 if [[ "$1" == "exec" ]]; then
   case "$*" in
     *visitas-p2-conteo.sql*)   printf '%b' "${FAKE_CONTEO:-}" ;;
@@ -60,14 +61,26 @@ const (
 )
 
 type corridaAplicar struct {
-	salida  string
-	codigo  int
-	llamada []string
+	salida   string
+	codigo   int
+	llamada  []string
+	captura  string // directorio con lo que se pasó a docker cp
+	snapshot string // directorio de snapshots de la corrida
 }
 
+// sinVariable, como valor en env, quita la variable del entorno de la corrida.
+const sinVariable = "\x00"
+
 // correrAplicar corre el guion con docker y make falsos. env agrega o pisa
-// variables FAKE_*; stdin es lo que recibe read.
+// variables (sinVariable la quita); stdin es lo que recibe read.
 func correrAplicar(t *testing.T, env map[string]string, stdin string, args ...string) corridaAplicar {
+	t.Helper()
+	return correrAplicarCon(t, nil, env, stdin, args...)
+}
+
+// correrAplicarCon permite preparar el directorio de la corrida antes de
+// correr (por ejemplo, dejar un snapshot viejo).
+func correrAplicarCon(t *testing.T, preparar func(dir string), env map[string]string, stdin string, args ...string) corridaAplicar {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -79,23 +92,37 @@ func correrAplicar(t *testing.T, env map[string]string, stdin string, args ...st
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(dockerFalso), 0o755)) //nolint:gosec // ejecutable de prueba
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "make"), []byte(makeFalso), 0o755))     //nolint:gosec // ejecutable de prueba
 	log := filepath.Join(dir, "llamadas.log")
+	captura := filepath.Join(dir, "captura")
+	require.NoError(t, os.MkdirAll(captura, 0o755))
+	snapshots := filepath.Join(dir, "snapshots")
+	if preparar != nil {
+		preparar(dir)
+	}
 
-	cmd := exec.CommandContext(t.Context(), bash, append([]string{scriptAplicarDev}, args...)...)
-	cmd.Env = []string{
-		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"HOME=" + dir,
-		"FAKE_LOG=" + log,
-		"ENV_FILE=/dev/null",
-		"FB_SNAPSHOTS_DIR=" + filepath.Join(dir, "snapshots"),
-		"FB_CONTAINER=contenedor-falso",
-		"FB_DATABASE=/falso/BASE.FDB",
-		"FAKE_CONTEO=" + conteoBueno,
-		"FAKE_RELLENO=" + rellenoBueno,
-		"FAKE_CATALOGO=TRIGGERS_DE_USUARIO 0\n",
-		"FAKE_MIGRATE=Applied so far: [65]\n",
+	base := map[string]string{
+		"PATH":             bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"HOME":             dir,
+		"FAKE_LOG":         log,
+		"FAKE_CAPTURA":     captura,
+		"MSP_GUION_PRUEBA": "1",
+		"ENV_FILE":         "/dev/null",
+		"FB_SNAPSHOTS_DIR": snapshots,
+		"FB_CONTAINER":     "contenedor-falso",
+		"FB_DATABASE":      "/falso/BASE.FDB",
+		"FAKE_CONTEO":      conteoBueno,
+		"FAKE_RELLENO":     rellenoBueno,
+		"FAKE_CATALOGO":    "TRIGGERS_DE_USUARIO 0\n",
+		"FAKE_MIGRATE":     "Applied so far: [65]\n",
 	}
 	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+		base[k] = v
+	}
+	cmd := exec.CommandContext(t.Context(), bash, append([]string{scriptAplicarDev}, args...)...)
+	cmd.Env = nil
+	for k, v := range base {
+		if v != sinVariable {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
@@ -114,7 +141,7 @@ func correrAplicar(t *testing.T, env map[string]string, stdin string, args ...st
 			}
 		}
 	}
-	return corridaAplicar{string(out), codigo, llamadas}
+	return corridaAplicar{string(out), codigo, llamadas, captura, snapshots}
 }
 
 // pasos resume las llamadas en etiquetas cortas, en orden.
@@ -232,9 +259,97 @@ func TestAplicarDev_EVIS039_SeDetieneEnCadaFalla(t *testing.T) {
 		assert.Equal(t, tc.hasta, pasos(c.llamada), "%s: se detiene ahí", tc.nombre)
 		assert.Contains(t, c.salida, tc.debeDecir, tc.nombre)
 	}
+}
 
-	// Con --horas 12, un día de más de 10,000 ya no detiene el conteo.
-	c := correrAplicar(t, map[string]string{"FAKE_CONTEO": conteoGrande}, "", "--ya-detuve-api", "--horas", "12")
+// Con --horas < 24 el tope de 10,000 se revisa por TANDA: el conteo agrupa
+// por tanda y una tanda de más de 10,000 detiene antes del relleno.
+func TestAplicarDev_EVIS039_ConHorasElTopeEsPorTanda(t *testing.T) {
+	t.Parallel()
+	tandasBuenas := "\n        DIA  TANDA                 FILAS \n2026-10-16      0                  6000 \n2026-10-16      1                  5000 \n"
+	tandaGrande := "\n        DIA  TANDA                 FILAS \n2026-10-16      0                 10001 \n2026-10-16      1                     3 \n"
+
+	c := correrAplicar(t, map[string]string{"FAKE_CONTEO": tandasBuenas}, "", "--ya-detuve-api", "--horas", "12")
 	assert.Equal(t, 0, c.codigo, c.salida)
 	assert.Equal(t, pasosCompletos, pasos(c.llamada))
+	conteo, err := os.ReadFile(filepath.Join(c.captura, "visitas-p2-conteo.sql"))
+	require.NoError(t, err)
+	assert.Contains(t, string(conteo), "EXTRACT(HOUR FROM FECHA) / 12", "el conteo agrupa por tanda de 12 h")
+
+	c = correrAplicar(t, map[string]string{"FAKE_CONTEO": tandaGrande}, "", "--ya-detuve-api", "--horas", "12")
+	assert.NotEqual(t, 0, c.codigo)
+	assert.Equal(t, []string{"snapshot", "migrate", "cp conteo", "isql conteo"}, pasos(c.llamada))
+	assert.Contains(t, c.salida, "10001")
+}
+
+// Sin la bandera de prueba, ni el entorno ni un .env ajeno desvían el guion:
+// contenedor y base quedan fijos. Medido por el revisor: con
+// FB_DATABASE=servidor-prod:/x/BASE.FDB el guion corría isql contra esa base.
+func TestAplicarDev_EVIS039_SinBanderaDePruebaNoSeDesvia(t *testing.T) {
+	t.Parallel()
+	envAjeno := filepath.Join(t.TempDir(), "ajeno.env")
+	require.NoError(t, os.WriteFile(envAjeno, []byte("FB_USER=SYSDBA\n"), 0o600))
+	// Cada caso cambia UNA sola cosa respecto de lo fijo (el resto sin
+	// variable), para que el alto sea por esa cosa y no por otra.
+	// Un .env ajeno, dentro de lo inofensivo, se rechaza por estar fuera del
+	// repositorio; y el entorno se revisa antes de cargar el .env, así que el
+	// .env del repositorio no tapa un desvío.
+	casos := map[string]map[string]string{
+		"base remota":         {"MSP_GUION_PRUEBA": sinVariable, "FB_DATABASE": "servidor-prod:/x/BASE.FDB", "ENV_FILE": sinVariable, "FB_CONTAINER": sinVariable},
+		"otra base local":     {"MSP_GUION_PRUEBA": sinVariable, "FB_DATABASE": "/otra/BASE.FDB", "ENV_FILE": sinVariable, "FB_CONTAINER": sinVariable},
+		"otro contenedor":     {"MSP_GUION_PRUEBA": sinVariable, "FB_CONTAINER": "otro", "FB_DATABASE": sinVariable, "ENV_FILE": sinVariable},
+		"ENV_FILE fuera":      {"MSP_GUION_PRUEBA": sinVariable, "ENV_FILE": envAjeno, "FB_CONTAINER": sinVariable, "FB_DATABASE": sinVariable},
+		"remota con bandera":  {"FB_DATABASE": "servidor-prod:/x/BASE.FDB"},
+		"remota con bandera2": {"FB_DATABASE": "localhost:/firebird/data/MUEBLERA.FDB"},
+	}
+	for nombre, env := range casos {
+		c := correrAplicar(t, env, "", "--ya-detuve-api")
+		assert.NotEqual(t, 0, c.codigo, nombre)
+		assert.Empty(t, c.llamada, "%s: ninguna llamada a docker ni make", nombre)
+		assert.Contains(t, c.salida, "ALTO", nombre)
+	}
+
+	// Control positivo: sin bandera y sin desvío corre, y contra lo fijo.
+	c := correrAplicar(t, map[string]string{
+		"MSP_GUION_PRUEBA": sinVariable, "FB_CONTAINER": sinVariable,
+		"FB_DATABASE": sinVariable, "ENV_FILE": sinVariable,
+	}, "", "--ya-detuve-api")
+	require.Equal(t, 0, c.codigo, c.salida)
+	assert.Equal(t, pasosCompletos, pasos(c.llamada))
+	for _, l := range c.llamada {
+		if strings.HasPrefix(l, "docker exec") {
+			assert.Contains(t, l, "mueblera-firebird /usr/local/firebird/bin/isql")
+			assert.True(t, strings.HasSuffix(l, " /firebird/data/MUEBLERA.FDB"), l)
+		}
+		if strings.HasPrefix(l, "make ") {
+			assert.Contains(t, l, "FB_CONTAINER=mueblera-firebird", "make recibe el contenedor fijo: %s", l)
+			assert.Contains(t, l, "FB_DATABASE=/firebird/data/MUEBLERA.FDB", "make recibe la base fija: %s", l)
+		}
+	}
+}
+
+// Un snapshot con el mismo nombre ya existente se rechaza antes del paso 1:
+// si gbak fallara, la comprobación de que el archivo existe aceptaría el viejo.
+func TestAplicarDev_EVIS039_SnapshotViejoDetiene(t *testing.T) {
+	t.Parallel()
+	c := correrAplicarCon(t, func(dir string) {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "snapshots"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "snapshots", "antes-000067.fbk"), []byte("viejo"), 0o600))
+	}, nil, "", "--ya-detuve-api")
+	assert.NotEqual(t, 0, c.codigo)
+	assert.Empty(t, c.llamada, "ni siquiera intenta el snapshot")
+	assert.Contains(t, c.salida, "ya existe")
+
+	// Control positivo: sin el archivo viejo, corre.
+	c = correrAplicar(t, nil, "", "--ya-detuve-api")
+	assert.Equal(t, 0, c.codigo, c.salida)
+}
+
+// La restauración que se imprime se puede pegar desde cualquier directorio.
+func TestAplicarDev_EVIS039_RestauracionEmpiezaConCdALaRaiz(t *testing.T) {
+	t.Parallel()
+	raiz, err := filepath.Abs("../../../..")
+	require.NoError(t, err)
+	c := correrAplicar(t, map[string]string{"FAKE_MIGRATE_RC": "2"}, "", "--ya-detuve-api")
+	assert.NotEqual(t, 0, c.codigo)
+	assert.Contains(t, c.salida, "cd "+raiz+" && make fb-restore NAME=antes-000067")
 }

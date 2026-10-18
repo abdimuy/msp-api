@@ -37,9 +37,10 @@
 #     horas_por_tanda  24 (por omisión), 12, 8, 6, 4, 3, 2 o 1. Tope de spec:
 #                      10,000 filas por COMMIT; si el conteo de un día lo
 #                      pasa, se parte el día con este argumento.
-#   scripts/visitas-relleno-updated-at.sh --conteo <desde> <hasta>
+#   scripts/visitas-relleno-updated-at.sh --conteo <desde> <hasta> [horas_por_tanda]
 #     genera una consulta de SOLO LECTURA con las filas por día que el relleno
-#     tocaría, para elegir horas_por_tanda antes de correrlo.
+#     tocaría (o por tanda, si se da horas_por_tanda), para elegir el tamaño
+#     de tanda antes de correrlo.
 #
 # Ejemplo (dev; macOS):
 #   scripts/visitas-relleno-updated-at.sh $(date -v-92d +%F) $(date +%F) > relleno.sql
@@ -93,7 +94,8 @@ esac
 fin="$(fecha_mas "$hasta" 1)"
 
 if [[ $conteo -eq 1 ]]; then
-  cat <<EOF
+  if [[ $# -eq 2 ]]; then
+    cat <<EOF
 -- Conteo de SOLO LECTURA: filas por día que el relleno tocaría ($desde a $hasta).
 SET TRANSACTION READ ONLY ISOLATION LEVEL READ COMMITTED;
 SELECT CAST(FECHA AS DATE) AS DIA, COUNT(*) AS FILAS
@@ -103,6 +105,20 @@ SELECT CAST(FECHA AS DATE) AS DIA, COUNT(*) AS FILAS
  GROUP BY 1 ORDER BY 1;
 COMMIT;
 EOF
+  else
+    # Con horas por tanda: filas por TANDA (TANDA = hora de inicio / horas),
+    # que es lo que va en cada COMMIT y lo que topa §5.1.2.
+    cat <<EOF
+-- Conteo de SOLO LECTURA: filas por tanda de $horas h ($desde a $hasta).
+SET TRANSACTION READ ONLY ISOLATION LEVEL READ COMMITTED;
+SELECT CAST(FECHA AS DATE) AS DIA, EXTRACT(HOUR FROM FECHA) / $horas AS TANDA, COUNT(*) AS FILAS
+  FROM MSP_VISITAS
+ WHERE UPDATED_AT IS NULL
+   AND FECHA >= TIMESTAMP '$desde 00:00:00' AND FECHA < TIMESTAMP '$fin 00:00:00'
+ GROUP BY 1, 2 ORDER BY 1, 2;
+COMMIT;
+EOF
+  fi
   exit 0
 fi
 

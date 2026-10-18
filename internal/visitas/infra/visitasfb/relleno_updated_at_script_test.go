@@ -170,6 +170,14 @@ func TestRellenoScript_EVIS039_ConteoSoloLecturaBajoReadOnly(t *testing.T) {
 		assert.False(t, reEscritura.MatchString(strings.ToUpper(s)), "sin escritura en --conteo: %q", s)
 	}
 
+	// Con horas por tanda, el conteo agrupa por tanda (para el tope de 10,000
+	// por COMMIT) y sigue siendo de solo lectura.
+	out, code = correrRelleno(t, "--conteo", hoy, hoy, "8")
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "EXTRACT(HOUR FROM FECHA) / 8")
+	assert.Contains(t, out, "SET TRANSACTION READ ONLY")
+	assert.NotContains(t, strings.ToUpper(out), "UPDATE ")
+
 	// Control positivo del buscador de escrituras.
 	assert.True(t, reEscritura.MatchString("SELECT 1 FROM X; UPDATE MSP_VISITAS SET A = 1"))
 }
