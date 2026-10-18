@@ -1482,9 +1482,10 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
   `visitasfb.TestE2E_Estampa_DentroDeLaTransaccion_EVIS043`. Con el repo dentro
   de su transacción (después de la lectura trivial), una consulta sin filtro de
   estado desde otra conexión devolvió:
-  `1040 estado=0 ro=0 att=106` (la del repo, ociosa entre sentencias),
-  `1043 estado=1 ro=0 att=109` (la propia consulta, ejecutando), y otras dos
-  ociosas (`estado=0`). Con `MON$STATE = 1` la prueba **no** veía la
+  `1038` y `1040` con `estado=0 ro=0 att=106` (una de ellas es la del repo,
+  ociosa entre sentencias; esa corrida no las distinguió),
+  `1043 estado=1 ro=0 att=109` (la propia consulta, ejecutando) y `1041
+  estado=0 att=109`. Ninguna transacción con `estado=1` salvo la propia. Con `MON$STATE = 1` la prueba **no** veía la
   transacción del repo (mapa vacío); con `MON$STATE IN (0, 1)` sí (p. ej.
   `1077` iniciada 4 ms antes del `now`).
 - **Control positivo:** la propia consulta aparece con `MON$STATE = 1`: el
