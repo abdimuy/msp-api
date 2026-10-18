@@ -43,6 +43,20 @@ const fechaFuturaTolerancia = 48 * time.Hour
 //     no column to read it back from, so fabricating one would be dishonest.
 //   - The repository (Task 2 of this plan) does not write or read any audit
 //     column for this entity.
+//
+// Contract 3 (visitas P2, spec §5.1) adds two REAL columns, kept apart from
+// the in-memory audit subrecord on purpose: UPDATED_AT (the sync cursor) and
+// CREATED_BY (the authenticated uploader). Both are nullable — legacy rows
+// predate them — so they travel as pointers:
+//
+//   - updatedAt is NEVER set by NewVisita. The repository stamps it inside the
+//     write transaction, after a trivial read that forces the transaction to
+//     start (spec §5.4.4-2); a "now" taken before the transaction would let a
+//     late commit hide behind the safe mark. RehydrateVisita reads it back.
+//   - createdBy is set by NewVisita from CreatedBy (nil when it is uuid.Nil).
+//
+// The promesa and cita blocks (compromiso.go) are facts of the visit; their
+// derived state (vigente, cumplida…) is never stored (I9, E-VIS-035).
 type Visita struct {
 	id             uuid.UUID
 	cobrador       string
@@ -65,6 +79,11 @@ type Visita struct {
 	// ones whose file is on disk (E-VIS-022) — never the Imagen entities
 	// themselves.
 	imagenes []*Imagen
+
+	promesa   *Promesa
+	cita      *Cita
+	updatedAt *time.Time
+	createdBy *uuid.UUID
 
 	audit audit.Auditable
 }
@@ -89,6 +108,14 @@ type CrearVisitaParams struct {
 	ImpteDoctoCCID *int
 	CreatedBy      uuid.UUID
 	Now            time.Time
+
+	// Compromiso (contract 3, spec §5.2.2). All optional and flat, same names
+	// as the phone's Room columns. A nil block means "not sent".
+	PromesaVentaID       *int
+	PromesaFecha         *string
+	PromesaMontoCentavos *int64
+	CitaFecha            *string
+	CitaHora             *string
 }
 
 // NewVisita validates the inputs and constructs a fresh Visita. Fecha is the
@@ -133,6 +160,22 @@ func NewVisita(p CrearVisitaParams) (*Visita, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The compromiso blocks are validated AFTER every pre-contract-3 rule, in
+	// this order (promesa, then cita): a visit with an old defect and a new
+	// one answers the old code first.
+	promesa, err := NuevaPromesa(p.PromesaVentaID, p.PromesaFecha, p.PromesaMontoCentavos)
+	if err != nil {
+		return nil, err
+	}
+	cita, err := NuevaCita(p.CitaFecha, p.CitaHora)
+	if err != nil {
+		return nil, err
+	}
+	var createdBy *uuid.UUID
+	if p.CreatedBy != uuid.Nil {
+		by := p.CreatedBy
+		createdBy = &by
+	}
 
 	return &Visita{
 		id:             p.ID,
@@ -147,13 +190,19 @@ func NewVisita(p CrearVisitaParams) (*Visita, error) {
 		zonaClienteID:  p.ZonaClienteID,
 		clienteID:      p.ClienteID,
 		impteDoctoCCID: p.ImpteDoctoCCID,
+		promesa:        promesa,
+		cita:           cita,
+		createdBy:      createdBy,
 		audit:          audit.NewAuditable(p.Now, p.CreatedBy),
 	}, nil
 }
 
 // RehydrateVisitaParams carries the persisted shape of a Visita for
-// repository reconstruction — the 11 MSP_VISITAS business columns only.
-// There are no audit fields: see the Visita doc comment on why.
+// repository reconstruction — the 11 original MSP_VISITAS business columns
+// plus the contract-3 ones (compromiso blocks, UPDATED_AT, CREATED_BY), all
+// nil on legacy rows. The blocks arrive already built: the repository builds
+// them with NuevaPromesa/NuevaCita or, for a row it cannot parse, leaves them
+// nil — this constructor never validates.
 type RehydrateVisitaParams struct {
 	ID             uuid.UUID
 	Cobrador       string
@@ -167,6 +216,10 @@ type RehydrateVisitaParams struct {
 	ZonaClienteID  int
 	ClienteID      int
 	ImpteDoctoCCID *int
+	Promesa        *Promesa
+	Cita           *Cita
+	UpdatedAt      *time.Time
+	CreatedBy      *uuid.UUID
 }
 
 // RehydrateVisita rebuilds a Visita from persistence WITHOUT validation —
@@ -196,6 +249,10 @@ func RehydrateVisita(p RehydrateVisitaParams) *Visita {
 		zonaClienteID:  p.ZonaClienteID,
 		clienteID:      p.ClienteID,
 		impteDoctoCCID: p.ImpteDoctoCCID,
+		promesa:        p.Promesa,
+		cita:           p.Cita,
+		updatedAt:      copiaTime(p.UpdatedAt),
+		createdBy:      copiaUUID(p.CreatedBy),
 	}
 }
 
@@ -243,6 +300,36 @@ func (v *Visita) ClienteID() int { return v.clienteID }
 // ImpteDoctoCCID returns the Microsip IMPORTES_DOCTOS_CC.IMPTE_DOCTO_CC_ID
 // linked to this visit's payment, or nil if the visit did not produce one.
 func (v *Visita) ImpteDoctoCCID() *int { return v.impteDoctoCCID }
+
+// Promesa returns the promesa block, or nil if the visit carries none.
+func (v *Visita) Promesa() *Promesa { return v.promesa }
+
+// Cita returns the cita block, or nil if the visit carries none.
+func (v *Visita) Cita() *Cita { return v.cita }
+
+// UpdatedAt returns MSP_VISITAS.UPDATED_AT (UTC), or nil on a legacy row not
+// yet backfilled and on a fresh entity (the repository stamps it in the
+// transaction — see the Visita doc comment).
+func (v *Visita) UpdatedAt() *time.Time { return copiaTime(v.updatedAt) }
+
+// CreatedBy returns the authenticated uploader, or nil on legacy rows.
+func (v *Visita) CreatedBy() *uuid.UUID { return copiaUUID(v.createdBy) }
+
+func copiaTime(p *time.Time) *time.Time {
+	if p == nil {
+		return nil
+	}
+	t := *p
+	return &t
+}
+
+func copiaUUID(p *uuid.UUID) *uuid.UUID {
+	if p == nil {
+		return nil
+	}
+	u := *p
+	return &u
+}
 
 // Audit returns a copy of the audit subrecord. IN-MEMORY ONLY for this
 // entity — see the Visita doc comment. A Visita built via RehydrateVisita
