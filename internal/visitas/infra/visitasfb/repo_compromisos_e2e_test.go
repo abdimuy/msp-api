@@ -140,12 +140,22 @@ func TestE2E_Compromisos_IdaYVuelta(t *testing.T) {
 	}
 }
 
+func diaSiguiente(t *testing.T, fecha string) string {
+	t.Helper()
+	d, err := time.Parse(time.DateOnly, fecha)
+	require.NoError(t, err)
+	return d.AddDate(0, 0, 1).Format(time.DateOnly)
+}
+
 func idaYVuelta(t *testing.T, pool *firebird.Pool, fecha string) {
 	t.Helper()
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		by := uuid.New()
 		repo := visitasfb.New(pool, reloj(t1))
-		v := visitaCon(t, t1, by, p(fecha), p(fecha), p("23:30"))
+		// La cita va un día después de la promesa: con fechas iguales, ligar
+		// CITA_FECHA con la fecha de la promesa pasaba inadvertido.
+		citaFecha := diaSiguiente(t, fecha)
+		v := visitaCon(t, t1, by, p(fecha), p(citaFecha), p("23:30"))
 		require.NoError(t, repo.Insert(ctx, v))
 
 		got, err := repo.FindByID(ctx, v.ID())
@@ -156,18 +166,20 @@ func idaYVuelta(t *testing.T, pool *firebird.Pool, fecha string) {
 		assert.Equal(t, fecha, got.Promesa().Fecha().String())
 		require.NotNil(t, got.Cita())
 		assert.True(t, v.Cita().Igual(got.Cita()))
-		assert.Equal(t, fecha, got.Cita().Fecha().String())
+		assert.Equal(t, citaFecha, got.Cita().Fecha().String())
 		assert.Equal(t, "23:30", got.Cita().Hora().String())
 		require.NotNil(t, got.CreatedBy())
 		assert.Equal(t, by, *got.CreatedBy())
 		require.NotNil(t, got.UpdatedAt())
 		assert.True(t, t1.Equal(*got.UpdatedAt()), "UPDATED_AT %s", got.UpdatedAt())
 
-		// A nivel SQL la fecha es un DATE con ese día exacto.
-		var txt string
+		// A nivel SQL cada fecha es un DATE con su día exacto.
+		var txtPromesa, txtCita string
 		require.NoError(t, firebird.GetQuerier(ctx, pool.DB).QueryRowContext(ctx,
-			`SELECT CAST(PROMESA_FECHA AS VARCHAR(10)) FROM MSP_VISITAS WHERE ID = ?`, v.ID().String()).Scan(&txt))
-		assert.Equal(t, fecha, txt)
+			`SELECT CAST(PROMESA_FECHA AS VARCHAR(10)), CAST(CITA_FECHA AS VARCHAR(10)) FROM MSP_VISITAS WHERE ID = ?`,
+			v.ID().String()).Scan(&txtPromesa, &txtCita))
+		assert.Equal(t, fecha, txtPromesa)
+		assert.Equal(t, citaFecha, txtCita)
 	})
 }
 
