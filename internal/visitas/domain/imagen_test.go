@@ -512,6 +512,11 @@ func TestImagen_EVIS004_ReponerArchivoValidaComoAlAdjuntar(t *testing.T) {
 		"mime fuera de la lista": {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage(domain.StorageKindFilesystem, "visitas/v/x.bmp"), Mime: "image/bmp"}, domain.ErrImagenMimeNoPermitido},
 		"tamaño negativo":        {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage(domain.StorageKindFilesystem, "visitas/v/x.jpg"), Mime: domain.MimeJPEG, SizeBytes: -1}, domain.ErrImagenSizeBytesNegativo},
 		"sin clave":              {domain.ReponerArchivoParams{Mime: domain.MimeJPEG}, domain.ErrImagenStorageKeyInvalida},
+		// E-APP-076 (gremlins INVERT_LOGICAL imagen.go:132): cada mitad del
+		// `||` por separado. HydrateImagenStorage no valida, así que un
+		// ImagenStorage con solo una mitad mala sí se puede construir.
+		"clave vacía con tipo válido": {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage(domain.StorageKindFilesystem, ""), Mime: domain.MimeJPEG}, domain.ErrImagenStorageKeyInvalida},
+		"tipo inválido con clave":     {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage("s3", "visitas/v/x.jpg"), Mime: domain.MimeJPEG}, domain.ErrImagenStorageKeyInvalida},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
