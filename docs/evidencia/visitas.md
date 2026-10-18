@@ -1524,56 +1524,94 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   - `TestRellenoScript_EVIS039_*`: solo `UPDATE MSP_VISITAS SET UPDATED_AT = FECHA`,
     `--conteo` solo con SELECT bajo READ ONLY, tandas sin huecos ni solapes,
     argumentos fuera de regla rechazados.
-  - `TestAplicarDev_EVIS039_*` (estado en `HEAD` de la rama): cada corrida
-    arma un repositorio temporal con una copia del guion, del generador, de
-    la consulta de catálogo y un `.env` propio, y pone `docker` y `make`
-    falsos al frente del `PATH`; no toca nada real. Lo que cubren, y nada más:
-    - orden snapshot → migraciones → conteo → relleno → catálogo; sin la
-      palabra `detenido` (ni `--ya-detuve-api`) no hay ninguna llamada;
-    - alto si falla el snapshot, si falta su archivo o si ya existía uno con
-      el mismo nombre; ante un SQLSTATE o un código distinto de 0 en las
-      migraciones, con la restauración `cd <raíz> && env -u MAKEFILES -u
-      MAKEFLAGS -u GNUMAKEFLAGS make fb-restore NAME=antes-000067 …`; ante una
-      tanda (o un día, con 24 h) de más de 10,000 filas; ante un SQLSTATE en
-      el conteo o el relleno; ante una tanda atorada o sin tandas;
+  - **Modelo de amenaza del guion** `scripts/visitas-p2-aplicar-dev.sh`
+    (decisión del coordinador, 2026-10-18): el **error accidental**, no un
+    atacante local. Cubre un `.env`, un entorno o un contexto de docker que
+    quedaron apuntando a otro lado; no cubre a quien puede escribir en el
+    repositorio, en el `PATH` o en el propio guion, porque ese puede cambiar
+    el guion mismo. Defensas en `HEAD`: contenedor y base fijos y `readonly`;
+    el `.env` no se ejecuta (se valida y se leen con grep `FB_USER` y
+    `FB_PASSWORD`), tiene que ser `$RAIZ/.env` regular y no enlace (`realpath`
+    del archivo), cada renglón es comentario, vacío o `CLAVE=valor` sin `$`,
+    `` ` `` ni `\`, y solo se aceptan las claves de la lista blanca
+    `CLAVES_ENV` del guion (las de `.env.example` más `PG_*` y las llaves de
+    LLM que trae el `.env` de dev: sin eso el guion rechazaría el `.env` real);
+    `make` y `docker` van por ruta absoluta con `env -i`, `PATH` mínimo,
+    `HOME` y `DOCKER_CONFIG` en un directorio temporal vacío y
+    `DOCKER_CONTEXT=default`, sin `DOCKER_HOST`, `MAKEFILES`, `MAKEFLAGS` ni
+    `GNUMAKEFLAGS`; antes del snapshot se verifica que `docker context show`
+    dé `default`, que ese contexto apunte a un socket `unix://` y que
+    `docker inspect mueblera-firebird` dé `/mueblera-firebird true`.
+  - MEDIDO (2026-10-18, solo lectura, Mac del dueño): el contexto activo es
+    `desktop-linux`, pero `default` (`unix:///var/run/docker.sock`, enlace a
+    `~/.docker/run/docker.sock`) llega al mismo daemon: `docker inspect` de
+    `mueblera-firebird` da el mismo id con los dos contextos y también con
+    `env -i … DOCKER_CONTEXT=default DOCKER_CONFIG=<vacío>`. Forzar `default`
+    no rompe el guion en esta máquina.
+  - `TestAplicarDev_EVIS039_*` (estado en `HEAD`): cada corrida arma un
+    repositorio temporal con una copia del guion, del generador, de la
+    consulta de catálogo y un `.env` propio, y pone `docker` y `make` falsos
+    al frente del `PATH`; no toca nada real. Lo que cubren, y nada más:
+    - orden identidad → snapshot → migraciones → conteo → relleno →
+      catálogo; sin la palabra `detenido` (ni `--ya-detuve-api`) no hay
+      ninguna llamada;
+    - alto antes del snapshot si el contexto no es `default`, si su endpoint
+      no es `unix://`, si el contenedor es otro o está detenido, o si ya existe
+      un snapshot con el mismo nombre (este, sin ninguna llamada);
+    - alto si falla el snapshot o falta su archivo; ante un SQLSTATE o un
+      código distinto de 0 en las migraciones, con la restauración `cd <raíz>
+      && env -u MAKEFILES -u MAKEFLAGS -u GNUMAKEFLAGS make fb-restore
+      NAME=antes-000067 …`; ante una tanda (o un día, con 24 h) de más de
+      10,000 filas; ante un SQLSTATE en el conteo o el relleno; ante una
+      tanda atorada o sin tandas;
     - con `--horas` < 24, el conteo que se manda agrupa por
       `EXTRACT(HOUR FROM FECHA) / horas`;
-    - sin llamada ninguna y con ALTO: `FB_DATABASE` o `FB_CONTAINER` distintos
-      en el entorno; `FB_DATABASE` con `:` aun con `MSP_GUION_PRUEBA=1`; un
-      `.env` con otro `FB_DATABASE`, con `FB_CONTAINER`, con `PATH`, con un
-      renglón `override …` o con `$(shell …)` (y el archivo que ese `$(shell)`
-      crearía no aparece: el `.env` no se ejecuta); sin `.env`; y dos de los
-      tres desvíos que el revisor midió con falsos sobre `afa3287`: (1) un
-      `.env` con `prueba=1` o `MSP_GUION_PRUEBA=1` que encendía el modo de
-      prueba y (3) un `.env` que es enlace a un archivo de fuera;
-    - el desvío (2) del revisor, `MAKEFILES` con un override (con make real
-      llevó gbak a `servidor-prod`): con `MAKEFILES`, `MAKEFLAGS` y
-      `GNUMAKEFLAGS` en el entorno, el `make` falso no recibe ninguno de los
-      tres (ni `FB_DATABASE` ni `FB_SNAPSHOTS_DIR`) en su entorno, y todas las
-      llamadas van a `mueblera-firebird` y `/firebird/data/MUEBLERA.FDB`;
+    - sin llamada ninguna y con ALTO: `FB_DATABASE` o `FB_CONTAINER`
+      distintos en el entorno; `FB_DATABASE` con `:` aun con
+      `MSP_GUION_PRUEBA=1`; un `.env` con otro `FB_DATABASE`, con
+      `FB_CONTAINER`, `PATH`, `HOME`, una clave desconocida, un renglón
+      `override …` o `$(shell …)` (y el archivo que ese `$(shell)` crearía no
+      aparece: el `.env` no se ejecuta); sin `.env`; y los desvíos que el
+      revisor midió con falsos: (1) `.env` con `prueba=1` o
+      `MSP_GUION_PRUEBA=1`, (3) `.env` enlazado a un archivo de fuera y
+      (4) `.env` con `DOCKER_HOST` o `DOCKER_CONTEXT` (el Makefile hace
+      `include .env` y `export`, `Makefile:48-50`);
+    - desvío (2), `MAKEFILES`/`MAKEFLAGS`/`GNUMAKEFLAGS` en el entorno: el
+      `make` falso no recibe ninguno (ni `FB_DATABASE` ni `FB_SNAPSHOTS_DIR`)
+      y todas las llamadas van a lo fijo;
+    - desvío (5), `HOME` con un `.docker/config.json` de `currentContext`
+      ajeno, más `DOCKER_HOST`, `DOCKER_CONTEXT` y `DOCKER_CONFIG` en el
+      entorno: `docker` y `make` falsos reciben `DOCKER_CONTEXT=default`, sin
+      `DOCKER_HOST`, y `HOME` igual a `DOCKER_CONFIG`, un directorio que no es
+      el ajeno y que docker ve vacío;
     - las credenciales de isql salen del `.env` leído con grep (sin comillas);
     - controles positivos: sin desvío corre completo contra lo fijo; con
       `MSP_GUION_PRUEBA=1` acepta un contenedor propio.
-    No cubren: el `make` ni el `docker` reales (que `make` real ignore la
-    línea de comandos por otra vía, o el `include .env` del Makefile con una
-    sintaxis que el patrón de renglones no prevea), ni la base de dev.
+    No cubren: `make` y `docker` reales (si `make` real o el `include .env`
+    se comportaran distinto de lo que asume el patrón de renglones, o si
+    alguna clave de la lista blanca afectara a docker por una vía que no
+    conocemos), a un atacante local (fuera del modelo), ni la base de dev.
   - **Corrección (2026-10-18, REFUTADO):** la versión de esta entrada de
     `2f32c70` decía que, sin la bandera, «un valor distinto en el entorno o en
     el `.env` detiene antes de cualquier llamada». Era falso: el revisor
     midió con falsos que un `.env` con `prueba=1` encendía el modo de prueba,
     que `MAKEFILES` con override le ganaba a la línea de comandos de make y
-    que un `.env` enlazado afuera pasaba la revisión. El guion ya no ejecuta
-    el `.env`; lo que vale hoy es la lista de arriba.
-  - Rojo al revertir, sobre el guion de `HEAD`: volver a ejecutar el `.env`
-    con una bandera mutable (desvío 1), quitar `unset` y `env -i` juntos
-    (desvío 2), quitar el rechazo de enlace y la comparación con `realpath`
-    (desvío 3), quitar solo `env -i` de make, la validación de renglones, las
-    claves vedadas, el `FB_DATABASE` del `.env`, la revisión del entorno para
-    base y para contenedor, el rechazo de `:`, el `env -u` de la restauración
-    y el rechazo del snapshot viejo: 13 mutaciones, todas rojas. Quedan
-    verdes, por defensa doble y no por hueco de la prueba: quitar solo el
-    `unset` (lo tapa `env -i`) y quitar solo la exigencia de que exista el
-    `.env` (lo tapa la comparación con `realpath`).
+    que un `.env` enlazado afuera pasaba la revisión; y sobre `840638e`, que
+    `DOCKER_HOST`/`DOCKER_CONTEXT` en el `.env` y el `HOME` del entorno
+    llevaban docker a otro daemon. Lo que vale hoy es la lista de arriba.
+  - Rojo al revertir, sobre el guion de `HEAD` (16 mutaciones, todas
+    rojas): quitar la lista blanca (desvío 4); volver a `HOME` del usuario sin
+    variables de docker (desvío 5), y por separado quitar `DOCKER_CONTEXT`,
+    usar el `HOME` del usuario, quitar `DOCKER_CONFIG` o quitar `env -i` de
+    docker; quitar cada chequeo de identidad (contexto, socket, contenedor) y
+    mover la identidad después del snapshot; volver a ejecutar el `.env` con
+    una bandera mutable (desvío 1); quitar `unset` y `env -i` de make
+    (desvío 2); quitar el rechazo de enlace y la comparación con `realpath`
+    (desvío 3); aceptar el snapshot viejo; quitar el `cd` de la restauración;
+    quitar el rechazo de `:`. Siguen verdes por defensa doble, no por hueco de
+    la prueba: quitar solo el `unset` (lo tapa `env -i`) y quitar solo la
+    exigencia de que exista el `.env` (lo tapa la comparación con
+    `realpath`), medidos en `840638e`.
   - Conteo por tanda MEDIDO (2026-10-18, Firebird 5.0.4 desechable con base
     vacía y una tabla de 6 filas sintéticas; contenedor borrado después): con
     8 h, 07:59:59 cae en la tanda 0 y 08:00:00 en la 1; con 12 h y por día los

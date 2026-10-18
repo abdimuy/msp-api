@@ -41,12 +41,25 @@
 #     del archivo mismo), y cada renglón tiene que ser comentario, vacío o
 #     CLAVE=valor sin «$», «`» ni «\»; el Makefile hace «include .env» y
 #     cualquier otra cosa sería sintaxis de make;
-#   - el .env no puede traer PATH, SHELL, MAKE*, GNUMAKEFLAGS, FB_CONTAINER ni
-#     un FB_DATABASE distinto del fijo;
-#   - make y docker se llaman con «env -i» (PATH mínimo, sin MAKEFILES,
-#     MAKEFLAGS ni GNUMAKEFLAGS), por ruta absoluta, con contenedor y base en
-#     la línea de comandos de make;
+#   - el .env solo puede traer las claves de CLAVES_ENV (abajo): las de
+#     .env.example más las que el .env de dev ya trae (PG_* y llaves de LLM).
+#     Cualquier otra clave detiene el guion; así ni PATH, SHELL, MAKE*,
+#     DOCKER_HOST, DOCKER_CONTEXT ni HOME llegan a make (el Makefile hace
+#     «include .env» y «export», Makefile:48-50). FB_DATABASE solo puede valer
+#     lo fijo;
+#   - make y docker se llaman con «env -i» por ruta absoluta: PATH mínimo,
+#     HOME y DOCKER_CONFIG en un directorio temporal vacío, DOCKER_CONTEXT=
+#     default, sin DOCKER_HOST, MAKEFILES, MAKEFLAGS ni GNUMAKEFLAGS; contenedor
+#     y base van en la línea de comandos de make;
+#   - antes del snapshot se verifica la identidad: «docker context show» da
+#     default, ese contexto apunta a un socket unix local y «docker inspect
+#     mueblera-firebird» muestra ese contenedor corriendo;
 #   - una FB_DATABASE con «:» (host remoto) se rechaza siempre.
+#
+# Modelo de amenaza: el ERROR ACCIDENTAL (un .env o un entorno de otra
+# máquina, un contexto de docker que quedó apuntando a otro lado), no un
+# atacante local: quien puede escribir en el repositorio o en el PATH puede
+# cambiar el guion mismo.
 #
 # Variables:
 #   FB_SNAPSHOTS_DIR  /Volumes/M2-1TB/Developer/msp-api/data/firebird-snapshots
@@ -98,9 +111,34 @@ readonly ENV_REPO="$RAIZ/.env"
 if malos="$(grep -nvE '^[[:space:]]*(#.*)?$|^[A-Z][A-Z0-9_]*=[^$`\\]*$' "$ENV_REPO")"; then
   alto ".env con renglones que no son CLAVE=valor simple (renglones: $(cut -d: -f1 <<<"$malos" | tr '\n' ' '))"
 fi
-if grep -qE '^(PATH|SHELL|MAKE[A-Z0-9_]*|GNUMAKEFLAGS|FB_CONTAINER)=' "$ENV_REPO"; then
-  alto ".env define PATH, SHELL, MAKE*, GNUMAKEFLAGS o FB_CONTAINER"
-fi
+# Lista blanca de claves del .env (.env.example más PG_* y llaves de LLM del
+# .env de dev). Ninguna cambia a dónde van make o docker.
+readonly CLAVES_ENV=" ADMIN_EMAIL ANTHROPIC_API_KEY APP_ENV APP_LOG_FORMAT APP_LOG_LEVEL APP_PORT
+ CANAL_FORWARDER_TIMEOUT CANAL_FORWARDER_URL CANAL_SHARED_TOKEN CANAL_SQLITE_PATH CANAL_TIENDA_ALLOWED_IPS
+ CORS_ALLOWED_ORIGINS FAILEDINTENT_BLOB_DIR FAILEDINTENT_MAX_MULTIPART_BYTES FAILED_INTENT_BODY_CAP_BYTES
+ FAILED_INTENT_RETENTION_DAYS FB_CHARSET FB_DATABASE FB_HOST FB_PASSWORD FB_POOL_SIZE FB_PORT
+ FB_STATEMENT_TIMEOUT FB_USER FB_WIRE_COMPRESS FB_WIRE_CRYPT FIREBASE_ALLOW_UNCONFIGURED FIREBASE_DEV_MODE
+ FIREBASE_PROJECT_ID FIREBASE_SERVICE_ACCOUNT_PATH FIREBASE_WEB_API_KEY FLOTA_SNAPSHOT_ENABLED
+ FLOTA_SNAPSHOT_INTERVAL HTTP_IDLE_TIMEOUT HTTP_MAX_BODY_SIZE_MB HTTP_READ_TIMEOUT HTTP_WRITE_TIMEOUT
+ IMAGEPROCESSOR_ENABLED IMAGEPROCESSOR_JPEG_QUALITY IMAGEPROCESSOR_MAX_INPUT_BYTES
+ IMAGEPROCESSOR_MAX_LONG_SIDE_PX IMAGEPROCESSOR_PNG_COMPRESSION IMAGEPROCESSOR_PRESERVE_SMALL
+ IMAGEPROCESSOR_SMALL_IMAGE_BYTES IMAGEPROCESSOR_WEBP_TO_JPEG INVENTARIO_ALMACEN_DESTINO_VENTAS_ID
+ INVENTARIO_CONCEPTO_IN_ENTRADA_ID INVENTARIO_CONCEPTO_IN_SALIDA_ID INVENTARIO_SUCURSAL_ID LLM_API_KEY
+ LLM_BASE_URL LLM_ENABLED LLM_MODEL LLM_TIMEOUT MEILISEARCH_ALLOW_UNCONFIGURED MEILISEARCH_API_KEY
+ MEILISEARCH_INDEX_NAME MEILISEARCH_SYNC_INTERVAL MEILISEARCH_URL MEILISEARCH_VENTAS_INDEX_NAME
+ MICROSIP_CLIENTE_LIMITE_CREDITO MICROSIP_FORMA_COBRO_ENGANCHE MICROSIP_PRICE_LIST_IDS
+ MICROSIP_REACTIVAR_CLIENTE_ENABLED MICROSIP_SYNC_BATCH_SIZE MICROSIP_SYNC_ENABLED MICROSIP_SYNC_INTERVAL
+ MICROSIP_TIEMPO_CORTO_PLAZO_MESES MICROSIP_VENTA_JUEGOS_ENABLED MICROSIP_VENTA_JUEGOS_LINEA_ARTICULO_ID
+ MIN_APP_VERSION OPENAI_API_KEY OTEL_ENABLED OTEL_ENDPOINT OTEL_SERVICE_NAME PG_DATABASE PG_HOST
+ PG_MAX_IDLE_CONNS PG_MAX_OPEN_CONNS PG_PASSWORD PG_PORT PG_SSLMODE PG_USER REACTIVACION_SENDER STORAGE_DIR
+ VENTAS_CIUDAD_CATALOGO VENTAS_ZONA_OBLIGATORIA WHATSAPP_API_VERSION WHATSAPP_APP_SECRET WHATSAPP_BASE_URL
+ WHATSAPP_BUSINESS_ACCOUNT_ID WHATSAPP_ENABLED WHATSAPP_PHONE_NUMBER_ID WHATSAPP_TIMEOUT WHATSAPP_TOKEN
+ WHATSAPP_WEBHOOK_VERIFY_TOKEN WINBACK_PORT "
+fuera_de_lista=""
+while IFS= read -r clave; do
+  [[ "$CLAVES_ENV" == *[[:space:]]"$clave"[[:space:]]* ]] || fuera_de_lista="$fuera_de_lista $clave"
+done < <(grep -oE '^[A-Z][A-Z0-9_]*=' "$ENV_REPO" | tr -d '=')
+[[ -z "$fuera_de_lista" ]] || alto ".env con claves fuera de la lista blanca:$fuera_de_lista"
 if grep -E '^FB_DATABASE=' "$ENV_REPO" | grep -qvxF "FB_DATABASE=$BASE_FIJA"; then
   alto ".env trae un FB_DATABASE distinto de $BASE_FIJA"
 fi
@@ -125,8 +163,16 @@ readonly DOCKER_BIN MAKE_BIN
 # llaman a docker) más /usr/bin:/bin.
 PATH_MIN="$(dirname "$DOCKER_BIN"):$(dirname "$MAKE_BIN"):/usr/bin:/bin"
 readonly PATH_MIN
-docker_() { env -i PATH="$PATH_MIN" HOME="$HOME" "$DOCKER_BIN" "$@"; }
-make_() { env -i PATH="$PATH_MIN" HOME="$HOME" "$MAKE_BIN" "$@"; }
+# HOME y DOCKER_CONFIG vacíos: docker no lee ningún config.json ni
+# currentContext del usuario.
+AISLADO="$(mktemp -d)"
+readonly AISLADO
+trabajo="$(mktemp -d)"
+readonly trabajo
+trap 'rm -rf "$AISLADO" "$trabajo"' EXIT
+readonly ENTORNO_AISLADO=(PATH="$PATH_MIN" HOME="$AISLADO" DOCKER_CONFIG="$AISLADO" DOCKER_CONTEXT=default)
+docker_() { env -i "${ENTORNO_AISLADO[@]}" "$DOCKER_BIN" "$@"; }
+make_() { env -i "${ENTORNO_AISLADO[@]}" "$MAKE_BIN" "$@"; }
 
 # Depende de fix/makefile-migrate-bail: ahí el Makefile toma esta misma ruta.
 readonly FB_SNAPSHOTS_DIR="${FB_SNAPSHOTS_DIR:-/Volumes/M2-1TB/Developer/msp-api/data/firebird-snapshots}"
@@ -173,8 +219,6 @@ else
   desde="$(date -d '92 days ago' +%F)"
 fi
 
-trabajo="$(mktemp -d)"
-trap 'rm -rf "$trabajo"' EXIT
 
 # ── 0. aviso ──────────────────────────────────────────────────────────────
 echo "AVISO: detén msp-api-dev antes de seguir (docker stop msp-api-dev)."
@@ -186,13 +230,25 @@ if [[ $ya_detuve -eq 0 ]]; then
   [[ "$respuesta" == "detenido" ]] || alto "no se confirmó que msp-api-dev esté detenido"
 fi
 
-# ── 1. snapshot ───────────────────────────────────────────────────────────
-echo "▶ 1/5 snapshot $SNAPSHOT en $FB_SNAPSHOTS_DIR"
 # Un snapshot viejo con el mismo nombre haría pasar la comprobación de abajo
 # aunque gbak fallara (con el Makefile de main el fallo no siempre detiene).
 if [[ -e "$FB_SNAPSHOTS_DIR/$SNAPSHOT.fbk" ]]; then
   alto "ya existe $FB_SNAPSHOTS_DIR/$SNAPSHOT.fbk; muévelo o bórralo antes de seguir (no se aplicó nada)"
 fi
+
+# ── identidad: docker local, contexto default, el contenedor de dev ───────
+echo "▶ identidad de docker y del contenedor"
+contexto="$(docker_ context show 2>&1)" || alto "docker context show falló: $contexto"
+[[ "$contexto" == "default" ]] || alto "el contexto de docker es «$contexto», no default"
+endpoint="$(docker_ context inspect default --format '{{.Endpoints.docker.Host}}' 2>&1)" \
+  || alto "docker context inspect default falló: $endpoint"
+[[ "$endpoint" == unix://* ]] || alto "el contexto default no apunta a un socket local: $endpoint"
+identidad="$(docker_ inspect --format '{{.Name}} {{.State.Running}}' "$FB_CONTAINER" 2>&1)" \
+  || alto "docker inspect $FB_CONTAINER falló: $identidad"
+[[ "$identidad" == "/$FB_CONTAINER true" ]] || alto "el contenedor no cuadra: «$identidad» (se esperaba «/$FB_CONTAINER true»)"
+
+# ── 1. snapshot ───────────────────────────────────────────────────────────
+echo "▶ 1/5 snapshot $SNAPSHOT en $FB_SNAPSHOTS_DIR"
 make_ fb-snapshot NAME="$SNAPSHOT" "${MAKE_FB[@]}" \
   || alto "el snapshot falló; no se aplicó nada"
 [[ -s "$FB_SNAPSHOTS_DIR/$SNAPSHOT.fbk" ]] \

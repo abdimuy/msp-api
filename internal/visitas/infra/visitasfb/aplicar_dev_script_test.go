@@ -33,6 +33,15 @@ const dirScripts = "../../../../scripts"
 const dockerFalso = `#!/usr/bin/env bash
 F="$(cd "$(dirname "$0")/.." && pwd)"
 echo "docker $*" >> "$F/llamadas.log"
+{ echo "== docker $1"; env; echo "DOCKER_CONFIG_ARCHIVOS=$(ls -A "${DOCKER_CONFIG:-/nonexistent}" 2>/dev/null | wc -l | tr -d ' ')"; } >> "$F/docker-env.log"
+leer() { cat "$F/fake/$1" 2>/dev/null || printf '%s' "$2"; }
+case "$1 ${2:-}" in
+  "context show")    leer contexto default; echo; exit 0 ;;
+  "context inspect") leer endpoint unix:///var/run/docker.sock; echo; exit 0 ;;
+esac
+if [[ "$1" == "inspect" ]]; then
+  ultimo="${!#}"; leer identidad "/$ultimo true"; echo; exit 0
+fi
 if [[ "$1" == "cp" ]]; then cp "$2" "$F/captura/${3##*/}"; fi
 if [[ "$1" == "exec" ]]; then
   case "$*" in
@@ -86,6 +95,7 @@ type corridaAplicar struct {
 	codigo   int
 	llamada  []string
 	makeEnv  string // entorno que recibió make, todas las llamadas
+	dockEnv  string // entorno que recibió docker, todas las llamadas
 	captura  string // lo que se pasó a docker cp
 	repo     string // raíz del repositorio temporal (resuelta)
 	snapshot string
@@ -162,7 +172,8 @@ func correrAplicar(t *testing.T, o opcionesAplicar) corridaAplicar {
 		}
 	}
 	makeEnv, _ := os.ReadFile(filepath.Join(dir, "make-env.log"))
-	return corridaAplicar{string(out), codigo, llamadas, string(makeEnv), filepath.Join(dir, "captura"), repo, snapshots}
+	dockEnv, _ := os.ReadFile(filepath.Join(dir, "docker-env.log"))
+	return corridaAplicar{string(out), codigo, llamadas, string(makeEnv), string(dockEnv), filepath.Join(dir, "captura"), repo, snapshots}
 }
 
 func ya(args ...string) []string { return append([]string{"--ya-detuve-api"}, args...) }
@@ -174,6 +185,8 @@ func pasos(llamadas []string) []string {
 	var p []string
 	for _, l := range llamadas {
 		switch {
+		case strings.HasPrefix(l, "docker context show"):
+			p = append(p, "identidad")
 		case strings.HasPrefix(l, "make fb-snapshot"):
 			p = append(p, "snapshot")
 		case strings.HasPrefix(l, "make fb-migrate-up"):
@@ -194,7 +207,7 @@ func pasos(llamadas []string) []string {
 }
 
 var pasosCompletos = []string{
-	"snapshot", "migrate",
+	"identidad", "snapshot", "migrate",
 	"cp conteo", "isql conteo",
 	"cp relleno", "isql relleno",
 	"cp catalogo", "isql catalogo",
@@ -224,8 +237,15 @@ func TestAplicarDev_EVIS039_OrdenCompletoYSnapshotPrimero(t *testing.T) {
 	c := correrAplicar(t, opcionesAplicar{args: ya()})
 	require.Equal(t, 0, c.codigo, c.salida)
 	assert.Equal(t, pasosCompletos, pasos(c.llamada))
-	assert.Contains(t, c.llamada[0], "NAME=antes-000067", "el snapshot lleva el nombre de la restauración")
-	assert.Contains(t, c.llamada[0], "FB_SNAPSHOTS_DIR="+c.snapshot, "el snapshot va a la ruta de la variable")
+	var snap string
+	for _, l := range c.llamada {
+		if strings.HasPrefix(l, "make fb-snapshot") {
+			snap = l
+			break
+		}
+	}
+	assert.Contains(t, snap, "NAME=antes-000067", "el snapshot lleva el nombre de la restauración")
+	assert.Contains(t, snap, "FB_SNAPSHOTS_DIR="+c.snapshot, "el snapshot va a la ruta de la variable")
 	assert.Contains(t, c.salida, "detén msp-api-dev", "el aviso se imprime siempre")
 	soloLoFijo(t, c, "corrida normal")
 	// Las credenciales salen del .env leído (sin comillas), no ejecutado.
@@ -252,23 +272,27 @@ func TestAplicarDev_EVIS039_SinConfirmacionNoCorreNada(t *testing.T) {
 func TestAplicarDev_EVIS039_SeDetieneEnCadaFalla(t *testing.T) {
 	t.Parallel()
 	restaurar := "make fb-restore NAME=antes-000067"
-	hastaConteo := []string{"snapshot", "migrate", "cp conteo", "isql conteo"}
-	hastaRelleno := []string{"snapshot", "migrate", "cp conteo", "isql conteo", "cp relleno", "isql relleno"}
+	hastaConteo := []string{"identidad", "snapshot", "migrate", "cp conteo", "isql conteo"}
+	hastaRelleno := []string{"identidad", "snapshot", "migrate", "cp conteo", "isql conteo", "cp relleno", "isql relleno"}
 	casos := []struct {
 		nombre    string
 		fake      map[string]string
 		hasta     []string
 		debeDecir string
 	}{
-		{"snapshot falla", map[string]string{"snapshot_rc": "1"}, []string{"snapshot"}, "snapshot falló"},
-		{"snapshot sin archivo", map[string]string{"snapshot_sin_archivo": "1"}, []string{"snapshot"}, "no está el snapshot"},
+		{"contexto no default", map[string]string{"contexto": "desktop-linux"}, []string{"identidad"}, "no default"},
+		{"contexto remoto", map[string]string{"endpoint": "tcp://servidor-prod:2375"}, []string{"identidad"}, "socket local"},
+		{"otro contenedor", map[string]string{"identidad": "/otro true"}, []string{"identidad"}, "no cuadra"},
+		{"contenedor detenido", map[string]string{"identidad": "/mueblera-firebird false"}, []string{"identidad"}, "no cuadra"},
+		{"snapshot falla", map[string]string{"snapshot_rc": "1"}, []string{"identidad", "snapshot"}, "snapshot falló"},
+		{"snapshot sin archivo", map[string]string{"snapshot_sin_archivo": "1"}, []string{"identidad", "snapshot"}, "no está el snapshot"},
 		{
 			"SQLSTATE con código 0",
 			map[string]string{"migrate": "Statement failed, SQLSTATE = 42S02\nunknown\n"},
-			[]string{"snapshot", "migrate"},
+			[]string{"identidad", "snapshot", "migrate"},
 			restaurar,
 		},
-		{"migrate con código 2", map[string]string{"migrate_rc": "2"}, []string{"snapshot", "migrate"}, restaurar},
+		{"migrate con código 2", map[string]string{"migrate_rc": "2"}, []string{"identidad", "snapshot", "migrate"}, restaurar},
 		{"un día de más de 10,000", map[string]string{"conteo": conteoGrande}, hastaConteo, "--horas 12"},
 		{"SQLSTATE en el conteo", map[string]string{"conteo": "Statement failed, SQLSTATE = 42000\n"}, hastaConteo, "SQLSTATE en el conteo"},
 		{"tanda atorada", map[string]string{"relleno": rellenoAtora}, hastaRelleno, "atoradas"},
@@ -304,7 +328,7 @@ func TestAplicarDev_EVIS039_ConHorasElTopeEsPorTanda(t *testing.T) {
 
 	c = correrAplicar(t, opcionesAplicar{fake: map[string]string{"conteo": tandaGrande}, args: ya("--horas", "12")})
 	assert.NotEqual(t, 0, c.codigo)
-	assert.Equal(t, []string{"snapshot", "migrate", "cp conteo", "isql conteo"}, pasos(c.llamada))
+	assert.Equal(t, []string{"identidad", "snapshot", "migrate", "cp conteo", "isql conteo"}, pasos(c.llamada))
 	assert.Contains(t, c.salida, "10001")
 }
 
@@ -341,6 +365,13 @@ func TestAplicarDev_EVIS039_NadaDesviaContenedorNiBase(t *testing.T) {
 			env:    map[string]string{"FB_CONTAINER": "otro-contenedor"},
 			dotenv: texto(envBueno + "MSP_GUION_PRUEBA=1\n"),
 		},
+		// Desvíos 4 y 5 del revisor: el Makefile hace include .env + export,
+		// así que DOCKER_HOST o DOCKER_CONTEXT en el .env llevarían docker a
+		// otro daemon. Solo pasan las claves de la lista blanca.
+		"desvío 4: .env DOCKER_HOST":    {dotenv: texto(envBueno + "DOCKER_HOST=tcp://servidor-prod:2375\n")},
+		"desvío 4: .env DOCKER_CONTEXT": {dotenv: texto(envBueno + "DOCKER_CONTEXT=produccion\n")},
+		".env: HOME":                    {dotenv: texto(envBueno + "HOME=/tmp/otro\n")},
+		".env: clave desconocida":       {dotenv: texto(envBueno + "CLAVE_NUEVA=1\n")},
 		// Desvío 3 del revisor: .env enlace a un archivo de fuera.
 		"desvío 3: .env enlazado afuera": {preparar: func(dir, repo string) {
 			afuera := filepath.Join(dir, "afuera.env")
@@ -374,6 +405,43 @@ func TestAplicarDev_EVIS039_NadaDesviaContenedorNiBase(t *testing.T) {
 		}
 	}
 	assert.Contains(t, c.makeEnv, "\nPATH=", "make recibe PATH")
+
+	// Desvío 5 del revisor: HOME (y con él ~/.docker/config.json y su
+	// currentContext) y DOCKER_HOST del entorno no llegan a docker ni a make:
+	// los dos reciben DOCKER_CONTEXT=default y HOME = DOCKER_CONFIG = un
+	// directorio temporal vacío.
+	homeAjeno := filepath.Join(t.TempDir(), "home-ajeno")
+	require.NoError(t, os.MkdirAll(filepath.Join(homeAjeno, ".docker"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(homeAjeno, ".docker", "config.json"),
+		[]byte(`{"currentContext":"produccion"}`), 0o600))
+	c = correrAplicar(t, opcionesAplicar{args: ya(), env: map[string]string{
+		"HOME": homeAjeno, "DOCKER_HOST": "tcp://servidor-prod:2375", "DOCKER_CONTEXT": "produccion",
+		"DOCKER_CONFIG": filepath.Join(homeAjeno, ".docker"),
+	}})
+	require.Equal(t, 0, c.codigo, c.salida)
+	soloLoFijo(t, c, "desvío 5")
+	for nombre, e := range map[string]string{"docker": c.dockEnv, "make": c.makeEnv} {
+		require.NotEmpty(t, e, nombre)
+		for bloque := range strings.SplitSeq(e, "== ") {
+			if strings.TrimSpace(bloque) == "" {
+				continue
+			}
+			vars := map[string]string{}
+			for l := range strings.SplitSeq(bloque, "\n") {
+				if k, v, ok := strings.Cut(l, "="); ok {
+					vars[k] = v
+				}
+			}
+			assert.Equal(t, "default", vars["DOCKER_CONTEXT"], "%s: %s", nombre, bloque)
+			assert.NotContains(t, vars, "DOCKER_HOST", "%s", nombre)
+			assert.NotEmpty(t, vars["DOCKER_CONFIG"], "%s", nombre)
+			assert.NotContains(t, vars["DOCKER_CONFIG"], "home-ajeno", "%s", nombre)
+			assert.Equal(t, vars["DOCKER_CONFIG"], vars["HOME"], "%s: HOME es el directorio aislado", nombre)
+			if nombre == "docker" {
+				assert.Equal(t, "0", vars["DOCKER_CONFIG_ARCHIVOS"], "DOCKER_CONFIG vacío")
+			}
+		}
+	}
 
 	// Controles positivos: sin desvío corre y va contra lo fijo; con la
 	// bandera de prueba se acepta un contenedor propio.
