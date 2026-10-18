@@ -696,7 +696,7 @@ func (m *mundo) verificar() error {
 	if len(m.h) == 0 {
 		return nil
 	}
-	return Verificar(m.finales())
+	return VerificarEstricto(m.finales())
 }
 
 // repararRedYDrenar quita todas las fallas, suelta la retenida y deja que el

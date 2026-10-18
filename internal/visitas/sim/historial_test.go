@@ -20,7 +20,7 @@ import (
 //	captura            fotos=a,b,c sin_archivo=c   (filas de foto; sin_archivo: sin archivo local)
 //	foto_agregada      foto=x archivo=0|1     (foto insertada en una visita ya capturada)
 //	falla              foto_sin_archivo_local foto=x   (la foto perdió su archivo local)
-//	marca_confirmada   estampadas=a,b         (fotos que la marca estampó y borró; puede faltar)
+//	marca_confirmada   estampadas=a,b         (fotos que la marca estampó y borró; obligatorio en VerificarEstricto)
 //	envio              intento=n multipart=0|1
 //	respuesta          http=201 eco=<id>|- cabecera=0|1   o   io
 //	get                http=200|- id=… imagen_ids=a,b|-
@@ -135,7 +135,18 @@ func (v *vistaVisita) completaEnServidor() bool {
 // La firma difiere de la del plan (mapas aparte): el estado del servidor y de
 // la bandeja viaja en el propio historial (eventos servidor y bandeja), para
 // que el historial de Kotlin se verifique igual sin compartir memoria.
-func Verificar(h []Evento) error {
+func Verificar(h []Evento) error { return verificar(h, false) }
+
+// VerificarEstricto es Verificar exigiendo `estampadas=` en CADA
+// marca_confirmada (E-APP-076, pedido de los revisores de la Tarea 17). Es
+// la regla para todo historial que escribe una simulación: la Go y la Kotlin
+// lo emiten siempre. Sin la exigencia, una falla foto_sin_archivo_local
+// seguida de una marca que no dice qué estampó eximiría a una foto que el
+// teléfono sí estampó y borró. Los historiales hechos a mano de este archivo
+// se verifican con Verificar.
+func VerificarEstricto(h []Evento) error { return verificar(h, true) }
+
+func verificar(h []Evento, exigirEstampadas bool) error {
 	vs := map[string]*vistaVisita{}
 	orden := []string{}
 	get := func(e Evento) (*vistaVisita, error) {
@@ -206,6 +217,9 @@ func Verificar(h []Evento) error {
 			v, err := get(e)
 			if err != nil {
 				return err
+			}
+			if _, dice := c["estampadas"]; exigirEstampadas && !dice {
+				return &InvarianteError{"formato", e.Paso, e.VisitaID, "marca_confirmada sin estampadas=: no se sabe qué fotos borró el teléfono"}
 			}
 			if v.filas < 1 {
 				return &InvarianteError{"I3", e.Paso, e.VisitaID, "confirmada sin estar en el servidor"}
@@ -481,10 +495,67 @@ func TestVerificador_ControlPositivo(t *testing.T) {
 	}
 }
 
+// historialEscondeEstampada: el teléfono pierde el archivo local de f1, la
+// marca confirma SIN decir qué estampó y el servidor no tiene f1. Laxo pasa
+// (la falla exime a f1); estricto debe fallar por formato (E-APP-076).
+var historialEscondeEstampada = []Evento{
+	{1, evCaptura, "a", "fotos=f1 sin_archivo="},
+	{2, evFalla, "a", fallaFotoSinArchivo + " foto=f1"},
+	{3, evServidor, "a", "filas=1 fotos="},
+	{4, evConfirmada, "a", ""},
+	{5, evFinal, "a", "confirmada"},
+}
+
+func TestVerificarEstricto_EAPP076_ExigeEstampadas(t *testing.T) {
+	t.Parallel()
+	if err := Verificar(historialEscondeEstampada); err != nil {
+		t.Fatalf("laxo: el historial pasa (por eso se exige en los de disco): %v", err)
+	}
+	var ei *InvarianteError
+	if err := VerificarEstricto(historialEscondeEstampada); err == nil || !asInv(err, &ei) || ei.Inv != "formato" {
+		t.Fatalf("estricto: se esperaba formato, salió %v", err)
+	}
+	dicha := slices.Clone(historialEscondeEstampada)
+	dicha[3].Detalle = "estampadas=f1"
+	if err := VerificarEstricto(dicha); err == nil || !asInv(err, &ei) || ei.Inv != "I3-foto" {
+		t.Fatalf("con estampadas=f1 se esperaba I3-foto, salió %v", err)
+	}
+	vacia := slices.Clone(historialEscondeEstampada)
+	vacia[3].Detalle = "estampadas="
+	if err := VerificarEstricto(vacia); err != nil {
+		t.Fatalf("estampadas= vacío es válido: %v", err)
+	}
+}
+
 func asInv(err error, out **InvarianteError) bool {
 	ei, ok := err.(*InvarianteError) //nolint:errorlint // Verificar devuelve el tipo directo
 	*out = ei
 	return ok
+}
+
+// escribirControlesEnDisco deja en dir los historiales de control de
+// TestVerificarHistorialesEnDisco: los malos hechos a mano, el control del
+// modo estricto (pasa laxo, debe fallar estricto; E-APP-076) y los de las
+// semillas congeladas.
+func escribirControlesEnDisco(t *testing.T, dir string) {
+	t.Helper()
+	for i, c := range historialesMalos {
+		if err := escribirJSONL(filepath.Join(dir, "malo-"+strconv.Itoa(i)+".jsonl"), c.h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := escribirJSONL(filepath.Join(dir, "estricto-esconde-estampada.jsonl"), historialEscondeEstampada); err != nil {
+		t.Fatal(err)
+	}
+	for i, g := range cargarGuiones(t) {
+		m, err := correrGuion(g, opcionesMundo{}, nuevoMundo)
+		if err != nil {
+			t.Fatalf("%s: %v", g.Nombre, err)
+		}
+		if err := escribirJSONL(filepath.Join(dir, "semilla-"+strconv.Itoa(i)+".jsonl"), m.finales()); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // TestVerificarHistorialesEnDisco aplica Verificar a cada .jsonl de
@@ -501,20 +572,7 @@ func TestVerificarHistorialesEnDisco(t *testing.T) {
 	controles := dir == ""
 	if controles {
 		dir = t.TempDir()
-		for i, c := range historialesMalos {
-			if err := escribirJSONL(filepath.Join(dir, "malo-"+strconv.Itoa(i)+".jsonl"), c.h); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for i, g := range cargarGuiones(t) {
-			m, err := correrGuion(g, opcionesMundo{}, nuevoMundo)
-			if err != nil {
-				t.Fatalf("%s: %v", g.Nombre, err)
-			}
-			if err := escribirJSONL(filepath.Join(dir, "semilla-"+strconv.Itoa(i)+".jsonl"), m.finales()); err != nil {
-				t.Fatal(err)
-			}
-		}
+		escribirControlesEnDisco(t, dir)
 	}
 	rutas, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	if err != nil {
@@ -530,7 +588,19 @@ func TestVerificarHistorialesEnDisco(t *testing.T) {
 			t.Fatal(err)
 		}
 		esMalo := controles && strings.HasPrefix(filepath.Base(r), "malo-")
-		err = Verificar(h)
+		if controles && strings.HasPrefix(filepath.Base(r), "estricto-") {
+			if VerificarEstricto(h) == nil {
+				t.Errorf("%s: el control estricto debía fallar", r)
+			}
+			continue
+		}
+		// Los historiales de las simulaciones (Go y Kotlin) se verifican
+		// ESTRICTOS; solo los malos hechos a mano, laxos (E-APP-076).
+		if esMalo {
+			err = Verificar(h)
+		} else {
+			err = VerificarEstricto(h)
+		}
 		switch {
 		case esMalo && err == nil:
 			t.Errorf("%s: el historial de control debía fallar", r)
