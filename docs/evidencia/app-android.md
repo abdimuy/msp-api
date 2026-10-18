@@ -47,8 +47,10 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 > checkout principal. Varias corrigen por unas líneas lo que decía
 > `msp-app-kt/docs/inicializar-semana.md`; donde eso pasa, se anota.
 
-**Siguiente identificador libre: `E-APP-077`** (`E-APP-076` lo tomó la
-Tarea 17 del plan de visitas P1; `E-APP-058 … E-APP-070` ya están tomados por trabajo sin fusionar aquí
+**Siguiente identificador libre: `E-APP-080`** (`E-APP-077` lo citan los
+planes de P2, `E-APP-078` la rama `feat/visitas-p1-salir` y `E-APP-079` el
+cierre del hallazgo de E-APP-076; `E-APP-076` lo tomó la Tarea 17 del plan
+de visitas P1; `E-APP-058 … E-APP-070` ya están tomados por trabajo sin fusionar aquí
 —precios, diagnóstico de envío, desempeño— en ramas de `msp-app-kt` y en los
 planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
 
@@ -2192,7 +2194,8 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
     `infra/failedintents` 25, 1 vivo (`resumen.go:82`, `||` → `&&`:
     equivalente, con frontera vacía o cuerpo vacío las dos ramas devuelven
     nil).
-- **HALLAZGO (MEDIDO en la simulación, INFERIDO para la flota):** la rama "ya
+- **CERRADO el 2026-10-18 por E-APP-079** (se conserva tal cual se midió):
+  **HALLAZGO (MEDIDO en la simulación, INFERIDO para la flota):** la rama "ya
   confirmada por otro camino" del worker (`confirmarConFotos`, 0 filas y
   `yaConfirmada`) deja la foto nueva pendiente y CON archivo, y nadie la
   vuelve a mandar: la visita ya no está en la cola, la inversa la confirma por
@@ -2216,6 +2219,136 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   worker confirma con 0 fotos conocidas y DESPUÉS `RegistroDeVisitaAdapter`
   hace el `insertAll` (la foto llegaría a una visita ya confirmada).
 - **Lo usa:** P1 Tareas 18, 19 y 21.
+
+### E-APP-079 · El barrido de la conciliación inversa rescata la foto que entra a una visita ya confirmada (cierra el hallazgo de E-APP-076)
+
+- **Nivel:** MEDIDO (simulación Kotlin con el worker real y Room en memoria; pruebas de unidad y de adaptador) · **Estado:** VIGENTE
+- **Qué cambia** (msp-app-kt `feat/visitas-p1-hallazgo`, `c6aa44c3`, base `feat/visitas-envio-blindado` `a5da1027`):
+  - `ReconcileDeliveredVisitsUseCase` barre, ANTES de la parte by-ids, las
+    fotos sin `SUBIDA_EN` de visitas confirmadas
+    (`DeliveredVisitsStore.fotosSinEnviarDeConfirmadas`). Si la foto es
+    vigente, devuelve la visita a pendiente con `devolverAPendiente`. El
+    reenvío es idempotente por UUID y el servidor guarda la foto que le falta
+    (`planImagenes`, E-VIS-004). No le pregunta al servidor: es un hecho local.
+  - El adaptador (`RoomDeliveredVisitsStore`) solo pasa fotos que de verdad
+    viajarían: archivo presente y tipo permitido, con el mismo criterio que
+    `partesDeComprobantesDeVisita`. La consulta nueva es de solo lectura
+    (`VisitImageDao.pendientesDeConfirmadas`).
+  - `VisitsDailyReconcileWorker` reencola también cuando `devueltasPorFoto > 0`.
+  - Hay telemetría con claves de la lista blanca:
+    `visitas.conciliacion.devueltas_por_foto` y
+    `visitas.conciliacion.fotos_abandonadas`. Los códigos de
+    `SyncErrorReporter` son `visitas_reconcilia_devuelta_por_foto`,
+    `visitas_reconcilia_foto_abandonada` y `visitas_reconcilia_barrido_ilegible`.
+- **Por qué en la inversa y no en la rama `yaConfirmada` del worker:**
+  - La inversa ve el estado de Room, venga de donde venga la foto. Cubre la
+    rama "otro camino" y también la variante general que la simulación de la
+    Tarea 17 no modelaba: el propio worker confirma con 0 fotos conocidas y
+    después `RegistroDeVisitaAdapter` hace el `insertAll`. Esa foto llega
+    cuando ya no hay ningún worker corriendo para esa visita.
+  - En el worker solo cubriría la carrera dentro de su ventana, y además le
+    agregaría una escritura a un camino de dinero que ya está medido.
+- **Tope contra el bucle:** se devuelve solo si la foto se creó hace
+  `ReglaDePoda.FOTOS_SIN_ENVIAR_DIAS` = 7 días o menos. Es la misma semana en
+  que `VisitsLocalDataSource.RETENCION_DE_COMPROBANTES` bloquea la poda
+  (desde la corrección del revisor, esa constante se DERIVA de
+  `FOTOS_SIN_ENVIAR_DIAS`: no pueden divergir).
+  - El tope es de TIEMPO, no de veces: la inversa puede correr varias veces
+    al día (el trabajo periódico y la apertura de la app) y la ventana es
+    inclusiva (una foto creada justo hace 7 días todavía devuelve). Una foto
+    que nunca se estampa puede reabrir su visita en cada corrida dentro de
+    esa semana; después se cuenta como abandonada y se reporta en cada
+    corrida, hasta que la poda se lleva la visita. (Corrige la versión
+    anterior de esta entrada, que decía "a lo sumo una vez por día".)
+  - Una `CREADA_EN` ilegible también se abandona: sin fecha no hay tope.
+  - Un tipo que nunca viaja o una foto sin archivo ni siquiera entran al
+    barrido.
+  - Un 413: si hay custodia, la visita queda RESGUARDADA y deja de estar
+    confirmada; sin custodia, queda pendiente y se reintenta sin tope. En
+    ninguno de los dos casos hay devolución diaria. **Pero** (INFERIDO,
+    corrección del revisor): el 413 con custodia deja RESGUARDADA una visita
+    que el servidor YA tiene en `MSP_VISITAS`, y a los 90 días dispara una
+    alarma `resguardadas_por_podar` falsa. Lo volvería MEDIDO un guion con un
+    servidor que conteste 413 con cabecera a una visita existente.
+- **El verificador (Kotlin y Go, msp-api `feat/visitas-p1-hallazgo-api`):**
+  una foto con archivo agregada a una visita YA confirmada deja de ser
+  violación en el acto y pasa a ser **deuda**. La deuda se cobra en el evento
+  final: si la visita sigue confirmada sin esa foto, es I3-foto. Una
+  `devuelta` convierte la deuda en una foto exigida normal, y una deuda que
+  pierde su archivo deja de exigirse. A media corrida, Kotlin permite la deuda
+  (`permitirDeuda`); en el final y en disco no la permite. Controles: los
+  historiales malos y buenos nuevos de Go y Kotlin, y
+  `E-APP-079 la foto agregada tras confirmar es deuda que se cobra al final`.
+- **Medido (2026-10-18, Mac del desarrollador):**
+  - `prePushCheck` completo con todos los `build/` borrados → BUILD
+    SUCCESSFUL; los XML suman 6,283 casos y 0 fallas.
+  - Simulación: 500 semillas × 200 acciones, con `armarOtroCamino` sorteando
+    con y sin archivo (`otro_camino_confirma_con_archivo=499`,
+    `barrido_devuelve=59` corridas del barrido que devolvieron algo). Verde, y
+    con drenado y verificación final estricta.
+  - Verificador Go ESTRICTO sobre los 500 historiales Kotlin:
+    `historiales verificados=500 … buenos=500`. **Corrección del revisor:**
+    la cifra de "305 historiales con la foto con archivo tras confirmar" que
+    daba esta entrada contaba el evento `otro_camino_confirma_con_archivo`,
+    no la deuda real. El revisor independiente la midió sobre los mismos
+    historiales con `scratchpad/rev079/deuda.py`: **69 historiales y 74 fotos
+    con deuda real**; 61 se cobran por `devuelta`, 13 se perdonan porque la
+    foto perdió su archivo y **0 quedan vivas** al final.
+  - Control positivo: con `v2_actual`, 154 de 200 semillas violan I3/I3-foto.
+  - El salto de reloj de la simulación ahora avanza de a 3 días y en cada
+    salto corre la inversa y la poda (el trabajo diario de un teléfono en
+    uso). Sin eso, una foto envejecería más allá de la ventana sin que nadie
+    la mirara.
+- **Rojo al revertir (cada cambio revertido y restaurado):**
+  - Sin el barrido: rojos 5 de las 6 pruebas de `ReconcileDeliveredVisitsBarridoTest`, la prueba del hallazgo
+    (`E-APP-076 E-APP-079 hallazgo … se envia tras el barrido`: "el barrido
+    la devolvió") y las semillas (semilla 2: "foto con archivo agregada
+    después de confirmar y nunca enviada").
+  - Sin el tope de edad: rojos "más vieja que la ventana" y "el límite de la
+    ventana es exacto".
+  - Con el filtro del adaptador a medias (`||` en lugar de `&&`): rojo
+    `E-APP-079 fotos sin enviar de confirmadas con archivo y tipo permitido`.
+  - Sin reencolar en el worker diario: rojo
+    `E-APP-079 devueltas por foto reencolan las pendientes`.
+- **Residuo MEDIDO (pruebas R1 y R2 del revisor independiente,
+  `scratchpad/rev079/RevisorEapp079DesechableTest.kt`, desechables):** un
+  teléfono que no corre la inversa durante más de 7 días (sin red,
+  WorkManager diferido o el modo `v2_actual`, en el que la inversa no corre)
+  **abandona una foto que todavía tiene archivo**: R1, 8 días sin inversa y
+  luego drenar → la foto nunca viaja, I3-foto; R2, 31 días sin inversa y la
+  poda se lleva la visita con la foto sin enviar, I3-foto. Control R3: con 6
+  días se cobra. La alerta `visitas.conciliacion.fotos_abandonadas` solo
+  aparece cuando la inversa vuelve a correr: mientras el teléfono no la
+  corre, nadie se entera. Es el precio del tope; el dueño decide si lo
+  acepta.
+- **INFERIDO, anterior a este arreglo y fuera de su alcance:** una legada
+  (`GUARDADO_EN_MICROSIP = 1`, `CONFIRMADA_EN` nulo) con una foto sin enviar
+  que tiene archivo no entra al barrido (no está confirmada). La inversa la
+  pregunta, el servidor la nombra y `confirmar` la RETIENE por la foto para
+  siempre, sin reenviarla. Lo volvería MEDIDO un guion con una legada con
+  foto (la simulación no las trae).
+- **Correcciones del revisor (2026-10-18, compuerta "después"):**
+  - Vuelve el guion "poda sin inversa en medio no borra legadas ni
+    pendientes" (`avanzarYPodar(…, conInversa = false)`): con la mutación
+    "la poda también borra legadas" se pone ROJO (y también las semillas).
+  - Los dos verificadores apagan `bandejaEntera` en cada `devuelta`:
+    resguardar otra vez exige una bandeja nueva. El historial R4 del revisor
+    (bandeja vieja, confirmada, deuda, devuelta, resguardada) es historial
+    malo en Go y Kotlin y sale I3; quitando el arreglo, los dos se ponen
+    rojos.
+  - El KDoc de `VisitImageDao.marcarSubida` vuelve a estar encima de su
+    función.
+- **Sin verificar:**
+  - La carrera real en un teléfono. Medirla es contar en Room fotos con
+    `SUBIDA_EN` nulo y archivo presente en visitas con `CONFIRMADA_EN`; la
+    telemetría nueva da ese número por teléfono.
+  - El servidor real reparando la foto en el reenvío está MEDIDO en la Tarea
+    16 (E-VIS-004/E-VIS-027), no aquí.
+  - Si la variante B (insertar las fotos en la misma transacción que la
+    visita) hace innecesario el barrido; se reconsidera en P3 (nota en el
+    spec, 2026-10-18).
+- **Lo usa:** P1 Tareas 18, 19 y 21.
+
 
 ---
 
