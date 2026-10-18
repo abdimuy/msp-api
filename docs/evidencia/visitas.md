@@ -1473,6 +1473,65 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
 
 ---
 
+### E-VIS-039 · Las migraciones 000067 y 000068 no ponen lógica en la base, y el relleno de `UPDATED_AT` va en tandas sin huecos (P2 Tarea 6)
+
+- **Nivel:** MEDIDO (copia desechable, no dev) · **Estado:** VIGENTE
+- **Leído:** spec §5.1, §5.1.2, §5.4.5 y §11; plan P2 Tarea 6. El plan las
+  llamaba 000066/000067; 000066 lo tomó `feat/desempeno-pulido-2`
+  (`git ls-tree` en todas las ramas, 2026-10-18), así que van en 000067
+  (siete columnas nullable más `IDX_MSP_VISITAS_ZONA_UPD`) y 000068 (filas
+  `visitas`/`tareas` de `MSP_CFG_SYNC_EPOCH`, zona 0, epoch 0, `UPDATED_AT`
+  literal). `PROMESA_FECHA` y `CITA_FECHA` son `DATE` por E-VIS-014.
+- **Medido por el autor (2026-10-18, contenedor nuevo
+  `firebirdsql/firebird:5.0.4`, aparte de `mueblera-firebird`):** base
+  restaurada del artefacto de pruebas local (`msp-test-db.fbk.gz` del 31-jul,
+  registrado hasta 000051); antes se aplicaron 000052–000065 (000066 no está en
+  esta rama; 000057 falló en parte por tablas de garantías ajenas a visitas).
+  Sin eso la 000068 falla (`MSP_CFG_SYNC_EPOCH` nace en 000055) y, como isql
+  corre sin `-bail`, aun así queda registrada en `MSP_MIGRATIONS`.
+  - up → down → up sin errores; el catálogo tras el down es idéntico al de
+    antes del up (`diff` vacío).
+  - Tras el up, en `RDB$RELATION_FIELDS`/`RDB$FIELDS`: las siete columnas con
+    `NULL_FLAG` 0 y `DEFAULT_SOURCE` nulo; tipos 8, 12, 16, 12, 14 (ASCII),
+    35, 14 (ASCII). En `RDB$INDICES`: `IDX_MSP_VISITAS_ZONA_UPD` (ZONA_CLIENTE_ID,
+    UPDATED_AT, ID), activo. Triggers de usuario 0, CHECK 0. Filas de `pagos` y
+    `ventas` sin cambio.
+  - Relleno, con 5 filas sintéticas: llena las 2 que están en rango; deja
+    intactas la del día siguiente, la de julio y la que ya traía
+    `UPDATED_AT`. La segunda corrida afecta 0 filas; `ATORADAS 0` en cada
+    tanda. PLAN del UPDATE: `INDEX (IDX_MSP_VISITAS)`; PLAN del cursor
+    (literal): `ORDER IDX_MSP_VISITAS_ZONA_UPD`.
+- **Medido por el revisor independiente (2026-10-18, informado por el
+  coordinador):** con 000047–000066 aplicadas antes, up/down/up limpio;
+  186 tandas con `ATORADAS 0`; `--conteo` bajo `READ ONLY`, con su control
+  (25006); 7 mutaciones de las migraciones, todas rojas.
+- **Control positivo:** las consultas al catálogo ven lo que buscan. La tabla
+  heredada trae `DEFAULT ''` en `COBRADOR` (sale CON_DEFAULT) y el trigger de
+  sistema `CHECK_1123` (`RDB$SYSTEM_FLAG` 4, cuenta en TRIGGERS_TODOS); una
+  tabla de control con DEFAULT, CHECK y trigger de usuario los muestra todos
+  (CON_DEFAULT, 1 de usuario, CHECKS 1), y después se borró.
+- **Pruebas que lo guardan:**
+  - `TestMigracion000067_EVIS039_*` y `TestMigracion000068_EVIS039_*` (forma
+    de up y down, sin DEFAULT, trigger, CHECK, procedimiento ni columna de
+    estado);
+  - `TestNingunaRutaBorraVisitas_EVIS039` (spec §5.4.7);
+  - `TestRellenoScript_EVIS039_*`: solo `UPDATE MSP_VISITAS SET UPDATED_AT = FECHA`,
+    `--conteo` solo con SELECT bajo READ ONLY, tandas sin huecos ni solapes,
+    argumentos fuera de regla rechazados.
+  - Rojo al revertir: 10 mutaciones de las migraciones, un `.go` con
+    `DELETE FROM MSP_VISITAS` y 9 mutaciones del script, todas rojas.
+- **Condición de uso del relleno:** `UPDATED_AT = FECHA` solo es seguro antes
+  de que algún teléfono tenga cursor de visitas (paso 7 de §11). Se corre en
+  el paso 4 y otra vez después del 5 y antes del 7. Rompe §5.4.4-2 a
+  propósito: es un relleno de dato que pide §5.1.2.
+- **Sin medir:** dev (FB 4.0.2) y producción (FB 5.0.3, nombres de índice
+  distintos); el volumen real por día; el PLAN con `FECHA >= ?` como
+  parámetro, que depende de E-VIS-015; que `ATORADAS` llegue a contar una
+  sentencia atorada (sin control positivo).
+- **Lo usa:** P2 Tareas 7, 9, 10 y 11; paso 4 de §11.
+
+---
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
