@@ -112,44 +112,62 @@ func updatedAtCrudo(ctx context.Context, t *testing.T, pool *firebird.Pool, id u
 // TestE2E_Compromisos_IdaYVuelta — promesa y cita completas vuelven iguales,
 // incluidas las fechas civiles en los bordes de E-VIS-014 (cambios de horario
 // de EE. UU./MX histórico, fin de año). DATE se liga como texto y se lee con
-// Format sin conversión de zona (condición dura de E-VIS-014). Correr también
-// con TZ=UTC y TZ=America/Mexico_City.
+// Format sin conversión de zona (condición dura de E-VIS-014).
 //
-//nolint:paralleltest // serial: shares rollback-only tx.
+// La zona del proceso se FIJA en cada subprueba (time.Local), porque el driver
+// entrega el DATE como medianoche en time.Local: UTC, la del negocio (UTC−6) y
+// una de desfase POSITIVO (Asia/Tokyo, UTC+9). Con desfase positivo, leer con
+// .UTC() corre el día hacia atrás; con las otras dos no se nota, y por eso
+// antes esa mutación sobrevivía salvo con TZ=Asia/Tokyo.
+//
+//nolint:paralleltest // serial: shares rollback-only tx y cambia time.Local.
 func TestE2E_Compromisos_IdaYVuelta(t *testing.T) {
 	requireFBEnv(t)
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	for _, fecha := range []string{"2026-03-08", "2026-04-05", "2026-10-25", "2026-11-01", "2026-12-31", "2027-01-01"} {
-		t.Run(fecha, func(t *testing.T) {
-			fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
-				by := uuid.New()
-				repo := visitasfb.New(pool, reloj(t1))
-				v := visitaCon(t, t1, by, p(fecha), p(fecha), p("23:30"))
-				require.NoError(t, repo.Insert(ctx, v))
-
-				got, err := repo.FindByID(ctx, v.ID())
-				require.NoError(t, err)
-
-				require.NotNil(t, got.Promesa())
-				assert.True(t, v.Promesa().Igual(got.Promesa()), "promesa: %s", got.Promesa().Fecha())
-				assert.Equal(t, fecha, got.Promesa().Fecha().String())
-				require.NotNil(t, got.Cita())
-				assert.True(t, v.Cita().Igual(got.Cita()))
-				assert.Equal(t, fecha, got.Cita().Fecha().String())
-				assert.Equal(t, "23:30", got.Cita().Hora().String())
-				require.NotNil(t, got.CreatedBy())
-				assert.Equal(t, by, *got.CreatedBy())
-				require.NotNil(t, got.UpdatedAt())
-				assert.True(t, t1.Equal(*got.UpdatedAt()), "UPDATED_AT %s", got.UpdatedAt())
-
-				// A nivel SQL la fecha es un DATE con ese día exacto.
-				var txt string
-				require.NoError(t, firebird.GetQuerier(ctx, pool.DB).QueryRowContext(ctx,
-					`SELECT CAST(PROMESA_FECHA AS VARCHAR(10)) FROM MSP_VISITAS WHERE ID = ?`, v.ID().String()).Scan(&txt))
-				assert.Equal(t, fecha, txt)
+	original := time.Local
+	t.Cleanup(func() { time.Local = original })
+	for _, zona := range []string{"UTC", "America/Mexico_City", "Asia/Tokyo"} {
+		loc, err := time.LoadLocation(zona)
+		require.NoError(t, err)
+		for _, fecha := range []string{"2026-03-08", "2026-04-05", "2026-10-25", "2026-11-01", "2026-12-31", "2027-01-01"} {
+			t.Run(zona+"/"+fecha, func(t *testing.T) {
+				time.Local = loc
+				defer func() { time.Local = original }()
+				idaYVuelta(t, pool, fecha)
 			})
-		})
+		}
 	}
+}
+
+func idaYVuelta(t *testing.T, pool *firebird.Pool, fecha string) {
+	t.Helper()
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		by := uuid.New()
+		repo := visitasfb.New(pool, reloj(t1))
+		v := visitaCon(t, t1, by, p(fecha), p(fecha), p("23:30"))
+		require.NoError(t, repo.Insert(ctx, v))
+
+		got, err := repo.FindByID(ctx, v.ID())
+		require.NoError(t, err)
+
+		require.NotNil(t, got.Promesa())
+		assert.True(t, v.Promesa().Igual(got.Promesa()), "promesa: %s", got.Promesa().Fecha())
+		assert.Equal(t, fecha, got.Promesa().Fecha().String())
+		require.NotNil(t, got.Cita())
+		assert.True(t, v.Cita().Igual(got.Cita()))
+		assert.Equal(t, fecha, got.Cita().Fecha().String())
+		assert.Equal(t, "23:30", got.Cita().Hora().String())
+		require.NotNil(t, got.CreatedBy())
+		assert.Equal(t, by, *got.CreatedBy())
+		require.NotNil(t, got.UpdatedAt())
+		assert.True(t, t1.Equal(*got.UpdatedAt()), "UPDATED_AT %s", got.UpdatedAt())
+
+		// A nivel SQL la fecha es un DATE con ese día exacto.
+		var txt string
+		require.NoError(t, firebird.GetQuerier(ctx, pool.DB).QueryRowContext(ctx,
+			`SELECT CAST(PROMESA_FECHA AS VARCHAR(10)) FROM MSP_VISITAS WHERE ID = ?`, v.ID().String()).Scan(&txt))
+		assert.Equal(t, fecha, txt)
+	})
 }
 
 // TestE2E_Compromisos_SinBloquesYSinUsuario — una visita sin compromiso deja
