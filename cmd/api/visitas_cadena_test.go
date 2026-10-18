@@ -130,13 +130,6 @@ func (r *cadenaVisitas) FindByID(_ context.Context, id uuid.UUID) (*domain.Visit
 	return nil, domain.ErrVisitaNoEncontrada
 }
 
-// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
-// receives compromiso blocks (the chain test sends contract-2 bodies only), so it fails loudly instead of pretending
-// to have filled something.
-func (*cadenaVisitas) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
-	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
-}
-
 func (r *cadenaVisitas) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -147,6 +140,13 @@ func (r *cadenaVisitas) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([]u
 		}
 	}
 	return out, nil
+}
+
+// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
+// receives compromiso blocks (the chain test sends contract-2 bodies only), so it fails
+// loudly instead of pretending to have filled something.
+func (*cadenaVisitas) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
+	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
 }
 
 type cadenaImagenes struct {

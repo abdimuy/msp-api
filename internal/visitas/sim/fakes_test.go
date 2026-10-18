@@ -260,13 +260,6 @@ func (b *baseFalsa) FindByID(ctx context.Context, id uuid.UUID) (*domain.Visita,
 	return nil, domain.ErrVisitaNoEncontrada
 }
 
-// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
-// receives compromiso blocks (the simulation gains compromisos in P2 Task 12), so it fails loudly instead of pretending
-// to have filled something.
-func (*baseFalsa) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
-	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
-}
-
 func (b *baseFalsa) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -277,6 +270,13 @@ func (b *baseFalsa) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([]uuid.
 		}
 	}
 	return out, nil
+}
+
+// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
+// receives compromiso blocks (the simulation gains compromisos in P2 Task 12), so it fails
+// loudly instead of pretending to have filled something.
+func (*baseFalsa) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
+	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
 }
 
 // ── outbound.VisitasImagenesRepo ──
