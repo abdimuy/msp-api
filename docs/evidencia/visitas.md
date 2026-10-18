@@ -1484,11 +1484,15 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   literal). `PROMESA_FECHA` y `CITA_FECHA` son `DATE` por E-VIS-014.
 - **Medido por el autor (2026-10-18, contenedor nuevo
   `firebirdsql/firebird:5.0.4`, aparte de `mueblera-firebird`):** base
-  restaurada del artefacto de pruebas local (`msp-test-db.fbk.gz` del 31-jul,
-  registrado hasta 000051); antes se aplicaron 000052–000065 (000066 no está en
-  esta rama; 000057 falló en parte por tablas de garantías ajenas a visitas).
-  Sin eso la 000068 falla (`MSP_CFG_SYNC_EPOCH` nace en 000055) y, como isql
-  corre sin `-bail`, aun así queda registrada en `MSP_MIGRATIONS`.
+  restaurada del artefacto de pruebas local (`msp-test-db.fbk.gz` del 31-jul).
+  El artefacto trae las migraciones 000001–000046 más la 000051 (corrección del
+  revisor; el autor solo leyó `MAX(ID) = 51` y lo tomó por «hasta 000051»).
+  Antes se aplicaron 000052–000065, **sin** 000047–000050 (000066 no está en
+  esta rama). Faltar la 000050 (garantías) es la causa probable de la falla
+  parcial de la 000057 en esta corrida; con 000047–000066 aplicadas el revisor
+  no tuvo errores. Sin las previas la 000068 falla (`MSP_CFG_SYNC_EPOCH` nace
+  en 000055) y, como isql corre sin `-bail`, aun así queda registrada en
+  `MSP_MIGRATIONS`.
   - up → down → up sin errores; el catálogo tras el down es idéntico al de
     antes del up (`diff` vacío).
   - Tras el up, en `RDB$RELATION_FIELDS`/`RDB$FIELDS`: las siete columnas con
@@ -1502,9 +1506,11 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
     tanda. PLAN del UPDATE: `INDEX (IDX_MSP_VISITAS)`; PLAN del cursor
     (literal): `ORDER IDX_MSP_VISITAS_ZONA_UPD`.
 - **Medido por el revisor independiente (2026-10-18, informado por el
-  coordinador):** con 000047–000066 aplicadas antes, up/down/up limpio;
-  186 tandas con `ATORADAS 0`; `--conteo` bajo `READ ONLY`, con su control
-  (25006); 7 mutaciones de las migraciones, todas rojas.
+  coordinador):** con 000047–000066 aplicadas antes, up/down/up limpio, y la
+  fila de control `pagos` de la zona 7 sobrevivió up/down/up; 186 tandas con
+  `ATORADAS 0`; `--conteo` bajo `READ ONLY`, con su control (25006);
+  6 mutaciones de las migraciones más 1 de un `.go` que borra `MSP_VISITAS`,
+  todas rojas; 4 mutaciones del script del relleno, todas rojas.
 - **Control positivo:** las consultas al catálogo ven lo que buscan. La tabla
   heredada trae `DEFAULT ''` en `COBRADOR` (sale CON_DEFAULT) y el trigger de
   sistema `CHECK_1123` (`RDB$SYSTEM_FLAG` 4, cuenta en TRIGGERS_TODOS); una
@@ -1518,6 +1524,14 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   - `TestRellenoScript_EVIS039_*`: solo `UPDATE MSP_VISITAS SET UPDATED_AT = FECHA`,
     `--conteo` solo con SELECT bajo READ ONLY, tandas sin huecos ni solapes,
     argumentos fuera de regla rechazados.
+  - `TestAplicarDev_EVIS039_*`: `scripts/visitas-p2-aplicar-dev.sh` corrido
+    contra `docker` y `make` falsos en el `PATH` (no toca nada real): orden
+    snapshot → migraciones → conteo → relleno → catálogo; sin confirmación no
+    llama a nada; se detiene si falla el snapshot o falta su archivo, ante un
+    SQLSTATE o un código distinto de 0 en las migraciones (y muestra
+    `make fb-restore NAME=antes-000067`), ante un día de más de 10,000 filas,
+    ante un SQLSTATE en el conteo o el relleno y ante una tanda atorada.
+    Rojo al revertir: 9 mutaciones del guion, todas rojas.
   - Rojo al revertir: 10 mutaciones de las migraciones, un `.go` con
     `DELETE FROM MSP_VISITAS` y 9 mutaciones del script, todas rojas.
 - **Condición de uso del relleno:** `UPDATED_AT = FECHA` solo es seguro antes
