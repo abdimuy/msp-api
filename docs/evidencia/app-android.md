@@ -47,10 +47,14 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 > checkout principal. Varias corrigen por unas líneas lo que decía
 > `msp-app-kt/docs/inicializar-semana.md`; donde eso pasa, se anota.
 
-**Siguiente identificador libre: `E-APP-076`** (reservado al plan de visitas
-P1; `E-APP-058 … E-APP-070` ya están tomados por trabajo sin fusionar aquí
-—precios, diagnóstico de envío, desempeño— en ramas de `msp-app-kt` y en los
-planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
+**Siguiente identificador libre: `E-APP-080`** (`E-APP-077` lo citan los
+planes de P2, `E-APP-078` la rama `feat/visitas-p1-salir` y `E-APP-079` el
+cierre del hallazgo de E-APP-076 en `feat/visitas-p1-hallazgo-api`;
+`E-APP-076` lo tomó la Tarea 17 del plan de visitas P1; `E-APP-058 … E-APP-070`
+ya están tomados por trabajo sin fusionar aquí —precios, diagnóstico de envío,
+desempeño— en ramas de `msp-app-kt` y en los planes; `git grep` en todas las
+ramas de los dos repos y en los árboles de trabajo, 2026-10-18: `E-APP-080`
+solo aparece como este mismo apuntador).
 
 > **Tercera tanda (2026-09-24).** `E-APP-029 … E-APP-047`. Es la primera tanda
 > con **mediciones en un aparato**: el teléfono de `javier.gil.perez@msp.com`
@@ -2083,6 +2087,18 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   roja. Medido además en JVM: una cancelación dentro del bloque
   `NonCancellable` de la primera cuenta deja esa cuenta completa y encolada, y
   se observa al empezar la segunda (k=1 de 2).
+- **C1 de la compuerta DESPUÉS (MEDIDO por el revisor, 2026-10-18):** en el
+  primer commit, el `reportarParcial` del `catch` de la cancelación en
+  `registrarUnaPorCuenta` iba sin `try`; si la telemetría lanzaba
+  (`DurableTelemetry.error` inserta en Room de forma síncrona), su excepción
+  reemplazaba a la cancelación y se saltaba el aviso. Corregido en un commit
+  aparte: va envuelto como `reportarCancelado`. Prueba
+  `E-APP-078 telemetria rota con parcial entre cuentas relanza la misma
+  instancia`, roja al revertir el `try` (29 pruebas, 1 falla) y verde con él.
+- **Volumen:** el evento **no tiene tope**. Lo acota la mano del cobrador
+  (uno por guardado abandonado). INFERIDO: decenas al día en la flota; se
+  vuelve MEDIDO contando `visitas_guardado_cancelado` en Firestore la primera
+  semana.
 - **Fuera de alcance:** matar la app, quitarla de recientes, `DeviceBlocked`
   y `VersionBlocked` (`popUpTo(0)`). Ahí no corre ningún `catch`; solo la
   telemetría de cancelación cubre el caso de Atrás.
