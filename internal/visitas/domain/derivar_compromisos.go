@@ -38,9 +38,9 @@ import "time"
 // (testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json) y su
 // espejo aquí, testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json.
 //
-// Hueco del spec todavía abierto (se reporta): la cita cumplida por visita posterior se evalúa
-// sobre la cita ya reemplazada (punto 5), que es la lectura que conserva a la
-// vez la tabla 5.3.2 y la definición de "vigente".
+// Hueco del spec todavía abierto, PENDIENTE DUEÑO (E-VIS-038): ¿una visita
+// posterior SIN compromiso, anterior al inicio de la cita, la reemplaza o no?
+// Aislado en desenlaceCitaAnterior y elegido por ReglaCitaAnteriorVigente.
 
 // EstadoCompromiso es el estado derivado del compromiso vigente (tabla 5.3.2).
 type EstadoCompromiso string
@@ -110,6 +110,35 @@ type CompromisoVigente struct {
 	MontoCentavos *int64
 }
 
+// ReglaCitaAnterior responde la pregunta abierta del spec (E-VIS-038): cuando
+// la visita más reciente a V no trae compromiso y antes hubo una cita, ¿qué le
+// pasa a esa cita?
+type ReglaCitaAnterior string
+
+// Las dos opciones. En ambas, una visita aplicable con Instante ≥ inicio de la
+// cita la CUMPLE (cita_cumplida).
+const (
+	// ReglaCitaReemplazadaPorCualquierVisita (opción 1): manda la visita más
+	// reciente; si no trae compromiso y no llegó al inicio de la cita, la cita
+	// queda reemplazada (sin entrada). Un "no estaba" a las 9:00 reemplaza la
+	// cita de las 10:00.
+	ReglaCitaReemplazadaPorCualquierVisita ReglaCitaAnterior = "cualquier_visita"
+	// ReglaCitaSoloDesdeSuInicio (opción 2): una visita SIN compromiso anterior
+	// al inicio de la cita no la reemplaza; la cita sigue con su estado (por
+	// pago que cierra o por día). Una visita intermedia CON compromiso para V sí
+	// la reemplaza (lectura de este dominio, se reporta).
+	ReglaCitaSoloDesdeSuInicio ReglaCitaAnterior = "desde_inicio"
+)
+
+// ReglaCitaAnteriorVigente es la opción que usa DerivarCompromisos.
+// PENDIENTE DUEÑO: cambiar de opción es cambiar ESTA línea (y Compromisos.kt).
+const ReglaCitaAnteriorVigente = ReglaCitaReemplazadaPorCualquierVisita
+
+// ReglasCitaAnterior devuelve las dos opciones en orden estable.
+func ReglasCitaAnterior() []ReglaCitaAnterior {
+	return []ReglaCitaAnterior{ReglaCitaReemplazadaPorCualquierVisita, ReglaCitaSoloDesdeSuInicio}
+}
+
 // DerivarCompromisos devuelve, por venta de cuentas, su compromiso derivado.
 // Las ventas sin compromiso (o con uno reemplazado) no aparecen. Las visitas y
 // pagos de ventas o clientes fuera de cuentas se ignoran. El orden de las
@@ -121,6 +150,21 @@ func DerivarCompromisos(
 	hoy FechaCivil,
 	loc *time.Location,
 ) map[int]CompromisoVigente {
+	return DerivarCompromisosConRegla(cuentas, visitas, pagos, hoy, loc, ReglaCitaAnteriorVigente)
+}
+
+// DerivarCompromisosConRegla es DerivarCompromisos con la opción de la regla de
+// la cita anterior explícita. Existe para correr los casos compartidos de las
+// dos opciones mientras el dueño decide; el código de producción usa
+// DerivarCompromisos.
+func DerivarCompromisosConRegla(
+	cuentas []CuentaCompromiso,
+	visitas []VisitaCompromiso,
+	pagos []PagoCompromiso,
+	hoy FechaCivil,
+	loc *time.Location,
+	regla ReglaCitaAnterior,
+) map[int]CompromisoVigente {
 	ix := indexarVisitasCompromiso(visitas)
 	pagosPorVenta := map[int][]PagoCompromiso{}
 	for _, p := range pagos {
@@ -128,7 +172,7 @@ func DerivarCompromisos(
 	}
 	out := map[int]CompromisoVigente{}
 	for _, c := range cuentas {
-		if cv, ok := derivarCuenta(c, ix.aplicables(c), pagosPorVenta[c.VentaID], hoy, loc); ok {
+		if cv, ok := derivarCuenta(c, ix.aplicables(c), pagosPorVenta[c.VentaID], hoy, loc, regla); ok {
 			out[c.VentaID] = cv
 		}
 	}
@@ -141,6 +185,7 @@ func derivarCuenta(
 	pagos []PagoCompromiso,
 	hoy FechaCivil,
 	loc *time.Location,
+	regla ReglaCitaAnterior,
 ) (CompromisoVigente, bool) {
 	if len(aplicables) == 0 {
 		return CompromisoVigente{}, false
@@ -148,34 +193,75 @@ func derivarCuenta(
 	ordenarPorRecencia(aplicables) // [0] = M (punto 2)
 	m := aplicables[0]
 	if cv, ok := compromisoDe(m, c.VentaID); ok {
-		cerrado := hayPagoQueCierra(m, pagos, loc)
-		switch {
-		case cerrado && cv.Tipo == TipoPromesa:
-			cv.Estado = EstadoCumplida
-		case cerrado:
-			cv.Estado = EstadoCitaCumplida
-		default:
-			cv.Estado = estadoPorDia(cv.Dia, hoy)
-		}
-		return cv, true
+		return conEstado(cv, m, pagos, hoy, loc), true
 	}
-	// Punto 5: M no trae compromiso para V.
+	// Punto 5: M no trae compromiso para V. Solo cuenta la cita más reciente.
 	for i := 1; i < len(aplicables); i++ {
 		p := aplicables[i]
 		if p.Cita == nil {
 			continue
 		}
-		inicio := inicioDeCita(p.Cita, loc)
-		for _, posterior := range aplicables[:i] {
-			if !posterior.Instante.Before(inicio) {
-				cv, _ := compromisoDe(p, c.VentaID)
-				cv.Estado = EstadoCitaCumplida
-				return cv, true
-			}
+		cv, _ := compromisoDe(p, c.VentaID)
+		switch desenlaceCitaAnterior(regla, p, aplicables[:i], c.VentaID, loc) {
+		case citaCumplida:
+			cv.Estado = EstadoCitaCumplida
+			return cv, true
+		case citaSigue:
+			return conEstado(cv, p, pagos, hoy, loc), true
+		case citaReemplazada:
 		}
-		break // solo la cita más reciente cuenta
+		break
 	}
 	return CompromisoVigente{}, false
+}
+
+// conEstado es el punto 4: el estado del compromiso de la visita x.
+func conEstado(cv CompromisoVigente, x VisitaCompromiso, pagos []PagoCompromiso, hoy FechaCivil, loc *time.Location) CompromisoVigente {
+	cerrado := hayPagoQueCierra(x, pagos, loc)
+	switch {
+	case cerrado && cv.Tipo == TipoPromesa:
+		cv.Estado = EstadoCumplida
+	case cerrado:
+		cv.Estado = EstadoCitaCumplida
+	default:
+		cv.Estado = estadoPorDia(cv.Dia, hoy)
+	}
+	return cv
+}
+
+type desenlaceCita int
+
+const (
+	citaReemplazada desenlaceCita = iota
+	citaCumplida
+	citaSigue
+)
+
+// desenlaceCitaAnterior es la ÚNICA función que responde "¿una visita posterior
+// reemplaza o cumple la cita?" (E-VIS-038, PENDIENTE DUEÑO). p trae la cita;
+// posteriores son las visitas aplicables más recientes que p, ninguna con cita.
+func desenlaceCitaAnterior(
+	regla ReglaCitaAnterior,
+	p VisitaCompromiso,
+	posteriores []VisitaCompromiso,
+	ventaID int,
+	loc *time.Location,
+) desenlaceCita {
+	inicio := inicioDeCita(p.Cita, loc)
+	for _, v := range posteriores {
+		if !v.Instante.Before(inicio) {
+			return citaCumplida
+		}
+	}
+	if regla != ReglaCitaSoloDesdeSuInicio {
+		return citaReemplazada
+	}
+	for _, v := range posteriores {
+		if _, ok := compromisoDe(v, ventaID); ok {
+			return citaReemplazada
+		}
+	}
+	return citaSigue
 }
 
 // compromisoDe es el punto 3, sin estado.

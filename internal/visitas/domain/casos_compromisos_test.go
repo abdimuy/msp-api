@@ -134,6 +134,7 @@ type casoCompromisoJSON struct {
 	Hoy      string                 `json:"hoy"`
 	Ahora    string                 `json:"ahora"`
 	Zona     string                 `json:"zona"`
+	Regla    string                 `json:"regla_cita_anterior"`
 	Cuentas  []cuentaJSON           `json:"cuentas"`
 	Visitas  []visitaJSON           `json:"visitas"`
 	Pagos    []pagoJSON             `json:"pagos"`
@@ -221,7 +222,7 @@ func verificarClaves(b []byte) error {
 	if err := json.Unmarshal(b, &top); err != nil {
 		return err
 	}
-	if err := clavesExactas(b, "caso", "nombre", "hoy", "ahora", "zona", "cuentas", "visitas", "pagos", "esperado"); err != nil {
+	if err := clavesExactas(b, "caso", "nombre", "hoy", "ahora", "zona", "regla_cita_anterior", "cuentas", "visitas", "pagos", "esperado"); err != nil {
 		return err
 	}
 	revisar := func(campo string, cada func(json.RawMessage, string) error) error {
@@ -276,6 +277,7 @@ type casoCompromiso struct {
 	nombre   string
 	hoy      domain.FechaCivil
 	loc      *time.Location
+	reglas   []domain.ReglaCitaAnterior // opciones contra las que vale el caso
 	cuentas  []domain.CuentaCompromiso
 	visitas  []domain.VisitaCompromiso
 	pagos    []domain.PagoCompromiso
@@ -337,6 +339,16 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 	// Review Focus 2: el "hoy" del caso se calcula en la zona del negocio.
 	if got := domain.FechaCivilDe(ahora, loc); got != c.hoy {
 		return c, fmt.Errorf("hoy %s no es el día de ahora %s en %s (%s)", c.hoy, j.Ahora, j.Zona, got)
+	}
+	// PENDIENTE DUEÑO (E-VIS-038): "ambas" vale para las dos opciones de la
+	// regla de la cita anterior; un valor concreto, solo para esa.
+	switch j.Regla {
+	case "ambas":
+		c.reglas = domain.ReglasCitaAnterior()
+	case string(domain.ReglaCitaReemplazadaPorCualquierVisita), string(domain.ReglaCitaSoloDesdeSuInicio):
+		c.reglas = []domain.ReglaCitaAnterior{domain.ReglaCitaAnterior(j.Regla)}
+	default:
+		return c, fmt.Errorf("regla_cita_anterior: %q", j.Regla)
 	}
 	ventas := map[int]bool{}
 	for i, cu := range j.Cuentas {
@@ -557,15 +569,25 @@ func TestCasosCompromisos_ParserEstricto(t *testing.T) {
 func TestCasosCompromisos_CadaCasoContraLaDerivacion_EVIS036(t *testing.T) {
 	t.Parallel()
 	for archivo, c := range cargarCasosCompromisos(t) {
-		got := domain.DerivarCompromisos(c.cuentas, c.visitas, c.pagos, c.hoy, c.loc)
 		quiero := map[int]domain.CompromisoVigente{}
 		for venta, e := range c.esperado {
 			quiero[venta] = e.vigente
 		}
-		assert.Equal(t, quiero, got, "%s: %s", archivo, c.nombre)
-		for venta, e := range c.esperado {
-			if cv, ok := got[venta]; ok {
-				assert.Equal(t, e.columna, domain.ColumnaSugeridaDe(cv), "%s venta %d: columna", archivo, venta)
+		for _, regla := range c.reglas {
+			got := domain.DerivarCompromisosConRegla(c.cuentas, c.visitas, c.pagos, c.hoy, c.loc, regla)
+			assert.Equal(t, quiero, got, "%s [%s]: %s", archivo, regla, c.nombre)
+			for venta, e := range c.esperado {
+				if cv, ok := got[venta]; ok {
+					assert.Equal(t, e.columna, domain.ColumnaSugeridaDe(cv), "%s venta %d: columna", archivo, venta)
+				}
+			}
+		}
+		// La función pública usa la opción vigente: debe coincidir con los
+		// casos de esa opción (y con los de "ambas").
+		for _, regla := range c.reglas {
+			if regla == domain.ReglaCitaAnteriorVigente {
+				got := domain.DerivarCompromisos(c.cuentas, c.visitas, c.pagos, c.hoy, c.loc)
+				assert.Equal(t, quiero, got, "%s [vigente]: %s", archivo, c.nombre)
 			}
 		}
 	}
@@ -595,6 +617,15 @@ func TestCasosCompromisos_CoberturaMinima(t *testing.T) {
 	}
 	assert.True(t, tipos[domain.TipoPromesa] && tipos[domain.TipoCita], "promesa y cita")
 	assert.Positive(t, vacios, "al menos un caso sin entrada (reemplazada)")
+	porRegla := map[domain.ReglaCitaAnterior]int{}
+	for _, c := range cargarCasosCompromisos(t) {
+		if len(c.reglas) == 1 {
+			porRegla[c.reglas[0]]++
+		}
+	}
+	for _, regla := range domain.ReglasCitaAnterior() {
+		assert.GreaterOrEqual(t, porRegla[regla], 3, "la opción %s necesita casos propios", regla)
+	}
 }
 
 // Los dos casos del Review Focus son obligatorios con ese nombre exacto.

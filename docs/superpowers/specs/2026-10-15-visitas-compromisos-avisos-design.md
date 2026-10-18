@@ -559,6 +559,12 @@ Para el compromiso vigente de V, en este orden (el primero que aplique gana):
 | `incumplida` | día del compromiso < hoy y hoy − día ≤ 14. |
 | `cerrada_sin_cumplir` | hoy − día > 14. No se muestra. |
 
+**PENDIENTE DUEÑO (E-VIS-038):** ¿una visita posterior **sin** compromiso, anterior al inicio de la
+cita, la reemplaza? Opción 1 (vigente en el código): sí, manda la visita más reciente. Opción 2: no; la
+cita sigue con su estado por pago o por día. Las dos están implementadas y aisladas en
+`desenlaceCitaAnterior` (`internal/visitas/domain/derivar_compromisos.go`); se elige con
+`ReglaCitaAnteriorVigente` y los casos compartidos llevan `regla_cita_anterior`.
+
 `reemplazada` no es un estado del vigente: es lo que le pasa a un compromiso que **dejó de ser** el
 de la visita más reciente; no se muestra.
 
