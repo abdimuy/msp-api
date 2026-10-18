@@ -2033,6 +2033,80 @@ planes; `git grep` en todas las ramas de los dos repos, 2026-10-17).
   cuántas direcciones resuelve el host de producción.
 - **Lo usa:** P1 (dos capas que reintentan; conteo de intentos y bandeja).
 
+### E-APP-078 · Salir de la pantalla mientras se guarda una visita la pierde (9 de 9) y no dejaba rastro; ahora deja `visita_guardado_cancelado`
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (la pérdida sigue; solo se volvió visible)
+- **Medido:** 2026-10-18, emulador `Pixel_9_Pro` arrancado con
+  `-read-only -no-snapshot-load -dns-server 127.0.0.1` y en modo avión (ping a
+  8.8.8.8: red inalcanzable), APK devlocal `2.20.0-local+a70f1f58`, alcance
+  CLIENTE ("No estaba"). Room leído con `run-as` 25 s después de cada caso.
+  - Control positivo, sin tocar Atrás: **3 de 3** guardadas. La ubicación sin
+    fix devuelve null a 29.6–30.1 s del toque (telemetría
+    `visita_ubicacion_denegada`); la escritura (`Visit.FECHA`) cae 48–58 ms
+    después. Toda la espera es la ubicación (`RegistrarVisita.kt:109` →
+    `UbicacionDeVisitaAdapter.kt:45-47`).
+  - Atrás a 1, 3 y 6 s, tres veces cada uno: **9 de 9 perdidas**, sin
+    `Visit` y **sin ningún evento** (ni `visita_ubicacion_denegada` ni
+    `visita_no_se_guardo`). Control de la ausencia: las 6 corridas que sí
+    escribieron emitieron su evento.
+  - Atrás a ~30 s, en el borde de la escritura: 3 de 3 guardadas.
+  - Tiempos de las esperas (2026-10-18, misma configuración, prueba
+    instrumentada temporal ya borrada): `traerUsuario()` sin red sale de la
+    caché de Firestore con el documento en 18 de 18 llamadas (DEFAULT y
+    CACHE), la primera del proceso hasta 2.7 s y las demás < 0.4 s;
+    `getCurrentLocation` sin fix, null a ~30 s (34.0 s en la prueba), nunca
+    colgada; con fix, 0.04–11.1 s; con la app en fondo, null en < 0.2 s
+    (permiso solo de primer plano).
+- **Mecanismo (LEÍDO; líneas en msp-app-kt 3b8dea08):** el guardado corre en
+  `viewModelScope` (`RegistrarVisitaViewModel.kt:955-972`); la cancelación llega mientras se
+  espera la ubicación, ANTES de la escritura. La escritura misma ya va en
+  `withContext(NonCancellable)` (`RegistroDeVisitaAdapter.kt:174-186`) y toca
+  `Visit`, `sales` (`updateTotal` con 0.0, `ESTADO_COBRANZA`,
+  `DIA_TEMPORAL_COBRANZA`), `visita_recomendaciones`, `visita_imagenes` y el
+  encolado.
+- **Lo que cambió (msp-app-kt `feat/visitas-p1-salir`):** la conducta **no**
+  cambia. `RegistrarVisita` atrapa la `CancellationException`, anota
+  `visita_guardado_cancelado` (`escritas`, `cuentas`, `fase` =
+  `ubicacion`|`cuentas`), emite `visita_parcial_por_cuenta` con
+  `resultado=CANCELADO` si se cortó entre cuentas, y relanza **la misma
+  instancia**. Como el puerto `Telemetry` termina en `StubTelemetrySink` y no
+  sale del teléfono, el aviso va también por `TelemetriaDeVisitas`
+  (`RemoteLogger`): evento `visitas_guardado_cancelado` con
+  `visitas.guardado_cancelado.{escritas,cuentas,en_ubicacion}`, solo conteos.
+- **Pruebas (JVM, MEDIDO 2026-10-18):** `RegistrarVisitaTest` (5 casos
+  `E-APP-078 …`) y, sobre Room real, `GuardadoDeVisitaCanceladoTest` (4) y
+  `GuardadoDeVisitaFilasIdenticasTest` (1). Rojas al revertir: quitar el
+  reporte (6 rojas), quitar el parcial (3), relanzar otra instancia (3),
+  anular el cableado (1). La de filas idénticas compara todas las columnas de
+  `Visit` y `sales` contra la salida de la misma prueba con el código de la
+  base 3b8dea08; control positivo: alterar un carácter de la foto la pone
+  roja. Medido además en JVM: una cancelación dentro del bloque
+  `NonCancellable` de la primera cuenta deja esa cuenta completa y encolada, y
+  se observa al empezar la segunda (k=1 de 2).
+- **Fuera de alcance:** matar la app, quitarla de recientes, `DeviceBlocked`
+  y `VersionBlocked` (`popUpTo(0)`). Ahí no corre ningún `catch`; solo la
+  telemetría de cancelación cubre el caso de Atrás.
+- **El arreglo completo** va en la tarea aparte de abono y venta local, con
+  el diseño v3 (D1–D10: usuario leído una vez con tope y caché, tope de
+  ubicación, Atrás bloqueado mientras se guarda, `finally` que suelta el
+  guard) y los dos ajustes de la tercera compuerta: la consulta a la caché
+  dentro del presupuesto o con un tope total, y el tope de ubicación en
+  12–15 s.
+- **Notas para esa tarea:** con un scope de aplicación, el
+  `UPDATE sales SET ESTADO_COBRANZA` de una visita que termina tarde puede
+  pisar a otro escritor que ya cambió la fila; y al reingresar a la pantalla
+  con un guardado en vuelo puede quedar una doble visita.
+- **Mismo patrón (solo nota):** garantías (`CreateGuaranteeViewModel.kt:82`
+  y `GuaranteesViewModel.kt:162/175`) escriben en `viewModelScope` sin
+  protección. El abono (`RegistroDeAbonoAdapter.kt:160-161`, Firestore antes
+  del `NonCancellable` de :203) y la venta local
+  (`NewLocalSaleViewModel.kt:237`, cuatro tablas sin transacción) van en la
+  tarea aparte. LEÍDO por un subagente, no reverificado línea por línea.
+- **Sin verificar:** por qué T18 midió ~9 s de guardado y aquí ~30 s; la
+  ubicación con red y sin GPS; `traerUsuario()` con red degradada (con red,
+  la variante devlocal alcanza el API de dev en `10.0.2.2` y podría escribir).
+- **Lo usa:** P1 (visitas); tarea aparte de abono y venta local.
+
 ---
 
 ## Compuerta previa del 2026-09-23
