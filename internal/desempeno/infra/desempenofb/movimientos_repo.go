@@ -42,7 +42,11 @@ const (
 //     Actividad (queryPagosAplicados / queryPagosPendientes): una captura con
 //     abono cancelado, concepto ajeno, ya liberada del pendiente, de otra
 //     captura (MIN(pr.ID)) o de otra zona no cuenta. Si el candidato no es
-//     visible, se sigue con las capturas anteriores de ese usuario, con tope.
+//     visible, se sigue con las capturas anteriores de ESE usuario y de SU zona
+//     (el filtro de zona va en la sentencia de candidatos, con cursor
+//     (FECHA, ID) para no saltar empates); tras vueltasMaximas se lee la zona
+//     completa como Actividad (fallbackActividad), nunca se devuelve vacío si
+//     Actividad tiene un item.
 func (r *ActividadesRepo) MovimientosRecientes(
 	ctx context.Context, c outbound.ConsultaMovimientos,
 ) ([]domain.Actividad, error) {
@@ -50,7 +54,7 @@ func (r *ActividadesRepo) MovimientosRecientes(
 	err := firebird.RunInReadTx(ctx, r.pool.DB, func(ctx context.Context) error {
 		q := firebird.GetQuerier(ctx, r.pool.DB)
 		desde, hasta := firebird.ToWallClock(c.Desde), firebird.ToWallClock(c.Hasta)
-		m := &movimientos{q: q, desde: desde, hasta: hasta, usuarios: c.Usuarios}
+		m := &movimientos{q: q, repo: r, c: c, desde: desde, hasta: hasta, usuarios: c.Usuarios}
 		pagos, err := m.pagos(ctx)
 		if err != nil {
 			return err
@@ -77,6 +81,8 @@ func (r *ActividadesRepo) MovimientosRecientes(
 
 type movimientos struct {
 	q            firebird.Querier
+	repo         *ActividadesRepo
+	c            outbound.ConsultaMovimientos
 	desde, hasta time.Time // hora de pared, ya convertidas
 	usuarios     []outbound.UsuarioMovimientos
 }
@@ -229,7 +235,7 @@ WHERE pr.FECHA >= ? AND pr.FECHA <= ? GROUP BY pr.COBRADOR_ID, pr.CREATED_BY`,
 				cands = append(cands, c)
 			}
 		}
-		act, err := m.primeraVisible(ctx, uids, u, cands, candidata[i])
+		act, err := m.primeraVisible(ctx, uids, u, cands, cursorCaptura{fecha: candidata[i]})
 		if err != nil {
 			return nil, err
 		}
@@ -305,40 +311,64 @@ FROM MSP_PAGOS_RECIBIDOS pr WHERE `+filtro, args, func(rows *sql.Rows) (captura,
 	})
 }
 
+// cursorCaptura es la posición (FECHA, ID) hasta donde se leyeron las capturas
+// de un usuario; la siguiente lectura sigue estrictamente antes. Sin id, sólo
+// cuenta la fecha (todas las capturas de esa fecha ya se miraron).
+type cursorCaptura struct {
+	fecha time.Time
+	id    string
+}
+
 // primeraVisible devuelve la actividad de la primera captura (de más reciente a
-// más antigua) que Actividad mostraría para u; nil si ninguna en el tope.
+// más antigua) que Actividad mostraría para u. Si tras vueltasMaximas no la
+// halla, NO devuelve vacío: cae a la lectura completa de Actividad de la zona
+// (fallbackActividad), que es la definición.
 func (m *movimientos) primeraVisible(
-	ctx context.Context, uids map[string]string, u outbound.UsuarioMovimientos, cands []captura, tope time.Time,
+	ctx context.Context, uids map[string]string, u outbound.UsuarioMovimientos, cands []captura, cur cursorCaptura,
 ) (*domain.Actividad, error) {
 	for vuelta := 0; ; vuelta++ {
 		if act, err := m.visibleDe(ctx, u, cands); err != nil || act != nil {
 			return act, err
 		}
 		if vuelta >= vueltasMaximas {
-			slog.Warn("desempenofb: último movimiento sin hallar captura visible; se deja vacío",
-				"vueltas", vuelta, "cobrador_id", u.CobradorID)
-			return nil, nil //nolint:nilnil // sin dato
+			slog.Warn("desempenofb: último movimiento sin captura visible tras el tope; se lee la zona completa",
+				"vueltas", vuelta, "cobrador_id", u.CobradorID, "zona_id", u.ZonaID)
+			return m.fallbackActividad(ctx, u)
 		}
-		anteriores, mas, err := m.anteriores(ctx, uids, u, tope)
-		if err != nil || !mas {
+		l, err := m.anteriores(ctx, uids, u, cur)
+		if err != nil || len(l.leidas) == 0 {
 			return nil, err
 		}
-		cands, tope = anteriores.propias, anteriores.corte
+		cands, cur = l.propias, l.siguiente
+		if !l.mas { // última tanda: se valida y se acaba
+			return m.visibleDe(ctx, u, cands)
+		}
 	}
 }
 
 type lote struct {
-	propias []captura // las del usuario, de más reciente a más antigua
-	corte   time.Time // fecha de la más antigua leída
+	leidas    []captura // todas las leídas (de la zona del usuario)
+	propias   []captura // las que se le atribuyen, de más reciente a más antigua
+	siguiente cursorCaptura
+	mas       bool // se llenó el lote: puede haber más
 }
 
-// anteriores lee el siguiente lote de capturas del usuario con FECHA < tope.
-// mas = false cuando ya no hay capturas que mirar (o no hay clave).
+// anteriores lee el siguiente lote de capturas del usuario antes del cursor, de
+// SU zona (el filtro va en la propia sentencia: las de otras zonas nunca
+// ocupan el lote), con orden total (FECHA, ID) para no saltar empates.
 func (m *movimientos) anteriores(
-	ctx context.Context, uids map[string]string, u outbound.UsuarioMovimientos, tope time.Time,
-) (lote, bool, error) {
-	filtro := `pr.FECHA >= ? AND pr.FECHA < ?`
-	args := []any{m.desde, firebird.ToWallClock(tope)}
+	ctx context.Context, uids map[string]string, u outbound.UsuarioMovimientos, cur cursorCaptura,
+) (lote, error) {
+	filtro := `pr.FECHA >= ? AND ` +
+		`EXISTS (SELECT 1 FROM MSP_SALDOS_VENTAS s WHERE s.DOCTO_CC_ID = pr.CARGO_DOCTO_CC_ID AND s.ZONA_CLIENTE_ID = ?)`
+	args := []any{m.desde, u.ZonaID}
+	if cur.id != "" {
+		filtro += ` AND (pr.FECHA < ? OR (pr.FECHA = ? AND pr.ID < ?))`
+		args = append(args, firebird.ToWallClock(cur.fecha), firebird.ToWallClock(cur.fecha), cur.id)
+	} else {
+		filtro += ` AND pr.FECHA < ?`
+		args = append(args, firebird.ToWallClock(cur.fecha))
+	}
 	var quien []string
 	if u.CobradorID > 0 {
 		quien = append(quien, `pr.COBRADOR_ID = ?`)
@@ -355,24 +385,27 @@ func (m *movimientos) anteriores(
 		args = append(args, creadores...)
 	}
 	if len(quien) == 0 {
-		return lote{}, false, nil
+		return lote{}, nil
 	}
 	filtro += ` AND (` + strings.Join(quien, ` OR `) + `)`
-	todas, err := m.capturas(ctx, uids, filtro+` ORDER BY pr.FECHA DESC ROWS `+strconv.Itoa(lotePagosCandidatos), args)
+	todas, err := m.capturas(ctx, uids, filtro+` ORDER BY pr.FECHA DESC, pr.ID DESC ROWS `+strconv.Itoa(lotePagosCandidatos), args)
 	if err != nil || len(todas) == 0 {
-		return lote{}, false, err
+		return lote{}, err
 	}
-	l := lote{corte: todas[len(todas)-1].fecha}
+	ultima := todas[len(todas)-1]
+	l := lote{leidas: todas, siguiente: cursorCaptura{fecha: ultima.fecha, id: ultima.id}, mas: len(todas) == lotePagosCandidatos}
 	for _, c := range todas {
 		if c.esDe(u) {
 			l.propias = append(l.propias, c)
 		}
 	}
-	return l, true, nil
+	return l, nil
 }
 
 // visibleDe valida las capturas contra las sentencias de Actividad y devuelve
-// la actividad de la primera visible, de la zona y del usuario.
+// la actividad visible, de la zona y del usuario, que Actividad mostraría
+// primero (hora desc, id desc): la hora de Actividad puede no seguir el orden
+// de FECHA de la captura, así que se elige entre todas las del lote.
 func (m *movimientos) visibleDe(ctx context.Context, u outbound.UsuarioMovimientos, cands []captura) (*domain.Actividad, error) {
 	if len(cands) == 0 {
 		return nil, nil //nolint:nilnil // nada que validar
@@ -381,13 +414,39 @@ func (m *movimientos) visibleDe(ctx context.Context, u outbound.UsuarioMovimient
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range cands { // ya vienen de más reciente a más antigua
+	var mejor *domain.Actividad
+	for _, c := range cands {
 		a, ok := visibles[c.id]
-		if ok && domain.RegistradaPor(a, domain.UsuarioCobranza{UID: u.UID, CobradorID: u.CobradorID}) {
-			return &a, nil
+		if !ok || !domain.RegistradaPor(a, domain.UsuarioCobranza{UID: u.UID, CobradorID: u.CobradorID}) {
+			continue
+		}
+		if mejor == nil || a.Hora.After(mejor.Hora) || (a.Hora.Equal(mejor.Hora) && a.ID > mejor.ID) {
+			a := a
+			mejor = &a
 		}
 	}
-	return nil, nil //nolint:nilnil // ninguna visible
+	return mejor, nil
+}
+
+// fallbackActividad es la definición misma: lee la actividad de la zona del
+// usuario en el rango (las sentencias de Actividad) y se queda con la primera
+// de pago que se le atribuye. Sólo se llega aquí tras agotar las vueltas.
+func (m *movimientos) fallbackActividad(ctx context.Context, u outbound.UsuarioMovimientos) (*domain.Actividad, error) {
+	acts, err := m.repo.ActividadesZona(ctx, u.ZonaID, m.c.Desde, m.c.Hasta)
+	if err != nil {
+		return nil, err
+	}
+	var mejor *domain.Actividad
+	for _, a := range acts {
+		if a.Pago == nil || a.Pago.PagoRecibidoID == "" || !domain.RegistradaPor(a, domain.UsuarioCobranza{UID: u.UID, CobradorID: u.CobradorID}) {
+			continue
+		}
+		if mejor == nil || a.Hora.After(mejor.Hora) || (a.Hora.Equal(mejor.Hora) && a.ID > mejor.ID) {
+			a := a
+			mejor = &a
+		}
+	}
+	return mejor, nil
 }
 
 // visiblesPorCaptura corre las sentencias de Actividad (aplicados y pendientes)

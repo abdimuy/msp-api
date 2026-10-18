@@ -23,8 +23,8 @@ func ultimoDe(c Contrato, propias []domain.Actividad) *UltimoMovimiento {
 // llenarUltimoMovimiento (D19, E-INF-020, E-INF-023): la actividad más
 // reciente que registró cada usuario configurado en los últimos 92 días
 // (RangoMaximo). A quien ya la trae de su ventana no se le consulta; para el
-// resto (vencidos y quien no hizo nada en su periodo) hay UNA lectura por
-// lote, con la misma atribución del tablero (IndiceUsuarios.Completar +
+// resto (vencidos y quien no hizo nada en su periodo) hay UNA llamada al
+// repositorio por tablero (no una sola sentencia: ver desempenofb), con la misma atribución del tablero (IndiceUsuarios.Completar +
 // RegistradaPor).
 func (s *Service) llenarUltimoMovimiento(
 	ctx context.Context, filas []FilaTablero, ix domain.IndiceUsuarios, ahora time.Time,
@@ -45,12 +45,8 @@ func (s *Service) llenarUltimoMovimiento(
 	c := outbound.ConsultaMovimientos{Desde: ahora.Add(-RangoMaximo), Hasta: ahora}
 	for _, i := range faltan {
 		u := filas[i].Usuario
-		if u.ZonaID > 0 { // Actividad exige zona (ErrUsuarioSinZona)
-			c.Usuarios = append(c.Usuarios, outbound.UsuarioMovimientos{UID: u.UID, CobradorID: u.CobradorID, ZonaID: u.ZonaID})
-		}
-	}
-	if len(c.Usuarios) == 0 {
-		return nil
+		// Configurado implica zona > 0 (Configuracion), como exige Actividad.
+		c.Usuarios = append(c.Usuarios, outbound.UsuarioMovimientos{UID: u.UID, CobradorID: u.CobradorID, ZonaID: u.ZonaID})
 	}
 	acts, err := repo.MovimientosRecientes(ctx, c)
 	if err != nil {

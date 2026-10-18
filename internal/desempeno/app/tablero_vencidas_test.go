@@ -169,3 +169,25 @@ func TestTablero_V22_UltimoMovimientoSeAtribuyePorUsuario_E_INF_020(t *testing.T
 	assert.Equal(t, "visita:de-ivan", filaDe(t, tb, "uid-ivan").UltimoMovimiento.ID)
 	assert.Equal(t, "visita:de-ana", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID)
 }
+
+// El servicio no confía en el orden del repositorio: se queda con la más
+// reciente (hora desc) y, en empate de hora, la de id mayor, como Actividad.
+func TestTablero_V22_UltimoMovimientoOrdenaComoActividad_E_INF_020(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(t)
+	viejo := m.ahora.AddDate(0, 0, -200)
+	ana := domain.UsuarioCobranza{UID: "uid-ana", Nombre: "Ana Ortega", CobradorID: 12000, ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &viejo}
+	m.usuarios.usuarios = append(m.usuarios.usuarios, ana)
+	hora := m.ahora.AddDate(0, 0, -40)
+	m.actividades.movimientosAscendente = true
+	m.actividades.movimientos = []domain.Actividad{
+		visitaDe("visita:vieja", ana, hora.Add(-time.Hour), 0, 91, domain.TipoVisitaNoSeEncontraba),
+		visitaDe("visita:a", ana, hora, 0, 92, domain.TipoVisitaNoSeEncontraba),
+		visitaDe("visita:b", ana, hora, 0, 93, domain.TipoVisitaNoSeEncontraba),
+	}
+	svc := desempenoapp.NewService(m.usuarios, m.actividades, m.cuentas, relojFijo{m.ahora}, cdmx(t))
+	tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
+	require.NoError(t, err)
+	require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento)
+	assert.Equal(t, "visita:b", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID)
+}

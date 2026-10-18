@@ -60,6 +60,7 @@ type fakeActividades struct {
 	empezadas chan struct{}
 
 	movimientos               []domain.Actividad
+	movimientosAscendente     bool // devuelve de la más antigua a la más reciente (el puerto no lo promete)
 	llamadasMovimientos       int
 	ultimaConsultaMovimientos outbound.ConsultaMovimientos
 }
@@ -77,7 +78,12 @@ func (f *fakeActividades) MovimientosRecientes(_ context.Context, c outbound.Con
 			out = append(out, a)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Hora.After(out[j].Hora) })
+	sort.Slice(out, func(i, j int) bool {
+		if f.movimientosAscendente {
+			return out[i].Hora.Before(out[j].Hora)
+		}
+		return out[i].Hora.After(out[j].Hora)
+	})
 	return out, nil
 }
 
