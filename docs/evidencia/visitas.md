@@ -1532,6 +1532,28 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
     `make fb-restore NAME=antes-000067`), ante un día de más de 10,000 filas,
     ante un SQLSTATE en el conteo o el relleno y ante una tanda atorada.
     Rojo al revertir: 9 mutaciones del guion, todas rojas.
+  - Segunda revisión del guion (2026-10-18, commit `afa3287`), cuatro arreglos:
+    (1) contenedor y base fijos (`mueblera-firebird`,
+    `/firebird/data/MUEBLERA.FDB`): sin `MSP_GUION_PRUEBA=1` un valor distinto
+    en el entorno o en el `.env` detiene antes de cualquier llamada (se revisa
+    antes y después de cargar el `.env`); una `FB_DATABASE` con `:` se rechaza
+    siempre; un `ENV_FILE` fuera del repositorio se rechaza; `make` recibe
+    contenedor y base por línea de comandos. El revisor había medido que con
+    `FB_DATABASE=servidor-prod:/x/BASE.FDB` la versión anterior corría isql
+    contra esa base. (2) Un `antes-000067.fbk` ya existente detiene antes del
+    snapshot. (3) La restauración impresa empieza con `cd <raíz> &&`. (4) Con
+    `--horas` < 24 el tope de 10,000 se revisa por tanda: `--conteo` con horas
+    agrupa por `EXTRACT(HOUR FROM FECHA) / horas`. Pruebas
+    `TestAplicarDev_EVIS039_SinBanderaDePruebaNoSeDesvia` (un caso por desvío,
+    con control positivo sin bandera ni desvío), `_SnapshotViejoDetiene`,
+    `_RestauracionEmpiezaConCdALaRaiz` y `_ConHorasElTopeEsPorTanda`. Rojo al
+    revertir: 13 mutaciones, todas rojas (dos salieron verdes la primera vez
+    porque la prueba mezclaba dos desvíos; se separaron y quedaron rojas).
+  - Conteo por tanda MEDIDO (2026-10-18, Firebird 5.0.4 desechable con base
+    vacía y una tabla de 6 filas sintéticas; contenedor borrado después): con
+    8 h, 07:59:59 cae en la tanda 0 y 08:00:00 en la 1; con 12 h y por día los
+    totales coinciden con las filas sembradas y la fila con `UPDATED_AT` no
+    cuenta.
   - Rojo al revertir: 10 mutaciones de las migraciones, un `.go` con
     `DELETE FROM MSP_VISITAS` y 9 mutaciones del script, todas rojas.
 - **Condición de uso del relleno:** `UPDATED_AT = FECHA` solo es seguro antes
