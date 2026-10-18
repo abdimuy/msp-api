@@ -531,6 +531,11 @@ DerivarCompromisos(cuentas, visitas, pagos, tareas, ahora, zonaNegocio) -> map[v
   Kotlin `ECD`, `IndiceVisitas`). Ver DA-6.
 - **Compromiso de una visita**: su bloque promesa (si `PROMESA_FECHA` no es nula y
   `PROMESA_VENTA_ID` = V, o `PROMESA_VENTA_ID` nulo y la visita aplica a V) y/o su bloque cita.
+  **Promesa y cita en la misma visita: gana la cita** (tipo cita, con el monto de la promesa solo en
+  la venta de la promesa o, si no tiene venta, en todas las del cliente). *Decidido por el dueño el
+  2026-10-17*: la cuenta queda en "Por visitar"; es el caso compartido 050 del documento 1
+  (`testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json`) y su espejo
+  `testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json` (E-VIS-037).
 - **Compromiso vigente de V**: el de la **visita aplicable más reciente** a V, si esa visita trae
   compromiso. Más reciente = mayor `FECHA`; empate ⇒ menor id en orden lexicográfico (el desempate ya
   fijado en E-INF-014, `docs/evidencia/infra.md:630-633`).
@@ -560,6 +565,9 @@ de la visita más reciente; no se muestra.
 Visibilidad: lo capturado antes del inicio de semana **sigue visible** en semanas posteriores (la
 derivación no usa la ventana de la semana; hoy `ECD:105` y `deriver.go:130-136` sí la usan — por eso es
 función nueva y no un cambio a esas).
+
+Una visita con promesa **y** cita se evalúa como cita (§5.3.1; decisión del dueño 2026-10-17, caso
+050 del documento 1): su promesa a futuro no la manda a "No paga".
 
 Columnas (documento 1, `2026-10-15-desempeno-pulido-2-design.md:85-95`, alimentado aquí):
 `vigente_hoy`, `incumplida` y **toda cita no cumplida** (incluidas las futuras) ⇒ "Por visitar";

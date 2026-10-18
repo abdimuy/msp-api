@@ -33,8 +33,12 @@ import "time"
 //     se filtra por forma de cobro).
 //  7. ColumnaSugeridaDe (ver abajo).
 //
-// Huecos del spec resueltos aquí (se reportan): una visita con promesa y cita
-// a la vez es cita (punto 3); la cita cumplida por visita posterior se evalúa
+// Promesa y cita a la vez → gana la cita (punto 3): DECIDIDO por el dueño el
+// 2026-10-17; es el caso compartido 050 del documento 1
+// (testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json) y su
+// espejo aquí, testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json.
+//
+// Hueco del spec todavía abierto (se reporta): la cita cumplida por visita posterior se evalúa
 // sobre la cita ya reemplazada (punto 5), que es la lectura que conserva a la
 // vez la tabla 5.3.2 y la definición de "vigente".
 
