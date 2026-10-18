@@ -23,9 +23,10 @@ func provideVisitasClock() visitasoutbound.Clock {
 // as a concrete type so both visitas ports below are satisfied by the SAME
 // instance — the visita row and its images must be able to share one
 // transaction, and two separately-constructed repos would only make that
-// harder to see.
-func provideVisitasRepoConcrete(pool *firebird.Pool) *visitasfb.Repo {
-	return visitasfb.New(pool)
+// harder to see. The clock is the repo's source of UPDATED_AT, which it
+// reads inside each write transaction (spec §5.4.4-2).
+func provideVisitasRepoConcrete(pool *firebird.Pool, clock visitasoutbound.Clock) *visitasfb.Repo {
+	return visitasfb.New(pool, clock)
 }
 
 // provideVisitasRepo exposes the concrete repo as the VisitasRepo port.

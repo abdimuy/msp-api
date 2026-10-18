@@ -33,7 +33,7 @@ import (
 // discoFalso (respeta la falla de Store de la petición): lo que esta versión
 // prueba de verdad es el SQL.
 func nuevoServidorFirebird(ctx context.Context, pool *firebird.Pool) *Servidor {
-	repo := visitasfb.New(pool)
+	repo := visitasfb.New(pool, outbound.ProductionClock{})
 	disco := nuevoDiscoFalso()
 	svc := app.NewService(repo, outbound.ProductionClock{},
 		app.WithImagenes(repo, disco, firebird.NewTxManager(pool.DB)),

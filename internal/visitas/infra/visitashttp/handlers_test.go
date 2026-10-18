@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -73,6 +74,13 @@ func (r *fakeVisitasRepo) FindByID(_ context.Context, id uuid.UUID) (*domain.Vis
 // (a SQL "WHERE ID IN (...)" answers once per matching row regardless of how
 // many times a value repeats in the list). An empty ids slice short-circuits
 // to an empty slice, matching the real repo's contract.
+// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
+// receives compromiso blocks (the HTTP body gains the five fields in P2 Task 8), so it fails loudly instead of pretending
+// to have filled something.
+func (*fakeVisitasRepo) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
+	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
+}
+
 func (r *fakeVisitasRepo) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
 	if len(ids) == 0 {
 		return []uuid.UUID{}, nil

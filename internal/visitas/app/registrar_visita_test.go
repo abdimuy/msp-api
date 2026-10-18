@@ -39,6 +39,17 @@ type fakeVisitasRepo struct {
 	insertCalls          int
 	findByIDCalls        int
 	findExistingIDsCalls int
+
+	// rellenos cuenta las llamadas a RellenarCompromiso y
+	// ultimoRellenoBloques cuántos bloques trajo la última (1 o 2).
+	rellenos             int
+	ultimoRellenoBloques int
+	// antesDeRellenar corre al entrar a RellenarCompromiso, antes del
+	// compare-and-set: simula otro reenvío que rellenó en medio.
+	antesDeRellenar func(r *fakeVisitasRepo)
+	// rellenoSinEfecto hace que el compare-and-set afecte 0 filas sin cambiar
+	// la fila: la forma de una columna no vacía que el dominio leyó nula.
+	rellenoSinEfecto bool
 }
 
 func newFakeVisitasRepo() *fakeVisitasRepo {
@@ -50,8 +61,71 @@ func (r *fakeVisitasRepo) Insert(_ context.Context, v *domain.Visita) error {
 	if r.insertErr != nil {
 		return r.insertErr
 	}
+	// Same contract as the real repo: a duplicate ID is ErrVisitaYaExiste
+	// and the stored row is left untouched.
+	if _, ok := r.byID[v.ID()]; ok {
+		return domain.ErrVisitaYaExiste
+	}
 	r.byID[v.ID()] = v
 	return nil
+}
+
+// RellenarCompromiso mirrors the real compare-and-set: each block is written
+// only when the stored one is nil, and the count of blocks written is
+// returned (the real repo returns rows affected, one UPDATE per block).
+func (r *fakeVisitasRepo) RellenarCompromiso(_ context.Context, id uuid.UUID, p *domain.Promesa, c *domain.Cita) (int64, error) {
+	r.rellenos++
+	r.ultimoRellenoBloques = 0
+	if p != nil {
+		r.ultimoRellenoBloques++
+	}
+	if c != nil {
+		r.ultimoRellenoBloques++
+	}
+	if r.antesDeRellenar != nil {
+		r.antesDeRellenar(r)
+	}
+	v, ok := r.byID[id]
+	if !ok || r.rellenoSinEfecto {
+		return 0, nil
+	}
+	prom, cita := v.Promesa(), v.Cita()
+	var n int64
+	if p != nil && prom == nil {
+		prom = p
+		n++
+	}
+	if c != nil && cita == nil {
+		cita = c
+		n++
+	}
+	if n > 0 {
+		r.byID[id] = conBloques(v, prom, cita)
+	}
+	return n, nil
+}
+
+// conBloques rebuilds v with the given blocks, the way a re-read of the row
+// would return it after an UPDATE.
+func conBloques(v *domain.Visita, p *domain.Promesa, c *domain.Cita) *domain.Visita {
+	return domain.RehydrateVisita(domain.RehydrateVisitaParams{
+		ID:             v.ID(),
+		Cobrador:       v.Cobrador(),
+		CobradorID:     v.CobradorID(),
+		Fecha:          v.Fecha(),
+		FormaCobroID:   v.FormaCobroID(),
+		Lat:            v.Lat(),
+		Lng:            v.Lng(),
+		Nota:           v.Nota(),
+		TipoVisita:     v.TipoVisita().String(),
+		ZonaClienteID:  v.ZonaClienteID(),
+		ClienteID:      v.ClienteID(),
+		ImpteDoctoCCID: v.ImpteDoctoCCID(),
+		Promesa:        p,
+		Cita:           c,
+		UpdatedAt:      v.UpdatedAt(),
+		CreatedBy:      v.CreatedBy(),
+	})
 }
 
 func (r *fakeVisitasRepo) FindByID(_ context.Context, id uuid.UUID) (*domain.Visita, error) {
