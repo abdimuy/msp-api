@@ -322,6 +322,14 @@ type Visitas struct {
 	// same deploy (COBRANZA-SYNC.md §3) — otherwise rows that now qualify sit
 	// below every phone's cursor and never arrive.
 	VentanaBajadaDias int `env:"VISITAS_BAJADA_VENTANA_DIAS" envDefault:"92"`
+	// RetrasoBajada is N of the download's safe mark (spec §5.4.4,
+	// E-VIS-056): a row is delivered only when UPDATED_AT ≤ now − N, and the
+	// writer rolls back a transaction whose stamp is N/2 old, waits on a lock
+	// at most N/4 and stamps again after a COMMIT that returned N/2 late. It
+	// delays WHEN a row arrives, not WHICH rows a zona gets, so it does not
+	// oblige a sync_epoch bump by itself. Reader and writer read it from the
+	// same process.
+	RetrasoBajada time.Duration `env:"VISITAS_BAJADA_RETRASO" envDefault:"30s"`
 }
 
 // Reactivacion holds runtime knobs for the reactivación (R7) module's canal

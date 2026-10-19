@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,4 +28,17 @@ func TestLoad_Visitas_LeeLasVariables(t *testing.T) { //nolint:paralleltest // u
 	require.NoError(t, err)
 	assert.True(t, cfg.Visitas.CompromisosEnabled)
 	assert.Equal(t, 60, cfg.Visitas.VentanaBajadaDias)
+}
+
+// E-VIS-056: N de la marca segura de la bajada nace en 30 s y se configura.
+func TestLoad_Visitas_RetrasoBajada_EVIS056(t *testing.T) { //nolint:paralleltest // uses t.Setenv
+	setMinimal(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, cfg.Visitas.RetrasoBajada)
+
+	t.Setenv("VISITAS_BAJADA_RETRASO", "45s")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 45*time.Second, cfg.Visitas.RetrasoBajada)
 }

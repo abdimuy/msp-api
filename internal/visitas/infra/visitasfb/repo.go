@@ -35,13 +35,46 @@ var _ outbound.VisitasRepo = (*Repo)(nil)
 type Repo struct {
 	pool  *firebird.Pool
 	clock outbound.Clock
+	// retraso is N of the safe mark (marca_segura.go): the download delay,
+	// and the source of the writer's thresholds N/2 and N/4.
+	retraso time.Duration
+	log     *slog.Logger
+	// correrTx replaces firebird.RunInTx in unit tests; nil in production.
+	correrTx ejecutorTx
+	// sinReestampa turns rule 3 off; only tests that isolate rule 2 set it.
+	sinReestampa bool
+	// reestamparFn replaces the restamp's SQL in unit tests; nil in production.
+	reestamparFn func(ctx context.Context, ids []string) error
+}
+
+// Opcion configures a Repo.
+type Opcion func(*Repo)
+
+// WithRetrasoBajada sets N (VISITAS_BAJADA_RETRASO). A value ≤ 0 keeps
+// RetrasoBajadaPorOmision.
+func WithRetrasoBajada(d time.Duration) Opcion {
+	return func(r *Repo) {
+		if d > 0 {
+			r.retraso = d
+		}
+	}
+}
+
+// WithLogger sets the logger of the write guard's events.
+func WithLogger(l *slog.Logger) Opcion {
+	return func(r *Repo) { r.log = l }
 }
 
 // New builds a Repo wired to the given pool. clock is the source of
 // MSP_VISITAS.UPDATED_AT, read INSIDE each write transaction (see
-// enTxConEstampa) — never a value carried in from the caller.
-func New(pool *firebird.Pool, clock outbound.Clock) *Repo {
-	return &Repo{pool: pool, clock: clock}
+// enTxConEstampa) — never a value carried in from the caller — and of "ahora"
+// in the download's safe mark: one clock for both (spec §5.4.4).
+func New(pool *firebird.Pool, clock outbound.Clock, opts ...Opcion) *Repo {
+	r := &Repo{pool: pool, clock: clock, retraso: RetrasoBajadaPorOmision}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
 }
 
 const selectVisitaCols = `
@@ -100,27 +133,30 @@ SELECT ` + selectVisitaCols + `
 FROM MSP_VISITAS
 WHERE ID = ?`
 
-// enTxConEstampa runs fn inside a write transaction and hands it the instant
-// to store as UPDATED_AT. The order is the contract (spec §5.4.4-2):
+// enTxConEstampa runs fn inside a guarded write transaction (Repo.RunInTx,
+// escritura_segura.go) and hands it the instant to store as UPDATED_AT of the
+// visitas ids. The order is the contract (spec §5.4.4-2):
 //
-//  1. the transaction is opened (or the caller's ambient one is joined);
+//  1. the transaction is opened (or the caller's guarded one is joined);
 //  2. a trivial read forces it to exist on the server;
-//  3. ONLY THEN the clock is read.
+//  3. ONLY THEN the clock is read, right before the write;
+//  4. the stamp is recorded in the transaction's registro, so its owner
+//     checks it at the END of the outer transaction (after the photos) and
+//     again after the COMMIT (E-VIS-056).
 //
-// So UPDATED_AT ≥ the start of the transaction that writes it, and no
-// transaction still open can commit a row below the download channel's safe
-// mark (MIN(MON$TIMESTAMP) of the open read-write transactions). A "now" taken
-// earlier — like the one the photo path takes before writing its blobs
-// (RCI:100) — would break that, which is why the entity's own times are never
-// used here.
-func (r *Repo) enTxConEstampa(ctx context.Context, fn func(ctx context.Context, q firebird.Querier, ahora time.Time) error) error {
-	return firebird.RunInTx(ctx, r.pool.DB, func(ctx context.Context) error {
+// A "now" taken earlier — like the one the photo path takes before writing
+// its blobs (RCI:100) — would make a fresh write look old to the download,
+// which is why the entity's own times are never used here.
+func (r *Repo) enTxConEstampa(ctx context.Context, ids []string, fn func(ctx context.Context, q firebird.Querier, ahora time.Time) error) error {
+	return r.RunInTx(ctx, func(ctx context.Context) error {
 		q := firebird.GetQuerier(ctx, r.pool.DB)
 		var txID int64
 		if err := q.QueryRowContext(ctx, iniciarTxSQL).Scan(&txID); err != nil {
 			return firebird.MapError(err)
 		}
-		return fn(ctx, q, r.clock.Now())
+		ahora := r.clock.Now()
+		anotarEstampa(ctx, ahora, ids)
+		return fn(ctx, q, ahora)
 	})
 }
 
@@ -135,7 +171,7 @@ func (r *Repo) enTxConEstampa(ctx context.Context, fn func(ctx context.Context, 
 // instant, and E-VIS-014's positive control shows ToWallClock on one shifts
 // it a day.
 func (r *Repo) Insert(ctx context.Context, v *domain.Visita) error {
-	return r.enTxConEstampa(ctx, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
+	return r.enTxConEstampa(ctx, []string{v.ID().String()}, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
 		promVenta, promFecha, promMonto := promesaArgs(v.Promesa())
 		citaFecha, citaHora := citaArgs(v.Cita())
 		args := []any{
@@ -185,7 +221,7 @@ func (r *Repo) RellenarCompromiso(ctx context.Context, id uuid.UUID, p *domain.P
 		return 0, nil
 	}
 	var total int64
-	err := r.enTxConEstampa(ctx, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
+	err := r.enTxConEstampa(ctx, []string{id.String()}, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
 		total = 0 // a retried closure starts clean
 		stamp := firebird.ToWallClock(ahora)
 		if p != nil {

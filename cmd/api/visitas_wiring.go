@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/abdimuy/msp-api/internal/platform/config"
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	ventasoutbound "github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
@@ -24,9 +25,10 @@ func provideVisitasClock() visitasoutbound.Clock {
 // instance — the visita row and its images must be able to share one
 // transaction, and two separately-constructed repos would only make that
 // harder to see. The clock is the repo's source of UPDATED_AT, which it
-// reads inside each write transaction (spec §5.4.4-2).
-func provideVisitasRepoConcrete(pool *firebird.Pool, clock visitasoutbound.Clock) *visitasfb.Repo {
-	return visitasfb.New(pool, clock)
+// reads inside each write transaction (spec §5.4.4-2), and of "ahora" in the
+// download's safe mark; VISITAS_BAJADA_RETRASO is N of that mark (E-VIS-056).
+func provideVisitasRepoConcrete(pool *firebird.Pool, clock visitasoutbound.Clock, cfg *config.Config) *visitasfb.Repo {
+	return visitasfb.New(pool, clock, visitasfb.WithRetrasoBajada(cfg.Visitas.RetrasoBajada))
 }
 
 // provideVisitasRepo exposes the concrete repo as the VisitasRepo port.
@@ -46,8 +48,11 @@ func provideVisitasStorage(ventasStorage ventasoutbound.StorageProvider) visitas
 }
 
 // provideVisitasService assembles the visitas command service, including the
-// photo path. The transaction manager is the shared *firebird.TxManager,
-// which satisfies visitasapp.TxRunner implicitly.
+// photo path. Its TxRunner is the visitas repo itself, NOT the shared
+// *firebird.TxManager: Repo.RunInTx is the owner that checks the UPDATED_AT
+// stamp at the end of the transaction, retries it, and stamps again after a
+// late COMMIT (E-VIS-056). With the plain TxManager none of that would run
+// for the photo path.
 // The bus is the SAME process-wide *eventbus.Bus cobranza publishes to — one
 // bus, distinct topics. It moved to internal/platform when visitas needed it,
 // because depguard forbids importing another module's app package and the
@@ -56,13 +61,13 @@ func provideVisitasService(
 	repo visitasoutbound.VisitasRepo,
 	imagenes visitasoutbound.VisitasImagenesRepo,
 	storage visitasoutbound.StorageProvider,
-	txMgr *firebird.TxManager,
+	tx *visitasfb.Repo,
 	clock visitasoutbound.Clock,
 	bus *eventbus.Bus,
 ) *visitasapp.Service {
 	return visitasapp.NewService(
 		repo, clock,
-		visitasapp.WithImagenes(imagenes, storage, txMgr),
+		visitasapp.WithImagenes(imagenes, storage, tx),
 		visitasapp.WithEventBus(bus),
 	)
 }

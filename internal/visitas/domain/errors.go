@@ -313,4 +313,21 @@ var (
 		"visita_imagen_storage_cambiado",
 		"el archivo de la imagen ya fue repuesto por otro intento",
 	)
+
+	// ErrVisitaEscrituraReintentosAgotados is returned when every attempt of
+	// a write on MSP_VISITAS was rolled back by the stamp self-check (spec
+	// §5.4.4, E-VIS-056): the transaction lived N/2 or more past the instant
+	// stamped as UPDATED_AT, or a statement waited on a lock past N/4.
+	// Nothing was committed — each attempt rolled back for certain — so it is
+	// a 503: the phone keeps the visita and retries. The failed-intent
+	// capture middleware still keeps the request in the tray (decision (a) of
+	// the coordinator, 2026-10-18); the code is the filter for that tray row
+	// (runbook del canario P1). With APK 2.20.0 the phone marks the visita
+	// done after 10 such 5xx and deletes it later (PendingVisitsWorker.kt
+	// 133-146 at 44fe4593), so for that APK the protection is the office
+	// re-injecting it from the tray.
+	ErrVisitaEscrituraReintentosAgotados = apperror.NewServiceUnavailable(
+		"visita_escritura_reintentos_agotados",
+		"no se pudo guardar la visita a tiempo, intente de nuevo",
+	)
 )

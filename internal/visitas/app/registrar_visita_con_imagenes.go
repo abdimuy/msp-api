@@ -443,12 +443,19 @@ func (s *Service) persistVisitaConImagenes(
 	by uuid.UUID,
 	now time.Time,
 ) (*domain.Visita, []claveCandidata, error) {
-	target := existing
+	var target *domain.Visita
 	var candidatas []claveCandidata
 	err := s.runInTx(ctx, func(ctx context.Context) error {
-		candidatas = nil // a retried closure starts clean
-		if target == nil {
-			inserted, err := s.insertOrLoadVisita(ctx, visita, visitaID)
+		// A retried closure starts clean (E-VIS-056: the transaction owner
+		// rolls an attempt back and runs it again when its UPDATED_AT stamp
+		// got old). Each attempt works on copies, so the photos of a
+		// rolled-back attempt are not attached twice and its insert is
+		// redone instead of assumed.
+		candidatas = nil
+		if existing != nil {
+			target = existing.Copia()
+		} else {
+			inserted, err := s.insertOrLoadVisita(ctx, visita.Copia(), visitaID)
 			if err != nil {
 				return err
 			}

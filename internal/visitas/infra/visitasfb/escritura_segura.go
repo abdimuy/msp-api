@@ -1,0 +1,243 @@
+package visitasfb
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
+	"github.com/abdimuy/msp-api/internal/platform/firebird"
+	"github.com/abdimuy/msp-api/internal/visitas/domain"
+)
+
+// # The write side of the safe mark (spec §5.4.4, E-VIS-056)
+//
+// Repo.RunInTx is the ONLY owner of a transaction that writes MSP_VISITAS.
+// The photo path of the service runs its whole write through it (wired as
+// the service's TxRunner), and the repository's own writes (Insert,
+// RellenarCompromiso) go through it too when no transaction is open.
+//
+// Inside, every UPDATED_AT is stamped by enTxConEstampa, which records the
+// stamp in the attempt's registroEstampas. At the END of the outer closure —
+// after the photos are attached — the oldest stamp is checked: if ahora − t1
+// ≥ N/2 (wall clock), the attempt rolls back and the closure runs again with
+// a new stamp. Every statement runs under a server statement timeout of N/4,
+// which is what bounds a lock wait (the driver has no lock timeout). After
+// IntentosEscrituraMax attempts the write fails with
+// domain.ErrVisitaEscrituraReintentosAgotados (503); every attempt rolled
+// back for certain.
+//
+// AFTER a successful COMMIT, if ahora − t1 ≥ N/2, UPDATED_AT of the rows
+// written is stamped again in a new transaction (reestampar): the COMMIT took
+// long enough that the reader may already have moved its cursor past t1.
+//
+// An error on COMMIT is returned as is, never retried and never restamped:
+// the COMMIT may still land (E-VIS-030). That row, and a wall-clock jump
+// backwards larger than N, are covered by the inventory of T10/T18, not
+// here.
+
+// registroEstampas collects the UPDATED_AT stamps written by one attempt of a
+// transaction, and the visitas they belong to. One per attempt: a retried
+// closure starts with a new one.
+type registroEstampas struct {
+	mu     sync.Mutex
+	minimo time.Time
+	hay    bool
+	ids    []string
+}
+
+func (r *registroEstampas) anotar(t time.Time, id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.hay || t.Before(r.minimo) {
+		r.minimo = t
+	}
+	r.hay = true
+	for _, x := range r.ids {
+		if x == id {
+			return
+		}
+	}
+	r.ids = append(r.ids, id)
+}
+
+func (r *registroEstampas) leer() (time.Time, []string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.minimo, append([]string(nil), r.ids...), r.hay
+}
+
+type registroKey struct{}
+
+func conRegistro(ctx context.Context, r *registroEstampas) context.Context {
+	return context.WithValue(ctx, registroKey{}, r)
+}
+
+// registroDe returns the registro of the guarded transaction ctx runs in, or
+// nil when the ambient transaction was opened by someone else (a test's
+// WithTestTransaction): then nobody checks the stamp, which is the caller's
+// choice and never the production path (the wiring hands Repo to the service
+// as its TxRunner).
+func registroDe(ctx context.Context) *registroEstampas {
+	r, _ := ctx.Value(registroKey{}).(*registroEstampas)
+	return r
+}
+
+// errEstampaVieja is the internal signal that rolls an attempt back: it never
+// leaves RunInTx.
+var errEstampaVieja = errors.New("visitasfb: la estampa de UPDATED_AT envejeció antes del commit")
+
+// ejecutorTx runs fn in a transaction: commit on nil, rollback on error.
+// firebird.RunInTx in production; a fake in the unit tests.
+type ejecutorTx func(ctx context.Context, fn func(ctx context.Context) error) error
+
+// RunInTx runs fn as one guarded write transaction on MSP_VISITAS (see the
+// package comment above). When ctx already carries a transaction, fn runs in
+// it and the owner of that transaction does the checking.
+func (r *Repo) RunInTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	if firebird.HasTx(ctx) {
+		return fn(ctx)
+	}
+	return r.escrituraSegura(ctx, true, fn)
+}
+
+func (r *Repo) ejecutor() ejecutorTx {
+	if r.correrTx != nil {
+		return r.correrTx
+	}
+	return func(ctx context.Context, fn func(ctx context.Context) error) error {
+		return firebird.RunInTx(ctx, r.pool.DB, fn)
+	}
+}
+
+// escrituraSegura is the loop of rules 2 and 3. reestampar is false only for
+// the restamp itself, so a slow restamp does not restamp again without end
+// (its own stamp is checked before its COMMIT like any other).
+func (r *Repo) escrituraSegura(ctx context.Context, reestampar bool, fn func(ctx context.Context) error) error {
+	correr := r.ejecutor()
+	ctx = firebird.WithStatementTimeout(ctx, tiempoMaximoDeBloqueo(r.retraso))
+	for intento := 1; ; intento++ {
+		reg := &registroEstampas{}
+		fnOK := false
+		err := correr(conRegistro(ctx, reg), func(ctx context.Context) error {
+			fnOK = false
+			if err := fn(ctx); err != nil {
+				return err
+			}
+			if t1, _, hay := reg.leer(); hay && estampaVieja(r.clock.Now(), t1, r.retraso) {
+				return errEstampaVieja
+			}
+			fnOK = true
+			return nil
+		})
+		if err == nil {
+			if reestampar {
+				r.reestamparSiTardo(ctx, reg)
+			}
+			return nil
+		}
+		if fnOK {
+			// fn and the check passed; only the COMMIT can have failed. It
+			// may still land (E-VIS-030): never retried, never restamped.
+			return err
+		}
+		motivo, reintentable := motivoDeReintento(err)
+		if !reintentable || ctx.Err() != nil {
+			return err
+		}
+		if intento >= IntentosEscrituraMax {
+			r.logger().WarnContext(ctx, "visitas.escritura.reintentos_agotados",
+				"evidencia", "E-VIS-056", "intentos", intento, "motivo", motivo, "error", err)
+			return domain.ErrVisitaEscrituraReintentosAgotados.WithError(err)
+		}
+		r.logger().InfoContext(ctx, "visitas.escritura.reintento",
+			"evidencia", "E-VIS-056", "intento", intento, "motivo", motivo)
+	}
+}
+
+// motivoDeReintento classifies an error of fn: the stale stamp, a lock wait
+// cut by the statement timeout, or a lock conflict/deadlock are retried with a
+// new stamp; anything else is returned to the caller as is.
+func motivoDeReintento(err error) (string, bool) {
+	if errors.Is(err, errEstampaVieja) {
+		return "estampa_vieja", true
+	}
+	if ae, ok := apperror.As(firebird.MapError(err)); ok {
+		switch ae.Code {
+		case "firebird_timeout":
+			return "bloqueo_tiempo_agotado", true
+		case "firebird_lock_conflict":
+			return "bloqueo", true
+		}
+	}
+	return "", false
+}
+
+// reestamparSiTardo is rule 3: after a COMMIT that returned when the stamp
+// was already N/2 old, UPDATED_AT is moved forward in a new transaction so a
+// reader whose cursor passed t1 meanwhile still gets the row. A failure is
+// logged, not returned: the write is committed and answering an error would
+// make the phone resend something that is already stored; the row is found
+// by the inventory of T10/T18.
+func (r *Repo) reestamparSiTardo(ctx context.Context, reg *registroEstampas) {
+	t1, ids, hay := reg.leer()
+	if !hay || !estampaVieja(r.clock.Now(), t1, r.retraso) || r.sinReestampa {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	err := r.reestampar(ctx, ids)
+	if err != nil {
+		r.logger().ErrorContext(ctx, "visitas.escritura.reestampa_fallida",
+			"evidencia", "E-VIS-056", "visita_ids", ids, "error", err)
+		return
+	}
+	r.logger().InfoContext(ctx, "visitas.escritura.reestampada",
+		"evidencia", "E-VIS-056", "visita_ids", ids,
+		"retraso_commit", transcurridoPared(r.clock.Now(), t1).String())
+}
+
+// reestampar stamps UPDATED_AT of ids again, in a new guarded transaction
+// whose own stamp is checked before its COMMIT like any other write (but a
+// late restamp is not restamped again: reestampar=false).
+func (r *Repo) reestampar(ctx context.Context, ids []string) error {
+	if r.reestamparFn != nil {
+		return r.reestamparFn(ctx, ids)
+	}
+	return r.escrituraSegura(ctx, false, func(ctx context.Context) error {
+		return r.enTxConEstampa(ctx, ids, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
+			for _, id := range ids {
+				stamp := firebird.ToWallClock(ahora)
+				if _, err := q.ExecContext(ctx, reestamparSQL, stamp, id, stamp); err != nil {
+					return firebird.MapError(err)
+				}
+			}
+			return nil
+		})
+	})
+}
+
+// anotarEstampa records in ctx's guarded transaction that ahora was written
+// as UPDATED_AT of ids (no-op outside one). enTxConEstampa is its only
+// production caller.
+func anotarEstampa(ctx context.Context, ahora time.Time, ids []string) {
+	if reg := registroDe(ctx); reg != nil {
+		for _, id := range ids {
+			reg.anotar(ahora, id)
+		}
+	}
+}
+
+// reestamparSQL moves UPDATED_AT forward only: a row already stamped later
+// (another write committed after this one) keeps its newer stamp.
+const reestamparSQL = `
+UPDATE MSP_VISITAS SET UPDATED_AT = ?
+WHERE ID = ? AND UPDATED_AT < ?`
+
+func (r *Repo) logger() *slog.Logger {
+	if r.log != nil {
+		return r.log
+	}
+	return slog.Default()
+}
