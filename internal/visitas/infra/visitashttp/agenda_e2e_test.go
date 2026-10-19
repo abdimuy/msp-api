@@ -200,24 +200,37 @@ func TestE2E_Agenda_DerivaConPagosRealesDeMicrosip_EVIS069(t *testing.T) {
 		sinPago := microsipseed.VentaCredito(t, a.q, ana, fv)
 		conCaptura := microsipseed.VentaCredito(t, a.q, ana, fv)
 		deBeto := microsipseed.VentaCredito(t, a.q, beto, fv)
+		saldada := microsipseed.VentaCredito(t, a.q, ana, fv)
 
 		vPagada := a.visita(ana, pagada.CargoCCID, "2026-10-15", "", "")
 		vSinPago := a.visita(ana, sinPago.CargoCCID, "2026-10-14", "", "")
 		vCaptura := a.visita(ana, conCaptura.CargoCCID, "2026-10-16", "", "")
 		vCita := a.visita(beto, deBeto.CargoCCID, "", "2026-10-22", "10:00")
+		vSaldada := a.visita(ana, saldada.CargoCCID, "2026-10-17", "", "")
 
 		// Abono de oficina sin hora el 12 de octubre (DA-7: su día civil ≥ el
 		// de la visita, el 10): cierra la promesa de "pagada".
 		microsipseed.AbonoAplicado(t, a.q, pagada, microsipseed.OpcionesAbono{
 			ConceptoCCID: 87327, Importe: decimal.NewFromInt(250), Fecha: time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC),
 		})
+		// Venta saldada por el abono que cumple la promesa: sale del saldo, NO
+		// de la agenda (la agenda no filtra por saldo, plan P2 Tarea 11).
+		microsipseed.AbonoAplicado(t, a.q, saldada, microsipseed.OpcionesAbono{
+			ConceptoCCID: 87327, Importe: saldada.Total, Fecha: time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC),
+		})
+		var saldo decimal.Decimal
+		require.NoError(t, a.q.QueryRowContext(a.ctx,
+			`SELECT CAST(SALDO AS NUMERIC(18,2)) FROM MSP_SALDOS_VENTAS WHERE DOCTO_CC_ID = ?`, saldada.CargoCCID).Scan(&saldo))
+		require.True(t, saldo.IsZero(), "control positivo: la venta quedó saldada (saldo %s)", saldo)
 		u := a.usuario()
 		a.capturaPendiente(u, sinPago, time.Date(2026, 10, 13, 17, 0, 0, 0, time.UTC), 3)    // rechazada: no cierra
 		a.capturaPendiente(u, conCaptura, time.Date(2026, 10, 13, 17, 0, 0, 0, time.UTC), 0) // pendiente: cierra
 
 		hoy, got := a.agenda()
 		assert.Equal(t, "2026-10-19", hoy)
-		require.Len(t, got, 4, "una entrada por venta con compromiso")
+		require.Len(t, got, 5, "una entrada por venta con compromiso")
+		assert.Equal(t, "cumplida", got[saldada.CargoCCID].Estado, "la venta saldada conserva su promesa cumplida")
+		assert.Equal(t, vSaldada, got[saldada.CargoCCID].VisitaID)
 		assert.Equal(t, compromisoE2E{
 			VentaID: pagada.CargoCCID, VisitaID: vPagada, Tipo: "promesa", Estado: "cumplida",
 			Dia: "2026-10-15", MontoCentavos: ptrInt64(25000), Columna: "",
