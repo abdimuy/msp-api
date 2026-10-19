@@ -2029,3 +2029,27 @@ afirmación.
 - **Se volvería falsa si:** `mergeVentas` pasa a correr dentro de `withTransaction`
   (o con una lectura y escritura atómicas por fila), o los escritores de
   `sales` toman el mismo candado que el sync.
+
+### E-APP-082 · "Inicio de semana" (`AuthViewModel.updateStartOfWeekDate`) lee toda `sales` fuera de transacción y la reescribe completa: pierde el abono o el saldo nuevo que confirmen en medio
+
+- **Nivel:** MEDIDO (JVM/Robolectric; sin aparato) · **Estado:** ABIERTA (dentro del alcance de "captura nunca se pierde", junto con E-APP-081)
+- **Medido:** 2026-10-19 ~00:24-00:31 CST, JVM/Robolectric con Room real sobre
+  archivo (builder de producción), Mac M2, base msp-app-kt `e9a5ec97`; por la
+  compuerta ANTES independiente del arreglo del sync (prueba
+  `CompuertaAntesSyncMedicionTest`, sin commit; copia en el scratchpad de la
+  sesión `captura-antes-sync/`).
+- **Leído:** `AuthViewModel.kt:144` hace `getAll` (fuera de transacción) y
+  `:152` `SalesLocalDataSource.saveAll` → `SaleDao.replaceAll` (`@Transaction`
+  borra la tabla e inserta la foto leída). Corre en `viewModelScope` desde el
+  botón de Home; no toma `cobranzaWriteMutex`.
+- **Medición:** réplica del orquestador `AuthViewModel.kt:144-152` con las
+  funciones de producción (`toDomain`, `toSale`, `toEntity`,
+  `SalesLocalDataSource.saveAll`), `getAll` envuelto para pausar. Saldo 1450,
+  abono 220:
+  - Abono real confirmado en la ventana: tras `replaceAll` queda **1450**/PENDIENTE, 10/10 (se pierden los 220 y el PAGADO).
+  - Merge del servidor (saldo nuevo 1000) en la ventana: tras `replaceAll` queda **1450**, 10/10 (saldo viejo fosilizado hasta que el servidor reenvíe esa venta).
+  - **Control positivo:** escritor antes de la lectura → 1230 y 1000, 10/10.
+- **Sin medir:** el orquestador real (`AuthViewModel` completo) en vez de su
+  réplica; aparato; frecuencia (botón manual).
+- **Se volvería falsa si:** la lectura y el `replaceAll` pasan a una sola
+  transacción, o la operación deja de reescribir la tabla completa.
