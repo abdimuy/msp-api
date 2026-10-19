@@ -1,20 +1,44 @@
 diff --git a/internal/visitas/domain/casos_compromisos_test.go b/internal/visitas/domain/casos_compromisos_test.go
-index 7f24655..1e11640 100644
+index f00dbc1..de883cc 100644
 --- a/internal/visitas/domain/casos_compromisos_test.go
 +++ b/internal/visitas/domain/casos_compromisos_test.go
-@@ -605,3 +605,15 @@ func TestCasosCompromisos_CasosObligatoriosDelReviewFocus(t *testing.T) {
+@@ -8,6 +8,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"os"
++	"os/exec"
+ 	"path/filepath"
+ 	"regexp"
+ 	"sort"
+@@ -615,3 +616,31 @@ func TestCasosCompromisos_CasosObligatoriosDelReviewFocus(t *testing.T) {
  		assert.Contains(t, casos, obligatorio)
  	}
  }
 +
 +// El hash de VERSION se calcula sobre los bytes crudos: git no debe tocar fines
 +// de línea de los casos (spec §5.3.4, mismo mecanismo que testdata/estado-cuenta).
-+// msp-app-kt necesita la misma línea para su copia.
++// Pregunta a git el atributo efectivo en vez de leer .gitattributes: una línea
++// posterior como «testdata/** text» anula la nuestra y leer el archivo no lo ve.
++// msp-app-kt necesita la misma comprobación para
++// core/common/src/test/resources/compromisos/.
 +func TestCasosCompromisos_GitNoTocaFinesDeLinea(t *testing.T) {
 +	t.Parallel()
-+	b, err := os.ReadFile(filepath.Join("..", "..", "..", ".gitattributes"))
++	raiz := filepath.Join("..", "..", "..")
++	rutas := []string{
++		"testdata/estado-cuenta/001-ejemplo-contrato-no-estaba-marca-ambas.json", // control positivo
++		"testdata/compromisos/021-empate-mismo-segundo.json",
++		"testdata/compromisos/VERSION",
++	}
++	for _, ruta := range rutas {
++		require.FileExists(t, filepath.Join(raiz, ruta), "la ruta debe ser un caso real")
++	}
++	cmd := exec.CommandContext(t.Context(), "git", append([]string{"check-attr", "text", "--"}, rutas...)...)
++	cmd.Dir = raiz
++	salida, err := cmd.Output()
 +	require.NoError(t, err)
-+	lineas := strings.Split(string(b), "\n")
-+	assert.Contains(t, lineas, "testdata/estado-cuenta/** -text", "control positivo: la línea del otro juego sí se encuentra")
-+	assert.Contains(t, lineas, "testdata/compromisos/** -text")
++	lineas := strings.Split(strings.TrimSpace(string(salida)), "\n")
++	require.Len(t, lineas, len(rutas))
++	for i, ruta := range rutas {
++		assert.Equal(t, ruta+": text: unset", lineas[i])
++	}
 +}
