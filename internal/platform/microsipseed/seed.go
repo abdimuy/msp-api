@@ -559,6 +559,21 @@ func AbonoAplicado(t *testing.T, q firebird.Querier, v Venta, o OpcionesAbono) A
 	return a
 }
 
+// CancelarAbono cancela en Microsip el importe del abono sembrado
+// (IMPORTES_DOCTOS_CC.CANCELADO = 'S'), dentro de la misma transacción. La
+// caché MSP_PAGOS_VENTAS NO se toca desde aquí: la sigue su propio trigger
+// (MSP_PAGOS_IMPORTES_AIUD → MSP_RECOMPUTE_PAGO, migraciones 000013/000019),
+// como pasa con una cancelación real.
+func CancelarAbono(t *testing.T, q firebird.Querier, a Abono) {
+	t.Helper()
+	res, err := q.ExecContext(context.Background(),
+		`UPDATE IMPORTES_DOCTOS_CC SET CANCELADO = 'S' WHERE DOCTO_CC_ID = ? AND TIPO_IMPTE = 'R'`, a.DoctoCCID)
+	require.NoError(t, err, "microsipseed: cancelar IMPORTES_DOCTOS_CC del abono")
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n, "microsipseed: el abono sembrado tiene exactamente un importe")
+}
+
 func insertarAbonoCC(t *testing.T, q firebird.Querier, v Venta, a *Abono) {
 	t.Helper()
 	var cobrador *int
