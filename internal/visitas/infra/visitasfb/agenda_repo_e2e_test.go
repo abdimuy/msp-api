@@ -330,7 +330,7 @@ func pagosVistos(ps []domain.PagoCompromiso) []pagoVisto {
 // TestE2E_AgendaRepo_PagosDeVentas_EVIS069: aplicados de cobranza en ruta y
 // condonación (no el cobro en mostrador), sin hora salvo que la captura de la
 // app la tenga (DA-7, COBRANZA-SYNC.md §7.5); pendientes de la app con
-// Rechazado = INTENTOS > 0 (DA-8); solo de las ventas pedidas y desde desde.
+// Rechazado = INTENTOS > 0 (DA-8, E-COB-032; borde INTENTOS = 1); solo de las ventas pedidas y desde desde.
 //
 //nolint:paralleltest // serial: comparte la transacción de solo-reversión.
 func TestE2E_AgendaRepo_PagosDeVentas_EVIS069(t *testing.T) {
@@ -360,6 +360,9 @@ func TestE2E_AgendaRepo_PagosDeVentas_EVIS069(t *testing.T) {
 		sembrarCapturaAgenda(ctx, t, q, m.usuario, capturaAgenda{cargoID: m.vb.CargoCCID, clienteID: m.clienteB, fecha: pendiente, estado: "P"})
 		rechazada := time.Date(2026, 10, 15, 17, 0, 0, 0, time.UTC)
 		sembrarCapturaAgenda(ctx, t, q, m.usuario, capturaAgenda{cargoID: m.vb.CargoCCID, clienteID: m.clienteB, fecha: rechazada, estado: "P", intentos: 2})
+		// Borde de DA-8 (E-COB-032): un solo intento ya es rechazo.
+		unIntento := time.Date(2026, 10, 16, 17, 0, 0, 0, time.UTC)
+		sembrarCapturaAgenda(ctx, t, q, m.usuario, capturaAgenda{cargoID: m.vb.CargoCCID, clienteID: m.clienteB, fecha: unIntento, estado: "P", intentos: 1})
 		sembrarCapturaAgenda(ctx, t, q, m.usuario, capturaAgenda{cargoID: m.va2.CargoCCID, clienteID: m.clienteA, fecha: pendiente, estado: "P"}) // venta no pedida
 
 		// Control positivo: los triggers llenaron MSP_PAGOS_VENTAS con los seis abonos.
@@ -377,6 +380,7 @@ func TestE2E_AgendaRepo_PagosDeVentas_EVIS069(t *testing.T) {
 			{VentaID: m.vb.CargoCCID, Instante: &capturado, Fecha: civil(t, "2026-10-12")},
 			{VentaID: m.vb.CargoCCID, Instante: &pendiente, Fecha: civil(t, "2026-10-14")},
 			{VentaID: m.vb.CargoCCID, Instante: &rechazada, Fecha: civil(t, "2026-10-15"), Rechazado: true},
+			{VentaID: m.vb.CargoCCID, Instante: &unIntento, Fecha: civil(t, "2026-10-16"), Rechazado: true},
 		}), pagosVistos(ps))
 
 		ps, err = repoAgenda(pool).PagosDeVentas(ctx, nil, desdeAgenda())
