@@ -95,6 +95,18 @@ git check-attr text -- testdata/compromisos/021-empate-mismo-segundo.json
 Aplicarlo antes de agregar la línea deja la prueba en rojo: es la intención.
 En msp-app-kt la prueba equivalente es de la Tarea 17 y usa la ruta de la tabla.
 
+## 3. Relleno de `UPDATED_AT` repetido (obligatorio, E-VIS-060)
+
+Entre el paso 4 (migración y relleno) y el paso 5 (binario P2) el binario P1
+puede seguir vivo e insertar filas con `UPDATED_AT` NULL; `predicadoZona` las
+excluye de sync, digest, ids, by-ids y agenda (MEDIDO 2026-10-18, FB 5.0.3).
+
+- **Paso obligatorio:** repetir `scripts/visitas-relleno-updated-at.sh`
+  **después del paso 5 y ANTES del paso 7**.
+- Si el relleno corre después de que algún teléfono ya tenga cursor, hay que
+  **subir el epoch `visitas`**: las filas rellenadas quedan con
+  `UPDATED_AT = FECHA`, por debajo del cursor, y solo el inventario las ve.
+
 ## Pendiente
 
 Visto en la Tarea 24 del plan P2, solo enumerado (no completado aquí):

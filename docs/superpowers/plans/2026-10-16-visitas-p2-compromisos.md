@@ -787,6 +787,8 @@ func LeerMarcaSegura(ctx context.Context, pool *firebird.Pool) (MarcaSegura, err
 
 ### Task 10: Canal de bajada de visitas por zona (sync, digest, ids, by-ids) + paridad + commit tardío (E-VIS-013)
 
+> **CONTRATO (E-VIS-061, MEDIDO 2026-10-18):** la marca segura se lee **antes** del `BEGIN` de la página, o la página se lee en `READ COMMITTED`. Si el lector abre un snapshot (`RunInSnapshotTx`) y lee la marca más de N/2 después, un commit de T1 posterior al `BEGIN` se pierde. Prueba: `TestIntegracion_EVIS061_LectorEnSnapshotQueLeeLaMarcaDespuesPierdeElCommit` (`3606e0f`).
+
 **Files:**
 - Create: `internal/visitas/infra/visitasfb/sync_repo.go`
 - Create: `internal/visitas/infra/visitasfb/epoch_repo.go`

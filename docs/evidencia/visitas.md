@@ -43,7 +43,10 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-060`.** (`E-VIS-056`…`E-VIS-059` son de la
+**Siguiente identificador libre: `E-VIS-066`.** (`E-VIS-060`…`E-VIS-065` son del adversario
+de la marca de bajada, Tarea 9 de P2, commit `3606e0f`, 2026-10-18: verificados libres con
+`git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecían en la propia
+rama del adversario. `E-VIS-056`…`E-VIS-059` son de la
 Tarea 9 de P2, 2026-10-18: verificado libre con `git grep` en todas las
 `refs/heads` de msp-api y msp-app-kt y en los worktrees; control positivo, el
 mismo grep encuentra `E-VIS-055`. Al integrar `feat/visitas-p1-e030`
@@ -2545,6 +2548,80 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   transacción abierta sin sentencia en curso. No pasa en 4.0.2 ni en 5.0.3.
 - **Consecuencia:** el plan y el spec quedan anotados; la Tarea 9 no usa
   `MON$` (E-VIS-056).
+
+---
+
+### E-VIS-060 · Filas del binario P1 con `UPDATED_AT` nulo entre el relleno y el binario P2 quedan invisibles; el relleno se repite después del paso 5
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS060_FilaSinEstampaDelBinarioP1EsInvisibleParaLosTresCanales`.
+- **Hallazgo:** si el binario P1 sigue vivo entre el paso 4 (migración y
+  relleno) y el paso 5 (binario P2), inserta filas con `UPDATED_AT` NULL
+  (main `repo.go:57-63`, LEÍDO). `predicadoZona` exige `UPDATED_AT IS NOT NULL`,
+  así que esas filas quedan fuera de sync, digest, ids, by-ids y agenda. Si
+  después se repite el relleno, quedan con `UPDATED_AT = FECHA`, por debajo del
+  cursor de los teléfonos, y solo el inventario las ve.
+- **Regla:** repetir el relleno **después del paso 5 y ANTES del paso 7**. Si el
+  relleno corre después de que algún teléfono tenga cursor, hay que subir el
+  epoch `visitas`. Entra al runbook de integración de P2 como paso obligatorio
+  (`docs/superpowers/plans/2026-10-18-visitas-p2-runbook-integracion.md` §3).
+- **Nota:** el encabezado de `scripts/visitas-relleno-updated-at.sh` en esta
+  rama **no** dice todavía esta regla (solo dice que repetirlo no cambia nada);
+  queda por agregar.
+
+### E-VIS-061 · Un lector en snapshot que lee la marca después del BEGIN pierde el commit tardío: contrato para la Tarea 10
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS061_LectorEnSnapshotQueLeeLaMarcaDespuesPierdeElCommit`.
+- **Hallazgo:** si el lector abre un snapshot (`RunInSnapshotTx`), T1 confirma
+  después del BEGIN y el lector lee la marca más de N/2 después, hay pérdida:
+  el snapshot no ve a T1 y la marca ya pasó su `UPDATED_AT`. Con READ COMMITTED
+  la fila se entrega.
+- **CONTRATO para la Tarea 10:** la marca se lee **antes** del BEGIN, o la
+  página se lee en READ COMMITTED. Anotado en el plan P2, Tarea 10.
+
+### E-VIS-062 · Dos procesos con relojes o N distintos pierden en la bajada; el inventario lo recupera
+
+- **Nivel:** MEDIDO en modelo (no con dos procesos reales) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Dónde:** commit `3606e0f`,
+  `TestEVIS062_DosProcesosConRelojDesfasadoONDistintoPierdenLaVisita`.
+- **Hallazgo:** con relojes desfasados o N distintos entre procesos, la visita
+  se pierde en la bajada por sync; el inventario la recupera.
+- **Suposición (SUPUESTO, no medida):** un solo proceso del API (servicio
+  Windows) o el mismo N y el mismo reloj. Si se agrega un segundo proceso, esto
+  vuelve a abrirse.
+
+### E-VIS-063 · No hay hora repetida en America/Mexico_City hasta 2036: canario de tzdata
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** commit `3606e0f`,
+  `TestEVIS063_LaZonaDelNegocioNoRepiteHorasEnLosProximosDiezAnios`.
+- **Hallazgo:** no hay hora repetida en la zona del negocio en los próximos diez
+  años (hasta 2036).
+- **Control positivo:** el 2021-10-31 la zona sí repetía una hora.
+- **Uso:** canario si cambia la tzdata de Go; si el cambio reintroduce el cambio
+  de horario, la prueba se pone roja.
+
+### E-VIS-064 · Si la reestampa no corrió y el teléfono reenvía, la fila no se repara
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS064_ReenvioIdempotenteNoReestampa`.
+- **Hallazgo:** un reenvío idempotente no reestampa `UPDATED_AT`; si la
+  reestampa original no corrió, la fila no se repara por esa vía. Lo cubre el
+  inventario.
+
+### E-VIS-065 · 120 filas empatadas cruzan dos fronteras de página y cada fila llega una vez; el CAS y el relleno no se pisan
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE · **Sin hallazgo**
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS065_EmpateEnLaFronteraDePaginaYRellenoCASDeFilaLegada`.
+- **Resultado:** 120 filas con el mismo `UPDATED_AT` cruzan dos fronteras de
+  página y cada una llega exactamente una vez. El CAS más el relleno no se
+  pisan sobre una fila legada.
 
 ---
 
