@@ -981,9 +981,10 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
 - **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: presentación, no
   mueve dinero; la compuerta T3/M6 queda sustituida por la medición de dev) · **Estado:** VIGENTE
-  · **Pendiente de decisión del dueño:** el criterio "±20 % de v2.1" NO se cumple (ver "Costo con
+  · **[SUSTITUIDO 2026-10-18 por la decisión del coordinador, ver "Tablero a 7 días, ficha y lote"]
+  Pendiente de decisión del dueño:** el criterio "±20 % de v2.1" NO se cumple (ver "Costo con
   etapas", 2026-10-18); ningún índice lo resuelve sin cambiar la consulta compartida (ver "Índice,
-  re-evaluado").
+  re-evaluado"). · **Vigente:** el tablero mira 7 días; la ficha y el lote nuevo, 92 (contrato §8).
 - **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Qué cambia (Tarea 12, spec `2026-10-14-desempeno-contratos.md` §8):** `ultimo_movimiento` del
   tablero v2.2 = la actividad más reciente que el usuario registró en los últimos 92 días
   (`RangoMaximo`); `null` si no hay. Sale de la ventana ya leída cuando hay una propia (semana; en
@@ -1149,7 +1150,8 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   tareas posteriores.
 - **[SUSTITUIDA 2026-10-18 por la de abajo] No medido:** producción; cobradores reales con actividad propia en el tablero completo; el
   efecto del índice propuesto; el costo de los retrocesos con pagos reales.
-- **Etapas y filtro por registradores (VIGENTE, 2026-10-18, rama `feat/desempeno-p2-t12`):**
+- **Etapas y filtro por registradores (VIGENTE, 2026-10-18, rama `feat/desempeno-p2-t12`; en el
+  tablero la etapa de 92 d quedó SUSTITUIDA el mismo día, ver "Tablero a 7 días, ficha y lote"):**
   - `app/movimientos.go`: para quien no trae una propia en su ventana se leen ventanas
     crecientes `[ahora − d, ahora]`, `d` ∈ {1 d, 7 d, 92 d} (`etapasUltimoMovimiento`), una
     lectura por etapa para todas las zonas que faltan, y se detiene por usuario en la primera que
@@ -1184,8 +1186,8 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   |---|---|---|---|---|
   | E1 sintéticos sin actividad (el del revisor) | hoy | 1.73 s (1.40–1.99) | 10.54 s (8.86–11.53) | 6.1× |
   | E1 | semana | 1.45 s (1.38–2.58) | 11.26 s (9.41–17.72) | 7.8× |
-  | E2 cobradores reales (49 de 55) | hoy | 1.47 s (1.42–1.70) | 2.05 s (2.00–2.15) | +39 % |
-  | E2 | semana | 1.50 s (1.46–3.37) | 2.11 s (2.02–2.24) | +41 % |
+  | E2 cobradores reales (49 de 55) | hoy | 1.47 s (1.42–1.70) | 2.05 s (2.00–2.15) | +39 % **[REFUTADA]** |
+  | E2 | semana | 1.50 s (1.46–3.37) | 2.11 s (2.02–2.24) | +41 % **[REFUTADA]** |
   | E3 inicio de semana: lunes 16-feb 08:00, semana de hace 1 h, reales | hoy | 1.13 s (1.10–1.17) | 1.82 s (1.75–2.01) | +61 % |
   | E3 | semana | 1.15 s (1.10–1.21) | 1.77 s (1.70–2.05) | +54 % |
 
@@ -1196,6 +1198,12 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   por zona con algún usuario sin actividad propia en 7 días (los aplicados de 92 días) más ~0.15–0.2 s
   fijos por etapa. Cuántos usuarios así hay en producción: INFERIDO; lo volvería MEDIDO un conteo de
   sólo lectura de usuarios configurados sin actividad en 7 días.
+- **[REFUTADA 2026-10-18 por el revisor independiente] las filas E2 de la tabla anterior (+39 % hoy,
+  +41 % semana, medidas por el autor):** el revisor, con el mismo arnés en dev el 2026-10-18, midió
+  v2.2 **+63 % en Hoy y +79 % en Semana sobre v2.1, con picos de 8.8 s**, y en E1 v2.1 1.6 s contra
+  v2.2 11.7 s, de los que la etapa de 92 d eran 9.3 s con 0 filas. Las cifras del autor se dejan
+  como estaban; las volvería ciertas una corrida independiente que las reproduzca. Esta medición es
+  la que motivó la decisión de abajo.
 - **Índice, re-evaluado (2026-10-18, no escrito, dev de sólo lectura):** `MSP_PAGOS_RECIBIDOS` NO
   tiene índice por `COBRADOR_ID` ni por `CREATED_BY` (LEÍDO de `RDB$INDEX_SEGMENTS` en dev), y
   recorrerla entera (348,033 filas) cuesta 3.5–3.7 s por `COBRADOR_ID` y 7.0–7.5 s con el uid
@@ -1233,3 +1241,66 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   `dto_v22.go:65`. `microsipseed.CancelarAbono`: sólo `movimientos_repo_test.go`.
 - **No medido:** producción; cuántos usuarios sin actividad en 7 días hay allá; el efecto de los
   índices propuestos.
+- **Tablero a 7 días, ficha y lote (VIGENTE, decisión del coordinador 2026-10-18, rama
+  `feat/desempeno-p2-t12b`, contrato §8 "`ultimo_movimiento`: tablero, ficha y lote"):**
+  - Tablero `GET /usuarios?contrato=2.2`: `ultimo_movimiento` sólo con las etapas de 1 y 7 días
+    (`app/movimientos.go`, `alcanceSieteDias`); `null` = sin movimiento en 7 días. Ficha
+    `GET /usuarios/{uid}`: etapas 1, 7 y 92 (`alcanceNoventaYDosDias`); `null` = nada en 92 días.
+    El alcance es un parámetro explícito de `calcularFilas`, no un booleano.
+  - Lote nuevo `GET /desempeno/ultimo-movimiento?contrato=2.2&uids=…` (`app/ultimo_movimiento.go`):
+    1–100 uids distintos, mismo `ahora`, permiso del tablero, zonas excluidas; ausentes los que no
+    existen, no están configurados o tienen la zona excluida; 422 `query.contrato` / `query.uids`.
+    Una pasada: una lectura por etapa para todo el lote (`llenarUltimoMovimiento` con
+    `semanaLeida = false`, porque el lote no leyó ninguna semana).
+  - **Costo MEDIDO 2026-10-19 03:53–04:14 UTC (18-oct CDMX), dev, `TestMedirTablero`, servicio,
+    reloj 18-feb-2026 20:00 CDMX, 55 usuarios en 44 zonas, v2.1 y v2.2 intercalados en procesos
+    alternos (ABBA), 3 repeticiones × 2 corridas (frío y tibio), n = 6 por celda; un binario
+    compilado una vez; máquina compartida con otros agentes. Control positivo: la fase
+    "ultimo mov." aparece sólo en v2.2, la etapa de 92 d no aparece nunca en el tablero, y v2.1 con
+    la flota vencida reproduce el orden de magnitud de antes (47–116 s):**
+
+    | Escenario | periodo | v2.1 mediana (rango) | v2.2 mediana (rango) | v2.2 / v2.1 | pico v2.2 / mediana v2.1 |
+    |---|---|---|---|---|---|
+    | E1 sintéticos sin actividad | hoy | 2.03 s (1.70–4.29) | 3.00 s (2.34–4.67) | +48 % | 2.30× |
+    | E1 | semana | 2.25 s (1.44–4.07) | 2.99 s (2.55–4.34) | +33 % | 1.93× |
+    | E2 cobradores reales (`MEDIR_COBRADORES_REALES`) | hoy | 1.84 s (1.58–3.25) | 2.06 s (1.88–3.65) | +12 % | 1.98× |
+    | E2 | semana | 1.84 s (1.51–2.21) | 2.56 s (1.74–4.40) | +39 % | 2.40× |
+    | Flota vencida, 55 × 338 d (`MEDIR_TODOS_VIEJOS`) | hoy | 50.66 s (47.35–116.10) | 0.82 s (0.79–1.16) | −98 % | 0.02× |
+    | Flota vencida | semana | 59.61 s (51.91–74.52) | 0.82 s (0.75–1.09) | −99 % | 0.02× |
+
+    Sentencias: v2.1 6, v2.2 9 (E1, E2) y 6 (vencida). Etapas en el tablero (mediana): E1 7 d
+    0.80 s (44 zonas, 0 filas); E2 7 d 0.08–0.09 s (9 zonas); vencida 1 d 0.19 s + 7 d 0.63 s.
+    **Meta del coordinador (v2.2 ≤ +60 % en la mediana): se cumple en las cuatro celdas E1/E2**
+    (antes: E1 6.1–7.8×; E2 +63/+79 % medido por el revisor). **"Ningún pico por encima de 2×
+    v2.1": NO se cumple si "v2.1" es su mediana** (E1 hoy 2.30×, E2 semana 2.40×); sí si es el
+    pico de v2.1 en la misma celda (4.67/4.29, 4.34/4.07, 3.65/3.25 y 4.40/2.21 = 1.99×). Los
+    picos de las dos versiones son la corrida fría o un proceso con la máquina cargada; v2.1 tiene
+    los suyos (4.29 s con mediana 2.03 s). No se agregaron índices ni migraciones.
+  - **Lote MEDIDO (mismo día, mismo reloj, `TestMedirUltimoMovimientoLote_E_INF_023`, 55 uids,
+    n = 6):** E1 sintéticos sin historia **12.17 s (10.04–17.10)**, 9 sentencias, 0 con movimiento:
+    la etapa de 92 d sobre 44 zonas cuesta 11.1 s (es el costo que salió del tablero); flota
+    vencida sintética (`MEDIR_TODOS_VIEJOS`) 8.11 s (7.93–8.98), etapa de 92 d 7.3 s; E2 cobradores
+    reales 0.93 s (0.85–2.34), 49 de 55 con movimiento (1 d: 44 zonas, 7 d: 10, 92 d: 9).
+    El peor caso del lote (usuarios sin ninguna historia en 44 zonas) queda en ~12 s; en
+    producción depende de cuántos vencidos visibles no tienen nada en 7 días: INFERIDO.
+  - **Pruebas (MEDIDO 2026-10-18, rojas al revertir, `git diff` limpio tras cada una):**
+    tablero con alcance de 92 d → 4 rojas (`TestUltimoMovimiento_TableroSieteDiasFichaYLote92_E_INF_023`,
+    `TestContratoV22_TableroSieteDiasFichaYLote92_E_INF_023`, `…SemanaVencidaFueraDelLote…`,
+    `TestTablero_V22_UltimoMovimiento_E_INF_020`) y la integración
+    `TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023` (caso L, hace 30 días); ficha con 7 d → 5;
+    lote con 7 d → 7 y la integración; lote saltando la semana no leída → 5; sin deduplicar → 3;
+    sin tope de 100 → 2; lote sin zonas excluidas → 3 (incluida la de cableado
+    `TestDesempenoWiring_LoteUltimoMovimientoExcluyeZonas_E_INF_023`); sin exigir configurado → 2;
+    sin exigir contrato 2.2 → 2; alcance de 7 d sin la etapa de 7 → 7. La igualdad del lote (y de la
+    ficha) con la primera fila de Actividad en 92 días la amarran
+    `TestUltimosMovimientos_IgualAPrimeraFilaDeActividad_E_INF_023` (unitaria, control positivo 3
+    con fecha y 1 null) y la propiedad de integración con 10 casos sembrados (control positivo: los
+    diez con actividad y L sólo en el lote).
+  - **Consumidores (LEÍDO 2026-10-18, `grep -rn --include='*.go' -E 'UltimosMovimientos|VistaUltimosMovimientos|alcanceSieteDias|alcanceNoventaYDosDias|calcularFilas\(|llenarUltimoMovimiento\(|aUltimosMovimientosDTO' internal cmd`,
+    sin pruebas; control positivo: el mismo tipo de grep encuentra `ultimoEnVentana`, que ya
+    existía):** `app/tablero.go` (Tablero → 7 d), `app/usuario.go` (ficha → 92 d),
+    `app/ultimo_movimiento.go` (lote → 92 d), `app/movimientos.go`, `desempenohttp/{handlers,routes,
+    dto_v22,mapper_v22}.go`, montado por `cmd/api/server.go` vía `MountRouter`. El escritorio
+    (`dtos.ts`) es de otra tarea.
+  - **No medido:** producción; el lote por HTTP (sólo el servicio); cuántos vencidos sin nada en
+    7 días hay en producción; el lote con más de 55 uids.
