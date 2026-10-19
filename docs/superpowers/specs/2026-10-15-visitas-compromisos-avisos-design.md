@@ -537,7 +537,8 @@ DerivarCompromisos(cuentas, visitas, pagos, tareas, ahora, zonaNegocio) -> map[v
   (`testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json`) y su espejo
   `testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json` (E-VIS-037).
 - **Compromiso vigente de V**: el de la **visita aplicable más reciente** a V, si esa visita trae
-  compromiso. Más reciente = mayor `FECHA`; empate ⇒ menor id en orden lexicográfico (el desempate ya
+  compromiso; si no lo trae, la cita anterior sigue vigente mientras ninguna visita posterior traiga
+  compromiso ni llegue a su inicio (*decidido por el dueño el 2026-10-18*, §5.3.2, E-VIS-038). Más reciente = mayor `FECHA`; empate ⇒ menor id en orden lexicográfico (el desempate ya
   fijado en E-INF-014, `docs/evidencia/infra.md:630-633`).
 - **Instante del compromiso** = `FECHA` de su visita (UTC). **Día del compromiso** = `PROMESA_FECHA`
   o `CITA_FECHA` (civil). **Hora de la cita** = `CITA_HORA` civil en la zona de negocio.
@@ -559,11 +560,12 @@ Para el compromiso vigente de V, en este orden (el primero que aplique gana):
 | `incumplida` | día del compromiso < hoy y hoy − día ≤ 14. |
 | `cerrada_sin_cumplir` | hoy − día > 14. No se muestra. |
 
-**PENDIENTE DUEÑO (E-VIS-038):** ¿una visita posterior **sin** compromiso, anterior al inicio de la
-cita, la reemplaza? Opción 1 (vigente en el código): sí, manda la visita más reciente. Opción 2: no; la
-cita sigue con su estado por pago o por día. Las dos están implementadas y aisladas en
-`desenlaceCitaAnterior` (`internal/visitas/domain/derivar_compromisos.go`); se elige con
-`ReglaCitaAnteriorVigente` y los casos compartidos llevan `regla_cita_anterior`.
+**Una visita posterior sin compromiso, anterior al inicio de la cita, NO la reemplaza** (E-VIS-038;
+*decidido por el dueño el 2026-10-18*). La cita sigue con su estado: `cita_cumplida` si hay pago que
+cierra (medido desde la visita de la cita) o visita aplicable con instante ≥ su inicio; si no, por día.
+Una visita intermedia **con** compromiso para V sí la reemplaza. Solo cuenta la cita más reciente. La
+regla vive en `desenlaceCitaAnterior` (`internal/visitas/domain/derivar_compromisos.go`); la otra
+lectura (un "no estaba" previo a la hora reemplaza la cita) se descartó.
 
 `reemplazada` no es un estado del vigente: es lo que le pasa a un compromiso que **dejó de ser** el
 de la visita más reciente; no se muestra.

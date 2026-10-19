@@ -1769,8 +1769,8 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 - **Medido:** 2026-10-18, en dev, commits `76d16fd`, `50baff9` y `9ade965`.
 - **Qué se sostiene:**
   - `DerivarCompromisos` (`internal/visitas/domain/derivar_compromisos.go`)
-    sigue los siete puntos del plan y da lo esperado en los 55 casos de
-    `testdata/compromisos/`, incluidos los obligatorios
+    sigue los siete puntos del plan y da lo esperado en los casos de
+    `testdata/compromisos/` (55 al medirse; 52 desde E-VIS-038), incluidos los obligatorios
     `021-empate-mismo-segundo.json` (gana el menor id en orden de bytes) y
     `022-visita-2330-local.json` ("hoy" y el día del pago sin hora en la zona
     del negocio).
@@ -1829,36 +1829,46 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 
 ---
 
-### E-VIS-038 · ¿Una visita posterior sin compromiso, anterior al inicio de la cita, la reemplaza? Aislada con sus dos opciones (P2, revisión)
+### E-VIS-038 · Una visita posterior sin compromiso, anterior al inicio de la cita, NO la reemplaza: la cita sigue vigente (P2, revisión; decidido por el dueño 2026-10-18)
 
-- **Nivel:** LEÍDO (las dos opciones están MEDIDAS con casos) · **Estado:**
-  **PENDIENTE DUEÑO**
-- **Medido:** 2026-10-18, en dev, commits `0a11a97` y `9ade965`.
-- **La pregunta:** el spec deja abierto si un "no estaba" previo a la hora de
-  la cita la reemplaza o no. La regla vive en una sola función,
-  `desenlaceCitaAnterior` (`internal/visitas/domain/derivar_compromisos.go`),
-  y se elige con una línea, `ReglaCitaAnteriorVigente`.
-  - **Opción 1 (`cualquier_visita`, vigente):** manda la visita más reciente.
-  - **Opción 2 (`desde_inicio`):** una visita sin compromiso anterior al inicio
-    no reemplaza la cita, que sigue con su estado por pago (medido desde la
-    visita de la cita) o por día.
-  - En las dos opciones, una visita aplicable con instante ≥ inicio la cumple.
-- **Lectura de este dominio para la opción 2, a confirmar:** una visita
-  intermedia **con** compromiso para V sí reemplaza la cita (caso 054,
-  `cita-reemplazada-por-promesa-intermedia`).
-- **Casos:** cada caso lleva `regla_cita_anterior` ("ambas" o una opción).
-  La prueba corre cada caso contra sus opciones con `DerivarCompromisosConRegla`,
-  y `DerivarCompromisos` contra la vigente. Son de una sola opción 018, 034,
-  042 y 051 (opción 1) y 048–050, 052, 053 y 055 (opción 2); 054 vale para las dos.
-- **Control positivo (rojo al revertir, medido):** todos ROJO:
-  - ignorar el compromiso intermedio; opción 2 igual a la opción 1;
-  - la cita que sigue ignora el pago; `>` en vez de `>=`; la cita vieja revive;
-  - medir el pago desde la visita más reciente en lugar de la de la cita. Este
-    lo encontró sobreviviendo el revisor y muere con el caso 055.
-- Cambiar `ReglaCitaAnteriorVigente` deja la suite en verde a propósito: esa
-  línea basta para cambiar de opción.
-- **Qué lo cerraría:** la decisión del dueño, el mismo cambio en Compromisos.kt
-  y quitar los casos de la opción descartada.
+- **Nivel:** MEDIDO · **Estado:** VIGENTE — **DECIDIDA por el dueño el
+  2026-10-18** (opción 2). Antes estuvo PENDIENTE DUEÑO, con las dos opciones
+  implementadas (commits `0a11a97` y `9ade965` de `feat/visitas-p2-dominio`).
+- **Medido:** 2026-10-18, en dev (pruebas unitarias), commits `983f8a7`
+  (la regla decidida y los casos) y `8184d3b` (se quita la opción descartada)
+  de `feat/visitas-p2-t08`.
+- **La regla:** cuando la visita más reciente a V no trae compromiso y antes
+  hubo una cita, la responde una sola función, `desenlaceCitaAnterior`
+  (`internal/visitas/domain/derivar_compromisos.go`):
+  - una visita aplicable con instante ≥ inicio de la cita la **cumple**
+    (`cita_cumplida`);
+  - una visita intermedia **con** compromiso para V la **reemplaza** (caso 054,
+    `cita-reemplazada-por-promesa-intermedia`; lectura de este dominio que el
+    revisor aceptó);
+  - una visita **sin** compromiso anterior al inicio **no** la reemplaza: la
+    cita **sigue**, con su estado por pago (medido desde la visita de la cita,
+    caso 055) o por día.
+  - Solo cuenta la cita más reciente: una cita vieja no revive (casos 050 y 056).
+- **Opción descartada:** "manda la visita más reciente; un 'no estaba' antes de
+  la hora reemplaza la cita". Se quitó del código: `ReglaCitaAnterior`,
+  `DerivarCompromisosConRegla` y la rama de dos opciones ya no existen. Los
+  casos compartidos describen una sola regla y no llevan `regla_cita_anterior`.
+  Los casos que solo valían para la opción descartada (018, 034, 042 y 051) se
+  eliminaron porque su versión de la regla decidida ya existía (048, 049, 050 y
+  052); sus números no se reutilizan. Kotlin (Tarea 17) implementa una sola regla.
+- **Pruebas que lo guardan:** `TestCasosCompromisos_CadaCasoContraLaDerivacion_EVIS036`
+  sobre los 52 casos, y `TestCasosCompromisos_CoberturaMinima`, que exige los
+  canónicos 048, 052 y 055.
+- **Control positivo (rojo al revertir, medido 2026-10-18):**
+  - Con la regla descartada (un "no estaba" previo reemplaza la cita), la suite
+    de casos se pone ROJA: fallan 048, 049, 050, 052, 053 y 055.
+  - También ROJO: la intermedia con compromiso no reemplaza; el pago se mide
+    desde la visita más reciente; la cita que sigue ignora el pago; `>` en vez
+    de `>=`.
+  - La cita vieja que revive sobrevivió al quitar los casos de la opción 1 y
+    ahora muere con el caso nuevo 056
+    (`cita-vieja-cumplida-no-revive-tras-reemplazo`).
+- **Pendiente fuera de esta rama:** el mismo cambio en `Compromisos.kt` (Tarea 17).
 - **Lo usa:** P2 Tareas 11, 17 y 21.
 
 ---
