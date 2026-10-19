@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abdimuy/msp-api/internal/visitas/app"
+	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
 // ─── E-VIS-030: con error de COMMIT no se borra ningún archivo ─────────────
@@ -173,4 +174,58 @@ func TestRegistrarVisitaConImagenes_EVIS030_CommitConEOFNoSeTrataComoErrorDeFn(t
 			assert.Equal(t, 1, f.svc.BlobsConservadosPorCommitIncierto(), "cuenta como posible huérfano")
 		})
 	}
+}
+
+// ─── E-VIS-051: id de imagen que ya es foto de OTRA visita ─────────────────
+
+// TestRegistrarVisitaConImagenes_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito:
+// la PK de MSP_VISITAS_IMAGENES es ID sola. Si V2 trae un id de imagen que ya
+// es foto de V1, la petición NO puede responder éxito sin la foto (el teléfono
+// la soltaría): responde domain.ErrImagenIDDeOtraVisita (409). El error sale
+// de fn, la transacción se revirtió con certeza: V2 no queda y el blob de este
+// intento se borra (E-VIS-030 solo conserva tras un error de COMMIT). La foto
+// de V1 y su archivo no se tocan.
+func TestRegistrarVisitaConImagenes_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito(t *testing.T) {
+	t.Parallel()
+
+	f := newImagenesFixture(t)
+	v1, v2, p := uuid.New(), uuid.New(), uuid.New()
+	k1, k2 := claveDeIntento(v1, p, "1111111111111111"), claveDeIntento(v2, p, "2222222222222222")
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(v1),
+		[]app.ImagenUploadInput{upload(v1, p, "FOTO-V1", conClave(k1))}, uuid.New())
+	require.NoError(t, err)
+
+	_, err = f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(v2),
+		[]app.ImagenUploadInput{upload(v2, p, "FOTO-V2", conClave(k2))}, uuid.New())
+	require.ErrorIs(t, err, domain.ErrImagenIDDeOtraVisita, "E-VIS-051: no es éxito")
+	assert.NotContains(t, f.repo.byID, v2, "la transacción se revirtió: V2 no queda")
+	_, sigueK2 := f.store.blobs[k2]
+	assert.False(t, sigueK2, "error de fn: el blob de este intento se borra")
+	require.Equal(t, 1, f.imgRepo.count(v1))
+	assert.Equal(t, k1, f.imgRepo.porVisita[v1][0].Storage().Key(), "la foto de V1 sigue en su clave")
+	_, sigueK1 := f.store.blobs[k1]
+	assert.True(t, sigueK1, "y con su archivo")
+	assert.Equal(t, 0, f.svc.BlobsConservadosPorCommitIncierto())
+}
+
+// TestRegistrarVisitaConImagenes_EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExito
+// es el control: el mismo id en la MISMA visita (reintento idempotente que
+// choca con la PK porque otro intento ganó entre la lectura previa y el
+// insert) sigue absorbiéndose y respondiendo éxito.
+func TestRegistrarVisitaConImagenes_EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExito(t *testing.T) {
+	t.Parallel()
+
+	f := newImagenesFixture(t)
+	id, p := uuid.New(), uuid.New()
+	ka, kb := claveDeIntento(id, p, "aaaaaaaaaaaaaaaa"), claveDeIntento(id, p, "bbbbbbbbbbbbbbbb")
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, p, "FOTO", conClave(ka))}, uuid.New())
+	require.NoError(t, err)
+	f.imgRepo.ocultarEnLecturaPrevia = true // la lectura previa no la ve: choca en el insert
+
+	_, err = f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, p, "FOTO", conClave(kb))}, uuid.New())
+	require.NoError(t, err, "E-VIS-051: el reintento de la misma visita sigue siendo éxito")
+	require.Equal(t, 1, f.imgRepo.count(id))
+	assert.Equal(t, ka, f.imgRepo.porVisita[id][0].Storage().Key())
 }

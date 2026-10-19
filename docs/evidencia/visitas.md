@@ -43,8 +43,8 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-051`.** (`E-VIS-030`…`E-VIS-033` y
-`E-VIS-042` son de la Tarea 19 y del arreglo de E-VIS-030, 2026-10-18;
+**Siguiente identificador libre: `E-VIS-052`.** (`E-VIS-030`…`E-VIS-033`,
+`E-VIS-042` y `E-VIS-051` son de la Tarea 19 y del arreglo de E-VIS-030, 2026-10-18;
 `E-VIS-034`…`E-VIS-050` viven en las ramas de P2 —dominio, `t01`, `t06`, `t07`
 y `t08`, que usa hasta `E-VIS-050`— y entran con ellas. `E-VIS-029` es de la
 revisión de la Tarea 14. `E-VIS-018` lo reserva el plan P1 para el caos y
@@ -53,7 +53,8 @@ la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5, `E-VIS-023` sin asignar por
 el coordinador, `E-VIS-027` de la Tarea 16, `E-VIS-028` de la Tarea 13.
 Verificado con `git grep` en todas las `refs/heads` y en los worktrees el
 2026-10-18: el máximo usado es `E-VIS-050` (`feat/visitas-p2-t08`) y
-`E-VIS-051` solo aparece como "siguiente libre".)
+`E-VIS-051` solo aparecía como "siguiente libre" y lo toma esta rama; al
+integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
 
 ---
 
@@ -1742,6 +1743,58 @@ Verificado con `git grep` en todas las `refs/heads` y en los worktrees el
 - **Sin verificar:** que las reglas de Firestore de producción dejen leer
   `config/visitas_envio` (runbook, condición 6): sin eso el kill-switch no
   existe en la flota.
+
+### E-VIS-051 · Un id de imagen que ya es foto de OTRA visita respondía éxito sin la foto (agente adversario T19, segunda ronda)
+
+- **Nivel:** MEDIDO (Firebird 5.0.3 desechable) · **Estado:** VIGENTE
+  (arreglado en `feat/visitas-p1-e030`)
+- **Defecto (adversario, `feat/visitas-p1-t19r2` @ `b0b2cfe`,
+  `TestIntegracion_T19R2_DefectoEVIS051_ImagenIDDeOtraVisitaResponde2xxSinAdjuntarla`,
+  invertida):** `MSP_VISITAS_IMAGENES` tiene la PK en `ID` sola (migración
+  000063). Si una petición de V2 trae un `id_<n>` que ya es foto de V1,
+  `InsertImagen` choca con la PK y devuelve `domain.ErrImagenYaExiste`;
+  `attachAllImagenes` lo absorbía como "otro intento ganó", el barrido no
+  encontraba la fila en V2 (`FindImagenDeVisita` filtra por `VISITA_ID`) y la
+  conservaba con un WARN. La petición respondía éxito y V2 quedaba **sin la
+  foto**; el teléfono la suelta con cualquier 2xx (spec §4.2-2).
+- **Medido:** 2026-10-18, contenedor `msp-vis-p1-e030-desechable` (FB 5.0.3,
+  puerto 3063, `E030-DESECHABLE.FDB` del artefacto + migraciones 47, 50,
+  52-65), dentro de `WithTestTransaction`: `E-VIS-051 V2: err=<nil> fotos=0`.
+  Control positivo de la misma prueba: la foto sí quedó en V1. Por la cadena
+  HTTP real (`cmd/api`, captura + authn + router): `HTTP 201`, sin
+  `X-Intent-Captured`.
+- **SUPUESTO:** que un cliente reutilice el UUID de una imagen en otra visita
+  (el teléfono lo genera por foto en `VisitImageEntity.ID`).
+- **Arreglo (decisión del coordinador):** ante `ErrImagenYaExiste`,
+  `exigirImagenDeEstaVisita` (`internal/visitas/app/registrar_visita_con_imagenes.go`)
+  relee la fila en ESA visita dentro de la transacción (READ COMMITTED). Si
+  está, se absorbe como antes: el reintento idempotente de la misma visita
+  sigue siendo 2xx. Si no está, la petición falla con
+  `domain.ErrImagenIDDeOtraVisita` (409, código
+  `visita_imagen_id_de_otra_visita`, "el id de la foto ya pertenece a otra
+  visita"). La captura de visitas guarda todo ≥ 400
+  (`cmd/api/failedintent_wiring.go`, `CaptureStatuses` vacío), así que la
+  petición queda entera en la bandeja con `X-Intent-Captured` y el teléfono
+  la custodia. **Blobs:** es un error de `fn`, la transacción se revirtió
+  con certeza y `cleanupBlobs` borra solo las claves de este intento; un
+  error de COMMIT sigue cayendo en la regla de E-VIS-030 (no se borra nada).
+  La foto de V1 y su archivo no se tocan.
+- **Pruebas:**
+  `TestIntegracion_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito` (la del
+  adversario, invertida), app
+  `TestRegistrarVisitaConImagenes_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito`
+  y su control `…EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExito`, y
+  `cmd/api` `TestEVIS051_ImagenIDDeOtraVisitaResponde409ConLaVisitaEnLaBandeja`
+  (409, código, una fila entera, `X-Intent-Captured` = id de la fila). El
+  falso de app pasó a modelar la PK global de la tabla.
+- **Rojo al revertir (2026-10-18):** con el servicio de antes del arreglo se
+  ponen rojas las tres (app: `got nil`; integración: `err=<nil> fotos=0`;
+  cadena: `HTTP 201`); el control de la misma visita sigue verde. Restaurado,
+  `git diff` limpio.
+- **Sin verificar:** el worker legado de v2 trata cualquier 4xx como hecho
+  (E-VIS-001, `VUC:95`): con ese worker el 409 también suelta la visita; la
+  custodia depende de v3 y de `X-Intent-Captured`. La recuperación desde la
+  bandeja exige que la oficina cambie el id de la foto antes de reinyectar.
 
 ---
 

@@ -186,6 +186,9 @@ type opcionesCadena struct {
 	sinTope bool
 	// maxMultipart reemplaza FAILEDINTENT_MAX_MULTIPART_BYTES (0 = 50 MiB).
 	maxMultipart int64
+	// imagenes reemplaza el repo de fotos (nil = cadenaImagenes, que acepta
+	// todo).
+	imagenes visitasoutbound.VisitasImagenesRepo
 }
 
 func armarCadenaVisitas(minAppVersion string, store failedintent.Store) http.Handler {
@@ -193,10 +196,14 @@ func armarCadenaVisitas(minAppVersion string, store failedintent.Store) http.Han
 }
 
 func armarCadenaVisitasCon(o opcionesCadena) http.Handler {
+	var imagenes visitasoutbound.VisitasImagenesRepo = cadenaImagenes{}
+	if o.imagenes != nil {
+		imagenes = o.imagenes
+	}
 	svc := visitasapp.NewService(
 		&cadenaVisitas{byID: map[uuid.UUID]*domain.Visita{}},
 		cadenaReloj{},
-		visitasapp.WithImagenes(cadenaImagenes{}, cadenaStorage{}, cadenaTx{}),
+		visitasapp.WithImagenes(imagenes, cadenaStorage{}, cadenaTx{}),
 	)
 	cfg := &config.Config{}
 	cfg.HTTP.MaxBodySizeMB = maxBodyMBPorOmision
@@ -825,4 +832,42 @@ func TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope(t *testing.T) {
 		got := postComoReplay(t, armarCadenaVisitasCon(opcionesCadena{store: st}), id, "application/json", []byte(visitaJSON(id)), "")
 		assert.Equal(t, http.StatusCreated, got.code)
 	})
+}
+
+// ─── E-VIS-051: id de imagen de otra visita ─────────────────────────────────
+
+// imagenesDeOtraVisita modela la PK de MSP_VISITAS_IMAGENES (ID sola) con el
+// id ya ocupado por una foto de OTRA visita: el INSERT choca y la fila no
+// está en esta visita.
+type imagenesDeOtraVisita struct{ cadenaImagenes }
+
+func (imagenesDeOtraVisita) InsertImagen(context.Context, uuid.UUID, *domain.Imagen) error {
+	return domain.ErrImagenYaExiste
+}
+
+func (imagenesDeOtraVisita) FindImagenDeVisita(context.Context, uuid.UUID, uuid.UUID) (*domain.Imagen, error) {
+	return nil, domain.ErrImagenNoEncontrada
+}
+
+// TestEVIS051_ImagenIDDeOtraVisitaResponde409ConLaVisitaEnLaBandeja: por la
+// cadena real (captura, authn, router), un id de imagen que ya es foto de
+// otra visita responde 409 visita_imagen_id_de_otra_visita, y la petición
+// queda entera en la bandeja con X-Intent-Captured: el teléfono la guarda en
+// custodia en vez de soltar la foto. Antes respondía 201.
+func TestEVIS051_ImagenIDDeOtraVisitaResponde409ConLaVisitaEnLaBandeja(t *testing.T) {
+	t.Parallel()
+	st := &cadenaStore{}
+	h := armarCadenaVisitasCon(opcionesCadena{store: st, imagenes: imagenesDeOtraVisita{}})
+	id, imagenID := uuid.NewString(), uuid.NewString()
+	body, ct, _ := multipartDeTamano(t, id, imagenID, 4096)
+
+	got := postCadena(t, h, id, ct, body, "")
+
+	assert.Equal(t, http.StatusConflict, got.code, "E-VIS-051: no es éxito")
+	assert.Contains(t, got.cuerpo, "code=visita_imagen_id_de_otra_visita")
+	require.Equal(t, 1, st.n(), "una fila en la bandeja")
+	fila := st.filas[0]
+	assert.Equal(t, fila.ID.String(), got.capturada, "X-Intent-Captured es el id de la fila")
+	assert.Equal(t, "visita_imagen_id_de_otra_visita", fila.ErrorCode)
+	assert.False(t, fila.BodyTruncated, "la visita va entera")
 }

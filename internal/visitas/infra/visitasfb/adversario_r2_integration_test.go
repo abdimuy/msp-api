@@ -172,21 +172,22 @@ func TestIntegracion_T19R2_ReparacionTardiaConReparacionConcurrente(t *testing.T
 	assert.NotEqual(t, k0, got[p1], "control: alguna reparación aterrizó")
 }
 
-// TestIntegracion_T19R2_DefectoEVIS051_ImagenIDDeOtraVisitaResponde2xxSinAdjuntarla
-// es una prueba INVERTIDA: pasa mientras el defecto existe y se pone roja
-// cuando se arregle (entonces se invierte).
+// TestIntegracion_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito era la prueba
+// INVERTIDA del adversario (TestIntegracion_T19R2_DefectoEVIS051_ImagenIDDeOtraVisitaResponde2xxSinAdjuntarla,
+// que MIDIÓ err=<nil> fotos=0 en Firebird 5.0.3 desechable).
 //
 // MSP_VISITAS_IMAGENES tiene la PK en ID sola (migración 000063). Si una
 // petición de la visita V2 trae un id_<n> que ya es foto de V1, InsertImagen
-// choca con la PK y devuelve domain.ErrImagenYaExiste; attachAllImagenes lo
-// absorbe como "otro intento ganó", el barrido no encuentra la fila en V2
-// (FindImagenDeVisita filtra por VISITA_ID) y la conserva con un WARN. El
-// servicio responde éxito y V2 queda SIN la foto. El teléfono suelta la foto
-// con cualquier 2xx (spec §4.2-2).
+// choca con la PK y devuelve domain.ErrImagenYaExiste. Antes attachAllImagenes
+// lo absorbía como "otro intento ganó" y el servicio respondía éxito con V2
+// SIN la foto; el teléfono la soltaba con el 2xx (spec §4.2-2). Ahora se
+// relee la fila en ESA visita dentro de la transacción y, si no está ahí, la
+// petición falla con domain.ErrImagenIDDeOtraVisita (409, capturado en la
+// bandeja).
 //
 // Precondición SUPUESTA, no medida: que un cliente reutilice el UUID de una
 // imagen en otra visita (el teléfono lo genera por foto en VisitImageEntity.ID).
-func TestIntegracion_T19R2_DefectoEVIS051_ImagenIDDeOtraVisitaResponde2xxSinAdjuntarla(t *testing.T) {
+func TestIntegracion_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito(t *testing.T) {
 	t.Parallel()
 	pool := fbtestutil.NewTestFirebirdPool(t)
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
@@ -209,8 +210,11 @@ func TestIntegracion_T19R2_DefectoEVIS051_ImagenIDDeOtraVisitaResponde2xxSinAdju
 		require.NoError(t, lerr)
 		t.Logf("E-VIS-051 V2: err=%v fotos=%d", err, len(enV2))
 
-		// DEFECTO (E-VIS-051): éxito y V2 sin su foto.
-		require.NoError(t, err, "E-VIS-051 (invertida): hoy responde éxito")
-		assert.Empty(t, enV2, "E-VIS-051 (invertida): hoy V2 queda sin la foto que el teléfono va a soltar")
+		require.ErrorIs(t, err, domain.ErrImagenIDDeOtraVisita, "E-VIS-051: un id de otra visita no es éxito")
+		assert.Empty(t, enV2)
+		enV1, lerr := repo.ListImagenes(ctx, v1)
+		require.NoError(t, lerr)
+		require.Len(t, enV1, 1, "la foto de V1 no se toca")
+		assert.True(t, disco.tiene(enV1[0].Storage().Key()), "y conserva su archivo")
 	})
 }

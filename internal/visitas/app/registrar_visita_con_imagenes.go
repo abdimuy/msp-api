@@ -473,8 +473,10 @@ func (s *Service) insertOrLoadVisita(
 // whole write back. It returns the keys that may end up referenced by no row
 // once the transaction commits.
 //
-// domain.ErrImagenYaExiste is absorbed: it means a concurrent attempt already
-// inserted that exact imagen id, which is the outcome we wanted anyway.
+// domain.ErrImagenYaExiste is absorbed only when the colliding row is a photo
+// of THIS visita (a concurrent attempt inserted that exact imagen id, which is
+// the outcome we wanted anyway). When it belongs to another visita the request
+// fails with domain.ErrImagenIDDeOtraVisita (E-VIS-051).
 func (s *Service) attachAllImagenes(
 	ctx context.Context, v *domain.Visita, imgs []storedImagen, by uuid.UUID, now time.Time,
 ) ([]claveCandidata, error) {
@@ -501,14 +503,35 @@ func (s *Service) attachAllImagenes(
 			return nil, err
 		}
 		if err := s.imagenes.InsertImagen(ctx, v.ID(), img); err != nil {
-			if errors.Is(err, domain.ErrImagenYaExiste) {
-				candidatas = append(candidatas, claveCandidata{imagenID: p.ImagenID, key: p.Storage.Key()})
-				continue
+			if !errors.Is(err, domain.ErrImagenYaExiste) {
+				return nil, err
 			}
-			return nil, err
+			if err := s.exigirImagenDeEstaVisita(ctx, v.ID(), p.ImagenID); err != nil {
+				return nil, err
+			}
+			candidatas = append(candidatas, claveCandidata{imagenID: p.ImagenID, key: p.Storage.Key()})
 		}
 	}
 	return candidatas, nil
+}
+
+// exigirImagenDeEstaVisita decides what a PK collision on InsertImagen means
+// (E-VIS-051). The PK of MSP_VISITAS_IMAGENES is ID alone, so the row that
+// won may belong to THIS visita (a concurrent retry got there first: absorb,
+// as before) or to ANOTHER visita (a reused imagen id: absorbing it answered
+// 2xx without the photo and the phone let go of it). It re-reads inside the
+// transaction (READ COMMITTED: the colliding row is committed, or the INSERT
+// would have waited for it). Not found in this visita →
+// domain.ErrImagenIDDeOtraVisita; any other read error is returned as is.
+// Both are errors of fn: the transaction rolls back for certain and this
+// attempt's blobs are cleaned as usual (E-VIS-030 only keeps them after a
+// COMMIT error).
+func (s *Service) exigirImagenDeEstaVisita(ctx context.Context, visitaID, imagenID uuid.UUID) error {
+	_, err := s.imagenes.FindImagenDeVisita(ctx, visitaID, imagenID)
+	if errors.Is(err, domain.ErrImagenNoEncontrada) {
+		return domain.ErrImagenIDDeOtraVisita
+	}
+	return err
 }
 
 // repararImagen points an attached photo whose file went missing at the blob

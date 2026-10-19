@@ -186,6 +186,18 @@ var (
 		"la imagen con ese id ya existe",
 	)
 
+	// ErrImagenIDDeOtraVisita is returned when a request carries an imagen
+	// UUID that is already a photo of ANOTHER visita (E-VIS-051). The PK of
+	// MSP_VISITAS_IMAGENES is ID alone (migration 000063), so the INSERT
+	// collides like a retry would; unlike a retry it must NOT be absorbed:
+	// answering 2xx without the photo makes the phone let go of it. A 409
+	// with its own code is captured in the failed-intents tray
+	// (X-Intent-Captured), so the phone keeps the visit in custody.
+	ErrImagenIDDeOtraVisita = apperror.NewConflict(
+		"visita_imagen_id_de_otra_visita",
+		"el id de la foto ya pertenece a otra visita",
+	)
+
 	// ErrImagenStorageCambiado is returned by ReemplazarStorageImagen when the
 	// row no longer points at the key the caller read (E-VIS-004): another
 	// attempt already put the photo back first. Like ErrImagenYaExiste the

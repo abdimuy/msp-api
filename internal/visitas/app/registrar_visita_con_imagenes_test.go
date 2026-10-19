@@ -65,9 +65,13 @@ func (r *fakeImagenesRepo) InsertImagen(_ context.Context, visitaID uuid.UUID, i
 	if r.insertErr != nil {
 		return r.insertErr
 	}
-	for _, existing := range r.porVisita[visitaID] {
-		if existing.ID() == img.ID() {
-			return domain.ErrImagenYaExiste
+	// La PK de MSP_VISITAS_IMAGENES es ID sola (000063): el choque es contra
+	// la foto de CUALQUIER visita, no solo de esta (E-VIS-051).
+	for _, fotos := range r.porVisita {
+		for _, existing := range fotos {
+			if existing.ID() == img.ID() {
+				return domain.ErrImagenYaExiste
+			}
 		}
 	}
 	r.porVisita[visitaID] = append(r.porVisita[visitaID], img)
