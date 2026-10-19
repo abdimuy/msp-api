@@ -2358,10 +2358,16 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   registró el corte. Medido 2026-10-18 en una desechable nueva con las mismas
   condiciones: `go test -race -count=1 ./internal/visitas/infra/visitasfb/`
   completo 10 veces → las 3 de E-VIS-056 en verde **10 de 10** (108 PASS por
-  corrida; la única roja,
-  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`, exige más de
-  200,000 filas en `MSP_VISITAS` y el artefacto anonimizado no tiene ninguna:
-  no es de este cambio). Rojo al revertir con barreras: sin autocomprobación
+  corrida). En esas 10 corridas también salió roja siempre
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`, que exige más
+  de 200,000 filas en `MSP_VISITAS` cuando el artefacto anonimizado no tiene
+  ninguna. **Corrección (re-revisión de la compuerta después de T9):** la
+  primera redacción decía que esa era "la única roja", y es falso. El revisor
+  midió `TestIntegracion_EVIS030_CommitTardioDosSegundosConservaElArchivo`
+  roja 2 de 10 con el paquete completo, y ya fallaba así en `b212c91`, antes
+  de T9. Es una prueba de P1 que dependía de tiempos y del pool compartido:
+  se arregla en `feat/visitas-p1-e030` con pool propio y barreras, y se
+  vuelve a integrar aquí. Ninguna de las dos es de este cambio. Rojo al revertir con barreras: sin autocomprobación
   → `TransaccionInactiva…`, sin reestampa → `CommitLento…`, sin statement
   timeout → `BloqueoSeCorta…` (termina a los 15 s, la cota de la barrera).
   Las pruebas:
