@@ -10,12 +10,14 @@
 # Pasos, en orden; si uno falla, no corre el siguiente:
 #   0. aviso: detener msp-api-dev durante el ALTER (riesgo de «object in use»,
 #      INFERIDO, sin medir). Pide confirmación o la bandera --ya-detuve-api.
-#   1. snapshot (make fb-snapshot NAME=antes-000067) y comprobación de que el
-#      archivo existe.
+#   1. UN solo snapshot (make fb-snapshot NAME=antes-visitas-p2-000067-000068)
+#      para las dos migraciones; antes se verifica que no exista ya un archivo
+#      con ese nombre, y después, que el archivo quedó.
 #   2. make fb-migrate-up conservando su código de salida; ante cualquier
-#      SQLSTATE en la salida se detiene e imprime el comando de restauración:
-#      isql corre sin -bail y una migración que falla igual queda registrada
-#      (Makefile:176-178).
+#      SQLSTATE en la salida se detiene e imprime el comando de restauración.
+#      Requiere el Makefile con isql -bail (fix/makefile-migrate-bail, en main
+#      como 2fdc4b2): sin él, una migración que falla igual queda registrada.
+#      La búsqueda de SQLSTATE se queda como segunda red.
 #   3. conteo de solo lectura por tanda; se detiene si alguna tanda pasa de
 #      10,000 filas (spec §5.1.2) y pide un tamaño de tanda menor.
 #   4. relleno en tandas; se detiene ante un SQLSTATE o una tanda con
@@ -65,8 +67,8 @@
 #   FB_SNAPSHOTS_DIR  /Volumes/M2-1TB/Developer/msp-api/data/firebird-snapshots
 #                     Ruta FUERA del worktree, para que el snapshot no se
 #                     borre con él. Es la ruta que fija el arreglo del Makefile
-#                     (fix/makefile-migrate-bail); mientras no esté fusionado,
-#                     este guion la pasa a make por línea de comandos.
+#                     (fix/makefile-migrate-bail); el guion la pasa además a
+#                     make por línea de comandos.
 #   MSP_GUION_PRUEBA=1    SOLO para la prueba automática (docker y make
 #                     falsos): permite FB_CONTAINER y FB_DATABASE propios
 #                     (sin «:»). Se lee una vez del entorno y queda readonly.
@@ -177,7 +179,7 @@ make_() { env -i "${ENTORNO_AISLADO[@]}" "$MAKE_BIN" "$@"; }
 # Depende de fix/makefile-migrate-bail: ahí el Makefile toma esta misma ruta.
 readonly FB_SNAPSHOTS_DIR="${FB_SNAPSHOTS_DIR:-/Volumes/M2-1TB/Developer/msp-api/data/firebird-snapshots}"
 readonly ISQL=/usr/local/firebird/bin/isql
-readonly SNAPSHOT=antes-000067
+readonly SNAPSHOT=antes-visitas-p2-000067-000068
 readonly TOPE_FILAS_POR_TANDA=10000
 # make recibe contenedor y base por línea de comandos.
 readonly MAKE_FB=(FB_CONTAINER="$FB_CONTAINER" FB_DATABASE="$FB_DATABASE" FB_SNAPSHOTS_DIR="$FB_SNAPSHOTS_DIR")

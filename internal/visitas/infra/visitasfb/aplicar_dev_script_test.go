@@ -64,7 +64,7 @@ case "$1" in
   fb-snapshot)
     rc="$(leer snapshot_rc 0)"; [[ "$rc" == 0 ]] || exit "$rc"
     if [[ "$(leer snapshot_sin_archivo 0)" == 0 ]]; then
-      mkdir -p "$snap" && echo fbk > "$snap/antes-000067.fbk"
+      mkdir -p "$snap" && echo fbk > "$snap/antes-visitas-p2-000067-000068.fbk"
     fi ;;
   fb-migrate-up)
     leer migrate "Applied so far: [65]"
@@ -238,13 +238,17 @@ func TestAplicarDev_EVIS039_OrdenCompletoYSnapshotPrimero(t *testing.T) {
 	require.Equal(t, 0, c.codigo, c.salida)
 	assert.Equal(t, pasosCompletos, pasos(c.llamada))
 	var snap string
+	snapshots := 0
 	for _, l := range c.llamada {
 		if strings.HasPrefix(l, "make fb-snapshot") {
-			snap = l
-			break
+			if snap == "" {
+				snap = l
+			}
+			snapshots++
 		}
 	}
-	assert.Contains(t, snap, "NAME=antes-000067", "el snapshot lleva el nombre de la restauración")
+	assert.Equal(t, 1, snapshots, "un solo snapshot para las dos migraciones")
+	assert.Contains(t, snap, "NAME=antes-visitas-p2-000067-000068", "el snapshot lleva el nombre de la restauración")
 	assert.Contains(t, snap, "FB_SNAPSHOTS_DIR="+c.snapshot, "el snapshot va a la ruta de la variable")
 	assert.Contains(t, c.salida, "detén msp-api-dev", "el aviso se imprime siempre")
 	soloLoFijo(t, c, "corrida normal")
@@ -271,7 +275,7 @@ func TestAplicarDev_EVIS039_SinConfirmacionNoCorreNada(t *testing.T) {
 
 func TestAplicarDev_EVIS039_SeDetieneEnCadaFalla(t *testing.T) {
 	t.Parallel()
-	restaurar := "make fb-restore NAME=antes-000067"
+	restaurar := "make fb-restore NAME=antes-visitas-p2-000067-000068"
 	hastaConteo := []string{"identidad", "snapshot", "migrate", "cp conteo", "isql conteo"}
 	hastaRelleno := []string{"identidad", "snapshot", "migrate", "cp conteo", "isql conteo", "cp relleno", "isql relleno"}
 	casos := []struct {
@@ -459,7 +463,7 @@ func TestAplicarDev_EVIS039_SnapshotViejoDetiene(t *testing.T) {
 	t.Parallel()
 	c := correrAplicar(t, opcionesAplicar{args: ya(), preparar: func(dir, _ string) {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "snapshots"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "snapshots", "antes-000067.fbk"), []byte("viejo"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "snapshots", "antes-visitas-p2-000067-000068.fbk"), []byte("viejo"), 0o600))
 	}})
 	assert.NotEqual(t, 0, c.codigo)
 	assert.Empty(t, c.llamada, "ni siquiera intenta el snapshot")
@@ -476,5 +480,5 @@ func TestAplicarDev_EVIS039_RestauracionEmpiezaConCdALaRaiz(t *testing.T) {
 	t.Parallel()
 	c := correrAplicar(t, opcionesAplicar{args: ya(), fake: map[string]string{"migrate_rc": "2"}})
 	assert.NotEqual(t, 0, c.codigo)
-	assert.Contains(t, c.salida, "cd "+c.repo+" && env -u MAKEFILES -u MAKEFLAGS -u GNUMAKEFLAGS make fb-restore NAME=antes-000067")
+	assert.Contains(t, c.salida, "cd "+c.repo+" && env -u MAKEFILES -u MAKEFLAGS -u GNUMAKEFLAGS make fb-restore NAME=antes-visitas-p2-000067-000068")
 }
