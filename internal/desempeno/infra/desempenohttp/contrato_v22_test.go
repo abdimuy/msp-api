@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -605,4 +606,39 @@ func TestContratoV22_ContratoYEscritorioTienenLasMismasClaves_E_INF_018(t *testi
 	for _, c := range casos {
 		assert.ElementsMatch(t, c.contrato, clavesDe(c.ts), c.nombre)
 	}
+}
+
+// Mutante M6 de la revisión de T13: resumen.condonaciones de la jornada v2.2
+// lleva el importe real (contrato §8, spec §3.5), no sólo el conteo. Una
+// condonación de 75.00 de abc123 a las 11:00 CDMX (E-INF-018).
+func TestContratoV22_JornadaCondonacionConImporte_E_INF_018(t *testing.T) {
+	t.Parallel()
+	loc, err := time.LoadLocation("America/Mexico_City")
+	require.NoError(t, err)
+	cond := domain.Actividad{
+		ID: "pago:15082400", Tipo: domain.ClasificarTipoPago(domain.FormaCobroCondonacion, 0),
+		Hora: time.Date(2026, 10, 14, 17, 0, 0, 0, time.UTC), ClienteID: 1544855, ClienteNombre: "JUANA ANDRADE LECHUGA",
+		VentaID: 13785217, Folio: "Z1677035",
+		RegistradoPor: domain.RegistradoPor{UsuarioUID: "abc123", CobradorID: 11502, Origen: domain.OrigenApp},
+		Pago: &domain.DatosPago{
+			Importe: decimal.RequireFromString("75.00"), FormaCobroID: domain.FormaCobroCondonacion, Aplicado: true, DoctoCCID: 15082401,
+		},
+	}
+	require.Equal(t, domain.TipoCondonacion, cond.Tipo)
+	svc := desempenoapp.NewService(fakeUsuarios{us: usuariosEscenario()},
+		fakeActividades{append(actividadesEscenario(), cond)}, fakeCuentas{cuentasEscenario()}, reloj{ahora}, loc)
+	rec := pedir(t, svc, "/desempeno/usuarios/abc123/jornada?fecha=2026-10-14&contrato=2.2")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &m))
+	r := m["resumen"].(map[string]any)
+	assert.Equal(t, map[string]any{"n": 1.0, "importe": "75.00"}, r["condonaciones"])
+	assert.Equal(t, "150.00", r["pagos"].(map[string]any)["importe"], "la condonación nunca suma a pagos")
+
+	// v2.1 congelado: el mismo día sólo expone el conteo.
+	rec21 := pedir(t, svc, "/desempeno/usuarios/abc123/jornada?fecha=2026-10-14")
+	require.Equal(t, http.StatusOK, rec21.Code)
+	var m21 map[string]any
+	require.NoError(t, json.Unmarshal(rec21.Body.Bytes(), &m21))
+	assert.InDelta(t, 1, m21["resumen"].(map[string]any)["condonaciones"], 0)
 }
