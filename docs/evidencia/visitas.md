@@ -2731,6 +2731,18 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   200,000 filas en `MSP_VISITAS`; el artefacto anonimizado no tiene
   ninguna), roja igual antes de este cambio en la misma desechable. Residuo:
   `COUNT(*)` de `MSP_VISITAS` con `ZONA_CLIENTE_ID >= 900000` → 0.
+- **Contrato E-VIS-061 protegido (compuerta después de T10, 2026-10-19):** el
+  revisor movió el sync a `RunInSnapshotTx` con la marca leída después del
+  BEGIN y todo siguió verde. Ahora lo guarda
+  `TestIntegracion_EVIS061_LosCuatroCanalesLeenLaMarcaAntesDelSnapshot`
+  (`sync_contrato_evis061_e2e_test.go`): un reloj de prueba confirma, en otra
+  conexión, una visita con `UPDATED_AT` una hora bajo la marca en el instante
+  en que el canal lee "ahora"; cada canal debe entregarla. Mutantes (cada
+  canal envuelto en una transacción con la marca leída dentro; huella md5 de
+  `sync_repo.go` idéntica antes y después): en `RunInSnapshotTx` mueren los
+  cuatro (sync, digest, ids, by-ids, cada uno con su mensaje); en
+  `RunInReadTx` los cuatro siguen verdes, como debe ser: READ COMMITTED con
+  la marca dentro está permitido por el contrato.
 - **Ninguna ruta borra `MSP_VISITAS`:** `TestNingunaRutaBorraVisitas_EVIS039`
   sigue verde; `grep -rn 'DELETE FROM MSP_VISITAS' internal --include='*.go' |
   grep -v _test.go` → 0 líneas (control positivo: sin el filtro lo encuentra en
