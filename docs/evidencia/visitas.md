@@ -43,7 +43,7 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-068`.** (`E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
+**Siguiente identificador libre: `E-VIS-069`.** (`E-VIS-068` es el hallazgo de autorización por zona de T10, 2026-10-19, verificado libre igual. `E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
 de la marca de bajada, Tarea 9 de P2, commit `3606e0f`, 2026-10-18: verificados libres con
 `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecían en la propia
 rama del adversario. `E-VIS-056`…`E-VIS-059` son de la
@@ -2788,6 +2788,37 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Qué lo completaría:** `SET PLANONLY` y `SET STATS` con las mismas consultas
   en producción (guion `.bat` de solo lectura, lo corre el dueño).
 - **Lo usa:** P2 Tareas 10, 11, 18.
+
+### E-VIS-068 · Ni la bajada de pagos ni la de visitas validan que la zona pedida sea la del usuario (hallazgo para el dueño)
+
+- **Nivel:** LEÍDO (2026-10-19, rama `feat/visitas-p2-t10`) · **Estado:**
+  VIGENTE · **Sin arreglo:** pagos tampoco lo hace, así que no se inventó una
+  regla en visitas (instrucción del coordinador).
+- **Leído:**
+  - `internal/cobranza/infra/cobranzahttp/handlers_pagos.go:69`
+    (`SyncPagosPorZona`), `handlers_ventas.go:17` (`SyncVentasPorZona`) y
+    `handlers_sync_reconcile.go:65` (digest): solo `authorize(ctx,
+    auth.PermCobranzaVerPagos)` y luego `in.ZonaID` tal cual.
+    `authorize` (`auth.go:48`) es `requirePerm`: permisos, no alcance.
+  - `internal/auth/auth_contracts.go:26`: `CurrentUser` tiene `ID`,
+    `FirebaseUID`, `Email`, `Nombre`, `AlmacenID` y `Permisos`. **No hay zona**:
+    el servidor no sabe a qué zona pertenece un cobrador, así que no podría
+    validarla sin un dato nuevo.
+  - `cmd/api/server.go`: ningún middleware revisa `zona_id`.
+  - Visitas (`handlers_sync.go`, `autorizarBajada`) hace lo mismo que pagos:
+    `PermCobranzaVerPagos` y la zona del path.
+- **Control positivo de la búsqueda:** la misma lectura sí encuentra los
+  chequeos que existen (`requirePerm(cu, perms...)` en
+  `cobranzahttp/auth.go:53` y en `visitashttp/auth.go`); de alcance por zona
+  o por almacén no aparece ninguno.
+- **Consecuencia:** cualquier usuario con `cobranza:ver_pagos` puede bajar los
+  pagos, ventas y —desde T10— las visitas (con sus compromisos) de cualquier
+  zona, cambiando el número en la ruta.
+- **Qué lo resolvería:** decisión del dueño sobre de dónde sale la zona del
+  usuario (catálogo cobrador→zona de Microsip o una asignación propia) y
+  aplicarla a los tres módulos a la vez. Hasta entonces la nota libre ya no
+  viaja en la bajada de visitas (E-VIS-066), lo que reduce lo expuesto.
+- **Lo usa:** dueño; P2 Tareas 10, 11, 16, 18.
 
 ---
 
