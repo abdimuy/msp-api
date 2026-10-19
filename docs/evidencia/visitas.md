@@ -1488,11 +1488,11 @@ corrección:
 | Q4 · ¿La limpieza de blobs puede borrar el archivo de otra fila? | E-VIS-004 | PARCIAL | Mecanismo MEDIDO; alcance real INFERIDO. Medir en dev con dos HTTP reales (espera el permiso (d) del dueño). Además, el arreglo con nonce deja huérfanos (`huerfanos=1`, medido) y el conserje que los barrería no existe: hay que resolverlo en la Tarea 4. |
 | Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (no se pudo el 2026-10-17: el API dev no arranca). |
 | Q6 · ¿El reencolado tiene tope y orden? | E-APP-072 | SOSTIENE | — |
-| Q7 · ¿La base de Room entra en Auto Backup? | E-APP-073 | FALTA EVIDENCIA | Medir en emulador (`bmgr backupnow` + reinstalación) antes de la Tarea 15. |
+| Q7 · ¿La base de Room entra en Auto Backup? | E-APP-073 | SOSTIENE | — (2026-10-18: MEDIDO en emulador con control positivo, msp-app-kt `3848a53f`, según el revisor independiente de T15. Decisión del dueño: opción A, la base fuera de la nube y de la transferencia. El riesgo inverso va en el runbook, regla "pendientes en cero".) |
 | Q8 · ¿OkHttp reintenta el POST por su cuenta? | E-APP-075 | SOSTIENE | — |
 | Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Controles B y C MEDIDOS en dev (2026-10-17). Solo falta producción: Q6 y el muestreo como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0). |
 
-Mientras Q4, Q5, Q7 o Q9 no lleguen a SOSTIENE, la compuerta sigue
+Mientras Q4, Q5 o Q9 no lleguen a SOSTIENE, la compuerta sigue
 **DETENIDA** para lo que dependa de esas entradas (`CLAUDE.md` §8).
 
 ---
@@ -1647,10 +1647,9 @@ ordenado sin tope y poda segura) deja de podar la visita legada con
 `GUARDADO_EN_MICROSIP = 1` y `CONFIRMADA_EN` nulo hasta que la reconciliación
 inversa (T13) la confirme (plan
 `docs/superpowers/plans/2026-10-16-visitas-p1-envio-blindado.md:44`, LEÍDO):
-sin T13, la tabla `Visit` crece sin poda confirmada. Fuente de la regla: la
-revisión de T12 (revisor `af64ec2`, recomendación 2, "no desplegar T12 sin
-T13"), anotada en el estado del coordinador del 2026-10-17, que no está
-versionado. Verificación antes de compilar el APK canario, en el árbol de
+sin T13, la tabla `Visit` crece sin poda confirmada. Fuente de la regla:
+revisor independiente de T12 (2026-10-17), recomendación 2 ("no desplegar T12
+sin T13"). Verificación antes de compilar el APK canario, en el árbol de
 msp-app-kt del que sale (el `versionName` no sirve: en
 `feat/visitas-envio-blindado` sigue en `2.20.0` y el flavor `prod` no lleva el
 commit en el nombre, `app/build.gradle.kts:83,159-176`, LEÍDO 2026-10-18):
@@ -1664,6 +1663,37 @@ positivo: el mismo comando con `d34c09af` (ya integrado) tiene que imprimir.
 Los dos hashes están en `feat/visitas-envio-blindado` (LEÍDO 2026-10-18,
 `git branch --contains`). El APK ya instalado no se distingue por versión,
 solo por el commit anotado. SIN MEDIR.
+
+**Pendientes en cero antes de soltar un teléfono (canario y flota, desde el
+APK con T15).** No retirar, reemplazar ni reiniciar de fábrica un teléfono
+hasta que la pantalla de pendientes (T14) muestre cero visitas y cero fotos
+pendientes. Por qué: con la decisión A de T15 (E-APP-073, dueño 2026-10-18) la
+base de Room no viaja en la transferencia entre teléfonos ni en el respaldo,
+así que lo pendiente del teléfono viejo se pierde (riesgo inverso de T15).
+Cómo verificarlo:
+1. Con red, abrir la pantalla de pendientes, tocar "enviar ahora" si aparece y
+   esperar. Tiene que decir **"no hay visitas pendientes"**. "cargando visitas"
+   o "no se pudieron leer las visitas" **no** cuentan como cero. Esa pantalla
+   lista también las "en revisión de oficina": con una de esas tampoco se
+   suelta el teléfono.
+2. Las fotos: la pantalla **no** las muestra cuando la visita ya se entregó
+   (lista solo `GUARDADO_EN_MICROSIP = 0` y resguardadas sin confirmar,
+   `VisitDao.paraPantallaDeEnvio`; msp-app-kt `feat/visitas-envio-blindado`,
+   LEÍDO 2026-10-18). Hasta que la pantalla cuente las fotos, se mide con el
+   depurador remoto (autorización del dueño, solo `SELECT`, `COBRANZA-SYNC.md`
+   §9): `SELECT COUNT(*) FROM visita_imagenes WHERE SUBIDA_EN IS NULL` tiene
+   que dar 0. Control positivo: `SELECT COUNT(*) FROM visita_imagenes` en la
+   misma sesión da > 0 si el teléfono tiene fotos de visitas; si da 0, la
+   consulta no prueba nada y se repite con un teléfono que sí tenga.
+3. Anotar aquí la fecha, el teléfono y los dos resultados antes de soltarlo.
+
+Si no llega a cero: el teléfono **no se suelta** (ni se borra la app ni se
+limpian sus datos). Se deja con red y cargando unas horas y se repite. Si sigue
+igual, se anota el motivo y los intentos que muestra la pantalla y se lleva al
+dueño. La oficina resuelve cada visita con el servidor (bandeja de
+`MSP_FAILED_INTENTS` o reaplicando) y no se suelta el teléfono hasta que el
+servidor tenga todo y la pantalla diga cero. SIN MEDIR: no se ha hecho nunca un
+cambio de teléfono con este procedimiento.
 
 **2.2 A diario, mientras dure el canario:** reconciliación inversa (Tarea 13)
 sobre ese teléfono y registro del resultado aquí (fecha, devueltas a
@@ -1708,6 +1738,8 @@ sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.
   7 días. La adopción se lee de `app_logs`/`app_events` (versión por correo,
   UTC), no de `collect`. Comando: POR PREPARAR.
 - **Reversa:** igual que el paso 2.
+- **Pendientes en cero** (regla del paso 2.1) rige para cada teléfono de la
+  flota que se retire, se reemplace o se reinicie de fábrica.
 - **Tarea 20** (retiro de `VisitUploadClassifier` y del modo `v2_actual`):
   solo después de **7 días estables en v3** en la flota. Antes de eso, el modo
   `v2_actual` es la reversa y no se borra.
@@ -1722,5 +1754,8 @@ sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.
   PREPARAR no existen.
 - E-VIS-008, E-VIS-009 y E-VIS-010 siguen sin medir; E-VIS-005 y E-VIS-011
   siguen en FALTA EVIDENCIA en la compuerta antes de P1.
+- La regla "pendientes en cero" (paso 2.1) no se ha ejercido en un cambio de
+  teléfono real, y la pantalla de pendientes no cuenta las fotos de visitas ya
+  entregadas: hoy esa mitad se mide con el depurador remoto.
 - La lectura de `config/visitas_envio` con las reglas de producción, el formato
   del log de producción y la reversa del binario en dev: sin medir.

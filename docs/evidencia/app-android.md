@@ -1981,14 +1981,48 @@ solo aparece como este mismo apuntador).
 
 ### E-APP-073 · Auto Backup respalda la base de Room con reglas de ejemplo (H15)
 
-- **Nivel:** LEÍDO · **Estado:** VIGENTE
+- **Nivel:** MEDIDO · **Estado:** CERRADA (2026-10-17, P1 Tarea 15, msp-app-kt
+  `3848a53f` en `feat/visitas-p1-t15`); la medición de abajo es la del defecto
+  y la del arreglo
 - **Leído:** 2026-10-15 (spec visitas §3.2 H15), `AndroidManifest.xml:30-32`
   (`allowBackup="true"`); `res/xml/data_extraction_rules.xml` y
-  `backup_rules.xml` solo traen el ejemplo comentado.
-- **Qué lo vuelve MEDIDO:** emulador, `adb shell bmgr backupnow` +
-  reinstalación; ver si `msp_db` vuelve con una visita sembrada. Control
-  positivo: el mismo flujo restaura `shared_prefs` (plan P1, Tarea 15).
-- **Lo usa:** P1 Tarea 15.
+  `backup_rules.xml` solo traían el ejemplo comentado.
+- **Medido:** 2026-10-17, dev (emulador API 36 con `LocalTransport`, no un
+  teléfono de la flota), por el autor de T15; fuente: mensaje del commit
+  `3848a53f` (LEÍDO 2026-10-18 con `git show`). Respaldo, desinstalación y
+  restauración:
+  - con las reglas de ejemplo, `databases/` y `visitas_poda.xml` **volvían**
+    tras desinstalar y restaurar: el defecto es real;
+  - con las reglas de `3848a53f` **no vuelven**.
+- **Control positivo:** en la misma medición, `shared_prefs` no excluidas
+  **sí** vuelven: la restauración funcionaba, y la ausencia de la base no se
+  explica por un respaldo que no corrió.
+- **El arreglo:** `data_extraction_rules.xml` (API 31+, `<cloud-backup>` y
+  `<device-transfer>`) y `backup_rules.xml` (API 24-30) excluyen
+  `database:.` (todo `databases/`) y las preferencias `visitas_poda.xml` y
+  `visitas_conciliacion_ultima.xml`, que solo valen junto a la base que las
+  escribió. Lo guarda `ReglasDeRespaldoTest` (cuatro pruebas `E-APP-073 …`:
+  las dos secciones de API 31+, API < 31, las dos marcas y que el manifest use
+  estas reglas). La prueba quita los comentarios antes de buscar, así que las
+  reglas de ejemplo (exclusiones comentadas) la ponen roja (LEÍDO; el rojo al
+  revertir no se corrió en este registro).
+- **Decisión del dueño (2026-10-18): opción A.** La base queda fuera del
+  respaldo en la nube **y** de la transferencia entre teléfonos. Revisor
+  independiente de T15: APTO CON CAMBIOS (este registro, Q7 y el riesgo
+  inverso en runbook y spec).
+- **Riesgo inverso (consecuencia de A; INFERIDO de las reglas, no medido en un
+  cambio de teléfono real):** como la base no va en `<device-transfer>`, las
+  visitas y fotos que sigan pendientes en el teléfono viejo **se pierden** al
+  pasar a uno nuevo o al reiniciarlo de fábrica. Se controla por
+  procedimiento: runbook canario P1, regla "pendientes en cero"
+  (`visitas.md`). La ranura `aviso` de `VisitasSinEnviar` (T14) sigue vacía:
+  la app no avisa.
+- **Sin verificar:** teléfono real con Google Backup (no `LocalTransport`) y
+  transferencia real entre dos teléfonos. La rama T14 también toca estos dos
+  XML (`8388d33a`, excluye `visitas_telemetria`): al integrar T15 en
+  `feat/visitas-envio-blindado` tienen que quedar `database:.` y las tres
+  exclusiones de preferencias.
+- **Lo usa:** P1 Tarea 15; Q7 de la compuerta de evidencia (`visitas.md`).
 
 ### E-APP-074 · `SALDO_REST = SALDO_REST - 0.0` deja el saldo idéntico bit a bit, salvo `-0.0`, que ya entra a Room como `0.0` (H17, §7.2)
 

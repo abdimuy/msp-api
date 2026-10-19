@@ -286,6 +286,15 @@ visita lleva datos (compromiso, fotos) que pueden faltar en una fila que sí exi
    oficina la resuelva y el servidor la tenga, o pasen 90 días (y entonces se reporta antes de podar).
 9. **Auto Backup** (cierra H15): excluir el dominio `database` en `<cloud-backup>` y
    `<device-transfer>` de `data_extraction_rules.xml`, y en `backup_rules.xml` (API < 31).
+
+    > **Decisión del dueño (2026-10-18): opción A.** La base de Room queda fuera del respaldo en la
+    > nube **y** de la transferencia entre teléfonos (msp-app-kt `3848a53f`, E-APP-073 MEDIDO en
+    > emulador con control positivo). **Riesgo inverso:** sin la base en `<device-transfer>`, las
+    > visitas y fotos pendientes **se pierden** al cambiar de teléfono o reiniciarlo de fábrica. Se
+    > controla por procedimiento: runbook canario P1 (`docs/evidencia/visitas.md`, paso 2.1,
+    > "pendientes en cero"): no se retira, reemplaza ni reinicia un teléfono hasta que la pantalla
+    > de pendientes (T14) muestre cero visitas y cero fotos pendientes. La app todavía no lo avisa
+    > (ranura `aviso` de la pantalla, vacía).
 10. **Telemetría** (cierra H14), sin datos personales (mismo criterio que `COBRANZA-SYNC.md:506-511`):
     por corrida, `visitas.pendientes` (conteo), `visitas.pendiente_mas_vieja_min`,
     `visitas.resguardadas`, `visitas.confirmadas_24h`, versión de app, y los cuatro permisos de §6.6.
