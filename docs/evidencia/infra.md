@@ -835,6 +835,12 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   prueba (en producción se habrían revertido). Una prueba que afirme "tras el
   error no queda la fila" dentro de `WithTestTransaction` mide algo falso.
   **No deja residuo en la base.**
+- **Para quien mida fallos dentro de un bloque anidado:** no lo midas con
+  `WithTestTransaction`. El rollback del error, panic o cancelación sólo se
+  puede observar con el bloque como transacción **de primer nivel** (sin tx
+  inyectada en el ctx), en una base desechable propia, contando desde otra
+  conexión, con control positivo de commit. Toda medición previa de "rollback"
+  hecha con este arnés queda sin valor como evidencia de reversión.
 - **Fuera de la anidación, sí confirman** (MEDIDO, mismo arnés): código que
   pierde la tx del contexto (`context.Background()`) y escrituras directas por
   `pool.DB` sin `GetQuerier`. No se enumeró si alguna prueba real del repo cae
