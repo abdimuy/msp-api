@@ -175,14 +175,17 @@ func (m *modelo) correrEscritor(id string, e escritor, conRegla2, conRegla3 bool
 }
 
 // filaEn son las filas visibles en el instante r: por id, la última versión
-// que ya aterrizó, en el orden de la consulta.
+// que ya aterrizó, en el orden de la consulta. A igual instante gana la
+// escrita después (m.versiones está en orden de escritura): la reestampa
+// confirma después de su original, como en producción
+// (TestEVIS070_ModeloEmpateLaReestampaGanaComoEnProduccion).
 func (m *modelo) filaEn(r time.Time) []versionFila {
 	ultima := map[string]versionFila{}
 	for _, v := range m.versiones {
 		if v.visible.After(r) {
 			continue
 		}
-		if u, ok := ultima[v.id]; !ok || v.visible.After(u.visible) {
+		if u, ok := ultima[v.id]; !ok || !v.visible.Before(u.visible) {
 			ultima[v.id] = v
 		}
 	}
@@ -326,4 +329,36 @@ func TestEVIS056_ControlPositivoSinReglasSePierde(t *testing.T) {
 		}
 	}
 	assert.False(t, vistos["0001"], "control positivo: sin la regla 3 el COMMIT lento se pierde")
+}
+
+// TestEVIS070_ModeloEmpateLaReestampaGanaComoEnProduccion congela el caso
+// que rapid encontró (1 de ~20,000; ya fallaba desde 191b315, re-revisión de
+// T12): con reestampa = 0 y regresa = 0, la versión original y la reestampa
+// aterrizan en el MISMO instante. El modelo se quedaba con la original
+// (estampa 0, bajo el cursor) y "perdía" la fila. En producción la
+// reestampa es otra transacción que empieza después de que el COMMIT
+// regresó, así que confirma después: la versión visible es la reestampada.
+// Es un defecto del modelo, no de producción.
+func TestEVIS070_ModeloEmpateLaReestampaGanaComoEnProduccion(t *testing.T) {
+	t.Parallel()
+	n := 2 * time.Second
+	m := &modelo{n: n, confirmada: map[string]bool{}}
+	for i := range 10 {
+		e := escritor{trabajo: []time.Duration{0, 0, 0}}
+		if i == 8 {
+			e.aterriza = 3 * n
+		}
+		m.correrEscritor(fmt.Sprintf("%04d", i), e, true, true)
+	}
+	vistos := map[string]bool{}
+	var cur Cursor
+	for _, r := range []time.Duration{n, 60 * n} {
+		var ids []string
+		cur, ids = m.leer(t, t0.Add(r), cur, 1)
+		for _, id := range ids {
+			vistos[id] = true
+		}
+	}
+	assert.True(t, vistos["0008"], "la reestampa que aterriza a la vez que su original es la versión visible")
+	assert.Len(t, vistos, 10)
 }
