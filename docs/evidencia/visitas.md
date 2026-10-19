@@ -1411,6 +1411,45 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   tiempo virtual con `testing/synctest` del spec §8.1 no se usó (la
   simulación no depende del reloj); reloj adelantado/atrasado y fallas de
   Android del catálogo §8.1 no se modelan.
+- **Nota 2026-10-18: arreglo T4b integrado (aprobado por el dueño el
+  2026-10-18; texto del autor de T4b, rama `feat/visitas-p1-t04b`).**
+  - **Medido en el servicio (2026-10-17, dev, en proceso, `6bf352a` en
+    `feat/visitas-p1-t04`):** `go test ./internal/visitas/app/ -run EVIS027 -v`,
+    con un falso cuyo COMMIT queda y devuelve error: `modo=ambiguo
+    err=firebird: commit: conexión cortada antes de la respuesta fila=true
+    archivo=false borradas=[visitas/…/…-aaaaaaaaaaaaaaaa.jpg]`. La única fila
+    nombra esa clave y la clave ya no existe. Controles: `confirmado` →
+    `fila=true archivo=true borradas=[]`; `revertido` → `fila=false
+    archivo=false`.
+  - **Arreglo (`eaceb92` + `7bdd3f1`):** solo un error posterior a un closure
+    exitoso se trata como commit incierto (`*commitInciertoError`,
+    `Service.runInTx`). Se relee fuera de la transacción y se borra solo si la
+    visita nueva no existe o si la fila de la foto nombra otra clave; un error
+    o una lectura vacía conserva el archivo. Un error de `fn` limpia como
+    antes. El criterio es el mismo del barrido posterior al commit (E-VIS-004).
+    Guardas: las pruebas `…EVIS027_*` y `FalloAlHacerCommitLimpiaLosBlobs` con
+    reversión real; rojo comprobado con M1 a M5 por el autor.
+  - **Residuo que el autor dejó escrito:**
+    - **Commit en vuelo:** un COMMIT todavía en vuelo durante la relectura no
+      se ve con READ COMMITTED. Una visita nueva se lee como ausente y sus
+      archivos se borran.
+    - **Reparación en vuelo:** la relectura todavía ve la fila de la foto con
+      la clave vieja; el archivo nuevo de este intento sale como huérfano y se
+      borra; el COMMIT aterriza después y la fila apunta a la clave recién
+      borrada.
+  - **Ese residuo lo MIDIÓ la compuerta antes de E-VIS-030 (2026-10-19, FB4 y
+    FB 5.0.3 desechables):** un commit que llega 2 s tarde deja la relectura
+    ausente y T4b borra el archivo de una fila que aparece después. Por eso
+    T4b sola no basta y entra con la regla de **E-VIS-030**: con error de
+    commit no se borra nada.
+  - **Simulación:** con T4b el commit ambiguo conserva el archivo y el
+    teléfono confirma por el GET. La prueba
+    `TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda` cambió de
+    esperado y de nombre, como pedía el hallazgo de arriba:
+    `TestSim_EVIS027_CommitAmbiguoConservaElArchivoYConfirma`; la semilla
+    `falla-commit-ambiguo-con-fotos` exige ahora `marca_confirmada` en lugar
+    de `marca_resguardada`. La rama "con resguardo" del hallazgo queda
+    cerrada para el commit ambiguo que la simulación modela (instantáneo).
 - **Lo usa:** P1 Tareas 17 (casos compartidos y formato de historial), 18 y
   21.
 

@@ -1248,19 +1248,15 @@ func TestSim_ControlPositivo_SinTopeConDefectoH1(t *testing.T) {
 	t.Fatal("no está la semilla falla-status-503-sin-tope")
 }
 
-// TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda fija lo que la
-// simulación midió con el servidor de hoy cuando el COMMIT confirma pero el
-// cliente de Firebird recibe error (commit ambiguo): el servicio trata el
-// error como fallo y su cleanupBlobs borra el archivo de una fila YA
-// confirmada (registrar_visita_con_imagenes.go, rama de error de
-// persistVisitaConImagenes). El GET no lista la foto (E-VIS-022) y el
-// teléfono no confirma. Sin resguardo, el reenvío repara el archivo
-// (E-VIS-004, MEDIDO aquí). Con resguardo la visita queda entera en la
-// bandeja, pero recuperarla depende de que la oficina reaplique (no
-// modelado) y la foto se pierde si la descarta por ver la visita "ya
-// aplicada". Si cleanupBlobs pasa a releer la fila antes de borrar, esta
-// prueba debe cambiar de esperado (fila con archivo). E-VIS-027.
-func TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda(t *testing.T) {
+// TestSim_EVIS027_CommitAmbiguoConservaElArchivoYConfirma fija lo que pasa
+// cuando el COMMIT confirma pero el cliente de Firebird recibe error (commit
+// ambiguo). Antes de T4b (eaceb92) el servicio trataba el error como fallo y
+// su cleanupBlobs borraba el archivo de una fila YA confirmada: el GET no
+// listaba la foto (E-VIS-022) y, con resguardo, la visita quedaba en la
+// bandeja con la fila sin archivo. Con T4b el error posterior a un closure
+// exitoso es un commit incierto y el archivo que la fila nombra se conserva:
+// el GET lo lista y el teléfono confirma. E-VIS-027.
+func TestSim_EVIS027_CommitAmbiguoConservaElArchivoYConfirma(t *testing.T) {
 	t.Parallel()
 	m := nuevoMundo(27, [numFallas]float64{})
 	id := m.capturar(false, pesoNormal, 1, 0)
@@ -1271,24 +1267,21 @@ func TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda(t *testing.T) {
 	fila, fotos := m.srv.estadoDe(id)
 	v := m.tel.salida[id]
 	t.Logf("E-VIS-027 commit ambiguo: fila=%v fotosEnDisco=%d estado=%s bandeja=%d", fila, len(fotos), v.estado(), len(m.srv.bandeja.filas))
-	if !fila || len(fotos) != 0 {
-		t.Fatalf("se esperaba la fila confirmada sin su archivo; fila=%v fotos=%v", fila, fotos)
+	if !fila || len(fotos) != 1 {
+		t.Fatalf("se esperaba la fila confirmada CON su archivo; fila=%v fotos=%v", fila, fotos)
 	}
-	if v.estado() != "resguardada" || len(m.srv.bandeja.filas) != 1 || !m.srv.bandeja.filas[0].entera {
-		t.Fatalf("se esperaba resguardada con una fila entera; estado=%s bandeja=%+v", v.estado(), m.srv.bandeja.filas)
+	if v.estado() != "confirmada" {
+		t.Fatalf("se esperaba confirmada por el GET; estado=%s", v.estado())
 	}
 
-	// Control positivo: sin resguardo, el reenvío repara y confirma.
+	// Control: sin resguardo, el reenvío sigue confirmando.
 	m2 := nuevoMundo(27, [numFallas]float64{})
 	id2 := m2.capturar(false, pesoNormal, 1, 0)
 	m2.intentarUna(0, []string{CommitAmbiguo.String(), CapturaFalla.String()})
-	if m2.tel.salida[id2].estado() != "pendiente" {
-		t.Fatalf("sin resguardo debía seguir pendiente: %s", m2.tel.salida[id2].estado())
-	}
 	m2.intentarUna(0, []string{"ninguna"})
 	fila2, fotos2 := m2.srv.estadoDe(id2)
 	if err := m2.verificar(); err != nil || m2.tel.salida[id2].estado() != "confirmada" || !fila2 || len(fotos2) != 1 {
-		t.Fatalf("el reenvío debía reparar y confirmar: err=%v estado=%s fotos=%v", err, m2.tel.salida[id2].estado(), fotos2)
+		t.Fatalf("sin resguardo debía confirmar con la foto: err=%v estado=%s fotos=%v", err, m2.tel.salida[id2].estado(), fotos2)
 	}
 }
 
