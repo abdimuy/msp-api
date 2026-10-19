@@ -79,8 +79,8 @@ type PromedioDiario struct {
 	Visitas        decimal.Decimal
 }
 
-// UltimoMovimiento es la actividad más reciente del usuario (lo llena la
-// tarea de semanas vencidas; aquí queda en nil).
+// UltimoMovimiento es la actividad más reciente del usuario en los últimos
+// RangoMaximo (92 días); nil = nada en ese rango (v2.2, D19, E-INF-020).
 type UltimoMovimiento struct {
 	ID   string
 	Tipo domain.TipoActividad
@@ -211,13 +211,18 @@ func (s *Service) calcularFilas(
 	ctx context.Context, us []domain.UsuarioCobranza, ix domain.IndiceUsuarios, ahora time.Time,
 	periodo Periodo, p domain.ParametrosJornada, c Contrato,
 ) ([]FilaTablero, error) {
-	semanas, err := s.semanasDelTablero(ctx, us, ix, ahora)
+	semanas, err := s.semanasDelTablero(ctx, us, ix, ahora, c == Contrato22)
 	if err != nil {
 		return nil, err
 	}
 	filas := make([]FilaTablero, len(us))
 	for i, u := range us {
 		filas[i] = s.filaTablero(semanas, contexto{usuario: u, indice: ix, ahora: ahora}, periodo, p, c)
+	}
+	if c == Contrato22 {
+		if err := s.llenarUltimoMovimiento(ctx, filas, ix, ahora); err != nil {
+			return nil, err
+		}
 	}
 	return filas, nil
 }
@@ -280,7 +285,7 @@ type semanaDeZona struct {
 // antes de hoy ya están en la semana; si empezó hoy a media jornada, se piden
 // desde las 00:00 como una ventana más del mismo lote.
 func (s *Service) semanasDelTablero(
-	ctx context.Context, us []domain.UsuarioCobranza, ix domain.IndiceUsuarios, ahora time.Time,
+	ctx context.Context, us []domain.UsuarioCobranza, ix domain.IndiceUsuarios, ahora time.Time, vencidasFuera bool,
 ) (map[claveSemana]*semanaDeZona, error) {
 	inicioHoy := domain.DiaDe(ahora, s.loc).InicioDelDia(s.loc)
 	var (
@@ -294,6 +299,9 @@ func (s *Service) semanasDelTablero(
 	)
 	for _, u := range us {
 		if ok, _ := u.ConfiguracionEn(ahora); !ok {
+			continue
+		}
+		if vencidaFueraDelLote(u, ahora, vencidasFuera) {
 			continue
 		}
 		k := claveSemanaDe(u)
@@ -357,6 +365,13 @@ func (s *Service) semanasDelTablero(
 	return out, nil
 }
 
+// vencidaFueraDelLote (D19, E-INF-020): en v2.2 la semana vencida no entra a
+// ninguna lectura del lote. Se decide por usuario: otro de la misma zona e
+// inicio que no esté vencido sigue en el lote (Review Focus 1).
+func vencidaFueraDelLote(u domain.UsuarioCobranza, ahora time.Time, activo bool) bool {
+	return activo && u.SemanaVencidaEn(ahora)
+}
+
 func (s *Service) filaTablero(
 	semanas map[claveSemana]*semanaDeZona, c contexto, periodo Periodo, p domain.ParametrosJornada, ct Contrato,
 ) FilaTablero {
@@ -366,6 +381,10 @@ func (s *Service) filaTablero(
 	}
 	fila := filaVacia(u, "")
 	fila.Configurado = true
+	if vencidaFueraDelLote(u, c.ahora, ct == Contrato22) {
+		fila.SemanaVencida = true
+		return fila
+	}
 
 	hoy := domain.DiaDe(c.ahora, s.loc)
 	e := semanas[claveSemanaDe(u)]
@@ -382,6 +401,13 @@ func (s *Service) filaTablero(
 		acumularResumen(&fila, jHoy.Resumen)
 		fila.Pausas = jHoy.Resumen.Pausas
 		llenarPeriodo(&fila, jHoy.Actividades)
+		fila.UltimoMovimiento = ultimoDe(ct, jHoy.Actividades)
+		if fila.UltimoMovimiento == nil && ct == Contrato22 {
+			// Sin nada hoy: la semana ya leída puede traer la última (D19).
+			delaSemana := registradasPor(sem.actividades, u)
+			domain.OrdenarActividades(delaSemana)
+			fila.UltimoMovimiento = ultimoDe(ct, delaSemana)
+		}
 		return fila
 	}
 	// D26-1: en Hoy no se usa la semana propia, así que sólo se filtra aquí.
@@ -398,6 +424,7 @@ func (s *Service) filaTablero(
 	}
 	domain.OrdenarActividades(propiasSemana)
 	llenarPeriodo(&fila, propiasSemana)
+	fila.UltimoMovimiento = ultimoDe(ct, propiasSemana)
 	if ct == Contrato22 {
 		fila.PromedioDiario = promedioDe(fila, dias)
 	}

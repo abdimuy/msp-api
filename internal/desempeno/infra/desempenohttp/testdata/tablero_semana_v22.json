@@ -802,7 +802,11 @@
         }
       ],
       "semana_vencida": false,
-      "ultimo_movimiento": null,
+      "ultimo_movimiento": {
+        "id": "pago:15082369",
+        "tipo": "pago",
+        "hora": "2026-10-14T16:31:00Z"
+      },
       "promedio_diario": {
         "dias": 6,
         "minutos_activos": 0,

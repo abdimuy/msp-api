@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +58,10 @@ type fakeActividades struct {
 	maxAVez   int
 	espera    chan struct{}
 	empezadas chan struct{}
+
+	// descendente devuelve cada ventana de la más reciente a la más antigua,
+	// como el repositorio real (que ordena por hora desc dentro de cada tipo).
+	descendente bool
 }
 
 // ActividadesZona respeta el contrato del puerto: [desde, hasta] inclusivo.
@@ -84,6 +89,9 @@ func (f *fakeActividades) ActividadesZona(_ context.Context, zona int, desde, ha
 		if !a.Hora.Before(desde) && !a.Hora.After(hasta) {
 			out = append(out, a)
 		}
+	}
+	if f.descendente {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Hora.After(out[j].Hora) })
 	}
 	return out, nil
 }

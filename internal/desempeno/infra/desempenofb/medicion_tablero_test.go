@@ -258,6 +258,11 @@ func armarEscenarioMed(t *testing.T) escenarioMed {
 	c := &cronometro{}
 	inicio := medAhora.Add(-6 * 24 * time.Hour)
 	zonas := zonasConPagos(t, pool, inicio, medAhora)
+	if os.Getenv("MEDIR_ZONA_GRANDE") != "" {
+		// E-INF-023: los usuarios en la zona con más pagos de la semana, el peor
+		// caso de la lectura de último movimiento (una ventana de 92 días de ella).
+		zonas = zonas[:1]
+	}
 	n := 55
 	if v := os.Getenv("MEDIR_USUARIOS"); v != "" {
 		_, _ = fmt.Sscanf(v, "%d", &n)
@@ -286,6 +291,14 @@ func armarEscenarioMed(t *testing.T) escenarioMed {
 		viejo := medAhora.Add(-30 * 24 * time.Hour)
 		us[0].InicioSemana = &viejo
 	}
+	if os.Getenv("MEDIR_TODOS_VIEJOS") != "" {
+		// E-INF-023: toda la flota con la semana de hace 338 días (spec §8.4).
+		viejo := medAhora.Add(-338 * 24 * time.Hour)
+		for i := range us {
+			v := viejo
+			us[i].InicioSemana = &v
+		}
+	}
 	rutasSvc := rutasapp.NewService(rutasfb.NewRutasRepo(pool), rutasfb.NewCobranzaRepo(pool), nil)
 	usu := usuariosMedidos{UsuariosCobranza: desempenoclients.NewRutasUsuariosClient(lectorMed{rutasSvc}), us: us, c: c}
 	svc := desempenoapp.NewService(usu, actividadesMedidas{NewActividadesRepo(pool), c},
@@ -303,7 +316,7 @@ func TestMedirTablero(t *testing.T) {
 	for _, corrida := range []string{"1", "2"} {
 		for _, periodo := range []string{"hoy", "semana"} {
 			s0, t0 := sentencias.Load(), time.Now()
-			tab, err := e.svc.Tablero(ctx, desempenoapp.TableroInput{Periodo: periodo})
+			tab, err := e.svc.Tablero(ctx, desempenoapp.TableroInput{Periodo: periodo, Contrato: os.Getenv("MEDIR_CONTRATO")})
 			require.NoError(t, err)
 			e.c.informe(t, fmt.Sprintf("Tablero periodo=%s corrida=%s filas=%d", periodo, corrida, len(tab.Filas)),
 				time.Since(t0), sentencias.Load()-s0)
