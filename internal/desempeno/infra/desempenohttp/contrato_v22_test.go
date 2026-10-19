@@ -297,7 +297,24 @@ func TestContratoV22_CuentasSemanaVencida409_E_INF_020(t *testing.T) {
 	var ficha map[string]any
 	require.NoError(t, json.Unmarshal(f.Body.Bytes(), &ficha))
 	assert.Equal(t, true, ficha["usuario"].(map[string]any)["semana_vencida"])
-	assert.Len(t, ficha["dias_navegables"], 14)
+	assert.Equal(t, []any{}, ficha["dias_navegables"], "decisión del dueño 2026-10-19")
+}
+
+// Decisión del dueño 2026-10-19 (E-INF-020): la ficha de un vencido no trae
+// días navegables — `[]`, nunca null — y el golden lo fija para el escritorio.
+func TestContratoV22_FichaSemanaVencidaSinDiasNavegables_E_INF_020(t *testing.T) {
+	t.Parallel()
+	rec := pedir(t, servicioConVencido(t), "/desempeno/usuarios/vencido?contrato=2.2")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"dias_navegables":[]`)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &m))
+	claves(t, m, clavesUsuarioFicha, "ficha v2.2 vencida")
+	assert.Equal(t, true, m["usuario"].(map[string]any)["semana_vencida"])
+	assert.Equal(t, []any{}, m["dias_navegables"])
+	assert.NotNil(t, m["inicio_semana_dia"], "el inicio sigue saliendo: el aviso lo usa")
+	fixture(t, "usuario_v22_semana_vencida", rec.Body.Bytes())
+	verificarTS(t, goldenJSON(t, "usuario_v22_semana_vencida"), tsFichaUsuarioDTO, "usuario_v22_semana_vencida", tsVisto{})
 }
 
 // El 200 de jornada y cuentas declara en OpenAPI las dos formas (Body any).

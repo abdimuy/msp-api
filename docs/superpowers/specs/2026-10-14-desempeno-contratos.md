@@ -264,6 +264,10 @@ más `VERSION` con el SHA-256 de la concatenación ordenada de los `.json`.
   "inicio_semana_dia": "2026-10-09" | null,
   "dias_navegables": ["2026-10-09", "...", "2026-10-15"] }
 ```
+- `dias_navegables` (decisión del dueño 2026-10-19, E-INF-020): con `usuario.semana_vencida = true`
+  es `[]` (arreglo vacío, nunca `null`): la ficha de un vencido no ofrece días, sólo el aviso de
+  semana vencida. Sin vencida, los días del inicio de semana a hoy (≤ 15), sin cambio. Sustituye a
+  lo que decía el spec de pulido 2 §3.2 (vencida → los últimos 14 días de negocio).
 
 `GET /v2/desempeno/usuarios/{uid}/jornada?…&contrato=2.2`: agrega `hoy`, `eje`, `horario`;
 `resumen.condonaciones` pasa de entero a `{ "n": 0, "importe": "0.00" }`; `linea.por_hora` cubre el eje.

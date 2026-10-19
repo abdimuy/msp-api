@@ -35,9 +35,8 @@ func TestDiasNavegables_E_INF_020(t *testing.T) {
 	ahora := time.Date(2026, 10, 16, 2, 0, 0, 0, time.UTC) // 15 oct 20:00 CDMX
 	vencido := usuarioConInicio(ahora.AddDate(0, 0, -338))
 	dias := domain.DiasNavegables(vencido, ahora, loc)
-	require.Len(t, dias, 14, "vencida: los últimos 14 días de negocio, hoy incluido")
-	assert.Equal(t, "2026-10-02", dias[0].String())
-	assert.Equal(t, "2026-10-15", dias[13].String(), "el último es hoy de negocio, no el día UTC")
+	require.NotNil(t, dias, "vencida: arreglo vacío, nunca nil")
+	assert.Empty(t, dias, "vencida: sin días navegables (decisión del dueño 2026-10-19)")
 
 	inicio := time.Date(2026, 10, 9, 13, 46, 0, 0, time.UTC) // viernes 9 07:46 CDMX
 	normal := usuarioConInicio(inicio)

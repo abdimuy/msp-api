@@ -915,6 +915,19 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   `desempenohttp/mapper_v22.go:36` y `dto_v22.go:64` (sólo mapean el campo),
   `domain/semana_vencida.go:29` (`DiasNavegables`, no tocado). Jornada, Actividad y Cuentas de un
   usuario vencido NO cambian en esta tarea (otras tareas del plan).
+- **Decisión del dueño 2026-10-19 (ficha sin días):** con semana vencida
+  `GET /v2/desempeno/usuarios/{uid}?contrato=2.2` entrega `dias_navegables = []` (nunca null);
+  sólo el aviso. Cambio en `domain/semana_vencida.go` (`DiasNavegables`), cuyo único consumidor
+  de producción es `app/usuario.go:65` (LEÍDO 2026-10-18, `git grep -n -i 'DiasNavegables\|dias_navegables' -- '*.go'`;
+  control positivo: el mismo grep encuentra la definición, `usuario.go:65` y el DTO/mapper v2.2).
+  La ventana de 14 d de Actividad de un vencido NO usa esta función (`app/actividad.go:187` usa
+  `DiasSemanaVencida`) y Jornada no valida el día contra ella: no cambian.
+  **Prueba roja/verde (MEDIDO 2026-10-18, unitaria):** `TestDiasNavegables_E_INF_020`,
+  `TestUsuario_V22_SemanaVencida_E_INF_020`, `TestUsuario_V22_DiasNavegablesBordeDe14Dias_E_INF_020`,
+  `TestContratoV22_FichaSemanaVencidaSinDiasNavegables_E_INF_020` (golden
+  `testdata/usuario_v22_semana_vencida.json`) y `TestContratoV22_CuentasSemanaVencida409_E_INF_020`;
+  al restaurar la versión anterior de `semana_vencida.go` las cinco se ponen rojas; restaurado,
+  verdes. El caso de 14 d exactos (no vencida, 15 días) pasa con y sin el cambio: es el control.
 
 ### E-INF-021 · Cobrado sobre ventanas de varios días
 

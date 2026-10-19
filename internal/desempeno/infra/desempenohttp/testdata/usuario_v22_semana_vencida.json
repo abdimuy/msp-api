@@ -1,0 +1,82 @@
+{
+  "generado_at": "2026-10-14T22:40:00Z",
+  "hoy": "2026-10-14",
+  "periodo": "hoy",
+  "pausa_min": 45,
+  "eje": {
+    "desde_hora": 7,
+    "hasta_hora": 20
+  },
+  "usuario": {
+    "uid": "vencido",
+    "nombre": "Martín Salazar Ortiz",
+    "email": "martin.salazar@muebleriamsp.mx",
+    "zona_id": 21563,
+    "zona_nombre": "RUTA 21",
+    "configurado": true,
+    "motivo_no_configurado": null,
+    "inicio_semana": "2026-09-24T22:40:00Z",
+    "ventas_universo": 0,
+    "estado_ahora": "no_ha_empezado",
+    "estado_desde": null,
+    "ultima": null,
+    "primera_actividad": null,
+    "ultima_actividad": null,
+    "minutos_activos": 0,
+    "pausas": {
+      "n": 0,
+      "minutos": 0,
+      "en_curso": false
+    },
+    "pagos": {
+      "n": 0,
+      "importe": "0.00"
+    },
+    "pagos_por_forma": {
+      "efectivo": {
+        "n": 0,
+        "importe": "0.00"
+      },
+      "transferencia": {
+        "n": 0,
+        "importe": "0.00"
+      },
+      "cheque": {
+        "n": 0,
+        "importe": "0.00"
+      }
+    },
+    "condonaciones": {
+      "n": 0,
+      "importe": "0.00"
+    },
+    "no_aplicados": {
+      "n": 0,
+      "importe": "0.00"
+    },
+    "visitas": 0,
+    "cobertura": {
+      "con_algo": 0,
+      "total": 0
+    },
+    "cobertura_por_columna": {
+      "por_visitar": 0,
+      "no_paga": 0,
+      "pagados": 0,
+      "sin_nada": 0
+    },
+    "cobro": {
+      "cobrado": "0.00",
+      "esperado": "0.00",
+      "falta": "0.00",
+      "pct": null
+    },
+    "lineas": [],
+    "semana_vencida": true,
+    "ultimo_movimiento": null,
+    "promedio_diario": null
+  },
+  "inicio_semana_dia": "2026-09-24",
+  "dias_navegables": []
+}
+
