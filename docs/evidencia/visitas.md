@@ -2347,9 +2347,24 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Medido por el autor (esta rama, contenedor desechable
   `msp-vis-p2-t09-desechable`, Firebird 5.0.3, puerto 3069, base
   `T09-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` + migraciones 47,
-  50, 52-65, 67, 68; borrado al terminar):** `go test -race -run
-  TestIntegracion_EVIS056 ./internal/visitas/infra/visitasfb/` → 3 PASS, con
-  `N = 4 s`:
+  50, 52-65, 67, 68; borrado al terminar):** con `N = 4 s`.
+  **Corrección (compuerta después de T9):** la primera versión decía "3 PASS"
+  por haber corrido solo `-run TestIntegracion_EVIS056`. Con el paquete
+  completo, `CommitLento…` y `BloqueoSeCorta…` fallaban 2 de 8 veces (las
+  midió el revisor): compartían el pool de `fbtestutil` con las demás pruebas
+  en paralelo y dependían de tiempos fijos. Desde `b317958` cada escenario abre
+  su propio pool y se ordena con barreras: el COMMIT retenido se suelta
+  cuando el lector ya pasó la estampa y el bloqueo, cuando el guardia
+  registró el corte. Medido 2026-10-18 en una desechable nueva con las mismas
+  condiciones: `go test -race -count=1 ./internal/visitas/infra/visitasfb/`
+  completo 10 veces → las 3 de E-VIS-056 en verde **10 de 10** (108 PASS por
+  corrida; la única roja,
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`, exige más de
+  200,000 filas en `MSP_VISITAS` y el artefacto anonimizado no tiene ninguna:
+  no es de este cambio). Rojo al revertir con barreras: sin autocomprobación
+  → `TransaccionInactiva…`, sin reestampa → `CommitLento…`, sin statement
+  timeout → `BloqueoSeCorta…` (termina a los 15 s, la cota de la barrera).
+  Las pruebas:
   - `TransaccionInactivaYCommitTardioSeEntrega` (dos conexiones, reestampa
     APAGADA para aislar la regla 2): T1 estampa, inserta y queda inactiva; T2
     inserta y confirma; el lector entrega T2 con el cursor ya pasado de `t1`;
@@ -2402,8 +2417,30 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   'CURRENT_TIMESTAMP' internal/visitas --include='*.go' | grep -v _test` → 0
   líneas; control positivo: el mismo grep sin el filtro de pruebas encuentra
   `migracion_000067_test.go`). Nada que corregir en esta tarea.
-- **Sin verificar:** que la diferencia de pared y la monotónica difieran en
-  producción (ninguna prueba distingue las dos; el código usa `Round(0)`), el
+- **Suposición explícita (SUPUESTO):** todos los escritores de `MSP_VISITAS`
+  siguen estas reglas: estampan `UPDATED_AT` dentro de su transacción con el
+  reloj de Go, se autocomprueban y reestampan. Un escritor que no lo haga
+  —el backend Node, un script, una corrección a mano— puede confirmar una fila
+  por debajo del cursor y la bajada no la vería; solo el inventario de T10/T18.
+  Que nadie más que este API escriba es **E-VIS-011**, en FALTA EVIDENCIA:
+  pendiente de medir en producción (Q6 y el muestreo como SYSDBA).
+- **Reloj de pared contra monotónico (compuerta después de T9):**
+  `TestEVIS056_UmbralUsaRelojDeParedNoMonotonico`, la prueba del revisor,
+  fabrica con `unsafe` un instante cuyo reloj de pared va 20 s adelante y el
+  monotónico 0; la estampa cuenta como vieja. Roja al cambiar
+  `transcurridoPared` por `a.Sub(b)`. No hay forma limpia de inyectarlo: un
+  reloj falso no lleva lectura monotónica.
+- **Cancelación con la estampa vieja (compuerta después de T9, `2d5ec49`):**
+  con el contexto cancelado, `RunInTx` devolvía la señal interna
+  `errEstampaVieja` y `service.go` la envolvía como commit incierto (500 y
+  blobs conservados) aunque el rollback era propio y cierto. Ahora sale como
+  `visita_escritura_reintentos_agotados` (503) con la causa de la
+  cancelación, y el servicio borra las claves de la petición como en
+  cualquier rollback cierto.
+  `TestEVIS056_CancelacionConEstampaViejaEsRollbackCiertoNoIncierto`, roja
+  antes del arreglo.
+- **Sin verificar:** si el reloj de pared y el monotónico difieren en
+  producción (la prueba de arriba fija la regla, no lo que pasa allá), el
   desfase de reloj Go↔Firebird de producción (E-VIS-012; aquí "ahora" es de Go
   en los dos lados, así que no entra), y el costo en producción del
   `SET STATEMENT TIMEOUT` extra por conexión.
