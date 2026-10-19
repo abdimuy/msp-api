@@ -144,7 +144,18 @@ func (r *Repo) escrituraSegura(ctx context.Context, reestampar bool, fn func(ctx
 			return err
 		}
 		motivo, reintentable := motivoDeReintento(err)
-		if !reintentable || ctx.Err() != nil {
+		if !reintentable {
+			return err
+		}
+		if ctx.Err() != nil {
+			// Cancelled with the attempt rolled back: no retry. A stale stamp
+			// becomes the 503 here and never leaves as errEstampaVieja — the
+			// service would read that as "fn succeeded, COMMIT failed", i.e. an
+			// uncertain commit (500, blobs kept), when this rollback was ours
+			// and certain (gate after T9, E-VIS-056).
+			if errors.Is(err, errEstampaVieja) {
+				return domain.ErrVisitaEscrituraReintentosAgotados.WithError(ctx.Err())
+			}
 			return err
 		}
 		if intento >= IntentosEscrituraMax {

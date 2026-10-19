@@ -320,3 +320,26 @@ func TestEVIS056_RetrasoConfigurable(t *testing.T) {
 	assert.Equal(t, 15*time.Second, umbralAutocomprobacion(RetrasoBajadaPorOmision))
 	assert.Equal(t, 7500*time.Millisecond, tiempoMaximoDeBloqueo(RetrasoBajadaPorOmision))
 }
+
+// Si el contexto se cancela cuando la estampa ya está vieja, el intento se
+// revirtió con certeza (lo revirtió el dueño de la transacción): sale como
+// ErrVisitaEscrituraReintentosAgotados (503, rollback cierto), nunca la señal
+// interna errEstampaVieja, que el servicio confundiría con un commit incierto
+// (500 y blobs conservados). Hallazgo de la compuerta después de T9.
+func TestEVIS056_CancelacionConEstampaViejaEsRollbackCiertoNoIncierto(t *testing.T) {
+	t.Parallel()
+	e := nuevoEscenarioGuardia(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := e.repo.RunInTx(ctx, func(ctx context.Context) error {
+		e.escribir(ctx, "v1")
+		e.reloj.avanzar(nPrueba)
+		cancel()
+		return nil
+	})
+	require.NotErrorIs(t, err, errEstampaVieja, "la señal interna no sale de RunInTx")
+	require.ErrorIs(t, err, domain.ErrVisitaEscrituraReintentosAgotados)
+	require.ErrorIs(t, err, context.Canceled, "conserva la causa")
+	assert.Equal(t, 1, e.tx.intentos, "cancelado: no se reintenta")
+	assert.Equal(t, 0, e.tx.commits)
+}
