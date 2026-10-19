@@ -299,4 +299,53 @@ func registerOperations(api huma.API, h *Handlers) {
 		Tags:        tags,
 		Security:    security,
 	}, h.VisitasExistentesPorIDs)
+
+	registerBajadaOperations(api, h, security, tags)
+}
+
+// registerBajadaOperations declares the four channels of the visitas
+// download by zona (P2 Tarea 10, spec §5.4.1). They share one WHERE and one
+// desde (I4); see visitasfb/sync_repo.go.
+func registerBajadaOperations(api huma.API, h *Handlers, security []map[string][]string, tags []string) {
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}",
+		Summary:     "Bajada de visitas de la zona",
+		Description: "Descarga incremental por cursor par (updated_at, id) de las visitas de la zona con fecha >= desde, con sus compromisos. " +
+			"Solo entrega filas con updated_at <= ahora − N (marca segura). Página vacía: el cursor recibido y after_id null.",
+		Tags:     tags,
+		Security: security,
+	}, h.SyncVisitasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona-digest",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}/digest",
+		Summary:     "Inventario de la bajada de visitas: resumen",
+		Description: "count, hash y max_updated_at del MISMO conjunto que entrega el sync para la misma zona y el mismo desde.",
+		Tags:        tags,
+		Security:    security,
+	}, h.DigestVisitasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona-ids",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}/ids",
+		Summary:     "Inventario de la bajada de visitas: ids",
+		Description: "Ids del MISMO conjunto que entrega el sync, ordenados por id, paginados por after.",
+		Tags:        tags,
+		Security:    security,
+	}, h.IDsVisitasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona-by-ids",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}/by-ids",
+		Summary:     "Rescate de visitas de la zona por ids",
+		Description: "Las filas pedidas que cumplen el MISMO filtro del sync (zona, desde, marca segura). Un id fuera de la bajada no aparece. Máximo " +
+			strconv.Itoa(visitasapp.MaxIDsByIDsBajada) + " ids.",
+		Tags:     tags,
+		Security: security,
+	}, h.ByIDsVisitasZona)
 }

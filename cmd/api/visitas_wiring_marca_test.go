@@ -1,14 +1,19 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/abdimuy/msp-api/internal/platform/config"
+	"github.com/abdimuy/msp-api/internal/platform/firebird"
+	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	visitasfb "github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
+	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
 type relojFijoWiring struct{ t time.Time }
@@ -39,4 +44,57 @@ func TestVisitasWiring_EVIS056_RetrasoDeLaConfiguracion(t *testing.T) {
 	cfg.Visitas.RetrasoBajada = 45 * time.Second
 	r := provideVisitasRepoConcrete(nil, relojFijoWiring{t: ahora}, cfg)
 	assert.Equal(t, ahora.Add(-45*time.Second), r.LeerMarcaSegura().Upper)
+}
+
+// fakeBajadaWiring registra el desde que recibe el canal.
+type fakeBajadaWiring struct{ desde time.Time }
+
+func (f *fakeBajadaWiring) SyncPorZona(_ context.Context, _ int, desde time.Time, _ visitasoutbound.CursorBajada, _ int) (visitasoutbound.PaginaBajada, error) {
+	f.desde = desde
+	return visitasoutbound.PaginaBajada{}, nil
+}
+
+func (f *fakeBajadaWiring) DigestZona(context.Context, int, time.Time) (visitasoutbound.InventarioBajada, error) {
+	return visitasoutbound.InventarioBajada{}, nil
+}
+
+func (f *fakeBajadaWiring) IDsZona(context.Context, int, time.Time, string, int) ([]string, bool, error) {
+	return nil, false, nil
+}
+
+func (f *fakeBajadaWiring) ByIDsZona(context.Context, int, time.Time, []string) ([]visitasoutbound.VisitaBajada, error) {
+	return nil, nil
+}
+
+type epochWiring struct{ recurso string }
+
+func (e *epochWiring) Efectivo(_ context.Context, recurso string, _ int) (int, error) {
+	e.recurso = recurso
+	return 7, nil
+}
+
+// TestVisitasWiring_BajadaConVDeLaConfiguracionYZonaDelNegocio (P2 Tarea 10):
+// la bajada queda cableada en el servicio, su V sale de
+// VISITAS_BAJADA_VENTANA_DIAS y "hoy" es el día de America/Mexico_City (a las
+// 23:30 locales ya es mañana en UTC), y el epoch es el de 'visitas'.
+func TestVisitasWiring_BajadaConVDeLaConfiguracionYZonaDelNegocio(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{}
+	cfg.Visitas.VentanaBajadaDias = 10
+	ahora := time.Date(2026, 10, 19, 5, 30, 0, 0, time.UTC) // 18-oct 23:30 en CDMX
+	b, e := &fakeBajadaWiring{}, &epochWiring{}
+	svc := visitasapp.NewService(nil, relojFijoWiring{t: ahora}, opcionBajadaVisitas(b, e, cfg))
+	p, err := svc.SyncVisitasZona(context.Background(), 12271, nil, visitasoutbound.CursorBajada{}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 10, 8, 0, 0, 0, 0, firebird.BusinessTZ()).UTC(), b.desde)
+	assert.Equal(t, 7, p.SyncEpoch)
+	assert.Equal(t, "visitas", e.recurso)
+
+	tipo := reflect.TypeOf(provideVisitasService)
+	var tienePool, tieneCfg bool
+	for i := range tipo.NumIn() {
+		tienePool = tienePool || tipo.In(i) == reflect.TypeOf(&firebird.Pool{})
+		tieneCfg = tieneCfg || tipo.In(i) == reflect.TypeOf(&config.Config{})
+	}
+	assert.True(t, tienePool && tieneCfg, "provideVisitasService recibe el pool (epoch) y la configuración (V)")
 }

@@ -43,6 +43,9 @@ type Repo struct {
 	correrTx ejecutorTx
 	// sinReestampa turns rule 3 off; only tests that isolate rule 2 set it.
 	sinReestampa bool
+	// sinMarca turns the download's safe mark off (Upper = ahora); only the
+	// positive control of E-VIS-013 sets it.
+	sinMarca bool
 	// reestamparFn replaces the restamp's SQL in unit tests; nil in production.
 	reestamparFn func(ctx context.Context, ids []string) error
 }

@@ -3,6 +3,8 @@ package visitasfb
 import (
 	"errors"
 	"time"
+
+	"github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
 // # The safe mark of the visitas download (spec §5.4.4, E-VIS-056)
@@ -107,11 +109,9 @@ type PosicionCursor struct {
 // Cursor is the pair the download hands back to the phone. Both nil, or both
 // set when a page moved it; AfterID nil with UpdatedAt set means "no new
 // position" (COBRANZA-SYNC.md §2: an empty page returns the received cursor
-// and after_id = null).
-type Cursor struct {
-	UpdatedAt *time.Time
-	AfterID   *string
-}
+// and after_id = null). It is the port's type, so the repo hands it to the
+// use case as is.
+type Cursor = outbound.CursorBajada
 
 var (
 	errCursorSobreLaMarca = errors.New("visitasfb: la última fila de la página pasa la marca segura")

@@ -14,3 +14,9 @@ var ArgsPredicadoParaPruebas = argsPredicado
 func WithSinReestampaParaPruebas() Opcion {
 	return func(r *Repo) { r.sinReestampa = true }
 }
+
+// WithMarcaApagadaParaPruebas apaga la marca segura de la bajada (Upper =
+// ahora): el control positivo de E-VIS-013, que debe perder el commit tardío.
+func WithMarcaApagadaParaPruebas() Opcion {
+	return func(r *Repo) { r.sinMarca = true }
+}

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
-	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
 func TestPredicadoZona_Fragmento(t *testing.T) {
@@ -26,21 +25,6 @@ func TestPredicadoZona_Fragmento(t *testing.T) {
 	require.Len(t, args, strings.Count(predicadoZona("v"), "?"), "un argumento por marcador")
 	assert.Equal(t, 7, args[0])
 	assert.Equal(t, firebird.ToWallClock(desde), args[1], "FECHA es TIMESTAMP de reloj de pared")
-}
-
-func TestDesdePorOmision(t *testing.T) {
-	t.Parallel()
-	loc := firebird.BusinessTZ()
-	hoy, err := domain.ParseFechaCivil("2026-10-18")
-	require.NoError(t, err)
-	got := desdePorOmision(hoy, 92, loc)
-	assert.Equal(t, time.Date(2026, 7, 18, 0, 0, 0, 0, loc).UTC(), got, "hoy − 92 días a las 00:00 local, en UTC")
-	assert.Equal(t, time.UTC, got.Location())
-
-	// Cruza fin de mes y de año.
-	enero, err := domain.ParseFechaCivil("2026-01-05")
-	require.NoError(t, err)
-	assert.Equal(t, time.Date(2025, 12, 31, 0, 0, 0, 0, loc).UTC(), desdePorOmision(enero, 5, loc))
 }
 
 // reEscribeDinero: SQL de escritura sobre las tablas de dinero del brief.

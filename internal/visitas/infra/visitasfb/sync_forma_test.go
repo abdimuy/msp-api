@@ -1,0 +1,148 @@
+//nolint:misspell // vocabulario español por convención del proyecto.
+package visitasfb
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// canalesDeBajada son las funciones que entregan filas de la bajada de visitas
+// (spec §5.4.1, I4). La Tarea 11 agrega aquí la lectura de la agenda.
+var canalesDeBajada = []string{"SyncPorZona", "DigestZona", "IDsZona", "ByIDsZona"}
+
+// fuentesDelPaquete devuelve, por archivo, el texto de cada .go del paquete
+// que no es de prueba.
+func fuentesDelPaquete(t *testing.T) map[string][]byte {
+	t.Helper()
+	archivos, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	out := map[string][]byte{}
+	for _, a := range archivos {
+		if strings.HasSuffix(a, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(a)
+		require.NoError(t, err)
+		out[a] = b
+	}
+	require.NotEmpty(t, out)
+	return out
+}
+
+// cuerposDeFunciones devuelve el texto del cuerpo de cada función (o método)
+// nombrada en fuentes, por nombre.
+func cuerposDeFunciones(t *testing.T, fuentes map[string][]byte) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for nombre, src := range fuentes {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, nombre, src, 0)
+		require.NoError(t, err)
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ini, fin := fset.Position(fn.Body.Pos()).Offset, fset.Position(fn.Body.End()).Offset
+			out[fn.Name.Name] += string(src[ini:fin])
+		}
+	}
+	return out
+}
+
+// faltaElPredicado devuelve los canales cuyo cuerpo no arma su WHERE con
+// whereBajada (el predicado único + la marca segura).
+func faltaElPredicado(cuerpos map[string]string, canales []string) []string {
+	var faltan []string
+	for _, c := range canales {
+		if !strings.Contains(cuerpos[c], "whereBajada(") {
+			faltan = append(faltan, c)
+		}
+	}
+	return faltan
+}
+
+// TestPredicado_LoUsanLosTresCanales (spec §5.4.6, I4): sync, digest, ids y
+// by-ids arman su WHERE con whereBajada; whereBajada es el único que llama a
+// predicadoZona y el único que agrega la marca; y `ZONA_CLIENTE_ID = ?` solo
+// se escribe en predicado.go. Así ningún canal puede derivar.
+func TestPredicado_LoUsanLosTresCanales(t *testing.T) {
+	t.Parallel()
+	fuentes := fuentesDelPaquete(t)
+	cuerpos := cuerposDeFunciones(t, fuentes)
+
+	for _, c := range canalesDeBajada {
+		require.Contains(t, cuerpos, c, "el canal %s existe", c)
+	}
+	assert.Empty(t, faltaElPredicado(cuerpos, canalesDeBajada), "todo canal arma su WHERE con whereBajada")
+
+	w := cuerpos["whereBajada"]
+	assert.Contains(t, w, "predicadoZona(", "whereBajada usa el predicado único")
+	assert.Contains(t, w, ".UPDATED_AT <= ?", "whereBajada agrega la marca segura")
+
+	for nombre, cuerpo := range cuerpos {
+		if nombre == "whereBajada" {
+			continue
+		}
+		assert.NotContains(t, cuerpo, "predicadoZona(", "%s no arma el predicado por su cuenta", nombre)
+	}
+	for archivo, src := range fuentes {
+		if archivo == "predicado.go" {
+			assert.Contains(t, string(src), "ZONA_CLIENTE_ID = ?", "control positivo: la búsqueda sí lo encuentra en predicado.go")
+			continue
+		}
+		assert.NotContains(t, string(src), "ZONA_CLIENTE_ID = ?", "%s no escribe el predicado", archivo)
+	}
+
+	// Control positivo del verificador: un canal sin whereBajada se detecta.
+	assert.Equal(t, []string{"X"}, faltaElPredicado(map[string]string{"X": `q := "SELECT ID FROM MSP_VISITAS v WHERE v.ZONA_CLIENTE_ID = ?"`}, []string{"X"}))
+}
+
+// reJoinNoLeft encuentra un JOIN que no es LEFT JOIN (INNER, CROSS, a secas…).
+var reJoinNoLeft = regexp.MustCompile(`(?i)(^|[^A-Z_])((INNER|CROSS|RIGHT|FULL|NATURAL)\s+(OUTER\s+)?JOIN|JOIN)\b`)
+
+func joinsQueNoSonLeft(sql string) []string {
+	var out []string
+	limpio := regexp.MustCompile(`(?i)LEFT\s+(OUTER\s+)?JOIN`).ReplaceAllString(sql, "LEFT_JOIN_OK")
+	for _, m := range reJoinNoLeft.FindAllString(limpio, -1) {
+		out = append(out, strings.TrimSpace(m))
+	}
+	return out
+}
+
+// TestPredicado_SinInnerJoin (COBRANZA-SYNC.md:211-214): la entrega de una
+// visita no puede depender de que exista su cliente, su zona o su venta.
+// Ninguna sentencia de la bajada (sync_repo.go y las columnas que selecciona)
+// tiene un JOIN que no sea LEFT.
+func TestPredicado_SinInnerJoin(t *testing.T) {
+	t.Parallel()
+	fuentes := fuentesDelPaquete(t)
+	src, ok := fuentes["sync_repo.go"]
+	require.True(t, ok, "la bajada vive en sync_repo.go")
+	assert.Empty(t, joinsQueNoSonLeft(string(src)), "sync_repo.go")
+	assert.Empty(t, joinsQueNoSonLeft(selectVisitaCols), "selectVisitaCols")
+	assert.Empty(t, joinsQueNoSonLeft(whereBajada("v")), "whereBajada")
+
+	// Control positivo de la búsqueda.
+	assert.NotEmpty(t, joinsQueNoSonLeft("FROM MSP_VISITAS v INNER JOIN CLIENTES c ON c.CLIENTE_ID = v.CLIENTE_ID"))
+	assert.NotEmpty(t, joinsQueNoSonLeft("FROM MSP_VISITAS v JOIN CLIENTES c ON 1=1"))
+	assert.Empty(t, joinsQueNoSonLeft("FROM MSP_VISITAS v LEFT JOIN CLIENTES c ON 1=1 LEFT OUTER JOIN X x ON 1=1"))
+}
+
+// TestWhereBajada_Fragmento fija el texto exacto y el orden de argsBajada:
+// el predicado de spec §5.4.2 y la marca segura al final.
+func TestWhereBajada_Fragmento(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t,
+		"v.ZONA_CLIENTE_ID = ? AND v.UPDATED_AT IS NOT NULL AND v.FECHA >= ? AND v.UPDATED_AT <= ?",
+		whereBajada("v"))
+}

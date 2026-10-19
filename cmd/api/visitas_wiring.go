@@ -57,6 +57,9 @@ func provideVisitasStorage(ventasStorage ventasoutbound.StorageProvider) visitas
 // bus, distinct topics. It moved to internal/platform when visitas needed it,
 // because depguard forbids importing another module's app package and the
 // answer to that rule is to relocate shared infrastructure, not to weaken it.
+//
+// The same repo is the download by zona (P2 Tarea 10): its four channels,
+// the epoch of MSP_CFG_SYNC_EPOCH ('visitas') and V from the config.
 func provideVisitasService(
 	repo visitasoutbound.VisitasRepo,
 	imagenes visitasoutbound.VisitasImagenesRepo,
@@ -64,12 +67,23 @@ func provideVisitasService(
 	tx *visitasfb.Repo,
 	clock visitasoutbound.Clock,
 	bus *eventbus.Bus,
+	pool *firebird.Pool,
+	cfg *config.Config,
 ) *visitasapp.Service {
 	return visitasapp.NewService(
 		repo, clock,
 		visitasapp.WithImagenes(imagenes, storage, tx),
 		visitasapp.WithEventBus(bus),
+		opcionBajadaVisitas(tx, visitasfb.NewSyncEpochRepo(pool), cfg),
 	)
+}
+
+// opcionBajadaVisitas wires the visitas download: V is
+// VISITAS_BAJADA_VENTANA_DIAS (changing it changes the WHERE and obliges a
+// bump of the 'visitas' epoch, COBRANZA-SYNC.md §3) and "hoy" is the
+// business's day in firebird.BusinessTZ().
+func opcionBajadaVisitas(bajada visitasoutbound.BajadaVisitasRepo, epoch visitasoutbound.SyncEpochRepo, cfg *config.Config) visitasapp.Option {
+	return visitasapp.WithBajada(bajada, epoch, cfg.Visitas.VentanaBajadaDias, firebird.BusinessTZ())
 }
 
 // visitasStorageAdapter re-packs a ventas StorageProvider as a visitas one.

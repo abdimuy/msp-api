@@ -41,6 +41,8 @@ type Service struct {
 	tx       TxRunner
 	bus      *eventbus.Bus
 	log      *slog.Logger
+	// bajada is the visitas download by zona (WithBajada); nil until wired.
+	bajada *configBajada
 
 	// conservados counts the blobs kept after an uncertain COMMIT
 	// (E-VIS-030); see BlobsConservadosPorCommitIncierto.
