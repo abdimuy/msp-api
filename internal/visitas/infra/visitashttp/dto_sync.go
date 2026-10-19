@@ -2,6 +2,8 @@
 package visitashttp
 
 import (
+	"time"
+
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
@@ -19,11 +21,33 @@ type SyncVisitasZonaInput struct {
 	Limit   int    `query:"limit"    doc:"Filas por página, 1..2000. Default 500"`
 }
 
-// VisitaZonaDTO is one row of the download: the visita (with its compromiso
-// blocks and its nota) plus updated_at. id is MSP_VISITAS.ID exactly as the
-// database holds it: the phone returns it as after_id and in by-ids.
+// VisitaZonaDTO is one row of the download: the visita with its compromiso
+// blocks plus updated_at. id is MSP_VISITAS.ID exactly as the database holds
+// it: the phone returns it as after_id and in by-ids.
+//
+// There is NO nota: the free text of the visita does not travel in the
+// download (gate "después" of T10, provisional, pending the owner; E-VIS-066).
+// The struct lists its fields instead of embedding VisitaDTO so a nota can
+// not slip back in through the embedded type
+// (TestE2E_SyncVisitas_LaNotaNoViaja).
 type VisitaZonaDTO struct {
-	VisitaDTO
+	ID             string  `json:"id"`
+	ClienteID      int     `json:"cliente_id"`
+	CobradorID     int     `json:"cobrador_id"`
+	Cobrador       string  `json:"cobrador"`
+	FormaCobroID   int     `json:"forma_cobro_id"`
+	Lat            float64 `json:"lat"`
+	Lng            float64 `json:"lng"`
+	TipoVisita     string  `json:"tipo_visita"`
+	ZonaClienteID  int     `json:"zona_cliente_id"`
+	ImpteDoctoCCID *int    `json:"impte_docto_cc_id,omitempty"`
+	Fecha          string  `json:"fecha" doc:"RFC3339 UTC"`
+
+	PromesaVentaID       *int    `json:"promesa_venta_id"       doc:"DOCTO_CC_ACR_ID de la venta prometida; null si la promesa es del cliente o no hay promesa"`
+	PromesaFecha         *string `json:"promesa_fecha"          doc:"Día civil prometido, YYYY-MM-DD; null si no hay promesa"`
+	PromesaMontoCentavos *int64  `json:"promesa_monto_centavos" doc:"Monto prometido en centavos; null si no se dijo"`
+	CitaFecha            *string `json:"cita_fecha"             doc:"Día civil de la cita, YYYY-MM-DD; null si no hay cita"`
+	CitaHora             *string `json:"cita_hora"              doc:"Hora civil de la cita, HH:MM; null si la cita es sin hora"`
 
 	UpdatedAt string `json:"updated_at" doc:"MSP_VISITAS.UPDATED_AT, RFC3339Nano UTC; la mitad del cursor par y la del hash del digest"`
 }
@@ -100,9 +124,29 @@ type ByIDsVisitasZonaOutput struct {
 // toVisitaZonaDTO projects one row of the download. The id is the database
 // text, and updated_at goes through the one formatter the digest hashes.
 func toVisitaZonaDTO(f outbound.VisitaBajada) VisitaZonaDTO {
-	d := VisitaZonaDTO{VisitaDTO: toVisitaDTO(f.Visita), UpdatedAt: visitasapp.FormatearUpdatedAt(f.UpdatedAt)}
-	d.ID = f.IDCrudo
-	return d
+	v := f.Visita
+	b := bloquesDe(v)
+	return VisitaZonaDTO{
+		ID:             f.IDCrudo,
+		ClienteID:      v.ClienteID(),
+		CobradorID:     v.CobradorID(),
+		Cobrador:       v.Cobrador(),
+		FormaCobroID:   v.FormaCobroID(),
+		Lat:            v.Lat(),
+		Lng:            v.Lng(),
+		TipoVisita:     v.TipoVisita().String(),
+		ZonaClienteID:  v.ZonaClienteID(),
+		ImpteDoctoCCID: v.ImpteDoctoCCID(),
+		Fecha:          v.Fecha().UTC().Format(time.RFC3339),
+
+		PromesaVentaID:       b.PromesaVentaID,
+		PromesaFecha:         b.PromesaFecha,
+		PromesaMontoCentavos: b.PromesaMontoCentavos,
+		CitaFecha:            b.CitaFecha,
+		CitaHora:             b.CitaHora,
+
+		UpdatedAt: visitasapp.FormatearUpdatedAt(f.UpdatedAt),
+	}
 }
 
 func toVisitasZonaDTO(filas []outbound.VisitaBajada) []VisitaZonaDTO {

@@ -32,6 +32,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitashttp"
+	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
 // ─── Bajada de visitas por zona, de punta a punta por HTTP (P2 Tarea 10) ─────
@@ -139,7 +140,6 @@ type itemSync struct {
 	ID                   string  `json:"id"`
 	UpdatedAt            string  `json:"updated_at"`
 	ZonaClienteID        int     `json:"zona_cliente_id"`
-	Nota                 string  `json:"nota"`
 	PromesaFecha         *string `json:"promesa_fecha"`
 	PromesaMontoCentavos *int64  `json:"promesa_monto_centavos"`
 	CitaFecha            *string `json:"cita_fecha"`
@@ -401,7 +401,6 @@ func TestE2E_ParidadCanales_Visitas(t *testing.T) {
 				assert.Equal(t, "10:30", *it.CitaHora)
 				assert.Equal(t, int64(15000), *it.PromesaMontoCentavos)
 			}
-			assert.Equal(t, "pasar el lunes", it.Nota, "la nota viaja (decisión de la Tarea 10)")
 		}
 		assert.Equal(t, 5, conCompromiso)
 
@@ -638,5 +637,65 @@ func TestE2E_SyncVisitas_ByIDsAceptaCienIDs(t *testing.T) {
 		assert.Equal(t, ids[99], got[0].ID)
 		assert.Less(t, len(strings.Join(ids[:100], ",")), 8*1024, "100 ids caben en 8 KB de URL")
 		assert.Equal(t, http.StatusUnprocessableEntity, b.get("/by-ids", url.Values{"ids": {strings.Join(ids, ",")}}, nil))
+	})
+}
+
+// clavesDeItems devuelve, por item, las claves JSON crudas de la respuesta.
+func (b *bajadaE2E) clavesDeItems(ruta string, params url.Values) []map[string]json.RawMessage {
+	b.t.Helper()
+	var body struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	require.Equal(b.t, http.StatusOK, b.get(ruta, params, &body))
+	return body.Items
+}
+
+// TestE2E_SyncVisitas_LaNotaNoViaja (compuerta después de T10, decisión
+// provisional del coordinador, pendiente del dueño): la nota libre de la
+// visita puede traer datos personales y la agenda no la necesita, así que
+// NO viaja en la bajada — ni en el sync ni en by-ids — y el repositorio ni
+// siquiera la lee para esos canales. El resto (compromiso, fecha, tipo,
+// cuenta, lat/lng, cobrador) sí. Rojo si la clave "nota" vuelve a aparecer.
+//
+//nolint:paralleltest // serial: comparte el pool con las demás de solo-reversión.
+func TestE2E_SyncVisitas_LaNotaNoViaja(t *testing.T) {
+	visitasE2ERequireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		b := nuevaBajadaE2E(ctx, t, pool, time.Now().UTC().Truncate(time.Second))
+		id := uuid.NewString()
+		b.sembrar(filaVisita{id: id, zona: b.zona, fecha: b.desde.Add(time.Hour), updatedAt: ptrTiempo(b.upper.Add(-time.Minute)), compromiso: true})
+		var nota string
+		require.NoError(t, b.q.QueryRowContext(ctx, `SELECT NOTA FROM MSP_VISITAS WHERE ID = ?`, id).Scan(&nota))
+		require.Equal(t, "pasar el lunes", strings.TrimSpace(nota), "control positivo: la fila sí tiene nota")
+
+		for _, canal := range []struct {
+			ruta   string
+			params url.Values
+		}{{"", url.Values{}}, {"/by-ids", url.Values{"ids": {id}}}} {
+			items := b.clavesDeItems(canal.ruta, canal.params)
+			require.Len(t, items, 1, "canal %q", canal.ruta)
+			assert.NotContains(t, items[0], "nota", "canal %q: la nota no viaja", canal.ruta)
+			for _, clave := range []string{
+				"id", "fecha", "tipo_visita", "cliente_id", "impte_docto_cc_id", "lat", "lng",
+				"cobrador", "cobrador_id", "zona_cliente_id", "promesa_fecha", "promesa_monto_centavos", "cita_fecha", "cita_hora", "updated_at",
+			} {
+				if clave == "impte_docto_cc_id" {
+					continue // omitempty y la fila no tiene cargo vinculado
+				}
+				assert.Contains(t, items[0], clave, "canal %q: %s sí viaja", canal.ruta, clave)
+			}
+		}
+
+		// Tampoco la proyección del repositorio la lleva.
+		repo := visitasfb.New(pool, relojFijoBajada{t: b.ahora}, visitasfb.WithRetrasoBajada(retrasoBajadaE2E))
+		p, err := repo.SyncPorZona(ctx, b.zona, b.desde, visitasoutbound.CursorBajada{}, 10)
+		require.NoError(t, err)
+		require.Len(t, p.Items, 1)
+		assert.Empty(t, p.Items[0].Visita.Nota(), "la bajada no lee NOTA")
+		filas, err := repo.ByIDsZona(ctx, b.zona, b.desde, []string{id})
+		require.NoError(t, err)
+		require.Len(t, filas, 1)
+		assert.Empty(t, filas[0].Visita.Nota(), "by-ids no lee NOTA")
 	})
 }

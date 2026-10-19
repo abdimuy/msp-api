@@ -129,7 +129,7 @@ func TestPredicado_SinInnerJoin(t *testing.T) {
 	src, ok := fuentes["sync_repo.go"]
 	require.True(t, ok, "la bajada vive en sync_repo.go")
 	assert.Empty(t, joinsQueNoSonLeft(string(src)), "sync_repo.go")
-	assert.Empty(t, joinsQueNoSonLeft(selectVisitaCols), "selectVisitaCols")
+	assert.Empty(t, joinsQueNoSonLeft(selectVisitaZonaCols), "selectVisitaZonaCols")
 	assert.Empty(t, joinsQueNoSonLeft(whereBajada("v")), "whereBajada")
 
 	// Control positivo de la búsqueda.

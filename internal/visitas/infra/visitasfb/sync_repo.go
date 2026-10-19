@@ -30,6 +30,33 @@ import (
 // commit that landed between its BEGIN and the mark, after the mark had
 // already passed that row's stamp.
 
+// selectVisitaZonaCols is selectVisitaCols for the download, with NOTA read
+// as NULL: the free-text nota of a visita does NOT travel in the download
+// (gate "después" of T10, provisional decision pending the owner — it may
+// carry personal data and the agenda does not need it). Same positions, so
+// scanVisitaRaw hydrates it unchanged with an empty nota. Everything else —
+// compromiso, fecha, tipo, cuenta, lat/lng, cobrador — does travel.
+const selectVisitaZonaCols = `
+	ID,
+	COBRADOR,
+	COBRADOR_ID,
+	FECHA,
+	FORMA_COBRO_ID,
+	LAT,
+	LNG,
+	CAST(NULL AS VARCHAR(1)) AS NOTA,
+	TIPO_VISITA,
+	ZONA_CLIENTE_ID,
+	CLIENTE_ID,
+	IMPTE_DOCTO_CC_ID,
+	PROMESA_VENTA_ID,
+	PROMESA_FECHA,
+	PROMESA_MONTO_CENTAVOS,
+	CITA_FECHA,
+	CITA_HORA,
+	UPDATED_AT,
+	CREATED_BY`
+
 // Compile-time assertion: Repo satisfies the download port.
 var _ outbound.BajadaVisitasRepo = (*Repo)(nil)
 
@@ -50,7 +77,7 @@ func (r *Repo) marcaBajada() MarcaSegura {
 	return r.LeerMarcaSegura()
 }
 
-const syncPorZonaBaseSQL = `SELECT FIRST ? ` + selectVisitaCols + ` FROM MSP_VISITAS v WHERE `
+const syncPorZonaBaseSQL = `SELECT FIRST ? ` + selectVisitaZonaCols + ` FROM MSP_VISITAS v WHERE `
 
 // SyncPorZona returns up to limit rows of the zona's download after cursor,
 // ordered by (UPDATED_AT, ID) — the cursor pair (spec §5.4.3). It asks
@@ -171,7 +198,7 @@ func (r *Repo) IDsZona(ctx context.Context, zonaID int, desde time.Time, after s
 	return out, hayMas, nil
 }
 
-const byIDsZonaBaseSQL = `SELECT ` + selectVisitaCols + ` FROM MSP_VISITAS v WHERE `
+const byIDsZonaBaseSQL = `SELECT ` + selectVisitaZonaCols + ` FROM MSP_VISITAS v WHERE `
 
 // ByIDsZona returns the rows among ids that belong to the zona's download —
 // the SAME WHERE as the sync, plus ID IN (...) — ordered by ID. An id outside
@@ -216,7 +243,7 @@ func (r *Repo) ByIDsZona(ctx context.Context, zonaID int, desde time.Time, ids [
 	return out, nil
 }
 
-// leerFilasBajada runs q (selectVisitaCols) in a READ COMMITTED read
+// leerFilasBajada runs q (selectVisitaZonaCols) in a READ COMMITTED read
 // transaction — or the caller's, when ctx carries one — and hydrates each row
 // with the same scan as FindByID. IDCrudo keeps the database text of the id.
 func (r *Repo) leerFilasBajada(ctx context.Context, q string, args []any) ([]outbound.VisitaBajada, error) {

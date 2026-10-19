@@ -2749,8 +2749,21 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   sigue verde; `grep -rn 'DELETE FROM MSP_VISITAS' internal --include='*.go' |
   grep -v _test.go` → 0 líneas (control positivo: sin el filtro lo encuentra en
   `migracion_000067_test.go`).
-- **Hueco del spec reportado (plan, Tarea 10):** `nota` **sí** viaja en la
-  bajada (decisión del plan; puede traer datos personales). Para el dueño.
+- **Hueco del spec (plan, Tarea 10) — PENDIENTE DE DECISIÓN DEL DUEÑO:** la
+  primera versión entregaba la `nota` (decisión del plan). **Corrección
+  (2026-10-19, decisión provisional y conservadora del coordinador mientras
+  pregunta al dueño):** la `nota` libre **no** viaja en la bajada — ni sync ni
+  by-ids, y la agenda (Tarea 11) tampoco debe llevarla —, porque puede traer
+  datos personales y la agenda no la necesita. El repositorio la lee como
+  `NULL` en la bajada (`selectVisitaZonaCols`) y `VisitaZonaDTO` ya no embebe
+  `VisitaDTO`: lista sus campos sin `nota`. Viajan compromiso, fecha, tipo,
+  cuenta (`impte_docto_cc_id`), lat/lng y cobrador. La paridad y el hash del
+  digest no cambian (el hash es solo `id|updated_at`; sync y by-ids siguen
+  dando la misma fila). `TestE2E_SyncVisitas_LaNotaNoViaja` (control
+  positivo: la fila sembrada sí tiene nota); rojo al revertir la proyección
+  (la entidad trae la nota) y al volver a poner `nota` en el DTO (la clave
+  aparece en sync y by-ids). Si el dueño decide que sí viaje, se revierte este
+  cambio y **hay que subir el epoch `visitas`** (cambia la proyección).
 - **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
   y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
 
