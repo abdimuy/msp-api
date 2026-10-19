@@ -1965,9 +1965,38 @@ afirmación.
    saber, después del hecho, si una corrida borró tres filas o tres mil — y ése
    es exactamente el dato que hace falta para poner la cota de E-APP-014.
 
-### E-APP-081 · `mergeVentas` no va en transacción: un abono o una visita que confirma entre su lectura y su REPLACE puede perder el descuento local (hasta el siguiente tick) y el ESTADO_COBRANZA (sin plazo)
+### E-APP-081 · `mergeVentas` no va en transacción: un abono, una condonación o una visita que confirma entre su lectura y su REPLACE pierde el descuento local (hasta el siguiente merge) y el ESTADO_COBRANZA, incluido el PAGADO (sin plazo)
 
-- **Nivel:** LEÍDO · **Estado:** ABIERTA (fuera del alcance de "captura nunca se pierde"; decisión del dueño junto con el resto del sync)
+- **Nivel:** MEDIDO (JVM/Robolectric; sin aparato) · **Estado:** ABIERTA (fuera del alcance de "captura nunca se pierde"; decisión del dueño junto con el resto del sync)
+- **Medido:** 2026-10-18, JVM/Robolectric (sdk 33), Room real sobre archivo
+  (`AppDatabase.getInstance` → builder de producción), msp-app-kt rama
+  `medicion/captura-merge-ventas` `e9a5ec97` (base `37db01f4`, sin cambios de
+  producción), prueba `MergeVentasCarreraEAPP081Test` (8 testcase, 0 fallos;
+  20/20 por caso en dos corridas, una de ellas la del hook con 2106 testcase).
+  Camino: `CobranzaSyncManager.applyByIds(SALDOS)` con API falsa; pausa con
+  `SaleDao`/`PaymentDao` envueltos por delegación justo después de
+  `findByDoctoCcId` o de `sumImporteNoReconocidoPorElServidor`; escritores
+  reales en la ventana (`RegistroDeAbonoAdapter.registrar`,
+  `RegistroDeCondonacion.condonar`, el par de escritura de la visita en
+  `withTransaction`). Saldo servidor 1450, abono 220, condonación 300:
+
+  | Caso | Correcto (control) | Tras el REPLACE | Tras el siguiente merge |
+  |---|---|---|---|
+  | Abono entre la suma y el REPLACE | 1230 / PAGADO | 1450 / PENDIENTE | 1230 / **PENDIENTE** |
+  | Abono entre la lectura y la suma | 1230 / PAGADO | 1230 / PENDIENTE | 1230 / **PENDIENTE** |
+  | Visita alcance cliente | VOLVER_VISITAR | PENDIENTE | **PENDIENTE** |
+  | Visita alcance venta | NO_PAGADO | PENDIENTE | **PENDIENTE** |
+  | Condonación entre la suma y el REPLACE | 1150 / PAGADO | 1450 / PENDIENTE | 1150 / **PENDIENTE** |
+
+  **Control positivo:** sin pausa (escritor antes o después del merge
+  completo), 1230/PAGADO, VOLVER_VISITAR, NO_PAGADO y 1150/PAGADO, 10/10 cada
+  uno, estables tras un segundo merge. Los escritores confirmaron mientras el
+  sync tenía `cobranzaWriteMutex`: ninguno lo toma (MEDIDO).
+  Las pruebas con pausa afirman el valor **medido**; al arreglar se ponen rojas
+  y deben pasar a los valores del control.
+- **Sin medir:** frecuencia en campo; aparato real (SQLite de escritorio); la
+  ruta paginada `syncNow` (`:601`, mismo `mergeVentas`); varias ventas en una
+  página; `DIA_TEMPORAL_COBRANZA` (también se copia de `existing`).
 - **Leído:** 2026-10-19, msp-app-kt `37db01f4` (rama `feat/captura-nunca-se-pierde`).
   También lo leyó, por su cuenta, la compuerta ANTES de "captura nunca se pierde" (2026-10-18, Q7).
 - **Afirmación:** `CobranzaSyncManager.mergeVentas`
@@ -1981,7 +2010,7 @@ afirmación.
   `mergeVentas(ventas, desdeIso)` (`:345`), las dos fuera de transacción. El
   `cobranzaWriteMutex` sólo serializa sync contra `CobranzaReconciler`; el
   abono (`RegistroDeAbonoAdapter`) y la visita no lo toman (LEÍDO por la compuerta).
-- **Consecuencias (INFERIDO):**
+- **Consecuencias (lo que la medición de arriba confirmó; la frecuencia sigue INFERIDA):**
   - Abono o condonación que confirma entre (2) y (3): el REPLACE escribe un
     `SALDO_REST` calculado sin ese pago. El cobrador ve el saldo sin el
     descuento hasta el siguiente tick (~30 s), que lo vuelve a restar.

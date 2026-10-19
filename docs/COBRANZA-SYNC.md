@@ -365,7 +365,7 @@ Regla general: los datos salen de `DOCTOS_CC`/`IMPORTES_DOCTOS_CC`, la caché es
 respaldo. **`FECHA` va al revés** — la hora real del cobro sólo existe en
 `MSP_PAGOS_RECIBIDOS`; `DOCTOS_CC.FECHA` es un `DATE` sin hora.
 
-### 7.6 `mergeVentas` no va en transacción (E-APP-081, LEÍDO, sin medir)
+### 7.6 `mergeVentas` no va en transacción (E-APP-081, MEDIDO en JVM)
 
 `mergeVentas` lee la venta local, suma lo no reconocido y hace REPLACE de la
 fila **sin `withTransaction`** (`CobranzaSyncManager.kt:676-718`, página
@@ -373,7 +373,8 @@ aplicada en `:601`, by-ids en `:345`). El candado del sync no lo comparten el
 abono ni la visita. Un abono que confirma en medio pierde su descuento local
 hasta el siguiente tick, y un `ESTADO_COBRANZA` que cambia en medio **se pisa
 sin plazo**, porque ese campo sale de `existing` y el servidor no lo corrige.
-Es INFERIDO: la medición pendiente y lo que la cerraría están en E-APP-081.
+MEDIDO en JVM/Robolectric (20/20): también se pierde el PAGADO de un abono o una
+condonación. La frecuencia en campo sigue sin medir; detalle en E-APP-081.
 **Quien toque `mergeVentas` o agregue un escritor de `sales` debe leer esa
 entrada antes.**
 
