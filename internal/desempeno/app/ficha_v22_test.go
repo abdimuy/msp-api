@@ -155,3 +155,30 @@ func TestActividad_V22_NoVencidaUsaElInicioDeSemana(t *testing.T) {
 	llamada := m.actividades.llamadas[len(m.actividades.llamadas)-1]
 	assert.Equal(t, *m.juan.InicioSemana, llamada.desde)
 }
+
+// LEÍDO domain/deriver.go:54-56: el servidor no tiene la fecha de la promesa,
+// así que una promesa ("Pidió reagendar visita") llega sin fecha y va a por
+// visitar; no_paga no sale de Firebird hoy. Si algún día llega la fecha, esta
+// prueba se pone roja y hay que revisar la columna No paga del escritorio
+// (E-INF-018).
+func TestCuentas_V22_PromesaSinFechaVaAPorVisitar_E_INF_018(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(t)
+	m.actividades.porZona[zonaRuta21] = append(m.actividades.porZona[zonaRuta21],
+		visitaDe("visita:v-promesa", m.juan, local(t, 14, "11:30"), 8, 18, domain.TipoVisitaPideReagendar))
+	svc := nuevoServicio(t, m.usuarios, m.actividades, m.cuentas, m.ahora)
+	v, err := svc.Cuentas(context.Background(), "uid-juan", desempenoapp.CuentasInput{Contrato: "2.2"})
+	require.NoError(t, err)
+	var promesa *desempenoapp.CuentaVista
+	for i := range v.Cuentas {
+		if v.Cuentas[i].Cuenta.VentaID == 8 {
+			promesa = &v.Cuentas[i]
+		}
+	}
+	require.NotNil(t, promesa)
+	assert.Equal(t, domain.EstadoPrometioProxima, promesa.Resultado.Estado, "control positivo: la visita sí es promesa")
+	assert.Nil(t, promesa.Resultado.FechaPromesa)
+	assert.Equal(t, domain.ColumnaPorVisitar, promesa.Columna)
+	assert.Zero(t, v.Columnas.NoPaga)
+	assert.Equal(t, v.Columnas.Total, v.Columnas.PorVisitar+v.Columnas.NoPaga+v.Columnas.Pagados)
+}
