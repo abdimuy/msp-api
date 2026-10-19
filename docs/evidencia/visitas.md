@@ -43,7 +43,7 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-066`.** (`E-VIS-060`…`E-VIS-065` son del adversario
+**Siguiente identificador libre: `E-VIS-067`.** (`E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
 de la marca de bajada, Tarea 9 de P2, commit `3606e0f`, 2026-10-18: verificados libres con
 `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecían en la propia
 rama del adversario. `E-VIS-056`…`E-VIS-059` son de la
@@ -589,15 +589,45 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 
 ### E-VIS-013 · La marca segura por tiempo entrega el commit tardío; sin ella no
 
-- **Nivel:** INFERIDO · **Estado:** VIGENTE
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
 - **Leído:** spec §5.4.4.
 - **Nota (2026-10-18, Tarea 9):** la marca ya no es `MIN(MON$TIMESTAMP)`
   (REFUTADA, E-VIS-059) sino el retraso fijo `ahora − N` con autocomprobación
   de la escritura; su prueba de dos conexiones contra la escritura está en
-  E-VIS-056. Esta entrada queda para la prueba de la Tarea 10 contra los tres
-  canales.
-- **Qué lo vuelve MEDIDO:** prueba de dos transacciones en dev.
-- **Lo usa:** P2.
+  E-VIS-056.
+- **Medido (Tarea 10, commit `c7b225a`) contra los CANALES REALES**
+  (`SyncPorZona`, `DigestZona`, `IDsZona`, `ByIDsZona`), con la escritura de
+  producción (`Repo.RunInTx` + `Insert`), dos conexiones y `N = 4 s`.
+  Contenedor desechable `msp-vis-p2-t10-desechable` (`firebirdsql/firebird:5.0.3`,
+  puerto 3077, base `T10-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` +
+  migraciones 47, 50, 52-65, 66 de `feat/desempeno-pulido-2`, 67 y 68; borrado
+  al terminar). Control positivo antes de cada corrida: la prueba exige
+  `MSP_VISITAS.UPDATED_AT` en `RDB$RELATION_FIELDS` y se salta sin
+  `VISITAS_FB_DESECHABLE=1`, con el puerto 3050 o con `MUEBLERA.FDB`.
+  `internal/visitas/infra/visitasfb/sync_commit_tardio_e2e_test.go`:
+  - `TestE2E_EVIS013_CommitTardioSeEntrega`: T1 estampa, inserta y queda
+    inactiva N/4; T2 inserta y confirma; con la marca el sync **no** entrega T2
+    todavía (control); T1 confirma con `t1 < t2` sin reintento (`intentos = 1`)
+    y el sync entrega las dos; digest, ids y by-ids = {T1, T2}.
+  - `TestE2E_EVIS013_InactivaMasDeNSeReintentaYSeEntrega`: T1 inactiva más de
+    N; el sync entrega T2 y su cursor pasa `t1`; al confirmar, la
+    autocomprobación revierte y reintenta (`intentos = 2`) y el sync la entrega.
+  - `TestE2E_EVIS013_ControlPositivo_SinMarcaSePierde`: la misma secuencia con
+    la marca apagada en el lector (`Upper = ahora`) **pierde** T1 en el sync
+    (la prueba pasa cuando se pierde); el inventario sí la ve.
+  - Matriz (arnés `t9g3` adaptado): 40 escritores con retención inactiva de
+    {0, 0.1, 0.3, 0.6, 1.2}·N y un lector paginando `SyncPorZona` con
+    `limit = 7` sin parar. Con marca: `confirmadas=40 perdidas=0
+    reintentadas=16 inventario_igual=true`. Sin marca (control positivo):
+    `confirmadas=40 perdidas=9 reintentadas=16 inventario_igual=true`.
+- **Rojo al revertir:** ver E-VIS-066 (M1, M4).
+- **Sin verificar:** el COMMIT lento (op_commit retenido en el cable) contra
+  los canales reales: lo cubre `TestIntegracion_EVIS056_CommitLento…` con el
+  lector en miniatura de T9, no repetido aquí. El COMMIT ambiguo y un salto
+  del reloj hacia atrás mayor que N siguen siendo los huecos declarados de
+  E-VIS-056 (los cubre el inventario).
+- **Lo usa:** P2 Tareas 10, 11, 16, 18.
 
 ### E-VIS-014 · `DATE` ida y vuelta sin corrimiento
 
@@ -2622,6 +2652,93 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Resultado:** 120 filas con el mismo `UPDATED_AT` cruzan dos fronteras de
   página y cada una llega exactamente una vez. El CAS más el relleno no se
   pisan sobre una fila legada.
+
+### E-VIS-066 · La bajada de visitas por zona: un solo WHERE en los cuatro canales, cursor par con empate de 2,000 y el id como lo guarda la base (P2 Tarea 10)
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Dónde:** commit `c7b225a`; misma desechable que E-VIS-013.
+- **Diseño:** `whereBajada(alias)` = `predicadoZona` + `UPDATED_AT <= ?` (marca
+  segura) es el único WHERE de sync, digest, ids y by-ids
+  (`internal/visitas/infra/visitasfb/sync_repo.go`); cada canal lee la marca
+  **antes** del BEGIN y la página en READ COMMITTED (contrato E-VIS-061).
+  Ningún JOIN. `desde` por omisión = 00:00 de `hoy − V` en
+  `America/Mexico_City` (`domain.DesdeBajadaPorOmision`, antes
+  `desdePorOmision` de visitasfb), aplicado en el caso de uso a los cuatro
+  canales. `sync_epoch` de `MSP_CFG_SYNC_EPOCH` con `RECURSO = 'visitas'`,
+  **global + zona** (semántica de 000055 y de `ventfb.SyncEpochRepo`, copiada;
+  el plan decía "zona si existe y > 0, si no la global" — se siguió el código
+  y la migración, que es lo que el operador conoce). Error de epoch → 0 y
+  `visitas.sync_epoch.read_failed`.
+- **El id viaja como lo guarda la base:** el cursor, `ids` y `by-ids` comparan
+  el texto de `MSP_VISITAS.ID`; el DTO lleva ese texto (`IDCrudo`), no
+  `uuid.String()` (que pasaría a minúsculas). Una fila con id en mayúsculas
+  se entrega, pagina y rescata igual
+  (`TestE2E_SyncVisitas_IDConMayusculasViajaComoEstaEnLaBase`). Que existan
+  ids en mayúsculas en producción: **SUPUESTO**, sin medir. Que todos los ids
+  sean UUID de 36 caracteres: **SUPUESTO**; un id que `uuid.Parse` rechace
+  hace fallar la página de esa zona (como `FindByIDs` hoy).
+- **Medido** (`internal/visitas/infra/visitashttp/sync_zona_e2e_test.go`, por
+  HTTP, en transacción que se revierte, reloj fijo):
+  - `TestE2E_ParidadCanales_Visitas`: 30 sembradas (10 en ventana, 5 con
+    `FECHA < desde`, 5 con `UPDATED_AT` nulo, 5 de otra zona, 5 con
+    compromiso) + 3 sobre la marca: sync = ids = by-ids (pidiendo las 33) =
+    las 15 esperadas; `hash` del digest = el recalculado desde los items del
+    sync; mismo resultado con `desde` explícito.
+  - `TestE2E_PropiedadParidadCanales_Visitas` (rapid; 100 casos por corrida,
+    1,000 una vez): zonas, `FECHA` en el borde de `desde` o antes,
+    `UPDATED_AT` nulo, empatado, exactamente en la marca o encima, ids en
+    mayúsculas, páginas de 1 a 6: los cuatro canales = el modelo del
+    predicado.
+  - `TestE2E_SyncVisitas_EmpateDe2000` (Review Focus 4): 2,000 filas con el
+    mismo `UPDATED_AT` más una antes y una después, con `limit` 333 (termina
+    dentro del grupo), 500 y 2000: 2,002 ids distintos, ninguno repetido ni
+    saltado, en orden de id dentro del empate; la página final vacía devuelve
+    el cursor recibido y `after_id = null`.
+  - `TestE2E_SyncVisitas_EpochEsElDeVisitas`: control positivo `pagos` = 1 y
+    `visitas` = 0 en la base; `sync_epoch` = el de visitas; subir la global
+    +2 y agregar la de zona 3 da +5. Solo se tocan filas `visitas`, revertidas.
+  - `TestE2E_SyncVisitas_ByIDsAceptaQuinientosIDs`: 500 ids (≈ 18.5 KB de
+    query) → 200; 501 → 422. Medido con `httptest` contra el servidor de Go
+    (`MaxHeaderBytes` por omisión, 1 MiB); **el túnel de producción no se
+    midió** (el by-ids de P1 eligió 100 por el límite de IIS; aquí el plan
+    fija 500).
+- **PLAN en la desechable (tabla vacía, sin estadísticas; E-VIS-015 sigue
+  pendiente en dev y producción):** sync → `PLAN (V ORDER
+  IDX_MSP_VISITAS_ZONA_UPD)`; digest e ids → `PLAN (V ORDER PK_MSP_VISITAS
+  INDEX (IDX_MSP_VISITAS_ZONA_FECHA))`; by-ids → `PLAN (V INDEX
+  (IDX_MSP_VISITAS_ZONA_FECHA, PK_MSP_VISITAS))`.
+- **Rojo al revertir (2026-10-18; cada mutación aplicada y restaurada por
+  guion, huella md5 del árbol idéntica antes y después):**
+  | Mutación | Rojas |
+  |---|---|
+  | M1 `whereBajada` sin la marca | `WhereBajada_Fragmento`, `LoUsanLosTresCanales`, `EVIS013_CommitTardio…`, `…InactivaMasDeN…`, las dos matrices, `ParidadCanales`, `PropiedadParidad…` |
+  | M2 `v.ID > ?` → `>=` | `EmpateDe2000`, `ParidadCanales`, `IDConMayusculas…`, `PropiedadParidad…` |
+  | M3 digest sin la marca | `LoUsanLosTresCanales`, `ParidadCanales`, `PropiedadParidad…` |
+  | M4 sync con marca = solo reloj | `EVIS013_CommitTardio…`, `…InactivaMasDeN…`, `Matriz_Ninguna…`, `ParidadCanales`, `PropiedadParidad…` |
+  | M5 página vacía sin el cursor recibido | `EmpateDe2000` |
+  | M6 by-ids solo zona + IN | `LoUsanLosTresCanales`, `ParidadCanales`, `PropiedadParidad…` |
+  | M7 epoch de `pagos` | `EpochEsElDeVisitas…`, `Bajada_EpochEsElDeVisitas…`, `VisitasWiring_Bajada…` |
+  | M8 "hoy" en UTC | `DesdePorOmision…Cuatro…`, `VisitasWiring_Bajada…`, `ParidadCanales`, `EmpateDe2000` |
+  | M9 id reformateado con `uuid.String()` | `IDConMayusculas…`, `PropiedadParidad…` |
+  | M10 `updated_at` sin fracción | `Digest…SHA256…`, `FormatearUpdatedAt…`, `PropiedadParidad…` |
+  | M11 sin la fila extra de `has_more` | `ParidadCanales`, `EmpateDe2000` |
+  | M12 `after_id` sin cursor aceptado | `AfterIDSinCursorSeRechaza`, `SyncVisitas_Validaciones` |
+- **Suite completa (2026-10-19 UTC, `go clean -testcache`; `go test -race -p 1
+  -count=1 -timeout 1800s -v ./internal/visitas/... ./cmd/api/`, 3 veces):**
+  1,022 PASS, 2 SKIP y 1 FAIL en cada una. La roja es siempre
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy` (exige más de
+  200,000 filas en `MSP_VISITAS`; el artefacto anonimizado no tiene
+  ninguna), roja igual antes de este cambio en la misma desechable. Residuo:
+  `COUNT(*)` de `MSP_VISITAS` con `ZONA_CLIENTE_ID >= 900000` → 0.
+- **Ninguna ruta borra `MSP_VISITAS`:** `TestNingunaRutaBorraVisitas_EVIS039`
+  sigue verde; `grep -rn 'DELETE FROM MSP_VISITAS' internal --include='*.go' |
+  grep -v _test.go` → 0 líneas (control positivo: sin el filtro lo encuentra en
+  `migracion_000067_test.go`).
+- **Hueco del spec reportado (plan, Tarea 10):** `nota` **sí** viaja en la
+  bajada (decisión del plan; puede traer datos personales). Para el dueño.
+- **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
+  y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
 
 ---
 
