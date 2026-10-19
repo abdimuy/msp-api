@@ -4,6 +4,7 @@ package visitasfb_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"strconv"
@@ -138,11 +139,13 @@ func (c *canalReal) inventario(t *testing.T, ids []uuid.UUID) vistaInventario {
 // T1 estampa, inserta y queda inactiva `retencion`; T2 inserta y confirma;
 // el canal lee; T1 confirma. Devuelve el canal, las dos visitas y cuántas
 // veces corrió el cierre de T1 (2 = la autocomprobación reintentó).
-func escenarioEVIS013(t *testing.T, e *escenarioMarca, lectorRepo *visitasfb.Repo, retencion time.Duration,
+func escenarioEVIS013(t *testing.T, e *escenarioMarca, escritor, lectorRepo *visitasfb.Repo, reloj *relojDeBarrera, retencion time.Duration,
 	antesDeSoltar func(c *canalReal, v1, v2 *domain.Visita),
 ) (*canalReal, *domain.Visita, *domain.Visita, int32) {
 	t.Helper()
-	escritor := e.repo(e.directo)
+	if escritor == nil {
+		escritor = e.repo(e.directo)
+	}
 	c := nuevoCanalReal(e, lectorRepo, 50)
 	v1, v2 := e.visita(t), e.visita(t)
 
@@ -163,7 +166,11 @@ func escenarioEVIS013(t *testing.T, e *escenarioMarca, lectorRepo *visitasfb.Rep
 	}()
 	<-escrito
 	estampadaEn := time.Now()
-	time.Sleep(10 * time.Millisecond) // t2 > t1
+	if reloj != nil {
+		reloj.avanzar(10 * time.Millisecond) // t2 > t1, sin depender del reloj de pared
+	} else {
+		time.Sleep(10 * time.Millisecond) // t2 > t1
+	}
 	require.NoError(t, escritor.Insert(context.Background(), v2), "T2 inserta y confirma")
 
 	antesDeSoltar(c, v1, v2)
@@ -183,7 +190,7 @@ func escenarioEVIS013(t *testing.T, e *escenarioMarca, lectorRepo *visitasfb.Rep
 func TestE2E_EVIS013_CommitTardioSeEntrega(t *testing.T) {
 	t.Parallel()
 	e := nuevoEscenarioMarca(t)
-	c, v1, v2, intentos := escenarioEVIS013(t, e, e.repo(e.directo), nIntegracion/4, func(c *canalReal, _, v2 *domain.Visita) {
+	c, v1, v2, intentos := escenarioEVIS013(t, e, nil, e.repo(e.directo), nil, nIntegracion/4, func(c *canalReal, _, v2 *domain.Visita) {
 		c.leer(t)
 		require.False(t, c.vio(v2.ID()), "control: con la marca, T2 todavía no se entrega")
 	})
@@ -206,7 +213,7 @@ func TestE2E_EVIS013_CommitTardioSeEntrega(t *testing.T) {
 func TestE2E_EVIS013_InactivaMasDeNSeReintentaYSeEntrega(t *testing.T) {
 	t.Parallel()
 	e := nuevoEscenarioMarca(t)
-	c, v1, v2, intentos := escenarioEVIS013(t, e, e.repo(e.directo), 0, func(c *canalReal, v1, v2 *domain.Visita) {
+	c, v1, v2, intentos := escenarioEVIS013(t, e, nil, e.repo(e.directo), nil, 0, func(c *canalReal, v1, v2 *domain.Visita) {
 		require.True(t, c.leerHasta(t, 3*nIntegracion, func() bool { return c.vio(v2.ID()) }), "control: el sync entrega T2")
 		require.False(t, c.cursor.UpdatedAt.Before(e.updatedAt(t, v2.ID())), "control: el cursor ya pasó la estampa de T1")
 		require.False(t, c.vio(v1.ID()), "control: T1 sigue sin confirmar")
@@ -223,11 +230,21 @@ func TestE2E_EVIS013_InactivaMasDeNSeReintentaYSeEntrega(t *testing.T) {
 // del cursor — el sync no la entrega nunca. Esta prueba pasa cuando la fila
 // SE PIERDE: su verde es el control positivo de la otra. El inventario sí la
 // ve (la red del reconciliador, spec §5.4.4-4).
+//
+// Barreras (revisión de T12): con el reloj de pared, una corrida con carga
+// tardaba más de N/2 entre la estampa de T1 y su COMMIT, la autocomprobación
+// la reintentaba (intentos = 2) y la prueba fallaba sin decir nada de la
+// marca. Escritor y lector comparten un reloj que SOLO avanza cuando la
+// prueba lo pide (10 ms entre t1 y t2): T1 nunca envejece, tarde lo que tarde
+// la máquina. `retrasoAntesDeSoltarEVIS013` existe para medir eso.
 func TestE2E_EVIS013_ControlPositivo_SinMarcaSePierde(t *testing.T) {
 	t.Parallel()
 	e := nuevoEscenarioMarca(t)
-	sinMarca := e.repo(e.directo, visitasfb.WithMarcaApagadaParaPruebas())
-	c, v1, v2, intentos := escenarioEVIS013(t, e, sinMarca, nIntegracion/4, func(c *canalReal, v1, v2 *domain.Visita) {
+	reloj := &relojDeBarrera{t: time.Now().UTC()}
+	escritor := e.repoConReloj(reloj)
+	sinMarca := e.repoConReloj(reloj, visitasfb.WithMarcaApagadaParaPruebas())
+	c, v1, v2, intentos := escenarioEVIS013(t, e, escritor, sinMarca, reloj, 0, func(c *canalReal, v1, v2 *domain.Visita) {
+		time.Sleep(retrasoAntesDeSoltarEVIS013)
 		c.leer(t)
 		require.True(t, c.vio(v2.ID()), "sin marca, T2 se entrega al instante")
 		require.False(t, c.vio(v1.ID()))
@@ -241,6 +258,36 @@ func TestE2E_EVIS013_ControlPositivo_SinMarcaSePierde(t *testing.T) {
 	id1 := v1.ID().String()
 	assert.True(t, inv.digest[id1] && inv.porIDs[id1] && inv.byIDs[id1],
 		"el inventario sí ve la fila que el sync perdió")
+}
+
+// relojDeBarrera es un outbound.Clock que solo avanza cuando la prueba lo pide.
+type relojDeBarrera struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (r *relojDeBarrera) Now() time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.t
+}
+
+func (r *relojDeBarrera) avanzar(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.t = r.t.Add(d)
+}
+
+// retrasoAntesDeSoltarEVIS013 simula carga entre la escritura de T2 y el
+// COMMIT de T1 (0 en la suite; se sube a mano para medir la fragilidad).
+var retrasoAntesDeSoltarEVIS013 = time.Duration(0)
+
+func (e *escenarioMarca) repoConReloj(reloj outbound.Clock, opts ...visitasfb.Opcion) *visitasfb.Repo {
+	opts = append([]visitasfb.Opcion{
+		visitasfb.WithRetrasoBajada(nIntegracion),
+		visitasfb.WithLogger(slog.New(slog.NewTextHandler(logSeguro{mu: e.logMu, buf: e.log}, nil))),
+	}, opts...)
+	return visitasfb.New(e.directo, reloj, opts...)
 }
 
 // ─── Matriz: el arnés de la compuerta T9 (t9g3) contra los canales reales ────
