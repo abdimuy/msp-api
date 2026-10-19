@@ -28,6 +28,9 @@ type tiempoCrudo struct {
 // monotónico diría que no.
 func TestEVIS056_UmbralUsaRelojDeParedNoMonotonico(t *testing.T) {
 	t.Parallel()
+	if unsafe.Sizeof(time.Time{}) != unsafe.Sizeof(tiempoCrudo{}) {
+		t.Fatal("cambió el layout de time.Time")
+	}
 	t1 := time.Now() // con lectura monotónica
 	ahora := t1.Add(20 * time.Second)
 	(*tiempoCrudo)(unsafe.Pointer(&ahora)).ext -= int64(20 * time.Second) //nolint:gosec // fabrica el salto de pared
