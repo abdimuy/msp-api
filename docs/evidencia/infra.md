@@ -802,3 +802,44 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 - **Caduca si:** el dueño revierte la decisión, o el teléfono adopta la misma
   regla (entonces deja de ser divergencia y el comentario de `SegmentoDe` debe
   decirlo).
+
+### E-INF-028 · Un `RunInTx` anidado dentro de `WithTestTransaction` no confirma nada, pero su error no revierte lo que escribió dentro de la prueba
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (límite del método de prueba)
+- **Medido:** 2026-10-18 ~20:17-20:19 hora de México, en un **Firebird 5.0.3
+  desechable** (`msp-captura-anidada-desechable`, 127.0.0.1:3092, base vacía
+  con sólo `MSP_ZZ_ANIDADA` y `MSP_ZZ_CENTINELA`, DDL en
+  `scripts/medicion/e-inf-028-anidada-ddl.sql`). **No** en dev ni en
+  producción. Contenedor y volumen borrados al terminar.
+- **Pregunta:** ¿una prueba envuelta en `fbtestutil.WithTestTransaction` cuyo
+  código abre una transacción anidada puede dejar filas confirmadas en la base?
+- **LEÍDO:** `internal/platform/firebird/transaction.go:113-116`: si el `ctx`
+  ya trae un `*sql.Tx` (`txKey{}`), `runInTx` ejecuta `fn(ctx)` sobre esa
+  misma tx, sin SAVEPOINT, sin `BeginTx`, sin `Commit` ni `Rollback` propios.
+  `RunInTx`, `RunInTxNoWait`, `RunInReadTx` y `RunInSnapshotTx` pasan por ahí.
+  `fbtestutil/fbtesttx.go:25-34` abre la tx, la inyecta con `InjectTx` y
+  siempre hace `Rollback`. En el Go de producción no hay otro `BeginTx` que
+  salte esa comprobación (grep `.BeginTx(`/`.Begin()`; control positivo: halla
+  `transaction.go:117` y `fbtesttx.go:25`).
+- **MEDIDO** (`internal/platform/fbtestutil/medicion_anidada_e_inf_028_test.go`,
+  sólo con `-tags medicion_desechable`; exige `ZZ_TOKEN` = centinela y
+  `FB_PORT` distinto de 3050; 11/11 subpruebas). Filas confirmadas contadas
+  después del rollback desde otro `sql.Open`:
+  - anidado OK, anidado con error, anidado con panic recuperado, ctx cancelado
+    antes y durante, anidado doble y variantes NoWait/Read/Snapshot: **0**.
+  - `CURRENT_TRANSACTION`: externa = anidada (119), así que es la misma tx.
+  - **Control positivo:** commit por una conexión aparte → **1**.
+  - Comprobación independiente con `isql` al final: ninguna fila `anidado_*`.
+- **Consecuencia (lo que sí invalida):** cuando el bloque anidado devuelve
+  error o hace panic, sus escrituras **siguen visibles** dentro de la tx de la
+  prueba (en producción se habrían revertido). Una prueba que afirme "tras el
+  error no queda la fila" dentro de `WithTestTransaction` mide algo falso.
+  **No deja residuo en la base.**
+- **Fuera de la anidación, sí confirman** (MEDIDO, mismo arnés): código que
+  pierde la tx del contexto (`context.Background()`) y escrituras directas por
+  `pool.DB` sin `GetQuerier`. No se enumeró si alguna prueba real del repo cae
+  en esos dos caminos.
+- **Lo que NO se midió:** dev usa `jacobalberty/firebird:v4.0` (INFERIDO
+  igual: la lógica está en Go, no en el motor).
+- **Caduca si:** `runInTx` deja de mirar `txKey`, o `WithTestTransaction` deja
+  de usar `InjectTx`, o se agregan SAVEPOINT a la anidación.
