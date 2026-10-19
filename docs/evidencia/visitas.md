@@ -1642,6 +1642,29 @@ producción, decisión del dueño).
 `adb install -r`). Nunca tocar `config/api_settings`
 (`COBRANZA-SYNC.md` §9 "Reglas de seguridad" 1).
 
+**T12 y T13 van juntas, en el mismo APK; nunca T12 sin T13.** T12 (reencolado
+ordenado sin tope y poda segura) deja de podar la visita legada con
+`GUARDADO_EN_MICROSIP = 1` y `CONFIRMADA_EN` nulo hasta que la reconciliación
+inversa (T13) la confirme (plan
+`docs/superpowers/plans/2026-10-16-visitas-p1-envio-blindado.md:44`, LEÍDO):
+sin T13, la tabla `Visit` crece sin poda confirmada. Fuente de la regla: la
+revisión de T12 (revisor `af64ec2`, recomendación 2, "no desplegar T12 sin
+T13"), anotada en el estado del coordinador del 2026-10-17, que no está
+versionado. Verificación antes de compilar el APK canario, en el árbol de
+msp-app-kt del que sale (el `versionName` no sirve: en
+`feat/visitas-envio-blindado` sigue en `2.20.0` y el flavor `prod` no lleva el
+commit en el nombre, `app/build.gradle.kts:83,159-176`, LEÍDO 2026-10-18):
+```
+git rev-parse --short HEAD   # anotar aquí junto a la fecha de instalación
+git merge-base --is-ancestor 48d1144b HEAD && echo T12_OK   # T12, E-APP-072
+git merge-base --is-ancestor 952a83aa HEAD && echo T13_OK   # T13, E-VIS-009, E-VIS-028
+```
+Tienen que salir las dos líneas; si falta una, no se compila. Control
+positivo: el mismo comando con `d34c09af` (ya integrado) tiene que imprimir.
+Los dos hashes están en `feat/visitas-envio-blindado` (LEÍDO 2026-10-18,
+`git branch --contains`). El APK ya instalado no se distingue por versión,
+solo por el commit anotado. SIN MEDIR.
+
 **2.2 A diario, mientras dure el canario:** reconciliación inversa (Tarea 13)
 sobre ese teléfono y registro del resultado aquí (fecha, devueltas a
 pendiente, confirmadas, tandas fallidas). Requiere T13; el comando de lectura
