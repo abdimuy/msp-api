@@ -848,6 +848,10 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   (si es > 0, el análisis lo marca `REVISAR_FECHA`).
 - **Producción:** pendiente; la corre el dueño (comando en la Tarea 1 del plan).
 - **Compuerta antes:** pendiente (Tarea 3, agente independiente).
+- **Límite conocido (decisión del dueño 2026-10-19, opción B):** la columna "No paga" queda oculta
+  en el escritorio hasta P2 (sin fecha de promesa en el servidor sale vacía allí, ver el hallazgo de
+  arriba). El
+  servidor NO cambia: sigue clasificando y entregando `no_paga` igual que hoy.
 
 ### E-INF-019 · `pct` es null cuando no hay nada esperado
 
@@ -922,7 +926,9 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   `domain/semana_vencida.go` que ya existían antes de la tarea):**
   `app/tablero.go` (los dos usos de la tarea: `semanasDelTablero` y `filaTablero`),
   `desempenohttp/mapper_v22.go:36` y `dto_v22.go:64` (sólo mapean el campo),
-  `domain/semana_vencida.go:29` (`DiasNavegables`, no tocado). Jornada, Actividad y Cuentas de un
+  `domain/semana_vencida.go:29` (`DiasNavegables`, no tocado **[SUPERADO 2026-10-19 por E-INF-020 /
+  `8c59fa3`: la ficha de una semana vencida trae `dias_navegables = []`, ver "Decisión del dueño
+  2026-10-19 (ficha sin días)" abajo]**). Jornada, Actividad y Cuentas de un
   usuario vencido NO cambian en esta tarea (otras tareas del plan).
 - **Decisión del dueño 2026-10-19 (ficha sin días):** con semana vencida
   `GET /v2/desempeno/usuarios/{uid}?contrato=2.2` entrega `dias_navegables = []` (nunca null);
@@ -1292,12 +1298,28 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
     Sentencias: v2.1 6, v2.2 9 (E1, E2) y 6 (vencida). Etapas en el tablero (mediana): E1 7 d
     0.80 s (44 zonas, 0 filas); E2 7 d 0.08–0.09 s (9 zonas); vencida 1 d 0.19 s + 7 d 0.63 s.
-    **Meta del coordinador (v2.2 ≤ +60 % en la mediana): se cumple en las cuatro celdas E1/E2**
+    **[SUPERADO 2026-10-18 por "Picos, re-medidos por el revisor", abajo: la lectura de los picos
+    de este párrafo no separaba la etapa de v2.2 de las fases compartidas]** **Meta del coordinador (v2.2 ≤ +60 % en la mediana): se cumple en las cuatro celdas E1/E2**
     (antes: E1 6.1–7.8×; E2 +63/+79 % medido por el revisor). **"Ningún pico por encima de 2×
     v2.1": NO se cumple si "v2.1" es su mediana** (E1 hoy 2.30×, E2 semana 2.40×); sí si es el
     pico de v2.1 en la misma celda (4.67/4.29, 4.34/4.07, 3.65/3.25 y 4.40/2.21 = 1.99×). Los
     picos de las dos versiones son la corrida fría o un proceso con la máquina cargada; v2.1 tiene
     los suyos (4.29 s con mediana 2.03 s). No se agregaron índices ni migraciones.
+  - **Picos, re-medidos por el revisor (VIGENTE, MEDIDO 2026-10-18 22:30–22:55 CDMX, dev, revisor
+    independiente de la Tarea 12b, veredicto APTO CON CAMBIOS; mismo arnés `TestMedirTablero`, v2.1 y
+    v2.2 intercalados, ronda 1 r1–r3 con carga ajena y ronda 2 r4–r6 con la máquina quieta, n = 6
+    por celda y ronda):** los picos son ruido de las fases compartidas por v2.1 y v2.2 (rutas,
+    actividades y universo), no de la etapa propia de v2.2: la fase "ultimo mov." del tablero v2.2 es
+    estable entre **0.08 y 0.84 s** (medianas por celda: E1 7 d 0.79–0.84 s, E2 7 d 0.08–0.09 s,
+    vencida 1 d 0.22 s + 7 d 0.69–0.71 s). En la ronda quieta las medianas de v2.2 sobre v2.1 van
+    de **+8 % a +33 %** (E1 hoy +33 %, E1 semana +21 %, E2 hoy +8 %, E2 semana +20 %) y pico v2.2
+    contra pico v2.1 en la misma celda da **≤ 1.86×** (1.65×, 1.86×, 0.89×, 1.33×). **La meta del
+    coordinador (mediana ≤ +60 % y ningún pico por encima de 2× v2.1, pico contra pico) se cumple.**
+    En la ronda con carga ajena hubo un pico de 12.02 s (E2 hoy, r2, corrida fría): rutas cobro
+    11.30 s y universo 11.90 s, "ultimo mov." 0.10 s (control positivo de la lectura por fase: la
+    misma celda en la corrida tibia da 2.42 s total con 0.08 s de "ultimo mov."). Flota vencida: v2.1 58–60 s contra
+    v2.2 0.91–0.93 s (−98 %). Resumen y logs del revisor: scratchpad de la sesión de integración
+    (`rev-t12b/resumen.txt`, `log-TestMedirTablero-*`), no versionados.
   - **Lote MEDIDO (mismo día, mismo reloj, `TestMedirUltimoMovimientoLote_E_INF_023`, 55 uids,
     n = 6):** E1 sintéticos sin historia **12.17 s (10.04–17.10)**, 9 sentencias, 0 con movimiento:
     la etapa de 92 d sobre 44 zonas cuesta 11.1 s (es el costo que salió del tablero); flota
