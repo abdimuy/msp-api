@@ -846,8 +846,8 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   que una promesa futura cae en `no_paga` en el teléfono y en `por_visitar` en
   el escritorio. INFERIDO; lo vuelve MEDIDO el conteo `diferido` de producción
   (si es > 0, el análisis lo marca `REVISAR_FECHA`).
-- **Producción:** pendiente; la corre el dueño (comando en la Tarea 1 del plan).
-- **Compuerta antes:** pendiente (Tarea 3, agente independiente).
+- **Producción:** **[SUSTITUIDO 2026-10-17 por decisión del dueño: es presentación, no mueve dinero; se sustituyó por la medición en dev]** pendiente; la corre el dueño (comando en la Tarea 1 del plan).
+- **Compuerta antes:** **[SUSTITUIDO 2026-10-17 por decisión del dueño: es presentación, no mueve dinero; se sustituyó por la medición en dev]** pendiente (Tarea 3, agente independiente).
 - **Límite conocido (decisión del dueño 2026-10-19, opción B):** la columna "No paga" queda oculta
   en el escritorio hasta P2 (sin fecha de promesa en el servidor sale vacía allí, ver el hallazgo de
   arriba). El
@@ -891,7 +891,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   aporte es 0 (`internal/rutas/domain/aporte.go:76-78`); 71190 no tiene ventas
   que apliquen y rutas ya da null. Confirmado también por
   `TestMedirCobradoContraRutas` (fila de 23301: rutas `pct=0.00`).
-- **Producción:** pendiente (¿sólo 23301?).
+- **Producción:** **[SUSTITUIDO 2026-10-17 por decisión del dueño: es presentación, no mueve dinero; se sustituyó por la medición en dev]** pendiente (¿sólo 23301?).
 - **Compuerta antes:** sustituida por decisión del dueño 2026-10-17 (presentación, no dinero).
 - **Prueba roja/verde (MEDIDO 2026-10-17, unitaria, dev):**
   `TestCalcularCobro_E_INF_019_SinEsperadoNoHayPct` roja sin el arreglo
@@ -1029,7 +1029,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 - **Opciones del spec §7 M3, sin elegir:** esperado proporcional a las semanas
   de la ventana; cobrado limitado a 7 días; sólo rotular. **Decisión: dueño**,
   con las cifras de producción en la mano.
-- **Producción:** pendiente (distribución de largo y de `cobrado/esperado`).
+- **Producción:** **[SUSTITUIDO 2026-10-17 por decisión del dueño: es presentación, no mueve dinero; se sustituyó por la medición en dev]** pendiente (distribución de largo y de `cobrado/esperado`).
 
 ### E-INF-022 · % cobro y "por cobrar" de Patricio de la Luz (R/03)
 
