@@ -17,19 +17,22 @@ func (u UsuarioCobranza) SemanaVencidaEn(ahora time.Time) bool {
 	return u.InicioSemana != nil && ahora.Sub(*u.InicioSemana) > duracionSemanaVencida
 }
 
-// DiasNavegables son los días que la ficha deja elegir: con semana vencida,
-// los últimos 14 días de negocio hasta hoy (hoy incluido); si no, del día del
-// inicio de semana a hoy (≤ 15 por definición). nil sin inicio de semana.
+// DiasNavegables son los días que la ficha deja elegir: del día del inicio de
+// semana a hoy (≤ 15 por definición). Con semana vencida, ninguno (arreglo
+// vacío, no nil): decisión del dueño 2026-10-19, la ficha de un vencido sólo
+// muestra el aviso (E-INF-020). Sustituye a "los últimos 14 días de negocio".
+// La ventana de 14 d de Actividad de un vencido no sale de aquí
+// (app/actividad.go usa DiasSemanaVencida). nil sin inicio de semana.
 func DiasNavegables(u UsuarioCobranza, ahora time.Time, loc *time.Location) []Fecha {
 	if u.InicioSemana == nil {
 		return nil
 	}
+	out := []Fecha{}
+	if u.SemanaVencidaEn(ahora) {
+		return out
+	}
 	hoy := DiaDe(ahora, loc)
 	desde := DiaDe(*u.InicioSemana, loc)
-	if u.SemanaVencidaEn(ahora) {
-		desde = hoy.MasDias(-(DiasSemanaVencida - 1))
-	}
-	out := []Fecha{}
 	for d := desde; !d.Despues(hoy); d = d.Siguiente() {
 		out = append(out, d)
 	}

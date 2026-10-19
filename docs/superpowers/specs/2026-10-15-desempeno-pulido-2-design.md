@@ -136,6 +136,10 @@ sync de cobranza ni `internal/rutas`.
   "inicio"; ya no genera 339 chips (`NavegadorDia.tsx:18`, `diasEntre(inicioSemanaDia, hoy)`).
   Para usuarios no vencidos, `dias_navegables` = días desde el inicio de semana hasta hoy
   (≤ 15 por definición).
+  - **Sustituido por decisión del dueño 2026-10-19 (E-INF-020):** con semana vencida la ficha
+    NO tiene chips de día: `dias_navegables = []` (nunca `null`) y sólo se ve el aviso de semana
+    vencida. Lo de "los últimos 14 días de negocio" de arriba ya no aplica a la ficha. Para no
+    vencidos no cambia nada. La ventana de 14 d de Actividad (punto siguiente) sigue igual.
 - **Actividad**: sin `desde` explícito, el rango por omisión de un usuario con semana vencida es
   `[hasta − 14 días, hasta]`, sin rótulo (decisión del dueño: no quiere rótulo de recorte). Para
   usuarios no vencidos el rango por omisión sigue siendo `[inicio de semana, ahora]`, que por
@@ -238,7 +242,8 @@ El escritorio sigue sin calcular: pinta lo que trae el contrato v2.2 y manda `co
   que las despliega (N = filas con la bandera, contadas de lo recibido). Cada una muestra nombre, zona,
   inicio de semana y "Último movimiento: …" (o "Sin movimiento en 92 días").
 - Ficha: aviso arriba ("Semana vencida · inicio {fecha} · último movimiento {fecha}"), tarjetas en "—",
-  chips de `dias_navegables` + chip "inicio".
+  ~~chips de `dias_navegables` + chip "inicio".~~ Sustituido por decisión del dueño 2026-10-19
+  (E-INF-020): con semana vencida, ningún chip (ni de días ni "inicio"); `dias_navegables = []`.
 
 ### 4.3 Horario y eje (D21)
 - `ControlHorario.tsx:5-6` pasa de 5 opciones fijas por lado a selects con pasos de 30 min: inicio

@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,7 +70,8 @@ func TestUsuario_V22_NoLeeOtrasZonas(t *testing.T) {
 }
 
 // D19 en la ficha: semana vencida sale vacía con su último movimiento, como
-// en el tablero, y los días navegables son los últimos 14 (E-INF-020).
+// en el tablero, y sin días navegables: decisión del dueño 2026-10-19, la
+// ficha de un vencido no ofrece días, sólo el aviso (E-INF-020).
 func TestUsuario_V22_SemanaVencida_E_INF_020(t *testing.T) {
 	t.Parallel()
 	m := nuevoMundo(t)
@@ -87,13 +89,47 @@ func TestUsuario_V22_SemanaVencida_E_INF_020(t *testing.T) {
 	assert.Empty(t, v.Fila.Lineas)
 	require.NotNil(t, v.Fila.UltimoMovimiento)
 	assert.Equal(t, "pago:p-80", v.Fila.UltimoMovimiento.ID, "la última propia en 92 días")
-	require.Len(t, v.DiasNavegables, domain.DiasSemanaVencida)
-	assert.Equal(t, "2026-10-14", v.DiasNavegables[len(v.DiasNavegables)-1].String())
+	require.NotNil(t, v.DiasNavegables, "arreglo vacío, nunca null")
+	assert.Empty(t, v.DiasNavegables, "vencida: sin días navegables (decisión del dueño 2026-10-19)")
 	assert.Equal(t, domain.EjePorOmision, v.Eje, "sin líneas el eje es el de por omisión")
 
 	tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
 	require.NoError(t, err)
 	assert.Equal(t, filaDe(t, tb, "uid-juan"), v.Fila, "misma fila que en el tablero")
+}
+
+// Borde de 14 d en la ficha (E-INF-020, decisión del dueño 2026-10-19): con
+// 14 d exactos no es vencida y los días van del inicio a hoy (15); con un
+// minuto más es vencida y no hay días.
+func TestUsuario_V22_DiasNavegablesBordeDe14Dias_E_INF_020(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		nombre  string
+		inicio  time.Duration
+		vencida bool
+		dias    int
+	}{
+		{"14 d exactos", domain.DiasSemanaVencida * 24 * time.Hour, false, domain.DiasSemanaVencida + 1},
+		{"14 d + 1 min", domain.DiasSemanaVencida*24*time.Hour + time.Minute, true, 0},
+	} {
+		m := nuevoMundo(t)
+		inicio := m.ahora.Add(-c.inicio)
+		for i := range m.usuarios.usuarios {
+			if m.usuarios.usuarios[i].UID == "uid-juan" {
+				m.usuarios.usuarios[i].InicioSemana = &inicio
+			}
+		}
+		svc := nuevoServicio(t, m.usuarios, m.actividades, m.cuentas, m.ahora)
+		v, err := svc.Usuario(context.Background(), "uid-juan", desempenoapp.TableroInput{Contrato: "2.2"})
+		require.NoError(t, err, c.nombre)
+		assert.Equal(t, c.vencida, v.Fila.SemanaVencida, c.nombre)
+		require.NotNil(t, v.DiasNavegables, c.nombre)
+		require.Len(t, v.DiasNavegables, c.dias, c.nombre)
+		if c.dias > 0 {
+			assert.Equal(t, "2026-09-30", v.DiasNavegables[0].String(), c.nombre)
+			assert.Equal(t, "2026-10-14", v.DiasNavegables[c.dias-1].String(), c.nombre)
+		}
+	}
 }
 
 func TestUsuario_V22_ZonaExcluidaEs409(t *testing.T) {
