@@ -2622,3 +2622,65 @@ afirmación.
 - **Pendiente:** hoy la huella solo se calcula en el teléfono. Si se calcula
   también en Go, hace falta un caso compartido Go↔Kotlin con este vector.
 
+### E-APP-111 · En :app, una prueba Compose más en el mismo proceso deja a las de `navigation.*` en AppNotIdle (depende del orden y de la mezcla, no del código de producción)
+
+- **Nivel:** MEDIDO (el síntoma y su causa necesaria) · INFERIDO (el mecanismo) · **Estado:** ABIERTA (defecto latente de la suite, no de la app)
+- **Afirmación:** `:app:testDevlocalDebugUnitTest` corre todas las clases en un
+  mismo proceso. Agregar una prueba Compose de Robolectric
+  (`features.home.screens.AvisoDePendientesEnInicioTest`, un `LazyColumn` con
+  el aviso y `animateScrollToItem`, sin Hilt ni navegación) hace que pruebas
+  de `navigation.*` que corren DESPUÉS fallen con
+  `androidx.test.espresso.AppNotIdleException: Compose did not get idle after
+  ~10,000,000 attempts in 60 SECONDS`. Las que fallan no son siempre las
+  mismas: `CadaPantallaDeCobranzaRespetaLaBarraDeEstadoTest` (5),
+  `ElMenuSeAbreDesdeLaBarraTest` (5), `ElToggleDeLaListaCambiaElTemaDeLaAppTest`
+  (4), `LaHamburguesaDeClientesAbreElMenuLateralTest` (1) y, en otra corrida,
+  `CadaDestinoDeCobranzaSeMontaTest` (1). Cada una se lleva 60 s por caso (la
+  suite pasa de ~8 min a ~18 min).
+- **Medido (aviso-diag, 2026-10-19, dev, worktree `msp-app-kt-diag-aviso`, base `37db01f4`):**
+  - Base sin parche: 2098 testcase / 0 fallas (la corrida de las 11:40 dio 1
+    falla ajena en `ProductDetailsViewModelTest`; la de las 12:42 sin la prueba
+    nueva dio 2098/0).
+  - Con el parche de E-APP-096 completo: 2099 / 15 (las cuatro clases de arriba).
+  - Con el parche y SIN `AvisoDePendientesEnInicioTest`: 2098 / 0 → la prueba
+    es causa necesaria; el código de producción del parche no.
+  - Filtro de sólo dos clases (`AvisoDePendientesEnInicioTest` +
+    `ElMenuSeAbreDesdeLaBarraTest`): 6/0, también sin el toque y sin
+    `qualifiers` → la pareja sola NO lo reproduce.
+  - `core.* data.* di.* features.* integration.*` + la prueba nueva +
+    `LaHamburguesaDeClientes…`: 1692/0. El mismo conjunto + `navigation.*`
+    completo: 1797/15 → hace falta la mezcla con otras clases de
+    `navigation.*` (en el orden medido, `AdopcionDelMenuLateralTest`,
+    `CadaDestinoDeCobranzaSeMontaTest` y `CadaPantallaConTemaAnimaElCambioTest`
+    corren entre la prueba nueva y la primera que falla).
+  - Variantes de la prueba en ese conjunto: sin el toque (`v1-sintoque`)
+    1797/15; sin `qualifiers` (`v2-sinqualifiers`) 1797/16. Ninguna lo quita.
+  - Logs: `scratchpad/aviso-diag.log`, `aviso-diag-bisect.log`,
+    `aviso-diag-bisect3.log`, `aviso-diag-*-xml/`, órdenes en
+    `aviso-diag-orden-{base,parche,autor}.txt`.
+- **Medido (aviso-fix, 2026-10-19, dev, worktree `msp-app-kt-vis-p1-aviso`):**
+  la misma prueba movida a `:feature:visitas`
+  (`AvisoDePendientesLlevaAPendientesTest`, proceso de prueba propio) y
+  `:app` sin ella (commit `8e76388a`, rama `feat/visitas-p1-aviso`):
+  `:feature:visitas:testDebugUnitTest` 376/0 (la prueba movida corre y pasa,
+  1.4 s); `testDevlocalDebugUnitTest` (:app) 2098/0 en 240 s, y 2098/0 otra
+  vez en el pre-commit. Logs: `scratchpad/aviso-fix/run.log`, `*-xml/`.
+  Esto confirma que sacar la prueba del proceso de :app quita el síntoma;
+  no dice nada del mecanismo.
+- **Control positivo:** la falla aparece con la prueba y desaparece al
+  quitarla, con todo lo demás igual (2099/15 → 2098/0).
+- **Inferido (sin medir):** algo que la prueba deja en el proceso —el reloj
+  de Compose / el `Choreographer` de Robolectric en modo `PAUSED`, un
+  `Recomposer` o una animación de `animateScrollToItem` que no termina, o un
+  estado estático de `MspTheme`/`ComposeRule`— impide que las pruebas
+  siguientes que montan la navegación completa lleguen a idle. Lo volvería
+  MEDIDO: un volcado de hilos (`jstack`) durante un AppNotIdle, o correr la
+  mezcla con la variante trivial (`aviso-diag-x3-trivial.kt`: una prueba
+  Compose sin aviso ni scroll) y ver si también falla.
+- **Sin verificar:** las variantes `x1-textoplano`, `x2-solocomponente` y
+  `x3-trivial` se prepararon pero NO se corrieron (no hay
+  `aviso-diag-bisect4.log`); no se sabe si cualquier prueba Compose nueva en
+  :app dispara lo mismo ni qué clase de `navigation.*` es la necesaria; no se
+  probó `forkEvery` ni aislar `navigation.*` en su propio proceso. Riesgo
+  abierto: la próxima prueba Compose que se agregue a :app puede volver a
+  tumbar la suite (y el pre-commit) sin que el código esté mal.

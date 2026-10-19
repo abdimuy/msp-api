@@ -1887,6 +1887,11 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   por decisión del coordinador principal. En P1 se cierra al quitar al
   productor (E-VIS-055).
 
+- **Adenda 2026-10-19 (de a3a0763):** con el arreglo de E-VIS-055 (la foto ya
+  no cambia de visita) este defecto es **inalcanzable desde un teléfono v3**.
+  Sigue **ABIERTO** para v2 y para la reinyección desde el escritorio; la
+  opción B (arreglo en el servidor) queda después de P1.
+
 ### E-VIS-054 · Reinyección con id nuevo más reenvío del teléfono duplica la foto (adversario T19, tercera ronda)
 
 - **Nivel:** INFERIDO (depende del escritorio) · **Fecha:** 2026-10-18 ·
@@ -1903,6 +1908,10 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   (`internal/visitas/app/adversario_r3_test.go`).
 - **Cierre:** el mismo que E-VIS-053, por E-VIS-055.
 
+- **Adenda 2026-10-19 (de a3a0763):** igual que E-VIS-053: inalcanzable desde
+  un teléfono v3 con el arreglo de E-VIS-055; sigue **ABIERTO** para v2 y la
+  reinyección desde el escritorio; opción B del servidor después de P1.
+
 ### E-VIS-055 · El teléfono puede mover el id de una foto a otra visita: productor real de E-VIS-051
 
 - **Nivel:** LEÍDO · **Fecha:** 2026-10-18 · **Estado:** EN CURSO
@@ -1917,6 +1926,78 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   parcial y el reintento. Lo mide una compuerta ANTES en curso.
 - **Arreglo en P1:** una foto nunca cambia de visita.
 - **Prueba:** pendiente con el arreglo en msp-app-kt.
+
+- **Adenda 2026-10-19 (de a3a0763) · Estado: CERRADA · Nivel: MEDIDO**
+  (Robolectric, 2026-10-19). Arreglo en msp-app-kt
+  `feat/visitas-p1-e055` @ `458bdd50`: congela el desenlace, la etiqueta y las
+  cuentas en `SavedStateHandle` antes de escribir, y las descongela sólo si el
+  guardado sabe que no escribió nada. Pruebas
+  `RegistrarVisitaSeleccionCongeladaTest` (9) + `VisitaSeVeYSeTocaTest`; rojo
+  al revertir 8/8. **Sin verificar:** teléfono real, Room real.
+  E-VIS-053 y E-VIS-054 quedan inalcanzables desde un teléfono v3 con este
+  arreglo; siguen ABIERTAS para v2 y la reinyección desde el escritorio.
+
+### E-VIS-071 · Tras el commit de Room, el adaptador podía contestar FALLO_EL_GUARDADO y la foto mudaba de visita
+
+- **Nivel:** MEDIDO (Robolectric; adversario r4 sobre `6ba0e77a`) ·
+  **Fecha:** 2026-10-19 (de aca5c79) · **Estado:** CERRADA
+- **Afirmación:** después de confirmar la transacción de Room, si encolar
+  fallaba y además la telemetría lanzaba, el adaptador contestaba
+  `FALLO_EL_GUARDADO`; el ViewModel descongelaba la selección y la foto
+  cambiaba de visita (el productor de E-VIS-051 reabierto).
+- **Arreglo** (msp-app-kt): el adaptador contesta siempre `REGISTRADA` tras el
+  commit (`22b4684c`); el ViewModel descongela sólo con una lista de
+  permitidos, `CLIENTE_NO_ESTA_EN_EL_TELEFONO` y `SIN_COBRADOR` (`2af527f5`).
+  Rojo al revertir 1/1 y 2/2.
+
+### E-VIS-072 · Con la selección congelada, quitar una foto ya escrita borraba el archivo y dejaba la fila pendiente para siempre
+
+- **Nivel:** MEDIDO (`4f150ab4`) · **Fecha:** 2026-10-19 (de aca5c79) ·
+  **Estado:** CERRADA en ViewModel y pantalla
+- **Afirmación:** con la selección congelada, quitar una foto que un guardado
+  ya había escrito borraba el archivo y dejaba la fila pendiente eterna. Ahora
+  las fotos que un guardado se pudo llevar quedan fijas, también tras la
+  muerte del proceso. Rojo al revertir 3/3.
+- **ABIERTO:** a nivel adaptador/Room sigue siendo posible; es inalcanzable
+  desde el ViewModel.
+
+### E-VIS-073 · El texto "Ya se guardó en estas cuentas" era falso tras un guardado parcial o una muerte sin escribir
+
+- **Nivel:** MEDIDO (`af7b1fe2`) · **Fecha:** 2026-10-19 (de aca5c79) ·
+  **Estado:** CERRADA
+- **Afirmación:** tras un parcial o una muerte del proceso sin escribir, la
+  pantalla decía "Ya se guardó en estas cuentas". Ahora dice "Estas cuentas ya
+  no se pueden cambiar". Goldens regenerados. Rojo al revertir 1/1.
+- **Decididos en la misma ronda:** H-r4-5 (el dueño: dejar tal cual) con el
+  contador de telemetría `visitas.guardado.cuenta_ausente_al_reintentar`, sólo
+  conteo (`1e566de1`); H-r4-2, la etiqueta pasa a `sostiene` (`7cee3942`).
+
+### E-VIS-074 · Si la telemetría lanzaba al guardar una visita, la excepción escapaba de viewModelScope (adversario r5, H-r5-1)
+
+- **Nivel:** MEDIDO (Robolectric) · **Fecha:** 2026-10-19 (adversario r5,
+  `29a2cdb6`) · **Estado:** CERRADA para visitas; **ABIERTO** en el abono
+- **Problema:** si `DurableTelemetry.error` lanzaba en el camino de guardar una
+  visita, la excepción escapaba de `viewModelScope`: la pantalla se quedaba en
+  "guardando", la app podía tronar y el reintento podía duplicar la visita. En
+  `RegistroDeVisitaAdapter`, la llamada va dentro de la transacción: revertía
+  la escritura y la visita se perdía.
+- **Arreglo** (msp-app-kt `feat/visitas-p1-e055` @ `57c0d33d`): las 16
+  llamadas de telemetría del camino de visita pasan por un `try` total, el
+  mismo de `reportarTrasElCommit`.
+- **Medido:** TDD rojo 15/22 (`:feature:visitas`) y 3/10 (`:app`); verde; rojo
+  al revertir, igual. Regresión `:feature:visitas` 402/0 y `:app` 2108/0.
+  Revisor independiente: APTO; 3 mutantes propios rojos; el `try` envuelve sólo
+  `telemetry.error`.
+- **Sin verificar:** que la cancelación siga propagándose cuando la telemetría
+  lanza (INFERIDO); `screenView`/`tap` y el dictado (`core/speech`) siguen sin
+  guarda, fuera del guardado, tarea aparte.
+- **ABIERTO, carril de dinero:** el abono tiene unas 18 llamadas de telemetría
+  sin guarda (`RegistroDeAbonoAdapter` 181, 247, 301, 330, 351;
+  `ComprobantesDeAbonoAdapter` 294, 310; `RegistrarAbono:53`;
+  `RegistrarAbonoViewModel`, 10 llamadas). **INFERIDO:** el pago puede quedar
+  escrito y aun así la app contesta `FALLO_EL_GUARDADO`. Lo volvería MEDIDO una
+  prueba que haga lanzar la telemetría en cada punto y cuente el pago escrito.
+  Pendiente de decisión del dueño.
 
 ---
 
