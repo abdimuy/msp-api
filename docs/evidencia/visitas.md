@@ -43,7 +43,7 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-069`.** (`E-VIS-068` es el hallazgo de autorización por zona de T10, 2026-10-19, verificado libre igual. `E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
+**Siguiente identificador libre: `E-VIS-070`.** (`E-VIS-069` es de la Tarea 11 de P2, 2026-10-19: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-068` es el hallazgo de autorización por zona de T10, 2026-10-19, verificado libre igual. `E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
 de la marca de bajada, Tarea 9 de P2, commit `3606e0f`, 2026-10-18: verificados libres con
 `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecían en la propia
 rama del adversario. `E-VIS-056`…`E-VIS-059` son de la
@@ -2819,6 +2819,117 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   aplicarla a los tres módulos a la vez. Hasta entonces la nota libre ya no
   viaja en la bajada de visitas (E-VIS-066), lo que reduce lo expuesto.
 - **Lo usa:** dueño; P2 Tareas 10, 11, 16, 18.
+
+### E-VIS-069 · La agenda del servidor deriva sobre la bajada, solo lee dinero y concilia con el teléfono (P2 Tarea 11)
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-19 ·
+  **Estado:** VIGENTE
+- **Dónde:** rama `feat/visitas-p2-t11` (desde `f12d459` de T10), commits
+  `b1227d2`, `930e335`, `451dc7c`. Contenedor desechable
+  `msp-vis-p2-t11-desechable` (Firebird 5.0.3, puerto 3091, base
+  `T11-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` + migraciones 47,
+  50, 52-65, 67, 68; borrado al terminar). Control positivo antes de cada
+  corrida: `MSP_VISITAS.UPDATED_AT` existe y `MON$DATABASE_NAME` es la
+  desechable. **Nada en dev ni en producción.**
+- **Diseño:**
+  - `GET /v2/visitas/agenda?zona_id=&hoy=` → `{zona_id, hoy, items: [{venta_id,
+    visita_id, tipo, estado, dia, hora, monto_centavos, columna}]}`;
+    `POST /v2/visitas/agenda/conciliacion` `{zona_id, hoy, items: [{venta_id,
+    visita_id, estado}]}` → `{diferencias: [{venta_id, telefono|null,
+    servidor|null}]}`. Las dos con `cobranza:ver_pagos`; la zona **no** se
+    valida contra el usuario (E-VIS-068, pendiente del dueño). Errores con
+    código propio (422): `visitas_agenda_zona_invalida`,
+    `visitas_agenda_hoy_invalido`, `visitas_conciliacion_hoy_requerido`,
+    `…_estado_invalido`, `…_visita_id_requerido`, `…_venta_repetida`,
+    `…_demasiados_items` (máx. 5,000).
+  - `app.AgendaDeZona` implementa `visitas.AgendaReader` y usa
+    `domain.DerivarCompromisos` **tal cual**. `desde` = `hoy − V` a las 00:00
+    del negocio, con la V y la zona de `WithBajada` (sin `WithBajada` o sin
+    `WithAgenda` → `visitas_agenda_no_configurada`, nunca lista vacía). El
+    `visita_id` es el texto de la base (`IDCrudo`, E-VIS-066). La nota no
+    viaja (la agenda lee con `selectVisitaZonaCols`).
+  - Repositorio **solo lectura** (`visitasfb/agenda_repo.go`):
+    `VisitasDeAgenda` = `whereBajada` con la marca leída antes del BEGIN y la
+    página en READ COMMITTED (E-VIS-061); agregada a `canalesDeBajada`.
+    `CuentasDeAgenda(zona, clientes, ventas)` = `MSP_SALDOS_VENTAS` no
+    canceladas, con o sin saldo, de los clientes y ventas que nombran las
+    visitas (venta de la visita y de la promesa), zona filtrada en Go para que
+    el `=` de zona siga escrito solo en `predicado.go`. **Desvío del plan:** el
+    plan decía `CuentasDeZona(ctx, zona)`; leer todas las ventas de la zona no
+    cambia el resultado (sin visita aplicable no hay compromiso) y cuesta
+    más. `PagosDeVentas(ventas, desde)` = aplicados (`MSP_PAGOS_VENTAS` +
+    `LEFT JOIN`, conceptos 87327 y 27969, no cancelados, instante de
+    `MSP_PAGOS_RECIBIDOS` si la app lo capturó, si no día civil de
+    `DOCTOS_CC.FECHA`, DA-7) y capturas en `'P'` con `Rechazado = INTENTOS > 0`
+    (DA-8). Tandas de ≤ 500 ids por `IN`. Desde con un día de margen.
+- **Medido:**
+  - `TestAgenda_CasosCompartidos_EVIS069`: los 52 casos de
+    `testdata/compromisos` dan su `esperado` por el camino completo del
+    servicio (visitas → cuentas → pagos → derivación → contrato con columna);
+    control positivo: el juego cubre los seis estados.
+  - `TestE2E_Agenda_DerivaConPagosRealesDeMicrosip_EVIS069` (HTTP + Firebird,
+    cascada real de Microsip): promesa con abono de oficina posterior →
+    `cumplida`; sin pago y con captura rechazada (`INTENTOS = 3`) →
+    `incumplida`/`por_visitar`; con captura pendiente no rechazada →
+    `cumplida`; cita futura → `vigente_futura`/`por_visitar`, hora `10:00`.
+    Conciliación igual → 0 diferencias; el teléfono sin el abono → 1
+    diferencia exacta. El log lleva zona y conteos; ni nombres ni ids de visita.
+  - `TestE2E_AgendaRepo_*_EVIS069`: agenda = canal `ids` de la bajada (fuera
+    `FECHA < desde`, `UPDATED_AT` nulo, otra zona, sobre la marca); cuentas sin
+    otra zona ni canceladas, más de dos tandas sin repetidos; pagos sin el
+    concepto 155, sin los anteriores a `desde`, sin ventas no pedidas, con la
+    hora de la captura enlazada. Controles positivos: los triggers llenaron
+    `MSP_SALDOS_VENTAS` (5) y `MSP_PAGOS_VENTAS` (6).
+  - `TestIntegracion_EVIS061_LosCuatroCanales…` ahora también exige que la
+    agenda entregue el commit que aterrizó al leer la marca.
+- **PLAN en la desechable (sin estadísticas; dev y producción PENDIENTES,
+  E-VIS-015/E-VIS-067):** visitas → `PLAN (V ORDER PK_MSP_VISITAS INDEX
+  (IDX_MSP_VISITAS_ZONA_FECHA))`; cuentas → `IDX_MSP_SALDOS_CLIENTE` y
+  `PK_MSP_SALDOS_VENTAS`; aplicados → `P INDEX (IDX_MSP_PAGOS_CARGO)` + PKs,
+  subconsultas por `IDX_MSP_PAGOS_REC_IMPTE_ID` /
+  `IDX_MSP_PAGOS_REC_DOCTO_IMPTE_ID`; pendientes → `IDX_MSP_PAGOS_REC_ESTADO,
+  IDX_MSP_PAGOS_RECIBIDOS, IDX_MSP_PAGOS_REC_CARGO`. Ningún `NATURAL`.
+- **Rojo al revertir (2026-10-19; 21 mutantes por guion, huella md5 de los
+  cuatro archivos idéntica antes y después):** R1 agenda sin `whereBajada`;
+  R2 marca dentro de un snapshot; R3 cuentas sin zona; R4 con canceladas; R5
+  pagos sin concepto; R6 rechazado siempre falso; R7 sin la hora de la
+  captura; R8 sin pendientes; R9 pagos sin `desde`; R10 `INNER JOIN`; A1 id
+  con `uuid.String()`; A2 sin la venta de la promesa; A3 "hoy" en UTC; A4
+  conciliación con el hoy del servidor; A5 diferencia solo por estado; A6 nil
+  sin visitas; A7 error de cuentas tragado; A8 sin validar zona; A9 estado sin
+  validar; H1 `hora` con `omitempty`; W1 sin `WithAgenda` en la composición.
+  Los 21 mueren.
+- **Suite completa:** 2026-10-19, en `451dc7c`, `go clean -testcache`;
+  `golangci-lint run ./...` → 0 issues; `go test -race -short ./...` sin
+  base → verde; `go test -race -p 1 -count=1 -timeout 1800s ./internal/visitas/...
+  ./cmd/api/` contra la desechable, 3 veces → **1,051 PASS, 2 SKIP, 1 FAIL**
+  en cada una. La roja es siempre
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy` (exige más de
+  200,000 filas en `MSP_VISITAS`; el artefacto no tiene ninguna), la misma
+  roja previa de E-VIS-066. Residuo: `MSP_VISITAS` con `ZONA_CLIENTE_ID >=
+  900000` → 0.
+- **Escrituras de dinero:** el código no de prueba no escribe ninguna tabla de
+  dinero (`TestSinEscriturasDeDinero_EVIS056` y grep del diff: 0). Las
+  pruebas siembran, dentro de `WithTestTransaction` (se revierte), con
+  `microsipseed` (DOCTOS_PV/DOCTOS_CC/IMPORTES_DOCTOS_CC), `INSERT INTO
+  MSP_PAGOS_RECIBIDOS` (como desempeño) y un `UPDATE MSP_SALDOS_VENTAS SET
+  CARGO_CANCELADO = 'S'` para la venta cancelada. Ninguna ruta borra
+  `MSP_VISITAS` (`TestNingunaRutaBorraVisitas_EVIS039`).
+- **Lo que NO está verificado, dicho en voz alta:**
+  - DA-8 sigue sin medir (E-COB-031): el servidor usa `INTENTOS > 0`, el
+    teléfono `DOCTO_CC_ID = -1`; si difieren, la conciliación lo contará como
+    diferencia.
+  - Que el instante de un pago aplicado sea el mismo en el teléfono: el
+    teléfono recibe `COALESCE(p.FECHA, dc.FECHA)` del sync de pagos y el
+    servidor usa la `FECHA` de la captura o el día de `DOCTOS_CC`. Lo fija la
+    Tarea 17 al mapear `Payment`; hasta entonces es SUPUESTO que derivan igual.
+  - PLAN y costo en dev y producción (la desechable no tiene filas ni
+    estadísticas). Guion de solo lectura: `scripts/medicion/visitas-agenda-plan.sql`, para el
+    `.bat` del dueño.
+  - Ventas de contado: la agenda no las excluye (desempeño sí). Sin visita
+    aplicable no producen nada; con visita, aparecen. Sin medir si existen.
+- **Lo usa:** P2 Tareas 13 (documento 1), 18 (conciliación diaria), 21
+  (escritorio).
 
 ---
 
