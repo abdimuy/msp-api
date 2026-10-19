@@ -33,6 +33,11 @@ import (
 // distinto de 3050 y una base que no sea MUEBLERA.FDB. Cada prueba borra sus
 // filas en t.Cleanup sin descartar el error. N = 4 s para que corran en
 // segundos: umbral N/2 = 2 s, bloqueo N/4 = 1 s.
+//
+// Cada prueba abre su PROPIO pool y ordena su escenario con barreras, no con
+// tiempos fijos: con el pool compartido de fbtestutil y las demás pruebas del
+// paquete en paralelo, CommitLento… y BloqueoSeCorta… fallaban 2 de 8 veces
+// (compuerta después de T9).
 
 const nIntegracion = 4 * time.Second
 
@@ -59,7 +64,11 @@ func nuevoEscenarioMarca(t *testing.T) *escenarioMarca {
 	if motivo := motivoParaNoConfirmarFilas(os.Getenv); motivo != "" {
 		t.Skip(motivo)
 	}
-	directo := fbtestutil.NewTestFirebirdPool(t)
+	cfg := fbtestutil.TestFirebirdConfig(t)
+	cfg.PoolSize = 8
+	directo, err := firebird.New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = directo.Close() }) // corre DESPUÉS de la limpieza de filas (LIFO)
 	// Control positivo de la conexión antes de cada corrida: la base
 	// responde y es la desechable con la columna de la 000067.
 	var n int
@@ -243,22 +252,24 @@ func TestIntegracion_EVIS056_TransaccionInactivaYCommitTardioSeEntrega(t *testin
 }
 
 // proxyRetieneCommit retiene en el cable el siguiente op_commit después de
-// armarse, retraso, y luego lo deja pasar: el COMMIT aterriza tarde y el
-// cliente recibe la respuesta tarde, sin error (no es commit incierto).
+// armarse hasta que la prueba cierra soltar, y luego lo deja pasar: el COMMIT
+// aterriza tarde y el cliente recibe la respuesta tarde, sin error (no es
+// commit incierto). retenido se cierra cuando el COMMIT quedó retenido.
 type proxyRetieneCommit struct {
 	ln       net.Listener
 	upstream string
-	retraso  time.Duration
+	soltar   chan struct{}
+	retenido chan struct{}
 	armado   atomic.Bool
 	retuvo   atomic.Bool
 }
 
-func nuevoProxyRetieneCommit(t *testing.T, upstream string, retraso time.Duration) *proxyRetieneCommit {
+func nuevoProxyRetieneCommit(t *testing.T, upstream string) *proxyRetieneCommit {
 	t.Helper()
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	p := &proxyRetieneCommit{ln: ln, upstream: upstream, retraso: retraso}
+	p := &proxyRetieneCommit{ln: ln, upstream: upstream, soltar: make(chan struct{}), retenido: make(chan struct{})}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
@@ -301,7 +312,8 @@ func (p *proxyRetieneCommit) atender(c net.Conn) {
 			trozo := append([]byte(nil), buf[:n]...)
 			if esCommit(trozo) && p.armado.CompareAndSwap(true, false) {
 				p.retuvo.Store(true)
-				time.Sleep(p.retraso)
+				close(p.retenido)
+				<-p.soltar
 			}
 			if _, werr := u.Write(trozo); werr != nil {
 				return
@@ -316,8 +328,9 @@ func (p *proxyRetieneCommit) atender(c net.Conn) {
 
 // TestIntegracion_EVIS056_CommitLentoTrasLaAutocomprobacionSeReestampa es la
 // prueba de la regla 3: T1 pasa la autocomprobación con su estampa fresca y
-// su COMMIT tarda 1.5 N en llegar (un intermediario lo retiene en el cable).
-// Mientras, T2 confirma y el lector pasa la estampa de T1. Al regresar el
+// su COMMIT se queda retenido en el cable por un intermediario. Mientras, T2
+// confirma y el lector pasa la estampa de T1; solo entonces, y pasados N/2
+// desde la estampa, se suelta el COMMIT. Al regresar el
 // COMMIT, la estampa ya tiene N/2: se reestampa en una transacción nueva y el
 // lector la entrega. Sin la regla 3 se pierde (rojo al revertir); la regla 2
 // no puede verlo, porque su comprobación pasó antes del COMMIT.
@@ -325,7 +338,7 @@ func TestIntegracion_EVIS056_CommitLentoTrasLaAutocomprobacionSeReestampa(t *tes
 	t.Parallel()
 	e := nuevoEscenarioMarca(t)
 	cfg := fbtestutil.TestFirebirdConfig(t)
-	proxy := nuevoProxyRetieneCommit(t, fmt.Sprintf("%s:%d", cfg.Host, cfg.Port), nIntegracion*3/2)
+	proxy := nuevoProxyRetieneCommit(t, fmt.Sprintf("%s:%d", cfg.Host, cfg.Port))
 	cfg.Host, cfg.Port = "127.0.0.1", proxy.puerto()
 	cfg.WireCrypt = false // el proxy lee el opcode del paquete
 	cfg.PoolSize = 4
@@ -337,7 +350,6 @@ func TestIntegracion_EVIS056_CommitLentoTrasLaAutocomprobacionSeReestampa(t *tes
 	l := &lector{e: e, repo: e.repo(e.directo), vistos: map[string]time.Time{}}
 	v1, v2 := e.visita(t), e.visita(t)
 
-	escrito := make(chan struct{})
 	errT1 := make(chan error, 1)
 	go func() {
 		errT1 <- repo.RunInTx(context.Background(), func(ctx context.Context) error {
@@ -345,17 +357,26 @@ func TestIntegracion_EVIS056_CommitLentoTrasLaAutocomprobacionSeReestampa(t *tes
 				return err
 			}
 			proxy.armado.Store(true) // el COMMIT que sigue se retiene
-			close(escrito)
 			return nil
 		})
 	}()
-	<-escrito
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-proxy.retenido: // T1 estampó, pasó la autocomprobación y mandó el COMMIT
+	case err := <-errT1:
+		t.Fatalf("T1 terminó sin que se retuviera su COMMIT: %v", err)
+	}
+	retenidoEn := time.Now()
 	require.NoError(t, e.repo(e.directo).Insert(context.Background(), v2))
 	t2 := e.updatedAt(t, v2.ID())
 	require.True(t, l.leerHasta(t, 3*nIntegracion, func() bool { _, ok := l.vistos[v2.ID().String()]; return ok }),
 		"control: el lector entrega T2 mientras el COMMIT de T1 está retenido")
 	require.False(t, l.cursor.UpdatedAt.Before(t2), "control: el cursor pasó la estampa de T1")
+	// La estampa de T1 es anterior a retenidoEn; esperar N/2 desde ahí es una
+	// cota inferior segura para que el regreso del COMMIT la vea vieja.
+	if falta := nIntegracion/2 + 100*time.Millisecond - time.Since(retenidoEn); falta > 0 {
+		time.Sleep(falta)
+	}
+	close(proxy.soltar)
 
 	require.NoError(t, <-errT1, "el COMMIT retenido llega bien, tarde")
 	require.True(t, proxy.retuvo.Load(), "control: el intermediario retuvo un op_commit")
@@ -374,7 +395,8 @@ func (p *proxyRetieneCommit) puerto() int {
 // statement timeout de N/4 corta de verdad una espera por bloqueo en
 // Firebird: otra conexión tiene insertada, sin confirmar, la misma visita;
 // el Insert espera por la llave, el servidor lo corta a ~1 s
-// (bloqueo_tiempo_agotado), se reintenta y, cuando la otra revierte, entra.
+// (bloqueo_tiempo_agotado), se reintenta y, cuando la otra revierte (después
+// del corte, barrera), entra.
 // Sin el timeout el Insert espera todo el bloqueo y no hay reintento por
 // bloqueo (rojo al revertir).
 func TestIntegracion_EVIS056_BloqueoSeCortaEnNCuartosYSeReintenta(t *testing.T) {
@@ -391,9 +413,15 @@ func TestIntegracion_EVIS056_BloqueoSeCortaEnNCuartosYSeReintenta(t *testing.T) 
 		 VALUES (?, 'bloqueo', 42, ?, 87327, 19.4, -99.1, 'No se encontraba', ?, 11486, ?)`,
 		v.ID().String(), firebird.ToWallClock(time.Now().UTC().Add(-time.Hour)), e.zona+1, firebird.ToWallClock(time.Now().UTC()))
 	require.NoError(t, err)
+	// Barrera: la otra conexión suelta la llave cuando el guardia ya registró
+	// que el statement timeout cortó la espera (o a los 15 s, para que sin el
+	// timeout la prueba termine roja en vez de colgarse).
 	soltado := make(chan struct{})
 	go func() {
-		time.Sleep(1500 * time.Millisecond)
+		fin := time.Now().Add(15 * time.Second)
+		for time.Now().Before(fin) && !strings.Contains(e.logs(), "motivo=bloqueo_tiempo_agotado") {
+			time.Sleep(20 * time.Millisecond)
+		}
 		_ = bloqueo.Rollback()
 		close(soltado)
 	}()
