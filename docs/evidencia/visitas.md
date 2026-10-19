@@ -43,7 +43,7 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-067`.** (`E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
+**Siguiente identificador libre: `E-VIS-068`.** (`E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
 de la marca de bajada, Tarea 9 de P2, commit `3606e0f`, 2026-10-18: verificados libres con
 `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecían en la propia
 rama del adversario. `E-VIS-056`…`E-VIS-059` son de la
@@ -640,6 +640,8 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 
 - **Nivel:** SUPUESTO · **Estado:** PENDIENTE
 - **Qué lo vuelve MEDIDO:** `SET PLANONLY` en dev y producción (spec §5.4.2).
+- **Nota (2026-10-19):** el PLAN en dev (solo PLANONLY, 13 filas) está en
+  E-VIS-067; producción y el costo real siguen pendientes.
 - **Lo usa:** P2.
 
 ### E-VIS-016 · El orden de `ID` es igual en `CHARACTER SET NONE` (prod) y `ASCII` (dev)
@@ -2766,6 +2768,26 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   cambio y **hay que subir el epoch `visitas`** (cambia la proyección).
 - **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
   y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
+
+### E-VIS-067 · PLAN de los canales de la bajada en dev (solo PLANONLY): usan los índices de zona; el costo real no se puede medir aún
+
+- **Nivel:** MEDIDO (dev, solo `SET PLANONLY`; medido por el revisor de la
+  compuerta después de T10, no por el autor) · **Fecha:** 2026-10-19 ·
+  **Estado:** VIGENTE
+- **Resultado (consultas de `internal/visitas/infra/visitasfb/sync_repo.go`):**
+  - sync: `PLAN (V ORDER IDX_MSP_VISITAS_ZONA_UPD INDEX (IDX_MSP_VISITAS))`;
+  - digest e ids: `PLAN (V ORDER PK_MSP_VISITAS INDEX (IDX_MSP_VISITAS_ZONA_FECHA))`;
+  - by-ids: por la llave primaria (`PK_MSP_VISITAS`).
+- **Diferencia con la desechable (E-VIS-066):** ahí el sync daba
+  `PLAN (V ORDER IDX_MSP_VISITAS_ZONA_UPD)` sin el `INDEX (IDX_MSP_VISITAS)`;
+  dev tiene la tabla heredada de Node con su índice propio (E-VIS-021).
+- **Lo que NO dice:** el costo. Dev tiene 13 filas en `MSP_VISITAS`; con eso no
+  hay lecturas ni tiempos que signifiquen algo. El PLAN y el costo en
+  producción siguen pendientes (**E-VIS-015**, que sigue en SUPUESTO para
+  producción).
+- **Qué lo completaría:** `SET PLANONLY` y `SET STATS` con las mismas consultas
+  en producción (guion `.bat` de solo lectura, lo corre el dueño).
+- **Lo usa:** P2 Tareas 10, 11, 18.
 
 ---
 
