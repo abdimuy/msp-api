@@ -382,8 +382,11 @@ func provideRootHandler(
 			// path they never open makes their exposure zero by construction.
 			// The route's own limit sits INSIDE the capture: over it, 413 with
 			// the whole visita in MSP_FAILED_INTENTS (E-VIS-020).
+			// WithCapacidades: GET /v2/visitas/capacidades answers
+			// compromisos from VISITAS_COMPROMISOS_ENABLED (spec §5.2.1).
 			visitashttp.MountRouter(r, visitasSvc,
 				visitashttp.WithSSE(eventBus, cfg.Visitas, logger),
+				visitashttp.WithCapacidades(cfg.Visitas),
 				visitasTopes.opcionDeMontaje())
 		})
 

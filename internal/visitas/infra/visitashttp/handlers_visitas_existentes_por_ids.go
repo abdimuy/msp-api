@@ -39,6 +39,7 @@ import (
 
 	"github.com/abdimuy/msp-api/internal/auth"
 	"github.com/abdimuy/msp-api/internal/platform/apperror"
+	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 )
 
 // maxIDsPorRequest is the maximum number of ids accepted per
@@ -99,11 +100,38 @@ func (h *Handlers) VisitasExistentesPorIDs(
 		return nil, mapAppError(err)
 	}
 
+	if in.Detalle {
+		detalle, err := h.svc.VisitasExistentesConDetalle(ctx, ids)
+		if err != nil {
+			return nil, mapAppError(err)
+		}
+		return &VisitasExistentesPorIDsOutput{Body: toVisitasExistentesDTO(detalle)}, nil
+	}
+
 	existentes, err := h.svc.VisitasExistentesPorIDs(ctx, ids)
 	if err != nil {
 		return nil, mapAppError(err)
 	}
 	return &VisitasExistentesPorIDsOutput{Body: idsToStrings(existentes)}, nil
+}
+
+// toVisitasExistentesDTO proyecta la respuesta con detalle (spec §5.2.4).
+// Devuelve un slice vacío, nunca nil: el JSON dice `[]`.
+func toVisitasExistentesDTO(in []visitasapp.VisitaExistente) []VisitaExistenteDTO {
+	out := make([]VisitaExistenteDTO, 0, len(in))
+	for _, e := range in {
+		b := bloquesDe(e.Visita)
+		out = append(out, VisitaExistenteDTO{
+			ID:                   e.Visita.ID().String(),
+			PromesaVentaID:       b.PromesaVentaID,
+			PromesaFecha:         b.PromesaFecha,
+			PromesaMontoCentavos: b.PromesaMontoCentavos,
+			CitaFecha:            b.CitaFecha,
+			CitaHora:             b.CitaHora,
+			ImagenIDs:            idsComoTexto(e.ImagenIDs),
+		})
+	}
+	return out
 }
 
 // parseIDsParam parses the comma-separated "ids" query parameter into a

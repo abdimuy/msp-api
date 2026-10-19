@@ -92,9 +92,10 @@ func (r *fakeVisitasRepo) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([
 	return out, nil
 }
 
-// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
-// receives compromiso blocks (the HTTP body gains the five fields in P2 Task 8), so it fails
-// loudly instead of pretending to have filled something.
+// RellenarCompromiso is the contract-3 fill (spec §5.2.3). The HTTP tests
+// that use this fake never resend a visita whose block is null on the server,
+// so the fill is never reached; it fails loudly instead of pretending to have
+// filled something.
 func (*fakeVisitasRepo) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
 	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
 }

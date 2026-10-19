@@ -29,11 +29,52 @@ type VisitaDTO struct {
 	ImpteDoctoCCID *int    `json:"impte_docto_cc_id,omitempty"`
 	Fecha          string  `json:"fecha"`      // RFC3339 UTC
 	CreatedAt      string  `json:"created_at"` // RFC3339 UTC; in-memory only, see domain.Visita doc comment
+
+	// Contrato de visitas 3 (spec §5.2.4): los cinco campos del compromiso.
+	// Sin omitempty: null explícito cuando no hay, para que el teléfono
+	// distinga "servidor viejo" (clave ausente) de "sin bloque". Van también
+	// en la respuesta del POST (tabla 5.2.3: "201, fila completa"): la visita
+	// nueva y la del reenvío traen los mismos bloques.
+	PromesaVentaID       *int    `json:"promesa_venta_id"       doc:"DOCTO_CC_ACR_ID de la venta prometida; null si la promesa es del cliente o no hay promesa"`
+	PromesaFecha         *string `json:"promesa_fecha"          doc:"Día civil prometido, YYYY-MM-DD; null si no hay promesa"`
+	PromesaMontoCentavos *int64  `json:"promesa_monto_centavos" doc:"Monto prometido en centavos; null si no se dijo"`
+	CitaFecha            *string `json:"cita_fecha"             doc:"Día civil de la cita, YYYY-MM-DD; null si no hay cita"`
+	CitaHora             *string `json:"cita_hora"              doc:"Hora civil de la cita, HH:MM; null si la cita es sin hora"`
+}
+
+// bloquesDTO son los cinco campos del compromiso en su forma de cable.
+type bloquesDTO struct {
+	PromesaVentaID       *int
+	PromesaFecha         *string
+	PromesaMontoCentavos *int64
+	CitaFecha            *string
+	CitaHora             *string
+}
+
+// bloquesDe proyecta los bloques de la visita; nil donde no hay.
+func bloquesDe(v *domain.Visita) bloquesDTO {
+	var b bloquesDTO
+	if p := v.Promesa(); p != nil {
+		f := p.Fecha().String()
+		b.PromesaFecha = &f
+		b.PromesaVentaID = p.VentaID()
+		b.PromesaMontoCentavos = p.MontoCentavos()
+	}
+	if c := v.Cita(); c != nil {
+		f := c.Fecha().String()
+		b.CitaFecha = &f
+		if h := c.Hora(); h != nil {
+			hs := h.String()
+			b.CitaHora = &hs
+		}
+	}
+	return b
 }
 
 // toVisitaDTO projects a domain.Visita into a VisitaDTO.
 func toVisitaDTO(v *domain.Visita) VisitaDTO {
 	aud := v.Audit()
+	b := bloquesDe(v)
 	return VisitaDTO{
 		ID:             v.ID().String(),
 		ClienteID:      v.ClienteID(),
@@ -48,6 +89,12 @@ func toVisitaDTO(v *domain.Visita) VisitaDTO {
 		ImpteDoctoCCID: v.ImpteDoctoCCID(),
 		Fecha:          v.Fecha().UTC().Format(time.RFC3339),
 		CreatedAt:      aud.CreatedAt().UTC().Format(time.RFC3339),
+
+		PromesaVentaID:       b.PromesaVentaID,
+		PromesaFecha:         b.PromesaFecha,
+		PromesaMontoCentavos: b.PromesaMontoCentavos,
+		CitaFecha:            b.CitaFecha,
+		CitaHora:             b.CitaHora,
 	}
 }
 
@@ -85,6 +132,18 @@ type CrearVisitaBody struct {
 	ZonaClienteID  int      `json:"zona_cliente_id"  doc:"Zona del cliente al momento de la visita"`
 	ImpteDoctoCCID *int     `json:"impte_docto_cc_id,omitempty" doc:"IMPORTES_DOCTOS_CC.IMPTE_DOCTO_CC_ID vinculado al pago de esta visita; nulo si no aplica"`
 	Fecha          string   `json:"fecha"            doc:"Fecha-hora de la visita, RFC3339 UTC"`
+
+	// Contrato de visitas 3 (spec §5.2.2): cinco campos opcionales y planos,
+	// con los mismos nombres que Room. Declararlos es lo que hace que el
+	// decodificador estricto (DisallowUnknownFields) acepte a un APK nuevo;
+	// un campo que no sea uno de estos sigue siendo 422
+	// visita_body_json_invalido. La validación vive en el dominio
+	// (NuevaPromesa, NuevaCita), con los códigos de §5.2.2.
+	PromesaVentaID       *int    `json:"promesa_venta_id,omitempty"       doc:"Opcional. DOCTO_CC_ACR_ID de la venta prometida; > 0"`
+	PromesaFecha         *string `json:"promesa_fecha,omitempty"          doc:"Día civil prometido, YYYY-MM-DD. Obligatorio si viene cualquier promesa_*"`
+	PromesaMontoCentavos *int64  `json:"promesa_monto_centavos,omitempty" doc:"Opcional. Monto prometido en centavos enteros; > 0"`
+	CitaFecha            *string `json:"cita_fecha,omitempty"             doc:"Opcional. Día civil de la cita, YYYY-MM-DD"`
+	CitaHora             *string `json:"cita_hora,omitempty"              doc:"Opcional. Hora civil de la cita, HH:MM; exige cita_fecha"`
 }
 
 // CrearVisitaInput is the HTTP input for POST /visitas.
@@ -149,8 +208,16 @@ type ObtenerVisitaInput struct {
 //
 // Aditivo: VisitaDTO va embebido, sus campos quedan en el mismo nivel del
 // JSON y un teléfono viejo ignora el campo extra (Gson, V2VisitsApi.kt).
+//
+// updated_at vive SOLO aquí, no en VisitaDTO: el repositorio estampa
+// UPDATED_AT dentro de su transacción (spec §5.4.4-2) y no lo devuelve a la
+// entidad, así que la respuesta del POST lo tendría nulo en el primer envío y
+// con valor en el reenvío (medido: TestE2E_Visitas_IdempotentReplay_RowUnchanged).
+// La lectura sí lo trae de la fila.
 type VisitaDetalleDTO struct {
 	VisitaDTO
+
+	UpdatedAt *string `json:"updated_at" doc:"MSP_VISITAS.UPDATED_AT, RFC3339Nano UTC; null en filas viejas sin relleno"`
 
 	ImagenIDs []string `json:"imagen_ids" doc:"IDs de las fotos confirmadas de la visita con archivo en disco, ordenados; [] si no tiene"`
 }
@@ -184,7 +251,8 @@ type ObtenerVisitaOutput struct {
 // distinguishable code), not Huma's generic required-field 422 — so
 // required-ness is enforced by the handler, not by the Huma schema.
 type VisitasExistentesPorIDsInput struct {
-	IDs string `query:"ids" doc:"UUIDs separados por coma; ids que el servidor no conoce simplemente no aparecen en la respuesta"`
+	IDs     string `query:"ids" doc:"UUIDs separados por coma; ids que el servidor no conoce simplemente no aparecen en la respuesta"`
+	Detalle bool   `query:"detalle" doc:"Contrato de visitas 3. Con detalle=1 responde objetos con los bloques de compromiso e imagen_ids; sin él (o con 0), el arreglo de ids de siempre"`
 }
 
 // VisitasExistentesPorIDsOutput wraps the flat JSON array of existing UUIDs
@@ -197,6 +265,49 @@ type VisitasExistentesPorIDsInput struct {
 // huma.GenerateOperationID) — so this endpoint stays inside Huma rather than
 // dropping to a raw chi handler the way cobranza's by-ids channel does (see
 // this handler's package doc comment for the full reasoning).
+//
+// Body is `any` since contract 3 (spec §5.2.4): without detalle it holds the
+// same []string as before — serialized byte for byte as before, pinned by
+// TestHTTP_ByIDs_SinDetalleIgualAHoy_EVIS048 — and with detalle=1 a
+// []VisitaExistenteDTO. Huma cannot infer a schema for `any`, so
+// describeByIDsResponse (routes.go) publishes the oneOf of the two shapes.
 type VisitasExistentesPorIDsOutput struct {
-	Body []string
+	Body any
+}
+
+// VisitaExistenteDTO es un elemento de GET /visitas/by-ids?detalle=1: lo que
+// el teléfono necesita para probar que su visita llegó COMPLETA (bloques de
+// compromiso iguales y fotos confirmadas). Sin omitempty: null explícito.
+type VisitaExistenteDTO struct {
+	ID                   string   `json:"id"                     format:"uuid"`
+	PromesaVentaID       *int     `json:"promesa_venta_id"`
+	PromesaFecha         *string  `json:"promesa_fecha"`
+	PromesaMontoCentavos *int64   `json:"promesa_monto_centavos"`
+	CitaFecha            *string  `json:"cita_fecha"`
+	CitaHora             *string  `json:"cita_hora"`
+	ImagenIDs            []string `json:"imagen_ids" doc:"IDs de las fotos confirmadas con archivo en disco, ordenados; [] si no tiene"`
+}
+
+// CapacidadesInput — GET /visitas/capacidades no recibe nada.
+type CapacidadesInput struct{}
+
+// CapacidadesDTO es la negociación de contrato del teléfono (spec §5.2.1).
+type CapacidadesDTO struct {
+	Contrato    int  `json:"contrato"    doc:"Versión del contrato de visitas que este servidor habla"`
+	Compromisos bool `json:"compromisos" doc:"true si el teléfono debe mandar promesa y cita (bandera VISITAS_COMPROMISOS_ENABLED)"`
+}
+
+// CapacidadesOutput envuelve la respuesta.
+type CapacidadesOutput struct {
+	Body CapacidadesDTO
+}
+
+// updatedAtDe formatea UPDATED_AT en RFC3339Nano UTC, o nil si la fila no lo tiene.
+func updatedAtDe(v *domain.Visita) *string {
+	ua := v.UpdatedAt()
+	if ua == nil {
+		return nil
+	}
+	u := ua.UTC().Format(time.RFC3339Nano)
+	return &u
 }

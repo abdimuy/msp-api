@@ -14,6 +14,8 @@ import (
 // Handlers holds the visitas HTTP handlers.
 type Handlers struct {
 	svc *visitasapp.Service
+	// compromisos es lo que GET /visitas/capacidades responde (spec §5.2.1).
+	compromisos bool
 }
 
 // NewHandlers builds a Handlers wired against the given service.
@@ -118,6 +120,12 @@ func (h *Handlers) CrearVisita(ctx context.Context, in *CrearVisitaInput) (*Crea
 		ZonaClienteID:  decoded.Body.ZonaClienteID,
 		ClienteID:      decoded.Body.ClienteID,
 		ImpteDoctoCCID: decoded.Body.ImpteDoctoCCID,
+
+		PromesaVentaID:       decoded.Body.PromesaVentaID,
+		PromesaFecha:         decoded.Body.PromesaFecha,
+		PromesaMontoCentavos: decoded.Body.PromesaMontoCentavos,
+		CitaFecha:            decoded.Body.CitaFecha,
+		CitaHora:             decoded.Body.CitaHora,
 	}
 
 	visita, err := h.svc.RegistrarVisitaConImagenes(ctx, appIn, decoded.Uploads, cu.ID)
@@ -193,6 +201,7 @@ func (h *Handlers) ObtenerVisita(ctx context.Context, in *ObtenerVisitaInput) (*
 	}
 	return &ObtenerVisitaOutput{Body: VisitaDetalleDTO{
 		VisitaDTO: toVisitaDTO(visita),
+		UpdatedAt: updatedAtDe(visita),
 		ImagenIDs: idsComoTexto(ids),
 	}}, nil
 }

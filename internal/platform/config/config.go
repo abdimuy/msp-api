@@ -310,6 +310,18 @@ type Visitas struct {
 	// comment. Clients and proxies silently drop the ping; it only exists to
 	// keep the TCP connection alive through idle timeouts.
 	SSEPingEvery time.Duration `env:"VISITAS_SSE_PING_INTERVAL" envDefault:"25s"`
+	// CompromisosEnabled is what GET /v2/visitas/capacidades answers as
+	// "compromisos" (contrato de visitas 3, spec §5.2.1). Default false: a
+	// phone only sends promesa/cita once this is on, so the server can ship
+	// first and the flag flips in its own step (spec §11). The body accepts
+	// the five fields either way.
+	CompromisosEnabled bool `env:"VISITAS_COMPROMISOS_ENABLED" envDefault:"false"`
+	// VentanaBajadaDias is V of DA-3: how far back the visitas download
+	// channel reaches (P2 Tarea 10). Changing it changes the channel's WHERE,
+	// so it OBLIGES bumping the 'visitas' row of MSP_CFG_SYNC_EPOCH in the
+	// same deploy (COBRANZA-SYNC.md §3) — otherwise rows that now qualify sit
+	// below every phone's cursor and never arrive.
+	VentanaBajadaDias int `env:"VISITAS_BAJADA_VENTANA_DIAS" envDefault:"92"`
 }
 
 // Reactivacion holds runtime knobs for the reactivación (R7) module's canal

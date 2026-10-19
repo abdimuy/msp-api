@@ -36,6 +36,16 @@ type mountConfig struct {
 	logger *slog.Logger
 	// maxBodyBytes is the POST /visitas body limit (WithMaxBodyBytes); 0 = none.
 	maxBodyBytes int64
+	// compromisos is what GET /visitas/capacidades answers (WithCapacidades).
+	compromisos bool
+}
+
+// WithCapacidades feeds GET /visitas/capacidades from the visitas config
+// (VISITAS_COMPROMISOS_ENABLED, spec §5.2.1). Without it the route still
+// answers contrato 3 with compromisos=false — the safe side: a phone never
+// starts sending promesa/cita because a call site forgot the option.
+func WithCapacidades(cfg config.Visitas) MountOption {
+	return func(c *mountConfig) { c.compromisos = cfg.CompromisosEnabled }
 }
 
 // WithSSE mounts the visitas SSE stream at
@@ -100,9 +110,11 @@ func MountRouter(r chi.Router, svc *visitasapp.Service, opts ...MountOption) hum
 	}
 	api := humachi.New(humaRouter, humaCfg)
 	handlers := NewHandlers(svc)
+	handlers.compromisos = mc.compromisos
 	registerOperations(api, handlers)
 	mountImagenesVisita(r, handlers)
 	describeCrearVisitaBody(api)
+	describeByIDsResponse(api)
 	// SSE push endpoint — raw chi, because Huma has no streaming response
 	// model. Registered unconditionally when a bus is wired: the feature flag
 	// is checked INSIDE the handler so a disabled stream answers 503 rather
@@ -154,6 +166,37 @@ func describeCrearVisitaBody(api huma.API) {
 		Content: map[string]*huma.MediaType{
 			mediaTypeJSON:      {Schema: jsonSchema},
 			mediaTypeMultipart: {Schema: crearVisitaMultipartSchema()},
+		},
+	}
+}
+
+// describeByIDsResponse publishes the two shapes of GET /visitas/by-ids
+// (spec §5.2.4). The output Body is `any` (see VisitasExistentesPorIDsOutput),
+// for which Huma infers an empty schema; this replaces it with the oneOf the
+// route actually answers: the bare array of ids without detalle, and the
+// array of VisitaExistenteDTO with detalle=1. The object schema is generated
+// from the Go struct, so the contract follows the code.
+func describeByIDsResponse(api huma.API) {
+	spec := api.OpenAPI()
+	if spec == nil || spec.Paths == nil {
+		return
+	}
+	item := spec.Paths["/visitas/by-ids"]
+	if item == nil || item.Get == nil || item.Get.Responses == nil {
+		return
+	}
+	ok := item.Get.Responses[strconv.Itoa(http.StatusOK)]
+	if ok == nil || ok.Content == nil || ok.Content[mediaTypeJSON] == nil {
+		return
+	}
+	registry := spec.Components.Schemas
+	conDetalle := registry.Schema(reflect.TypeOf([]VisitaExistenteDTO{}), true, "VisitaExistenteDTO")
+	ok.Description = "Sin detalle: arreglo de los ids que el servidor tiene (contrato de siempre). " +
+		"Con detalle=1: arreglo de objetos con los bloques de compromiso e imagen_ids."
+	ok.Content[mediaTypeJSON].Schema = &huma.Schema{
+		OneOf: []*huma.Schema{
+			{Type: "array", Items: &huma.Schema{Type: "string", Format: "uuid"}},
+			conDetalle,
 		},
 	}
 }
@@ -235,11 +278,21 @@ func registerOperations(api huma.API, h *Handlers) {
 	}, h.ListarImagenesVisita)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "capacidades-visitas",
+		Method:      http.MethodGet,
+		Path:        "/visitas/capacidades",
+		Summary:     "Capacidades del contrato de visitas",
+		Description: "Negociación de contrato del teléfono: contrato 3 acepta y devuelve promesa y cita; compromisos=true indica que el teléfono debe mandarlas. Un servidor sin esta ruta habla contrato 2.",
+		Tags:        tags,
+		Security:    security,
+	}, h.Capacidades)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "visitas-existentes-por-ids",
 		Method:      http.MethodGet,
 		Path:        "/visitas/by-ids",
 		Summary:     "Confirmar visitas existentes por ids",
-		Description: "Canal del reconciliador de visitas: de una lista de UUIDs generados y subidos por el propio teléfono, devuelve el subconjunto que el servidor ya tiene. No es un canal de descarga — un id desconocido simplemente no aparece en la respuesta, nunca es un error. Máximo " + strconv.Itoa(maxIDsPorRequest) + " ids por request.",
+		Description: "Canal del reconciliador de visitas: de una lista de UUIDs generados y subidos por el propio teléfono, devuelve el subconjunto que el servidor ya tiene (con detalle=1, cada uno con sus bloques de compromiso e imagen_ids). No es un canal de descarga — un id desconocido simplemente no aparece en la respuesta, nunca es un error. Máximo " + strconv.Itoa(maxIDsPorRequest) + " ids por request.",
 		Tags:        tags,
 		Security:    security,
 	}, h.VisitasExistentesPorIDs)
