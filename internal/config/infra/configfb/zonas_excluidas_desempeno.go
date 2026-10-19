@@ -38,7 +38,7 @@ func (r *ConfigRepo) ListarZonasExcluidasDesempeno(ctx context.Context) ([]confi
 	for rows.Next() {
 		var (
 			z         configdomain.ZonaExcluidaDesempeno
-			nombre    firebird.Win1252
+			nombre    firebird.Win1252 // ZONAS_CLIENTES.NOMBRE — NONE; LEFT JOIN: Win1252 maps NULL → ""
 			creadoRaw any
 			por       string
 		)
