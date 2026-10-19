@@ -982,13 +982,49 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 - **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: presentación, no
   mueve dinero; la compuerta T3/M6 queda sustituida por la medición de dev) · **Estado:** VIGENTE
   · **Pendiente de decisión del dueño:** el índice de la sección "Índice" (no escrito).
-- **Qué cambia (Tarea 12, spec `2026-10-14-desempeno-contratos.md` §8):** `ultimo_movimiento` del
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Qué cambia (Tarea 12, spec `2026-10-14-desempeno-contratos.md` §8):** `ultimo_movimiento` del
   tablero v2.2 = la actividad más reciente que el usuario registró en los últimos 92 días
   (`RangoMaximo`); `null` si no hay. Sale de la ventana ya leída cuando hay una propia (semana; en
   hoy, la de hoy y si no la de la semana) y, para el resto, de UNA llamada por lote a
   `MovimientosRepo.MovimientosRecientes` (`desempenofb/movimientos_repo.go`). Si el repositorio no
   la implementa el tablero falla con `ErrLoteIncompleto` (nunca degrada en silencio).
-- **Diseño del repositorio, por la cifra (reescrito tras la revisión independiente, 2026-10-17):**
+- **DISEÑO VIGENTE (2026-10-18, decidido por el dueño tras la segunda re-revisión):**
+  `ultimo_movimiento` sale de la MISMA consulta que Actividad, por construcción. Para quien no
+  trae una propia en su ventana (vencidos y quien no hizo nada en su periodo) el servicio hace UNA
+  lectura en lote de `ActividadesZona` sobre `[ahora − 92 d, ahora]` por zona distinta
+  (`app/movimientos.go`) y toma el primer item atribuido (`Completar` + `RegistradaPor`) tras el
+  orden de Actividad. Se eliminaron `MovimientosRepo`, `MovimientosRecientes`, el retroceso por
+  capturas y el respaldo: no hay una segunda implementación de visibilidad, hora, id ni zona, así
+  que la igualdad con Actividad es estructural y la propiedad solo la confirma.
+  Motivo: la segunda re-revisión midió que el filtro por `CARGO_DOCTO_CC_ID` perdía las capturas
+  con cargo NULL (87,938 de 87,938 en dev), que la prueba F tenía las capturas ajenas MÁS ANTIGUAS
+  que la válida, y que quitar `OrdenarActividades` o cambiar `visibleDe` a "la primera" no ponía
+  nada rojo.
+- **Costo del diseño vigente (MEDIDO 2026-10-18, dev, reloj 18-feb-2026, 55 usuarios sintéticos
+  sin actividad propia, servicio, tibio):**
+
+  | Escenario | v2.1 | v2.2 | v2.2, 55 vencidos |
+  |---|---|---|---|
+  | zona más grande (1 zona) | 0.13–0.27 s | 0.62–0.89 s | 0.46–0.53 s |
+  | 44 zonas (peor caso) | 2.3–2.9 s | **19–28 s** | 12–14 s |
+
+  En la zona más grande la lectura de 92 días añade ~0.5 s. En el peor caso (55 usuarios en 44
+  zonas distintas, ninguno con actividad propia) son 44 ventanas de 92 días: **8–10 veces v2.1**
+  y mucho más que el diseño anterior (0.3 s). Mejora contra el tablero v2.1 con la flota vencida
+  (67–72 s, 20.9 MB) pero NO cumple "dentro de ±20 % de v2.1". En producción el costo depende de
+  cuántas zonas distintas tengan usuarios sin actividad propia en su ventana: INFERIDO, no medido.
+- **Pruebas del diseño vigente, rojas al revertir (MEDIDO 2026-10-18):** el falso del repositorio
+  devuelve en orden descendente, como el real (`fakeActividades.descendente`).
+  `TestTablero_V22_UltimoMovimientoOrdenaComoActividad_E_INF_020`: sin `OrdenarActividades` roja;
+  `ultimoDe` tomando la primera, roja (también `…UltimoMovimiento_E_INF_020`);
+  `Desde` a 30 d, rojas 4; sin `RegistradaPor`, roja `…SeAtribuyePorUsuario…`; una ventana por
+  usuario en vez de por zona, roja por la misma prueba (`lotes[1]` con 1 consulta). Integración
+  (rollback) `TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023`: igualdad con
+  `svc.Actividad(uid)` y el id esperado de 8 casos sembrados (abono cancelado, otra zona, F con
+  260 capturas ajenas MÁS RECIENTES que la válida, abono con fecha distinta a la captura, captura
+  aplicada con cargo NULL más una invisible reciente); sin `RegistradaPor`, con la primera en
+  lugar de la última, o sin ordenar, roja.
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Diseño del repositorio, por la cifra (reescrito tras la revisión independiente, 2026-10-17):**
   - Versión 1: traía todas las filas de 92 días y se quedaba con la última de cada usuario:
     **1.5 s tibio y 56,979 filas** para 39 cobradores reales (MEDIDO).
   - Versión 2 (dos pasos con `IN (?,…)` de claves en el paso 1): 39 filas, **0.93 s frío / 1.09 s
@@ -1009,7 +1045,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
     capturas del rango tienen `CREATED_BY` y `COBRADOR_ID` nulos (MEDIDO con `isql`), así que
     ningún usuario real casa con ellas. Su control es el sembrado en transacción con rollback
     (`TestMovimientosRecientes_VisibleComoActividad_E_INF_023`).
-- **Defecto de visibilidad (MEDIDO por la prueba, 2026-10-17):** la versión 1 y 2 contaban
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Defecto de visibilidad (MEDIDO por la prueba, 2026-10-17):** la versión 1 y 2 contaban
   capturas cuyo abono está cancelado, que Actividad no muestra (el revisor midió 2,877 de 87,936
   capturas en dev; yo NO reproduje esa cifra con mi consulta —2 con `IMPORTES_DOCTOS_CC.CANCELADO='S'`
   unidas por `DOCTO_CC_ID` en el rango del reloj— así que esa cifra queda como del revisor). La
@@ -1030,7 +1066,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   saldo del cargo de la captura; el filtro de zona del SQL se apoya en eso (la validación posterior
   usa la zona real, así que un desacuerdo sólo cuesta el respaldo, no un resultado distinto).
   Entre las visibles de un lote gana la de (hora, id) mayor de Actividad, no la de FECHA mayor.
-- **Plan de las sentencias (MEDIDO, `isql` `SET PLANONLY ON`, 2026-10-17; de la versión 2, con
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Plan de las sentencias (MEDIDO, `isql` `SET PLANONLY ON`, 2026-10-17; de la versión 2, con
   `IN`):** pagos `PLAN JOIN (PR INDEX (IDX_MSP_PAGOS_RECIBIDOS), U INDEX (PK_MSP_USUARIOS))`;
   visitas `PLAN (V INDEX (IDX_MSP_VISITAS))`; ninguna `NATURAL`. Los `GROUP BY` vigentes
   recorren el mismo rango por el mismo índice de fecha; su plan exacto no se volvió a obtener.
@@ -1064,7 +1100,7 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   vencidos" los 55 pasan por la lectura de último movimiento (+2.1 s, +3 sentencias); en producción
   sólo la pagan quienes no hicieron nada en su ventana. Esa suposición queda INFERIDA hasta medir
   producción (o dev con cobradores reales).
-- **Prueba roja/verde (MEDIDO 2026-10-17, unitarias, dev), cada una revirtiendo una pieza:**
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Prueba roja/verde (MEDIDO 2026-10-17, unitarias, dev), cada una revirtiendo una pieza:**
   sin el salto de vencidos: `…SemanaVencidaFueraDelLote`, `…ZonaCompartida…` y `…BordeDe14Dias…`
   rojas; sin el atajo de la ventana (`ultimoDe` siempre `nil`): `TestTablero_V22_UltimoMovimiento_E_INF_020`
   y `…EnHoySaleDeLaSemana…` rojas; sin el respaldo de la semana en hoy: `…EnHoySaleDeLaSemana…` roja;
@@ -1080,11 +1116,11 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   SQL → caso F (con respaldo, F pasa por él: el filtro de zona se ve en el costo, no en el
   resultado); cursor sólo por fecha → caso G; sin validar visibilidad, sin zona en la validación,
   sin retroceso → casos A, E y D.
-- **Abono con fecha distinta a la de su captura (caso I):** MEDIDO en el sembrado: la propiedad
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Abono con fecha distinta a la de su captura (caso I):** MEDIDO en el sembrado: la propiedad
   contra Actividad da el mismo id con la captura de `pr.FECHA` mayor aunque su abono sea de un
   día antes, es decir, Actividad ordena ese pago por la fecha de la captura. Sólo se probó con
   fechas de abono a nivel de día; con otras combinaciones en producción queda no verificado.
-- **Costo con los candidatos filtrados (MEDIDO 2026-10-17, dev, máquina con ruido):**
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Costo con los candidatos filtrados (MEDIDO 2026-10-17, dev, máquina con ruido):**
   `TestMedirUltimoMovimiento` 0.35–0.40 s (4 sentencias, sin retrocesos) con 39 o 5 cobradores. En
   dev no hay cobradores con pagos propios (capturas con `CREATED_BY`/`COBRADOR_ID` nulos), así que
   el costo de la rama de pagos con retrocesos y con respaldo (de 2 a 3 sentencias más hasta 4
