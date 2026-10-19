@@ -1896,6 +1896,88 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
     estricto propio; no se comparó contra el arnés Go campo por campo, sólo
     el resultado (los dos verdes sobre el mismo `VERSION`).
 
+<!-- E-APP-058 … E-APP-069 viven en ramas sin fusionar aquí (visitas, precios,
+diagnóstico); van en su lugar al integrar. -->
+
+### E-APP-070 · Tres columnas en el teléfono, la misma regla que el escritorio
+
+- **Nivel:** LEÍDO (código y pruebas de msp-app-kt) · MEDIDO sólo la identidad
+  del juego de casos compartidos (abajo) · **Estado:** VIGENTE
+- **Decisión del dueño (D18, 2026-10-15):** la lista del cobrador deja las
+  cuatro pastillas de 2.20.0 y pinta las tres columnas del escritorio: "Por
+  visitar", "No paga", "Pagados". Contraparte del servidor: **E-INF-018**
+  (`ColumnaDe`, contrato v2.2). Con esto se cumple el "Caduca si" de
+  **E-INF-016**, que queda VIGENTE SÓLO EN v2.1.
+- **Dónde está (LEÍDO 2026-10-18, msp-app-kt rama
+  `feat/lista-tres-columnas-t16` en `9df7b0f4`, que contiene a
+  `feat/lista-tres-columnas` `b694840f`; commits `e1b1987e`, `89ec5551`,
+  `e77c12ab`, `b694840f`, `8c234611`, `23c27731`, `9df7b0f4`):**
+  - La regla vive en `:core:common`:
+    `core/common/src/main/kotlin/com/example/msp_app/core/common/cobranza/domain/ColumnaDeCobranza.kt:13-33`
+    — `TratoDelEstado.PAGADO`/`PARCIAL` → `PAGADOS`; `DIFERIDO` con
+    `fechaPromesa` posterior a hoy → `NO_PAGA`, si no `POR_VISITAR`; todo lo
+    demás (incluida toda cita, con o sin día) → `POR_VISITAR`. El trato salió
+    de la pantalla a `TratoDelEstado.kt:10-14` del mismo paquete;
+    `feature/pagos/…/ui/EstadoCuentaUi.kt:22` lo deja como `typealias` para no
+    mover imports.
+  - La pantalla sólo pinta:
+    `feature/pagos/src/main/kotlin/com/example/msp_app/feature/pagos/ui/SegmentoDeCobranza.kt:24-38`
+    — tres valores; `contiene` delega en `columnaDe`, sin copia de la regla.
+  - La pastilla guardada pasa de ordinal a nombre:
+    `ListaDeClientesViewModel.kt:40` (default `POR_VISITAR`), `:186-193`
+    (lee por nombre, un nombre desconocido cae en `POR_VISITAR`), `:400`
+    (`CLAVE_SEGMENTO = "pagos_lista_columna"`; la clave de 2.20.0
+    `pagos_lista_segmento` guardaba el ordinal y ya no se lee).
+  - Contador del menú lateral: `CarteraEnPantalla.kt:92-94`
+    (`clientesPorVisitar` cuenta `POR_VISITAR`),
+    `app/src/main/java/com/example/msp_app/data/menu/ContadoresDelMenuAdapter.kt:25`
+    (`"$it por visitar"`), `app/src/main/java/com/example/msp_app/di/MenuLateralModule.kt:99-102`.
+  - Letra grande: `feature/pagos/…/ui/components/PiezasDeLaLista.kt:121,137`
+    topa la escala de letra **sólo del control segmentado** a 1.3× para que
+    las tres pastillas se vean a 1.5× y 2.0× (commit `9df7b0f4`).
+- **Pruebas que la guardan (LEÍDO; nombres con `E-APP-070`):**
+  `ColumnaDeCobranzaTest` (`:19` tabla del spec, `:35` lo que cambia contra
+  los cuatro segmentos, `:63` total y disjunta con entradas al azar) y
+  `TratoDeEstadoTest:16` en `:core:common`; `SegmentoDeCobranzaTest`
+  (`:135` parcial es Pagados, `:140` se negó es Por visitar, `:145` cita sin
+  día cae en Por visitar, `:150`, `:197` etiquetas),
+  `ListaDeClientesViewModelTest` (`:241` ordinal viejo no restaura otra
+  columna, `:252` nombre desconocido, `:260` se guarda por nombre),
+  `ListaSeVeYSeTocaTest:124,151,166`, `SegmentosVsPestanasLegadasTest:100`,
+  `ScrollPorSegmentoEstadoViejoTest` y, en `:app`,
+  `LaPromesaLlegaAlSemaforoTest:189` (la promesa a futuro va a `NO_PAGA`).
+- **Casos compartidos con msp-api (MEDIDO 2026-10-18, Mac local, sólo
+  archivos):** `git archive 9df7b0f4 core/common/src/test/resources/estado-cuenta`
+  comparado con `diff -r` contra `testdata/estado-cuenta/` de msp-api
+  `feat/desempeno-pulido-2` (`2eea72a`): idénticos, 50 casos + `VERSION`
+  `40c976bcbd41ce40f7f3228b27caf24e1469ee271064614a39c4a2ac708760da`, y el
+  hash recalculado (`ls *.json | LC_ALL=C sort | xargs cat | shasum -a 256`)
+  da el mismo valor. Control positivo: un byte agregado a `001-*.json` de la
+  copia hace que `diff -rq` lo reporte. Esto prueba que los dos lados leen
+  los mismos casos, **no** que los dos pasen.
+- **Sin verificar:**
+  - Que las pruebas de Kotlin pasen y que se pongan rojas al revertir: no se
+    corrió Gradle para esta entrada. Lo vuelve MEDIDO
+    `./gradlew --no-parallel :core:common:testDebugUnitTest :feature:pagos:testDebugUnitTest --rerun-tasks`
+    (un módulo a la vez) contando `testcase` en los XML, más la reversión de
+    `columnaDe`.
+  - Los goldens de Roborazzi de la lista (`pagos_lista_*`,
+    `pagos_barra_compacta_*`, `pagos_busqueda_compacta_*`) cambiaron en la
+    rama; no se miraron para esta entrada (E-INF-002: `testDebugUnitTest` no
+    los compara).
+  - Lado Go, sólo verde (MEDIDO 2026-10-18, Mac local, tras
+    `go clean -testcache`): `go test -short -v ./internal/desempeno/...` sobre
+    `2eea72a` + esta entrada da `TestCasosEstadoCuenta_VersionCorrespondeAlHash`,
+    `TestCasosEstadoCuenta_CadaCasoContraElDeriver` y
+    `TestColumnaDe_E_INF_018_*` en PASS. No se revirtió nada para verlos en
+    rojo aquí.
+  - Consumidores enumerados por quien hizo el cambio, no re-enumerados aquí
+    (`grep -rn "SegmentoDeCobranza\|TratoDelEstado\|clientesPorVolver"`).
+  - Comportamiento en un aparato y en la flota: nada medido; la app con tres
+    columnas no está publicada (2.21.0 pendiente).
+- **Caduca si:** el dueño cambia D18, o `ColumnaDe` de msp-api y `columnaDe`
+  del teléfono dejan de leer el mismo juego de casos.
+
 ---
 
 ## Compuerta previa del 2026-09-23

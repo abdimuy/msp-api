@@ -113,8 +113,14 @@ func DetalleDe(r ResultadoCuenta) string {
 	return "Todavía no vas"
 }
 
-// SegmentoDe es SegmentoDeCobranza.contiene invertido, con UNA divergencia
-// deliberada: el abono parcial cae en "pagados", no en "volver" (E-INF-016).
+// SegmentoDe sólo sirve contrato v2.1 y está congelado (spec §3.1: "v2.1 se
+// congela"): no se le cambia nada; se borra al retirar v2.1 (spec §6.3). La
+// regla de v2.2 es ColumnaDe (E-INF-018), la misma en teléfono y escritorio
+// (E-APP-070). E-INF-016 queda VIGENTE SÓLO EN v2.1.
+//
+// SegmentoDe es SegmentoDeCobranza.contiene invertido (el de 4 segmentos del
+// teléfono antes de E-APP-070), con UNA divergencia deliberada: el abono
+// parcial cae en "pagados", no en "volver" (E-INF-016).
 // Devuelve el segmento de la cuenta o ok=false si no cae en ninguno
 // (compromiso con trato propio y sin fecha). hoy es el día de negocio
 // (America/Mexico_City).
@@ -131,11 +137,13 @@ func SegmentoDe(r ResultadoCuenta, hoy Fecha) (Segmento, bool) {
 	case TratoCita:
 		return segmentoPorFecha(r.FechaCita, hoy)
 	// Deliberate divergence from the phone (E-INF-016): msp-app-kt's
-	// SegmentoDeCobranza, the source this file ports, still puts a partial
-	// payment under "volver". Owner's decision 2026-10-15: on the desktop a
-	// partial payment counts as "pagados" (case: Noé Cortero, R/25, whose two
-	// partial accounts of the week, Y00002364 and Y00001500, showed under
-	// "volver"). Label and Trato stay "Abonó parcial"; only the segment changes.
+	// four-segment SegmentoDeCobranza (app 2.20.0 and earlier), the source
+	// this file ports, puts a partial payment under "volver"; the three-column
+	// phone list (E-APP-070) no longer does. Owner's decision 2026-10-15: on
+	// the desktop a partial payment counts as "pagados" (case: Noé Cortero,
+	// R/25, whose two partial accounts of the week, Y00002364 and Y00001500,
+	// showed under "volver"). Label and Trato stay "Abonó parcial"; only the
+	// segment changes.
 	case TratoPagado, TratoParcial:
 		return SegmentoPagados, true
 	}
