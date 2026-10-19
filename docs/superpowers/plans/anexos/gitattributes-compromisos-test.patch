@@ -1,0 +1,20 @@
+diff --git a/internal/visitas/domain/casos_compromisos_test.go b/internal/visitas/domain/casos_compromisos_test.go
+index 7f24655..1e11640 100644
+--- a/internal/visitas/domain/casos_compromisos_test.go
++++ b/internal/visitas/domain/casos_compromisos_test.go
+@@ -605,3 +605,15 @@ func TestCasosCompromisos_CasosObligatoriosDelReviewFocus(t *testing.T) {
+ 		assert.Contains(t, casos, obligatorio)
+ 	}
+ }
++
++// El hash de VERSION se calcula sobre los bytes crudos: git no debe tocar fines
++// de línea de los casos (spec §5.3.4, mismo mecanismo que testdata/estado-cuenta).
++// msp-app-kt necesita la misma línea para su copia.
++func TestCasosCompromisos_GitNoTocaFinesDeLinea(t *testing.T) {
++	t.Parallel()
++	b, err := os.ReadFile(filepath.Join("..", "..", "..", ".gitattributes"))
++	require.NoError(t, err)
++	lineas := strings.Split(string(b), "\n")
++	assert.Contains(t, lineas, "testdata/estado-cuenta/** -text", "control positivo: la línea del otro juego sí se encuentra")
++	assert.Contains(t, lineas, "testdata/compromisos/** -text")
++}
