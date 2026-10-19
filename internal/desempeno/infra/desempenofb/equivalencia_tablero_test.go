@@ -372,13 +372,35 @@ func TestEquivalenciaDesempeno(t *testing.T) {
 		}
 	}
 	n := normalizacionDeEntorno(t, us)
+	compararNormalizadas(t, n, antes, g)
+}
+
+// informe es lo que la comparación usa de *testing.T; la prueba sintética lo
+// sustituye para ver qué reportaría sin fallar ella misma.
+type informe interface {
+	Helper()
+	Errorf(format string, args ...any)
+	Logf(format string, args ...any)
+	FailNow()
+}
+
+// compararNormalizadas aplica a las dos grabaciones sólo las diferencias
+// permitidas y exige que queden iguales.
+func compararNormalizadas(t informe, n normalizacion, antes, despues grabacion) {
+	t.Helper()
 	antesN, ca := n.aplicar(t, antes, true)
-	despuesN, cd := n.aplicar(t, g, false)
+	despuesN, cd := n.aplicar(t, despues, false)
 	// La grabación de e1762f5 no puede traer ninguna clave v2.2: si la
 	// trajera, quitarla escondería un dato que v2.1 sí servía.
 	require.Empty(t, ca.camposQuitados, "la grabación anterior trae claves que se tratan como v2.2")
 	t.Logf("diferencias permitidas, antes: %s", ca)
 	t.Logf("diferencias permitidas, después: %s", cd)
+	// E-INF-019: el Pct no nulo con esperado 0 sólo se permite en la grabación
+	// anterior (zona 23301 en e1762f5); el código actual ya debe dar null. Sin
+	// esto, anular en las dos escondería una regresión.
+	if cd.pctAnulados != 0 {
+		t.Errorf("la grabación actual trae %d Pct no nulos con esperado 0 (E-INF-019)", cd.pctAnulados)
+	}
 	compararGrabaciones(t, antesN, despuesN)
 }
 
@@ -498,7 +520,7 @@ func normalizacionDeEntorno(t *testing.T, us []rutas.UsuarioCobrador) normalizac
 
 // aplicar devuelve una copia normalizada de g. Las zonas excluidas sólo se
 // aplican a la grabación anterior (esAntes): la de ahora ya las trae.
-func (n normalizacion) aplicar(t *testing.T, g grabacion, esAntes bool) (grabacion, cuentaNormalizacion) {
+func (n normalizacion) aplicar(t informe, g grabacion, esAntes bool) (grabacion, cuentaNormalizacion) {
 	t.Helper()
 	c := cuentaNormalizacion{camposQuitados: map[string]int{}}
 	out := make(grabacion, len(g))
@@ -569,7 +591,7 @@ func (n normalizacion) quitarFilasExcluidas(tablero any) int {
 
 // compararGrabaciones falla ante cualquier caso faltante, sobrante o con una
 // sola línea distinta, y muestra la primera diferencia de cada caso.
-func compararGrabaciones(t *testing.T, antes, despues grabacion) {
+func compararGrabaciones(t informe, antes, despues grabacion) {
 	t.Helper()
 	nombres := map[string]bool{}
 	for k := range antes {
@@ -900,4 +922,35 @@ func TestEquivalenciaColumnasV22(t *testing.T) {
 	}
 	t.Logf("jornada: %d iguales salvo eje, %d con eje ampliado, %d con el mismo error en las dos", jornadas, ampliadasJ, erroresJ)
 	require.Positive(t, jornadas)
+}
+
+// informeGrabado junta lo que la comparación reportaría.
+type informeGrabado struct{ errores []string }
+
+func (*informeGrabado) Helper()             {}
+func (*informeGrabado) Logf(string, ...any) {}
+func (*informeGrabado) FailNow()            {}
+func (r *informeGrabado) Errorf(f string, a ...any) {
+	r.errores = append(r.errores, fmt.Sprintf(f, a...))
+}
+
+// TestCompararNormalizadas_PctNoNuloConEsperadoCeroEnDespuesFalla_E_INF_019:
+// la normalización de E-INF-019 pone Pct = null con esperado 0 en las DOS
+// grabaciones, así que sola dejaría pasar un código actual que volviera a
+// servir un Pct no nulo con esperado 0 (hueco medido por la compuerta después
+// de la Tarea 14). En la grabación anterior sí se permite (zona 23301).
+func TestCompararNormalizadas_PctNoNuloConEsperadoCeroEnDespuesFalla_E_INF_019(t *testing.T) {
+	t.Parallel()
+	conPct := `{"Filas":[{"Cobro":{"Esperado":"0","Pct":"0"}}]}`
+	sinPct := `{"Filas":[{"Cobro":{"Esperado":"0","Pct":null}}]}`
+	n := normalizacion{proyectar: true, pctCero: true}
+
+	r := &informeGrabado{}
+	compararNormalizadas(r, n, grabacion{"tablero/hoy": conPct}, grabacion{"tablero/hoy": conPct})
+	require.NotEmpty(t, r.errores, "un Pct no nulo con esperado 0 en la grabación actual debe fallar")
+
+	// Control: el caso permitido (anterior "0", actual null) sigue pasando.
+	r = &informeGrabado{}
+	compararNormalizadas(r, n, grabacion{"tablero/hoy": conPct}, grabacion{"tablero/hoy": sinPct})
+	require.Empty(t, r.errores)
 }

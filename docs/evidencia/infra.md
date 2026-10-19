@@ -914,7 +914,14 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   (`tablero/hoy` y `tablero/semana`), los dos sólo en `Pct` `"0"` → `null` de las 3 filas de la zona
   23301 (`equiv-a/b/c-23301`, `CoberturaTotal` 174): coincide con E-INF-019 en dev (sólo 23301 tiene
   esperado 0 con `pct` no nulo; las otras 22 filas con esperado 0 por periodo ya traían `null`).
-- **Compuerta después:** pendiente (la lanza el coordinador).
+- **Compuerta después (2026-10-19): APTO CON CAMBIOS.** Hueco medido por el revisor: como la
+  normalización anula `Pct` en las DOS grabaciones, un `Pct` no nulo con esperado 0 en la grabación
+  actual pasaba. Arreglo: `compararNormalizadas` exige 0 anulaciones en la grabación actual (en la
+  anterior siguen permitidas, las 6 de 23301). Prueba sin base
+  `TestCompararNormalizadas_PctNoNuloConEsperadoCeroEnDespuesFalla_E_INF_019`: roja antes del
+  arreglo y al revertirlo (`Should NOT be empty`), verde con él; su control (actual `null`) pasa.
+  Arnés completo contra `e1762f5` regrabada en la misma sesión (2026-10-19 06:05–06:08 UTC, dev):
+  0 de 791 distintos, sin y con `EQUIV_ZONAS_EXCLUIDAS=23301`; 6 anulaciones en la anterior, 0 en la actual.
 
 ### E-INF-020 · Semana vencida (> 14 d) fuera del lote del tablero
 
