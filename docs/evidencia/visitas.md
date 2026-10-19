@@ -1816,6 +1816,14 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   (E-VIS-001, `VUC:95`): con ese worker el 409 también suelta la visita; la
   custodia depende de v3 y de `X-Intent-Captured`. La recuperación desde la
   bandeja exige que la oficina cambie el id de la foto antes de reinyectar.
+- **Escritorio (LEÍDO, sin verificar en la pantalla):** en
+  sistema-cobro-web `main` @ `fb8dad4`,
+  `src/modules/failedIntents/domain/entities/Causa.ts:57` pone 422 en
+  `STATUS_DE_CUERPO`, y `visita_imagen_id_de_otra_visita` no está en ninguna
+  lista de códigos (`:34-51`): la fila se clasifica como `cuerpo_ilegible`.
+  Reinyectarla tal cual vuelve a dar el mismo 422 mientras la oficina no
+  cambie el id de la foto, y nada en la pantalla se lo dice. SIN VERIFICAR:
+  cómo se ve esa fila en el escritorio y si la oficina puede cambiar el id.
 
 ---
 
