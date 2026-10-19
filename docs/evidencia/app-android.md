@@ -2024,6 +2024,16 @@ solo aparece como este mismo apuntador).
   exclusiones de preferencias.
 - **Lo usa:** P1 Tarea 15; Q7 de la compuerta de evidencia (`visitas.md`).
 
+#### Adenda 2026-10-18 (respaldo2)
+
+- MEDIDO (dev, emulador API 36, LocalTransport cloud y d2d, sonda de control): con 37db01f4 se restauraban la sesión de Firebase Auth (la app abría con el usuario anterior) y el borrador de venta (lo ofrecía para "continuar"). msp-app-kt a4ec3b44 los excluye y ya no se restauran; control_positivo sí. Se quedan reparaciones, sync_prefs y cliente_sync, que no hacen daño sobre una base vacía. Guarda: ReglasDeRespaldoTest.
+- device_protection.xml se excluyó de forma conservadora (f9b7cf3a; MEDIDO que ya no se restaura en cloud ni en d2d). El salto del bloqueo de dispositivo quedó sin medir.
+- Sin verificar: API < 31, Google Backup real, nombre de sesión prod medido.
+- (2026-10-19) Válvula f4e0becf: tras 3 corridas pospuestas por dinero, la 4ª corre con tope 2; contador en SharedPreferences visitas_barrido_pospuesto; telemetría barrido_pospuesto_seguidas y barrido_por_valvula. MEDIDO en unitarias.
+- Predicado único 0feb72da: FotoQueViaja.viaja (tipo permitido Y archivo) en poda y barrido; visitas.poda.fotos_con_archivo_que_no_viajan.
+- Poda pospuesta 597117de: >900 protegidas -> visitas.poda.pospuesta_protegidas.
+
+
 ### E-APP-074 · `SALDO_REST = SALDO_REST - 0.0` deja el saldo idéntico bit a bit, salvo `-0.0`, que ya entra a Room como `0.0` (H17, §7.2)
 
 - **Nivel:** MEDIDO · **Estado:** VIGENTE
@@ -2355,6 +2365,13 @@ solo aparece como este mismo apuntador).
   la variante devlocal alcanza el API de dev en `10.0.2.2` y podría escribir).
 - **Lo usa:** P1 (visitas); tarea aparte de abono y venta local.
 
+#### Adenda 2026-10-18 (corrección)
+
+- Corrección (msp-app-kt feat/visitas-p1-078b 9163baac): la prueba "cancelada dentro del bloque protegido" falló 1 de 2855. Causa MEDIDA (revisor confirmó leyendo room-ktx 2.6.1 RoomDatabaseExt.kt:99-104 y kotlinx-coroutines 1.8.1): withTransaction corre en un runBlocking hijo del bloque NonCancellable y reanuda antes de terminar; si el bloque acaba primero, withContext vuelve por resumeCancellableWith y lanza la cancelación con la visita ya escrita; el conteo sale 0. Reproducido determinista con UnconfinedTestDispatcher 2/2 rojas (CUENTAS,0,2). Arreglo: guardar ignora sólo la cancelación posterior al fin del bloque; escrituras sin cambio. Prueba "...con la transaccion aun abierta...", roja al revertir.
+- Prueba de la otra cara (86d803f0): una cancelación lanzada dentro del bloque antes de su última línea se propaga y deja 0 de 2; mata los mutantes 'tragar toda cancelación' y 'bandera al inicio del bloque' (1 de 7 roja cada uno).
+- LEÍDO (sin arreglar, dinero, tarea aparte): mismo patrón en RegistroDeAbonoAdapter.kt:203/205 y RegistroDeCondonacion.kt:90-92.
+
+
 ### E-APP-079 · El barrido de la conciliación inversa rescata la foto que entra a una visita ya confirmada (cierra el hallazgo de E-APP-076)
 
 - **Nivel:** MEDIDO (simulación Kotlin con el worker real y Room en memoria; pruebas de unidad y de adaptador) · **Estado:** VIGENTE
@@ -2486,6 +2503,15 @@ solo aparece como este mismo apuntador).
 
 
 ---
+
+#### Adenda 2026-10-18 (t19fix)
+
+- Desde E-VIS-031/032 (0b351bf4) el tope de 7 días ya no decide: fotos_abandonadas pasa a fotos_sin_enviar_viejas (sólo alerta).
+- 435fc409: la inversa no corre con VISITAS_USE_V2=false.
+- 5b8f594d: la poda no borra una visita no resguardada con foto sin subir y archivo local. Cierra R2. R1 ya estaba cerrado.
+- 0c007e66: máx. 10 visitas reabiertas por pasada, de la más vieja a la más nueva, nada mientras haya pagos o ventas por subir. MEDIDO en la sim 2026-10-18: 3 pasadas [10,10,5] para 25; 0 con dinero pendiente.
+- INFERIDO: pagos/cobranza/visitas comparten OkHttp (V2ApiProvider.kt:27-31); el tope y la espera al dinero lo acotan.
+
 
 ## Compuerta previa del 2026-09-23
 
