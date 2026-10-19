@@ -89,7 +89,7 @@ func (w *medWriter) n() int {
 	return w.calls
 }
 
-func medService(t *testing.T, pool *firebird.Pool, w *medWriter) (*cobranzaapp.Service, string) {
+func medService(t *testing.T, pool *firebird.Pool, w cobranzaoutbound.MicrosipPagoWriter) (*cobranzaapp.Service, string) {
 	t.Helper()
 	dir := t.TempDir()
 	fsProv, err := storage.NewFilesystemProvider(dir)
