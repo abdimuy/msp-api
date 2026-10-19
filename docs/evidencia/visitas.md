@@ -1754,8 +1754,8 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 - **Control positivo (rojo al revertir, medido):** 13 mutantes, todos ROJO:
   - la ausencia borra;
   - promesa distinta no detectada; cita distinta no detectada;
-  - relleno que ignora el bloque nulo del servidor (promesa y cita, los dos
-    mutantes que había visto sobrevivir el revisor);
+  - relleno que ignora el bloque nulo del servidor (promesa y cita; al
+    revisor solo le sobrevivió el de la cita);
   - sin NFC; sin tolerancia; impte nulo distinto de 0; fecha con subsegundos;
   - `NewVisita` sin validar bloques; "distinto anula relleno" quitado.
 - **Lo usa:** P2 Tarea 7 (`TestReenvio_BloqueAusenteNoBorra` del servicio) y
