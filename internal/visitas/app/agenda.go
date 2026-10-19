@@ -47,6 +47,9 @@ var ErrAgendaNoConfigurada = apperror.NewInternal(
 const MaxItemsConciliacion = 5000
 
 var (
+	errAgendaZonaInvalida = apperror.NewValidation(
+		"visitas_agenda_zona_invalida", "zona_id debe ser un número positivo",
+	)
 	errAgendaHoyInvalido = apperror.NewValidation(
 		"visitas_agenda_hoy_invalido", "hoy debe ser una fecha aaaa-mm-dd",
 	)
@@ -98,6 +101,9 @@ var _ visitas.AgendaReader = (*Service)(nil)
 func (s *Service) AgendaDeZonaEn(ctx context.Context, zonaID int, hoy string) (AgendaZona, error) {
 	if s.agenda == nil || s.bajada == nil {
 		return AgendaZona{}, ErrAgendaNoConfigurada
+	}
+	if zonaID <= 0 {
+		return AgendaZona{}, errAgendaZonaInvalida.WithField("zona_id", zonaID)
 	}
 	dia, err := s.resolverHoyAgenda(hoy)
 	if err != nil {
@@ -259,6 +265,9 @@ func validarConciliacion(hoy string, items []ItemConciliacion) error {
 func (s *Service) ConciliarAgenda(ctx context.Context, zonaID int, hoy string, items []ItemConciliacion) ([]DiferenciaAgenda, error) {
 	if s.agenda == nil || s.bajada == nil {
 		return nil, ErrAgendaNoConfigurada
+	}
+	if zonaID <= 0 {
+		return nil, errAgendaZonaInvalida.WithField("zona_id", zonaID)
 	}
 	if err := validarConciliacion(hoy, items); err != nil {
 		return nil, err

@@ -59,7 +59,9 @@ func provideVisitasStorage(ventasStorage ventasoutbound.StorageProvider) visitas
 // answer to that rule is to relocate shared infrastructure, not to weaken it.
 //
 // The same repo is the download by zona (P2 Tarea 10): its four channels,
-// the epoch of MSP_CFG_SYNC_EPOCH ('visitas') and V from the config.
+// the epoch of MSP_CFG_SYNC_EPOCH ('visitas') and V from the config. And it
+// is the server agenda's read side (P2 Tarea 11, E-VIS-069), which takes V and
+// the business zone from the download.
 func provideVisitasService(
 	repo visitasoutbound.VisitasRepo,
 	imagenes visitasoutbound.VisitasImagenesRepo,
@@ -75,6 +77,7 @@ func provideVisitasService(
 		visitasapp.WithImagenes(imagenes, storage, tx),
 		visitasapp.WithEventBus(bus),
 		opcionBajadaVisitas(tx, visitasfb.NewSyncEpochRepo(pool), cfg),
+		visitasapp.WithAgenda(tx),
 	)
 }
 

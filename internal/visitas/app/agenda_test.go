@@ -479,3 +479,20 @@ func TestConciliacion_UsaElHoyDelTelefono_EVIS069(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, difs)
 }
+
+// TestAgenda_ZonaInvalidaEs422_EVIS069: una zona ausente o no positiva no se
+// lee como "zona sin compromisos".
+func TestAgenda_ZonaInvalidaEs422_EVIS069(t *testing.T) {
+	t.Parallel()
+	for _, zona := range []int{0, -3} {
+		f := &fakeAgenda{}
+		svc := nuevoServicioAgenda(t, f, ahoraBajada, nil)
+		_, err := svc.AgendaDeZona(context.Background(), zona, "2026-10-18")
+		require.Error(t, err)
+		assert.Equal(t, "visitas_agenda_zona_invalida", codigoDe(t, err))
+		_, err = svc.ConciliarAgenda(context.Background(), zona, "2026-10-18", nil)
+		require.Error(t, err)
+		assert.Equal(t, "visitas_agenda_zona_invalida", codigoDe(t, err))
+		assert.Empty(t, f.llamadas)
+	}
+}

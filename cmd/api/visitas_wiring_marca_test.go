@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abdimuy/msp-api/internal/platform/config"
+	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	visitasfb "github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
@@ -97,4 +99,25 @@ func TestVisitasWiring_BajadaConVDeLaConfiguracionYZonaDelNegocio(t *testing.T) 
 		tieneCfg = tieneCfg || tipo.In(i) == reflect.TypeOf(&config.Config{})
 	}
 	assert.True(t, tienePool && tieneCfg, "provideVisitasService recibe el pool (epoch) y la configuración (V)")
+}
+
+// TestVisitasWiring_AgendaCableadaConElRepo_EVIS069 (P2 Tarea 11): el servicio
+// que arma la composición tiene la agenda cableada al repositorio de
+// Firebird. Sin WithAgenda responde visitas_agenda_no_configurada. Corre
+// contra la base (FB_DATABASE); solo lee una zona vacía.
+func TestVisitasWiring_AgendaCableadaConElRepo_EVIS069(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("FB_DATABASE") == "" {
+		t.Skip("FB_DATABASE no definido")
+	}
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	cfg := &config.Config{}
+	cfg.Visitas.VentanaBajadaDias = 92
+	reloj := relojFijoWiring{t: time.Date(2026, 10, 19, 18, 0, 0, 0, time.UTC)}
+	repo := visitasfb.New(pool, reloj)
+	svc := provideVisitasService(repo, repo, nil, repo, reloj, nil, pool, cfg)
+	got, err := svc.AgendaDeZona(context.Background(), 989898, "")
+	require.NoError(t, err, "la agenda está cableada")
+	assert.NotNil(t, got)
+	assert.Empty(t, got)
 }
