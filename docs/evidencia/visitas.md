@@ -3128,6 +3128,38 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   con 2.5 s de carga simulada antes de soltar T1 → roja (`expected: 1,
   actual: 2`); la nueva con la misma carga → verde; la nueva 10 veces
   seguidas → verde.
+- **Re-revisión de T12 (2026-10-19), tres cambios más:**
+  - **Guardia determinista de I10** (`3a59b4c`):
+    `TestSim_EVIS070_I10ComparaLaVersionVisible` arma a mano una reestampa
+    con el contenido viejo escrita primero y aterrizando después, y un relleno
+    escrito después y aterrizando antes: por versión visible es I10 (roja);
+    por orden de escritura (control en la misma prueba) no se ve. Antes, I10
+    revertido junto con "reestampa al escribir" solo lo cazaba el guion
+    aleatorio 341; quedó congelado como `aleatorio-341` (roja con esa doble
+    reversión, medido). Rojo al revertir solo I10 al orden de escritura: la
+    prueba nueva.
+  - **Empate del modelo de T9** (`c9a0751`): `TestEVIS056_PropiedadNingunaConfirmadaSePierde`
+    fallaba ~1 de 20,000 (desde `191b315`). Caso mínimo de rapid: 10
+    escritores en cero, el 8 con COMMIT que aterriza a los 3N, reestampa y
+    regreso en cero → original y reestampa visibles en el mismo instante y
+    `filaEn` (`marca_segura_test.go`) se quedaba con la original (estampa
+    0, bajo el cursor). **Defecto del modelo, no de producción:** la
+    reestampa real es otra transacción que empieza cuando el COMMIT ya
+    regresó y confirma después, así que la versión visible es la
+    reestampada. El modelo desempata ahora como producción (gana la escrita
+    después). Congelado como
+    `TestEVIS070_ModeloEmpateLaReestampaGanaComoEnProduccion` (roja antes del
+    arreglo: "0008" no visto); 100,000 casos de rapid verdes después.
+  - **`TestE2E_EVIS013_CommitTardioSeEntrega`** (`4d9c92f`): el mismo reloj de
+    barrera de `bb49682` para escritor y lector; T1 queda inactiva N/4 de ese
+    reloj y la marca deja pasar a T2 solo cuando la prueba avanza N + 1 s.
+    La versión anterior con 2.5 s de carga simulada → roja (`expected: 1,
+    actual: 2`); la nueva con la misma carga → verde.
+  - `-race -count=200` de las pruebas cambiadas (I10, semilla 341, empate del
+    modelo, la propiedad de T9, las dos de E-VIS-013 con base): **todas
+    verdes**. Suite en `4d9c92f` con `go clean -testcache`: lint 0, `-race
+    -short` verde, integración 3 veces → **1,094 PASS, 2 SKIP, 1 FAIL** (la
+    roja previa de las 200,000 filas); residuo 0.
 - **Exploración con rapid:** `-rapid.checks=20000 -rapid.steps=200` dos veces
   (2026-10-19): la primera encontró la semilla de rapid de arriba; la segunda,
   con el verificador corregido, **20,000 casos verdes** (1,614 s).
