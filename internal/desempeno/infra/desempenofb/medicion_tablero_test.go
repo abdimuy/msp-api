@@ -159,6 +159,27 @@ func (r actividadesMedidas) ActividadesZonas(ctx context.Context, cs []outbound.
 	return out, err
 }
 
+func (r actividadesMedidas) ActividadesZonasDe(
+	ctx context.Context, cs []outbound.ConsultaActividades, reg outbound.Registradores,
+) ([][]domain.Actividad, error) {
+	var out [][]domain.Actividad
+	nombre := fmt.Sprintf("ultimo mov. (%d ventanas, %s)", len(cs), ahoraMenos(cs))
+	err := r.c.medir(nombre, func() int { return contarFilas(out) }, func() error {
+		var err error
+		out, err = r.ActividadesRepo.ActividadesZonasDe(ctx, cs, reg)
+		return err
+	})
+	return out, err
+}
+
+// ahoraMenos rotula la etapa de último movimiento por su largo (hasta − desde).
+func ahoraMenos(cs []outbound.ConsultaActividades) string {
+	if len(cs) == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f d", cs[0].Hasta.Sub(cs[0].Desde).Hours()/24)
+}
+
 type cuentasMedidas struct {
 	*CuentasRepo
 	c *cronometro
@@ -240,6 +261,27 @@ WHERE p.FECHA >= ? AND p.FECHA <= ? AND p.ZONA_CLIENTE_ID IS NOT NULL GROUP BY 1
 	return zs
 }
 
+// cobradorMasActivoPorZona: por zona, el COBRADOR_ID con más visitas en el rango.
+func cobradorMasActivoPorZona(t *testing.T, pool *firebird.Pool, desde, hasta time.Time) map[int]int {
+	t.Helper()
+	rows, err := pool.QueryContext(context.Background(), `
+SELECT v.ZONA_CLIENTE_ID, v.COBRADOR_ID, COUNT(*) FROM MSP_VISITAS v
+WHERE v.FECHA >= ? AND v.FECHA <= ? AND v.COBRADOR_ID > 0 AND v.ZONA_CLIENTE_ID IS NOT NULL
+GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2`, firebird.ToWallClock(desde), firebird.ToWallClock(hasta))
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	out := map[int]int{}
+	for rows.Next() {
+		var z, c, n int
+		require.NoError(t, rows.Scan(&z, &c, &n))
+		if _, ok := out[z]; !ok {
+			out[z] = c
+		}
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
 type escenarioMed struct {
 	c   *cronometro
 	us  []domain.UsuarioCobranza
@@ -256,8 +298,27 @@ func armarEscenarioMed(t *testing.T) escenarioMed {
 	}
 	pool := poolContador(t)
 	c := &cronometro{}
-	inicio := medAhora.Add(-6 * 24 * time.Hour)
-	zonas := zonasConPagos(t, pool, inicio, medAhora)
+	ahora := medAhora
+	if v := os.Getenv("MEDIR_AHORA"); v != "" {
+		// E-INF-023: otro reloj (RFC3339), p. ej. un lunes a primera hora.
+		var err error
+		ahora, err = time.Parse(time.RFC3339, v)
+		require.NoError(t, err, "MEDIR_AHORA")
+	}
+	inicio := ahora.Add(-6 * 24 * time.Hour)
+	zonas := zonasConPagos(t, pool, inicio, ahora)
+	if v := os.Getenv("MEDIR_INICIO_HACE_HORAS"); v != "" {
+		// E-INF-023 "inicio de semana": la semana empezó hace pocas horas, así
+		// que casi nadie tiene actividad propia en su ventana.
+		var h int
+		_, _ = fmt.Sscanf(v, "%d", &h)
+		inicio = ahora.Add(-time.Duration(h) * time.Hour)
+	}
+	if os.Getenv("MEDIR_ZONA_GRANDE") != "" {
+		// E-INF-023: los usuarios en la zona con más pagos de la semana, el peor
+		// caso de la lectura de último movimiento (una ventana de 92 días de ella).
+		zonas = zonas[:1]
+	}
 	n := 55
 	if v := os.Getenv("MEDIR_USUARIOS"); v != "" {
 		_, _ = fmt.Sscanf(v, "%d", &n)
@@ -272,6 +333,20 @@ func armarEscenarioMed(t *testing.T) escenarioMed {
 			ZonaID: z, ZonaNombre: fmt.Sprintf("ZONA %d", z), InicioSemana: &ini,
 		})
 	}
+	if os.Getenv("MEDIR_COBRADORES_REALES") != "" {
+		// E-INF-023: cada usuario con el COBRADOR_ID que más visitas registró en
+		// su zona en los 14 días del reloj (usuarios activos de verdad); los de
+		// zonas sin visitas conservan el sintético.
+		reales := cobradorMasActivoPorZona(t, pool, ahora.Add(-14*24*time.Hour), ahora)
+		n := 0
+		for i := range us {
+			if c, ok := reales[us[i].ZonaID]; ok {
+				us[i].CobradorID = c
+				n++
+			}
+		}
+		t.Logf("cobradores reales: %d de %d usuarios", n, len(us))
+	}
 	if os.Getenv("MEDIR_GRUPOS") != "" {
 		// Peor caso: cada usuario con su propio inicio, a 25 h del anterior
 		// (más allá de la tolerancia de agrupación): un grupo por zona.
@@ -283,15 +358,23 @@ func armarEscenarioMed(t *testing.T) escenarioMed {
 	if os.Getenv("MEDIR_UNO_VIEJO") != "" {
 		// Un usuario con la semana de hace 30 días: no debe ensanchar la
 		// lectura de las demás zonas.
-		viejo := medAhora.Add(-30 * 24 * time.Hour)
+		viejo := ahora.Add(-30 * 24 * time.Hour)
 		us[0].InicioSemana = &viejo
+	}
+	if os.Getenv("MEDIR_TODOS_VIEJOS") != "" {
+		// E-INF-023: toda la flota con la semana de hace 338 días (spec §8.4).
+		viejo := ahora.Add(-338 * 24 * time.Hour)
+		for i := range us {
+			v := viejo
+			us[i].InicioSemana = &v
+		}
 	}
 	rutasSvc := rutasapp.NewService(rutasfb.NewRutasRepo(pool), rutasfb.NewCobranzaRepo(pool), nil)
 	usu := usuariosMedidos{UsuariosCobranza: desempenoclients.NewRutasUsuariosClient(lectorMed{rutasSvc}), us: us, c: c}
 	svc := desempenoapp.NewService(usu, actividadesMedidas{NewActividadesRepo(pool), c},
-		cuentasMedidas{NewCuentasRepo(pool), c}, relojMed{medAhora}, firebird.BusinessTZ())
+		cuentasMedidas{NewCuentasRepo(pool), c}, relojMed{ahora}, firebird.BusinessTZ())
 	t.Logf("escenario: %d usuarios en %d zonas, inicio=%s ahora=%s",
-		len(us), len(zonas), inicio.Format(time.RFC3339), medAhora.Format(time.RFC3339))
+		len(us), len(zonas), inicio.Format(time.RFC3339), ahora.Format(time.RFC3339))
 	return escenarioMed{c: c, us: us, svc: svc}
 }
 
@@ -303,11 +386,42 @@ func TestMedirTablero(t *testing.T) {
 	for _, corrida := range []string{"1", "2"} {
 		for _, periodo := range []string{"hoy", "semana"} {
 			s0, t0 := sentencias.Load(), time.Now()
-			tab, err := e.svc.Tablero(ctx, desempenoapp.TableroInput{Periodo: periodo})
+			tab, err := e.svc.Tablero(ctx, desempenoapp.TableroInput{Periodo: periodo, Contrato: os.Getenv("MEDIR_CONTRATO")})
 			require.NoError(t, err)
 			e.c.informe(t, fmt.Sprintf("Tablero periodo=%s corrida=%s filas=%d", periodo, corrida, len(tab.Filas)),
 				time.Since(t0), sentencias.Load()-s0)
 		}
+	}
+}
+
+// TestMedirUltimoMovimientoLote (E-INF-020, E-INF-023, contrato §8): el lote
+// GET /desempeno/ultimo-movimiento con los uids de todo el escenario (hasta
+// 55; con MEDIR_TODOS_VIEJOS, todos vencidos), dos corridas (frío/tibio), con
+// tiempo, sentencias y lecturas por etapa. MEDIR_LOTE_USUARIOS acota cuántos
+// uids se piden.
+func TestMedirUltimoMovimientoLote_E_INF_023(t *testing.T) {
+	e := armarEscenarioMed(t)
+	n := len(e.us)
+	if v := os.Getenv("MEDIR_LOTE_USUARIOS"); v != "" {
+		_, _ = fmt.Sscanf(v, "%d", &n)
+	}
+	uids := make([]string, 0, n)
+	for _, u := range e.us[:n] {
+		uids = append(uids, u.UID)
+	}
+	ctx := context.Background()
+	for _, corrida := range []string{"1", "2"} {
+		s0, t0 := sentencias.Load(), time.Now()
+		v, err := e.svc.UltimosMovimientos(ctx, desempenoapp.UltimosMovimientosInput{Contrato: "2.2", UIDs: strings.Join(uids, ",")})
+		require.NoError(t, err)
+		con := 0
+		for _, u := range v.Usuarios {
+			if u.UltimoMovimiento != nil {
+				con++
+			}
+		}
+		e.c.informe(t, fmt.Sprintf("Lote corrida=%s uids=%d salen=%d con_movimiento=%d", corrida, len(uids), len(v.Usuarios), con),
+			time.Since(t0), sentencias.Load()-s0)
 	}
 }
 
@@ -411,7 +525,7 @@ func TestMedirLoteParalelo(t *testing.T) {
 			leerTodo(false).Round(time.Millisecond), leerTodo(true).Round(time.Millisecond))
 	}
 	grupos, hasta := cubrirConsultas(acts)
-	for i, ls := range lecturasActividades(grupos, hasta) {
+	for i, ls := range lecturasActividades(grupos, hasta, nil) {
 		t0, n := time.Now(), 0
 		for _, l := range ls {
 			filas, err := leer(ctx, pool, l.sql, l.args, l.scan)

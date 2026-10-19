@@ -1,0 +1,11 @@
+{
+  "title": "Conflict",
+  "status": 409,
+  "detail": "el inicio de semana del usuario tiene más de 14 días",
+  "errors": [
+    {
+      "message": "code=desempeno_semana_vencida"
+    }
+  ]
+}
+

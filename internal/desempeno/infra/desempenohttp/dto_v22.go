@@ -75,3 +75,100 @@ type TableroV22DTO struct {
 	Eje        EjeDTO                 `json:"eje"`
 	Usuarios   []UsuarioTableroV22DTO `json:"usuarios"`
 }
+
+// UsuarioV22DTO — GET /desempeno/usuarios/{uid}?contrato=2.2 (contrato §8).
+type UsuarioV22DTO struct {
+	GeneradoAt      string               `json:"generado_at"`
+	Hoy             string               `json:"hoy"`
+	Periodo         string               `json:"periodo"`
+	PausaMin        int                  `json:"pausa_min"`
+	Eje             EjeDTO               `json:"eje"`
+	Usuario         UsuarioTableroV22DTO `json:"usuario"`
+	InicioSemanaDia *string              `json:"inicio_semana_dia"`
+	DiasNavegables  []string             `json:"dias_navegables"`
+}
+
+// HorarioDTO — eco del horario de la consulta (jornada v2.2).
+type HorarioDTO struct {
+	DesdeHora string `json:"desde_hora"`
+	HastaHora string `json:"hasta_hora"`
+}
+
+// ResumenJornadaV22DTO — el resumen v2.1 con condonaciones {n, importe}.
+type ResumenJornadaV22DTO struct {
+	PrimeraActividad *string          `json:"primera_actividad"`
+	UltimaActividad  *string          `json:"ultima_actividad"`
+	MinutosActivos   int              `json:"minutos_activos"`
+	Pausas           PausasResumenDTO `json:"pausas"`
+	Pagos            ConteoImporteDTO `json:"pagos"`
+	Visitas          int              `json:"visitas"`
+	Condonaciones    ConteoImporteDTO `json:"condonaciones"`
+	Clientes         int              `json:"clientes"`
+}
+
+// JornadaV22DTO — jornada con hoy, eje y horario.
+type JornadaV22DTO struct {
+	UID         string               `json:"uid"`
+	Fecha       string               `json:"fecha"`
+	Hoy         string               `json:"hoy"`
+	PausaMin    int                  `json:"pausa_min"`
+	GeneradoAt  string               `json:"generado_at"`
+	Eje         EjeDTO               `json:"eje"`
+	Horario     *HorarioDTO          `json:"horario"`
+	Actividades []ActividadDTO       `json:"actividades"`
+	Linea       LineaDelDiaDTO       `json:"linea"`
+	Senales     []SenalDTO           `json:"senales"`
+	Resumen     ResumenJornadaV22DTO `json:"resumen"`
+}
+
+// ConteosColumnasDTO — conteos de cuentas v2.2 (E-INF-018).
+type ConteosColumnasDTO struct {
+	PorVisitar int `json:"por_visitar"`
+	NoPaga     int `json:"no_paga"`
+	Pagados    int `json:"pagados"`
+	SinNada    int `json:"sin_nada"`
+	Total      int `json:"total"`
+}
+
+// CuentaV22DTO — CuentaDTO con columna (nunca null) en lugar de segmento.
+type CuentaV22DTO struct {
+	VentaID         int                 `json:"venta_id"`
+	DoctoPVID       *int                `json:"docto_pv_id"`
+	Folio           *string             `json:"folio"`
+	ClienteID       int                 `json:"cliente_id"`
+	ClienteNombre   string              `json:"cliente_nombre"`
+	Producto        *string             `json:"producto"`
+	Estado          string              `json:"estado"`
+	Trato           string              `json:"trato"`
+	Etiqueta        string              `json:"etiqueta"`
+	Detalle         string              `json:"detalle"`
+	Columna         string              `json:"columna"`
+	ConAlgo         bool                `json:"con_algo"`
+	DeterminadoPor  *string             `json:"determinado_por"`
+	UltimaActividad *ActividadCuentaDTO `json:"ultima_actividad"`
+	Saldo           string              `json:"saldo"`
+	Parcialidad     string              `json:"parcialidad"`
+	AbonoSemana     string              `json:"abono_semana"`
+	NumAtrasos      int                 `json:"num_atrasos"`
+	Nueva           bool                `json:"nueva"`
+}
+
+// CuentasV22DTO — GET /desempeno/usuarios/{uid}/cuentas?contrato=2.2.
+type CuentasV22DTO struct {
+	InicioSemana string             `json:"inicio_semana"`
+	Conteos      ConteosColumnasDTO `json:"conteos"`
+	Cuentas      []CuentaV22DTO     `json:"cuentas"`
+}
+
+// UltimoMovimientoUsuarioDTO — un elemento del lote; ultimo_movimiento null =
+// sin movimiento en 92 días (contrato §8, E-INF-023).
+type UltimoMovimientoUsuarioDTO struct {
+	UID              string         `json:"uid"`
+	UltimoMovimiento *MovimientoDTO `json:"ultimo_movimiento"`
+}
+
+// UltimosMovimientosDTO — GET /desempeno/ultimo-movimiento?contrato=2.2&uids=….
+type UltimosMovimientosDTO struct {
+	GeneradoAt string                       `json:"generado_at"`
+	Usuarios   []UltimoMovimientoUsuarioDTO `json:"usuarios"`
+}

@@ -34,7 +34,7 @@ una prueba está configurada de una forma rara, o desde el mensaje del commit:
 Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
 refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
-**Siguiente identificador libre: `E-INF-024`.** (E-INF-017 lo usa `fix/precios-orden-contado`; E-INF-023 está reservado al plan `2026-10-16-desempeno-pulido-2`.)
+**Siguiente identificador libre: `E-INF-024`.** (E-INF-017 lo usa `fix/precios-orden-contado`; E-INF-023 la toma la Tarea 12 del plan `2026-10-16-desempeno-pulido-2`.)
 
 ---
 
@@ -894,8 +894,27 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   COBRADOR_ID real que más visitas registró en su zona en esos 14 días) con
   **649** puntos propios — control positivo: el contador sí ve actividad
   propia cuando la hay. 53 no vencidos.
-- **Producción:** pendiente.
-- **Compuerta antes:** pendiente (Tarea 3).
+- **Producción:** no requerida (decisión del dueño 2026-10-17: presentación, no mueve dinero).
+- **Compuerta antes:** sustituida por esa misma decisión (basta la medición de dev). El caso
+  que la compuerta vigilaba —vencidos CON actividad propia— existe en dev
+  (`med-01`, 649 puntos), y por eso el cambio de la Tarea 12 NO descarta a esos usuarios: su
+  fila sale vacía y marcada, y su actividad se consulta aparte (`ultimo_movimiento`).
+- **Cambio (Tarea 12, 2026-10-17):** en v2.2 el usuario con `SemanaVencidaEn(ahora)`
+  no entra a ninguna lectura del lote (`app/tablero.go`, `vencidaFueraDelLote`); su fila
+  sale `configurado = true`, `semana_vencida = true`, sin líneas ni cobro. v2.1 no cambia
+  (se sigue calculando completa, costo aceptado, spec §6.1).
+- **Prueba roja/verde (MEDIDO 2026-10-17, unitaria, dev):**
+  `TestTablero_V22_SemanaVencidaFueraDelLote_E_INF_020`,
+  `TestTablero_V22_VencidoEnZonaCompartidaNoTocaAlVigente_E_INF_020` y
+  `TestTablero_V22_BordeDe14Dias_E_INF_020`. Al hacer que `vencidaFueraDelLote` devuelva
+  siempre `false` las tres se ponen rojas; restaurado, verdes.
+- **Consumidores (LEÍDO, `grep -rn --include='*.go' -E 'SemanaVencida\b|SemanaVencidaEn|vencidaFueraDelLote' internal cmd`,
+  excluidas las pruebas; control positivo: el mismo grep encuentra los 3 sitios de
+  `domain/semana_vencida.go` que ya existían antes de la tarea):**
+  `app/tablero.go` (los dos usos de la tarea: `semanasDelTablero` y `filaTablero`),
+  `desempenohttp/mapper_v22.go:36` y `dto_v22.go:64` (sólo mapean el campo),
+  `domain/semana_vencida.go:29` (`DiasNavegables`, no tocado). Jornada, Actividad y Cuentas de un
+  usuario vencido NO cambian en esta tarea (otras tareas del plan).
 
 ### E-INF-021 · Cobrado sobre ventanas de varios días
 
@@ -957,3 +976,331 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   INFERIDA hasta la corrida del dueño; si el control no cuadra, no se concluye
   nada.
 - **Ningún cambio de código** sale de esta medición.
+
+### E-INF-023 · Último movimiento (92 d) y tablero con la flota vencida
+
+- **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: presentación, no
+  mueve dinero; la compuerta T3/M6 queda sustituida por la medición de dev) · **Estado:** VIGENTE
+  · **[SUSTITUIDO 2026-10-18 por la decisión del coordinador, ver "Tablero a 7 días, ficha y lote"]
+  Pendiente de decisión del dueño:** el criterio "±20 % de v2.1" NO se cumple (ver "Costo con
+  etapas", 2026-10-18); ningún índice lo resuelve sin cambiar la consulta compartida (ver "Índice,
+  re-evaluado"). · **Vigente:** el tablero mira 7 días; la ficha y el lote nuevo, 92 (contrato §8).
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Qué cambia (Tarea 12, spec `2026-10-14-desempeno-contratos.md` §8):** `ultimo_movimiento` del
+  tablero v2.2 = la actividad más reciente que el usuario registró en los últimos 92 días
+  (`RangoMaximo`); `null` si no hay. Sale de la ventana ya leída cuando hay una propia (semana; en
+  hoy, la de hoy y si no la de la semana) y, para el resto, de UNA llamada por lote a
+  `MovimientosRepo.MovimientosRecientes` (`desempenofb/movimientos_repo.go`). Si el repositorio no
+  la implementa el tablero falla con `ErrLoteIncompleto` (nunca degrada en silencio).
+- **[SUSTITUIDO 2026-10-18 por "Etapas y filtro por registradores", abajo: la igualdad
+  estructural se conserva, el costo de leer 92 días por zona no] DISEÑO (2026-10-18, decidido por el dueño tras la segunda re-revisión):**
+  `ultimo_movimiento` sale de la MISMA consulta que Actividad, por construcción. Para quien no
+  trae una propia en su ventana (vencidos y quien no hizo nada en su periodo) el servicio hace UNA
+  lectura en lote de `ActividadesZona` sobre `[ahora − 92 d, ahora]` por zona distinta
+  (`app/movimientos.go`) y toma el primer item atribuido (`Completar` + `RegistradaPor`) tras el
+  orden de Actividad. Se eliminaron `MovimientosRepo`, `MovimientosRecientes`, el retroceso por
+  capturas y el respaldo: no hay una segunda implementación de visibilidad, hora, id ni zona, así
+  que la igualdad con Actividad es estructural y la propiedad solo la confirma.
+  Motivo: la segunda re-revisión midió que el filtro por `CARGO_DOCTO_CC_ID` perdía las capturas
+  con cargo NULL (87,938 de 87,938 en dev), que la prueba F tenía las capturas ajenas MÁS ANTIGUAS
+  que la válida, y que quitar `OrdenarActividades` o cambiar `visibleDe` a "la primera" no ponía
+  nada rojo.
+- **Costo del diseño sin etapas (MEDIDO 2026-10-18, dev, reloj 18-feb-2026, 55 usuarios sintéticos
+  sin actividad propia, servicio, tibio):**
+
+  | Escenario | v2.1 | v2.2 | v2.2, 55 vencidos |
+  |---|---|---|---|
+  | zona más grande (1 zona) | 0.13–0.27 s | 0.62–0.89 s | 0.46–0.53 s |
+  | 44 zonas (peor caso) | 2.3–2.9 s | **19–28 s** | 12–14 s |
+
+  En la zona más grande la lectura de 92 días añade ~0.5 s. En el peor caso (55 usuarios en 44
+  zonas distintas, ninguno con actividad propia) son 44 ventanas de 92 días: **8–10 veces v2.1**
+  y mucho más que el diseño anterior (0.3 s). Mejora contra el tablero v2.1 con la flota vencida
+  (67–72 s, 20.9 MB) pero NO cumple "dentro de ±20 % de v2.1". En producción el costo depende de
+  cuántas zonas distintas tengan usuarios sin actividad propia en su ventana: INFERIDO, no medido.
+- **Pruebas del diseño vigente, rojas al revertir (MEDIDO 2026-10-18):** el falso del repositorio
+  devuelve en orden descendente, como el real (`fakeActividades.descendente`).
+  `TestTablero_V22_UltimoMovimientoOrdenaComoActividad_E_INF_020`: sin `OrdenarActividades` roja;
+  `ultimoDe` tomando la primera, roja (también `…UltimoMovimiento_E_INF_020`);
+  `Desde` a 30 d, rojas 4; sin `RegistradaPor`, roja `…SeAtribuyePorUsuario…`; una ventana por
+  usuario en vez de por zona, roja por la misma prueba (`lotes[1]` con 1 consulta). Integración
+  (rollback) `TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023`: igualdad con
+  `svc.Actividad(uid)` y el id esperado de 8 casos sembrados (abono cancelado, otra zona, F con
+  260 capturas ajenas MÁS RECIENTES que la válida, abono con fecha distinta a la captura, captura
+  aplicada con cargo NULL más una invisible reciente); sin `RegistradaPor`, con la primera en
+  lugar de la última, o sin ordenar, roja.
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Diseño del repositorio, por la cifra (reescrito tras la revisión independiente, 2026-10-17):**
+  - Versión 1: traía todas las filas de 92 días y se quedaba con la última de cada usuario:
+    **1.5 s tibio y 56,979 filas** para 39 cobradores reales (MEDIDO).
+  - Versión 2 (dos pasos con `IN (?,…)` de claves en el paso 1): 39 filas, **0.93 s frío / 1.09 s
+    tibio** con 39 cobradores y 0.45 s con 5; el costo crecía con la lista `IN`.
+    En el tablero sumaba 1.6–2.1 s a v2.2 (MEDIDO).
+  - **Versión vigente:** el paso 1 ya no lleva `IN` de claves: UNA sentencia de pagos
+    (`GROUP BY pr.COBRADOR_ID, pr.CREATED_BY`, sin JOIN) y UNA de visitas
+    (`GROUP BY COBRADOR_ID, ZONA_CLIENTE_ID`) sobre el rango completo; las claves se filtran
+    en Go y `CREATED_BY → FIREBASE_UID` sale de una lectura de `MSP_USUARIOS`. Después, las
+    filas con la fecha máxima exacta y la validación de los candidatos (siguiente punto).
+    **MEDIDO 2026-10-17, dev, `TestMedirUltimoMovimiento`:** 39 cobradores reales 0.37 s frío /
+    0.34 s tibio, 5 cobradores 0.34 / 0.35 s (4 sentencias): **el costo ya no depende del número de
+    claves**. La cifra por sentencia que se había anotado (0.11–0.29 s en `isql` para
+    sentencias de 2 claves) NO es válida para la lista completa: dependía del tamaño del `IN`.
+    En `isql`: contar las 84,680 capturas del rango 0.17–0.22 s, las visitas 0.11 s.
+  - Control positivo de la rama de visitas: 39 de 39 cobradores con visitas reales devuelven
+    fila. **La rama de pagos NO tiene control positivo con datos reales en dev:** las 84,680
+    capturas del rango tienen `CREATED_BY` y `COBRADOR_ID` nulos (MEDIDO con `isql`), así que
+    ningún usuario real casa con ellas. Su control es el sembrado en transacción con rollback
+    (`TestMovimientosRecientes_VisibleComoActividad_E_INF_023`).
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Defecto de visibilidad (MEDIDO por la prueba, 2026-10-17):** la versión 1 y 2 contaban
+  capturas cuyo abono está cancelado, que Actividad no muestra (el revisor midió 2,877 de 87,936
+  capturas en dev; yo NO reproduje esa cifra con mi consulta —2 con `IMPORTES_DOCTOS_CC.CANCELADO='S'`
+  unidas por `DOCTO_CC_ID` en el rango del reloj— así que esa cifra queda como del revisor). La
+  prueba de integración siembra una captura reciente con abono `CANCELADO='S'` y una visita
+  anterior válida: la versión anterior devolvía la captura, la actual la visita.
+  **Regla vigente:** `ultimo_movimiento` es la primera fila que `Actividad(uid)` mostraría en
+  [ahora − 92 d, ahora]: se valida SÓLO el candidato con las mismas sentencias de Actividad
+  (`queryPagosAplicados` por `IMPTE_DOCTO_CC_ID`, resuelto por `IMPORTES_DOCTOS_CC` en las
+  capturas viejas ligadas sólo por `DOCTO_CC_ID`; `queryPagosPendientes` por `pr.ID`), de modo
+  que cuentan la visibilidad (abono vivo, concepto 87327/27969, o `ESTADO='P'` sin abono vivo),
+  el id (`pago:<impte>`), la `MIN(pr.ID)` y la zona. Si el candidato no es visible se retrocede
+  en lotes de 50 con cursor (FECHA, ID) (los empates no se saltan) y con el filtro de zona en la
+  propia sentencia de candidatos (`EXISTS … MSP_SALDOS_VENTAS … ZONA_CLIENTE_ID`: las capturas de
+  otra zona nunca ocupan el lote). Tras **4 vueltas** se cae a la lectura de Actividad de la zona
+  (`fallbackActividad`, la definición misma) con un `slog.Warn`; nunca se devuelve vacío si
+  Actividad tiene un item (la versión anterior sí: MEDIDO por el revisor con 260 capturas
+  invisibles posteriores). INFERIDO: que la zona del abono (`p.ZONA_CLIENTE_ID`) coincide con la del
+  saldo del cargo de la captura; el filtro de zona del SQL se apoya en eso (la validación posterior
+  usa la zona real, así que un desacuerdo sólo cuesta el respaldo, no un resultado distinto).
+  Entre las visibles de un lote gana la de (hora, id) mayor de Actividad, no la de FECHA mayor.
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Plan de las sentencias (MEDIDO, `isql` `SET PLANONLY ON`, 2026-10-17; de la versión 2, con
+  `IN`):** pagos `PLAN JOIN (PR INDEX (IDX_MSP_PAGOS_RECIBIDOS), U INDEX (PK_MSP_USUARIOS))`;
+  visitas `PLAN (V INDEX (IDX_MSP_VISITAS))`; ninguna `NATURAL`. Los `GROUP BY` vigentes
+  recorren el mismo rango por el mismo índice de fecha; su plan exacto no se volvió a obtener.
+- **[REFUTADA 2026-10-18: contradecía la línea "Pendiente de decisión" de arriba y sus cifras son
+  de la versión 3 del repositorio, eliminada; la volvería cierta un diseño que vuelva a costar
+  ≤ 0.4 s sin índice, medido] Índice (Paso 6 del plan) — NO se creó, y no hace falta:** con la reescritura el costo
+  medido es 0.34–0.37 s y ya no crece con las claves; el índice `(COBRADOR_ID, FECHA)` sólo
+  ayudaba al `IN` por clave que se eliminó. Además dev es de solo lectura para esta tarea y
+  su efecto no se puede medir sin crearlo. No existe `000067`.
+- **[REFUTADA 2026-10-18 como cifra del diseño actual: la tabla y el párrafo que la sigue son de
+  las versiones 2 y 3 del repositorio (`MovimientosRepo`), que ya no existen; la volvería cierta
+  repetir `TestMedirTablero`/`TestMedirTableroTamano_E_INF_023` con el código vigente. El control
+  positivo v2.1 con vencidos (67–72 s, 20.9 MB) no depende del diseño y sigue valiendo] Tablero con la flota vencida (spec §8.4), MEDIDO 2026-10-17, dev, reloj 18-feb-2026 20:00
+  CDMX, 55 usuarios sintéticos (sin actividad propia) en 44 zonas, vía `TestMedirTablero` (servicio,
+  sentencias) y `TestMedirTableroTamano_E_INF_023` (HTTP, bytes):**
+
+  | Escenario | Servicio (hoy / semana, tibio) | Sentencias | HTTP semana: tiempo / bytes |
+  |---|---|---|---|
+  | v2.1, ninguno vencido | 1.5 s / 1.7 s | 6 | 5.5 s / 651,836 |
+  | v2.2, ninguno vencido | 3.9 s / 3.8 s | 9 | 7.2 s / 413,513 |
+  | v2.1, 55 vencidos (338 d) | 72.4 s / 67.1 s | 6 | 69.8 s / **20,907,473** |
+  | v2.2, 55 vencidos (338 d) | 1.5 s / 1.6 s | 3 | 1.9 s / **51,353** |
+
+  **Tras la reescritura del repositorio (MEDIDO 2026-10-17, servicio, tibio, corridas limpias):**
+  v2.1 sin vencidos 1.38–1.42 s (6 sentencias); v2.2 sin vencidos 1.70–1.78 s hoy y 1.70–2.39 s
+  semana (9 sentencias): **+25–28 % sobre v2.1 en las corridas limpias, por lo que el criterio
+  "dentro de ±20 % de v2.1" NO queda cumplido**; es el peor caso (los 55 sintéticos no tienen
+  actividad propia y todos pasan por la lectura, ~0.35 s) y una corrida con la máquina cargada
+  (3.6–5.5 s en v2.1 y 3.9–4.8 s en v2.2) se descarta. v2.2 con 55 vencidos: 0.31–0.40 s,
+  3 sentencias. Las cifras de la tabla de arriba son de la versión 2 del repositorio.
+
+  Control positivo (v2.1 con vencidos): reproduce el orden de magnitud del spec (44 s / 16.7 MB;
+  aquí 67–72 s y 20.9 MB). **El criterio "v2.2 con vencidos ±20 % de v2.2 sin vencidos" NO se
+  cumple en el sentido literal: cuesta mucho MENOS (1.5 s contra 3.9 s).** La diferencia es
+  de la propia medición: los 55 sintéticos no tienen actividad propia, así que en "v2.2 sin
+  vencidos" los 55 pasan por la lectura de último movimiento (+2.1 s, +3 sentencias); en producción
+  sólo la pagan quienes no hicieron nada en su ventana. Esa suposición queda INFERIDA hasta medir
+  producción (o dev con cobradores reales).
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Prueba roja/verde (MEDIDO 2026-10-17, unitarias, dev), cada una revirtiendo una pieza:**
+  sin el salto de vencidos: `…SemanaVencidaFueraDelLote`, `…ZonaCompartida…` y `…BordeDe14Dias…`
+  rojas; sin el atajo de la ventana (`ultimoDe` siempre `nil`): `TestTablero_V22_UltimoMovimiento_E_INF_020`
+  y `…EnHoySaleDeLaSemana…` rojas; sin el respaldo de la semana en hoy: `…EnHoySaleDeLaSemana…` roja;
+  con `Desde` a 30 d en vez de 92: `…UltimoMovimiento…` y `…SemanaVencidaFueraDelLote…` rojas;
+  sin `RegistradaPor` en la asignación: `…SeAtribuyePorUsuario…` roja; sin `OrdenarActividades`
+  o sin la inversión en `app/movimientos.go`: `TestTablero_V22_UltimoMovimientoOrdenaComoActividad_E_INF_020`
+  roja (repositorio que devuelve en orden ascendente y empate de hora). Restaurado: verdes.
+  Integración (rollback): `TestMovimientosRecientes_VisibleComoActividad_E_INF_023` y la propiedad
+  `TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023` (9 usuarios sembrados: abono cancelado,
+  retroceso, otra zona, 260 capturas posteriores de otra zona, 55 empates de fecha, 260 invisibles
+  de su zona que agotan el tope, y un abono cuya fecha contradice la de su captura). Rojas al
+  revertir, cada una: sin respaldo con Actividad → caso H; sin respaldo y sin filtro de zona en
+  SQL → caso F (con respaldo, F pasa por él: el filtro de zona se ve en el costo, no en el
+  resultado); cursor sólo por fecha → caso G; sin validar visibilidad, sin zona en la validación,
+  sin retroceso → casos A, E y D.
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Abono con fecha distinta a la de su captura (caso I):** MEDIDO en el sembrado: la propiedad
+  contra Actividad da el mismo id con la captura de `pr.FECHA` mayor aunque su abono sea de un
+  día antes, es decir, Actividad ordena ese pago por la fecha de la captura. Sólo se probó con
+  fechas de abono a nivel de día; con otras combinaciones en producción queda no verificado.
+- **[REFUTADA 2026-10-18 por la segunda re-revisión independiente; sustituida por el diseño vigente de abajo] Costo con los candidatos filtrados (MEDIDO 2026-10-17, dev, máquina con ruido):**
+  `TestMedirUltimoMovimiento` 0.35–0.40 s (4 sentencias, sin retrocesos) con 39 o 5 cobradores. En
+  dev no hay cobradores con pagos propios (capturas con `CREATED_BY`/`COBRADOR_ID` nulos), así que
+  el costo de la rama de pagos con retrocesos y con respaldo (de 2 a 3 sentencias más hasta 4
+  vueltas por usuario, y una lectura de zona en el respaldo) queda **INFERIDO**; lo volvería MEDIDO
+  una corrida con cobradores reales con capturas propias. Tablero tibio: v2.1 1.8–2.5 s contra v2.2
+  1.95–2.4 s en esta tanda (dos tandas con máquina cargada; la anterior limpia dio 1.4 s contra
+  1.7 s): el criterio ±20 % sigue sin quedar MEDIDO a favor.
+- **[REFUTADA 2026-10-18: cita `MovimientosRepo`, `movimientos_repo.go` y un cableado que exige
+  `MovimientosRepo`, eliminados en `007ef0c`; la lista vigente está en "Consumidores (vigente)"]
+  Consumidores (LEÍDO, `grep -rn --include='*.go' -E 'UltimoMovimiento|MovimientosRepo|MovimientosRecientes|llenarUltimoMovimiento|ultimoDe' internal cmd`,
+  sin pruebas; control positivo: el grep de `ClasificarTipoPago` encuentra sus 2 usos previos en
+  `actividades_repo.go:459,514`):** `app/tablero.go` (3 puntos de asignación y la llamada a
+  `llenarUltimoMovimiento`), `app/movimientos.go`, `ports/outbound/ports.go`,
+  `desempenofb/movimientos_repo.go` (único implementador), `desempenohttp/mapper_v22.go:38-39` y
+  `dto_v22.go:65` (ya mapeaban el campo; la prueba de contrato v2.2 no cambia). Cableado:
+  `cmd/api/desempeno_wiring_test.go` exige que el repositorio del API sea `MovimientosRepo`.
+  Ficha por usuario (`/usuarios/{uid}`) y los demás consumidores de `ultimo_movimiento` son de
+  tareas posteriores.
+- **[SUSTITUIDA 2026-10-18 por la de abajo] No medido:** producción; cobradores reales con actividad propia en el tablero completo; el
+  efecto del índice propuesto; el costo de los retrocesos con pagos reales.
+- **Etapas y filtro por registradores (VIGENTE, 2026-10-18, rama `feat/desempeno-p2-t12`; en el
+  tablero la etapa de 92 d quedó SUSTITUIDA el mismo día, ver "Tablero a 7 días, ficha y lote"):**
+  - `app/movimientos.go`: para quien no trae una propia en su ventana se leen ventanas
+    crecientes `[ahora − d, ahora]`, `d` ∈ {1 d, 7 d, 92 d} (`etapasUltimoMovimiento`), una
+    lectura por etapa para todas las zonas que faltan, y se detiene por usuario en la primera que
+    trae una atribuida. Igual que leer 92 días: todas terminan en `ahora` y filtran por la misma
+    columna que da la hora, así que la ventana corta contiene la de hora mayor y sus empates. Una
+    etapa dentro de la semana ya leída del usuario (`[InicioSemana, ahora]`, sin nada propio) se salta.
+  - Repositorio: `ActividadesZonasDe` (`outbound.ActividadesRegistradasLoteRepo`) corre las MISMAS
+    sentencias, escaneo y reparto que `ActividadesZonas` (Actividad) —`queryPagosAplicados`,
+    `queryPagosPendientes`, `queryVisitas`, `lecturasActividades`: visibilidad, hora, id y zona en
+    un solo lugar— con un AND más por rama (`conRegistradores`, `zonas.go`):
+    `pr.COBRADOR_ID IN (…) OR u.FIREBASE_UID IN (…)` en pagos y `v.COBRADOR_ID IN (…)` en visitas.
+    Es condición necesaria de `RegistradaPor` tras `Completar`; la atribución y el orden siguen en
+    Go (`registradasPor`, `OrdenarActividades`). Sin el adaptador, el servicio lee sin filtro
+    (mismo resultado); el cableado exige el adaptador (`cmd/api/desempeno_wiring_test.go`).
+  - Alternativa no elegida: `FIRST 1 … ORDER BY FECHA DESC` por usuario. INFERIDO (no se midió esa
+    sentencia): con el índice ascendente `(ZONA_CLIENTE_ID, FECHA)` Firebird tiene que recorrer y
+    ordenar el rango completo, y lo MEDIDO abajo pone el costo de los aplicados en la liga con la
+    captura, que `FIRST 1` no evita; además el desempate por id de Actividad es lexicográfico y un
+    `ORDER BY` numérico no lo reproduce. Lo volvería MEDIDO cronometrar esa sentencia.
+- **Dónde está el costo (MEDIDO 2026-10-18, dev, reloj 18-feb-2026, 44 zonas, 92 días, 55 claves
+  sintéticas, `SELECT COUNT(*)` con el mismo FROM/WHERE de aplicados):** con `CLIENTES` 8.5–9.2 s,
+  sin `CLIENTES` 7.6–7.8 s, sólo la liga `MSP_PAGOS_RECIBIDOS` por `COALESCE(MIN…)` + `MSP_USUARIOS`
+  6.3–6.9 s, sin la liga 1.5–1.7 s (86,051 filas). El filtro por registradores se evalúa DESPUÉS de
+  la liga, así que en 92 días no abarata los aplicados (sin filtro 11.5–15.1 s, con filtro 7.5–8.7 s);
+  las visitas sí (3.7–4.2 s → 0.9 s). En 1 día: aplicados 0.16–0.21 s, visitas 0.02–0.03 s; en 7: 0.6 s y 0.06–0.11 s.
+- **Costo con etapas (MEDIDO 2026-10-18 02:35–02:41 UTC, dev, `TestMedirTablero`, servicio, 55
+  usuarios en 44 zonas, v2.1 y v2.2 intercalados en procesos alternos, 3 repeticiones × 2 corridas,
+  n = 6 por celda; control positivo: la fase "ultimo mov." aparece sólo en v2.2 y sus filas
+  devueltas son > 0 en E2/E3):**
+
+  | Escenario | periodo | v2.1 mediana (rango) | v2.2 mediana (rango) | v2.2 / v2.1 |
+  |---|---|---|---|---|
+  | E1 sintéticos sin actividad (el del revisor) | hoy | 1.73 s (1.40–1.99) | 10.54 s (8.86–11.53) | 6.1× |
+  | E1 | semana | 1.45 s (1.38–2.58) | 11.26 s (9.41–17.72) | 7.8× |
+  | E2 cobradores reales (49 de 55) | hoy | 1.47 s (1.42–1.70) | 2.05 s (2.00–2.15) | +39 % **[REFUTADA]** |
+  | E2 | semana | 1.50 s (1.46–3.37) | 2.11 s (2.02–2.24) | +41 % **[REFUTADA]** |
+  | E3 inicio de semana: lunes 16-feb 08:00, semana de hace 1 h, reales | hoy | 1.13 s (1.10–1.17) | 1.82 s (1.75–2.01) | +61 % |
+  | E3 | semana | 1.15 s (1.10–1.21) | 1.77 s (1.70–2.05) | +54 % |
+
+  Etapas (mediana): E1 7 d 0.66 s y 92 d **8.0 s** (44 zonas, 0 filas); E2 7 d 0.06 s, 92 d 0.53 s
+  (9 zonas); E3 1 d 0.15 s (38 zonas), 7 d 0.21 s (17), 92 d 0.29 s (7). Antes de las etapas, la
+  misma prueba del diseño anterior dio 16.8–19.9 s en E1 (corrida del 2026-10-18, misma máquina).
+  **El criterio "±20 % de v2.1" NO se cumple en ningún escenario.** El costo restante es ~0.2 s
+  por zona con algún usuario sin actividad propia en 7 días (los aplicados de 92 días) más ~0.15–0.2 s
+  fijos por etapa. Cuántos usuarios así hay en producción: INFERIDO; lo volvería MEDIDO un conteo de
+  sólo lectura de usuarios configurados sin actividad en 7 días.
+- **[REFUTADA 2026-10-18 por el revisor independiente] las filas E2 de la tabla anterior (+39 % hoy,
+  +41 % semana, medidas por el autor):** el revisor, con el mismo arnés en dev el 2026-10-18, midió
+  v2.2 **+63 % en Hoy y +79 % en Semana sobre v2.1, con picos de 8.8 s**, y en E1 v2.1 1.6 s contra
+  v2.2 11.7 s, de los que la etapa de 92 d eran 9.3 s con 0 filas. Las cifras del autor se dejan
+  como estaban; las volvería ciertas una corrida independiente que las reproduzca. Esta medición es
+  la que motivó la decisión de abajo.
+- **Índice, re-evaluado (2026-10-18, no escrito, dev de sólo lectura):** `MSP_PAGOS_RECIBIDOS` NO
+  tiene índice por `COBRADOR_ID` ni por `CREATED_BY` (LEÍDO de `RDB$INDEX_SEGMENTS` en dev), y
+  recorrerla entera (348,033 filas) cuesta 3.5–3.7 s por `COBRADOR_ID` y 7.0–7.5 s con el uid
+  (MEDIDO). Un índice sobre esas columnas NO abarata la consulta compartida, que entra por
+  `MSP_PAGOS_VENTAS (ZONA_CLIENTE_ID, FECHA)` y filtra la captura después de la liga (INFERIDO del
+  desglose de arriba; lo volvería MEDIDO el `PLAN` con el índice creado). Sólo serviría a una
+  compuerta previa "este usuario no tiene ninguna captura ni visita": abarataría E1 (usuarios sin
+  historia), no a usuarios reales inactivos con capturas viejas. Propuesta, para decisión del dueño:
+  `CREATE INDEX IDX_MSP_PAGOS_REC_COBRADOR ON MSP_PAGOS_RECIBIDOS (COBRADOR_ID);`
+  `CREATE INDEX IDX_MSP_PAGOS_REC_CREATED_BY ON MSP_PAGOS_RECIBIDOS (CREATED_BY);`
+  `CREATE INDEX IDX_MSP_VISITAS_COB_FECHA ON MSP_VISITAS (COBRADOR_ID, FECHA);` más
+  `SET STATISTICS` de los tres; en producción sólo con el API detenido. No existe `000067`.
+- **Pruebas, rojas al revertir (MEDIDO 2026-10-18, dev):** unitarias (`app/tablero_vencidas_test.go`):
+  `Hasta` = `ahora − 1 h` → `TestTablero_V22_UltimoMovimientoLlegaHastaAhora_E_INF_023` roja (la
+  mutación que el revisor dejó viva); sin detenerse en la primera etapa → `…SeDetieneEnLaPrimeraEtapa…`
+  y `…PideLosRegistradoresQueFaltan…` rojas; sin el salto de la semana leída →
+  `…NoReleeLaSemana…` roja; sin uids en el filtro → `…PideLosRegistradoresQueFaltan…` roja; última
+  etapa 30 d en vez de 92 → 5 rojas. Integración (rollback): sin la rama uid de `conRegistradores`
+  → `TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023` (caso K: captura atribuida sólo por uid,
+  hace 3 días) y `TestActividadesZonasDe_SubconjuntoPorRegistradores_E_INF_023` rojas; sin la rama
+  de cobrador → las dos rojas (visita de L, hace 30 días, etapa de 92 d). La propiedad tiene ahora
+  10 casos. Restaurado: verdes.
+- **Siembra sin escrituras a tablas de dinero desde la prueba (2026-10-18):** el `UPDATE` con nombre
+  de tabla armado sobre `MSP_PAGOS_VENTAS`/`IMPORTES_DOCTOS_CC` se sustituyó por
+  `microsipseed.CancelarAbono` (sólo `IMPORTES_DOCTOS_CC`; la caché la sigue su trigger, y la prueba
+  lo comprueba leyendo `MSP_PAGOS_VENTAS`); los `UPDATE MSP_PAGOS_RECIBIDOS` de `CREATED_BY` y
+  `CARGO_DOCTO_CC_ID` pasaron a la siembra (`sinCreador`, `sinCargo`). Sin `CancelarAbono` del caso A
+  ambas pruebas de integración se ponen rojas (la caché sigue viva).
+- **Consumidores (vigente, LEÍDO 2026-10-18, `grep -rn --include='*.go' -E 'UltimoMovimiento|llenarUltimoMovimiento|ultimoDe|ultimoEnVentana|ActividadesZonasDe|ActividadesRegistradasLoteRepo|Registradores|conRegistradores|etapasUltimoMovimiento|semanaYaLeidaCubre' internal cmd`,
+  sin pruebas; control positivo: el mismo grep encuentra `desempenohttp/mapper_v22.go:38-39`, que
+  existía antes):** `app/tablero.go` (tipo, 3 asignaciones y la llamada), `app/movimientos.go`,
+  `app/lote.go` (`actividadesRegistradas`), `ports/outbound/ports.go`, `desempenofb/actividades_repo.go`
+  (único implementador; `ActividadesZonas` comparte `actividadesZonas`/`lecturasActividades` con
+  `reg = nil`, SQL idéntico al de antes), `desempenofb/zonas.go`, `desempenohttp/mapper_v22.go:38-39`,
+  `dto_v22.go:65`. `microsipseed.CancelarAbono`: sólo `movimientos_repo_test.go`.
+- **No medido:** producción; cuántos usuarios sin actividad en 7 días hay allá; el efecto de los
+  índices propuestos.
+- **Tablero a 7 días, ficha y lote (VIGENTE, decisión del coordinador 2026-10-18, rama
+  `feat/desempeno-p2-t12b`, contrato §8 "`ultimo_movimiento`: tablero, ficha y lote"):**
+  - Tablero `GET /usuarios?contrato=2.2`: `ultimo_movimiento` sólo con las etapas de 1 y 7 días
+    (`app/movimientos.go`, `alcanceSieteDias`); `null` = sin movimiento en 7 días. Ficha
+    `GET /usuarios/{uid}`: etapas 1, 7 y 92 (`alcanceNoventaYDosDias`); `null` = nada en 92 días.
+    El alcance es un parámetro explícito de `calcularFilas`, no un booleano.
+  - Lote nuevo `GET /desempeno/ultimo-movimiento?contrato=2.2&uids=…` (`app/ultimo_movimiento.go`):
+    1–100 uids distintos, mismo `ahora`, permiso del tablero, zonas excluidas; ausentes los que no
+    existen, no están configurados o tienen la zona excluida; 422 `query.contrato` / `query.uids`.
+    Una pasada: una lectura por etapa para todo el lote (`llenarUltimoMovimiento` con
+    `semanaLeida = false`, porque el lote no leyó ninguna semana).
+  - **Costo MEDIDO 2026-10-19 03:53–04:14 UTC (18-oct CDMX), dev, `TestMedirTablero`, servicio,
+    reloj 18-feb-2026 20:00 CDMX, 55 usuarios en 44 zonas, v2.1 y v2.2 intercalados en procesos
+    alternos (ABBA), 3 repeticiones × 2 corridas (frío y tibio), n = 6 por celda; un binario
+    compilado una vez; máquina compartida con otros agentes. Control positivo: la fase
+    "ultimo mov." aparece sólo en v2.2, la etapa de 92 d no aparece nunca en el tablero, y v2.1 con
+    la flota vencida reproduce el orden de magnitud de antes (47–116 s):**
+
+    | Escenario | periodo | v2.1 mediana (rango) | v2.2 mediana (rango) | v2.2 / v2.1 | pico v2.2 / mediana v2.1 |
+    |---|---|---|---|---|---|
+    | E1 sintéticos sin actividad | hoy | 2.03 s (1.70–4.29) | 3.00 s (2.34–4.67) | +48 % | 2.30× |
+    | E1 | semana | 2.25 s (1.44–4.07) | 2.99 s (2.55–4.34) | +33 % | 1.93× |
+    | E2 cobradores reales (`MEDIR_COBRADORES_REALES`) | hoy | 1.84 s (1.58–3.25) | 2.06 s (1.88–3.65) | +12 % | 1.98× |
+    | E2 | semana | 1.84 s (1.51–2.21) | 2.56 s (1.74–4.40) | +39 % | 2.40× |
+    | Flota vencida, 55 × 338 d (`MEDIR_TODOS_VIEJOS`) | hoy | 50.66 s (47.35–116.10) | 0.82 s (0.79–1.16) | −98 % | 0.02× |
+    | Flota vencida | semana | 59.61 s (51.91–74.52) | 0.82 s (0.75–1.09) | −99 % | 0.02× |
+
+    Sentencias: v2.1 6, v2.2 9 (E1, E2) y 6 (vencida). Etapas en el tablero (mediana): E1 7 d
+    0.80 s (44 zonas, 0 filas); E2 7 d 0.08–0.09 s (9 zonas); vencida 1 d 0.19 s + 7 d 0.63 s.
+    **Meta del coordinador (v2.2 ≤ +60 % en la mediana): se cumple en las cuatro celdas E1/E2**
+    (antes: E1 6.1–7.8×; E2 +63/+79 % medido por el revisor). **"Ningún pico por encima de 2×
+    v2.1": NO se cumple si "v2.1" es su mediana** (E1 hoy 2.30×, E2 semana 2.40×); sí si es el
+    pico de v2.1 en la misma celda (4.67/4.29, 4.34/4.07, 3.65/3.25 y 4.40/2.21 = 1.99×). Los
+    picos de las dos versiones son la corrida fría o un proceso con la máquina cargada; v2.1 tiene
+    los suyos (4.29 s con mediana 2.03 s). No se agregaron índices ni migraciones.
+  - **Lote MEDIDO (mismo día, mismo reloj, `TestMedirUltimoMovimientoLote_E_INF_023`, 55 uids,
+    n = 6):** E1 sintéticos sin historia **12.17 s (10.04–17.10)**, 9 sentencias, 0 con movimiento:
+    la etapa de 92 d sobre 44 zonas cuesta 11.1 s (es el costo que salió del tablero); flota
+    vencida sintética (`MEDIR_TODOS_VIEJOS`) 8.11 s (7.93–8.98), etapa de 92 d 7.3 s; E2 cobradores
+    reales 0.93 s (0.85–2.34), 49 de 55 con movimiento (1 d: 44 zonas, 7 d: 10, 92 d: 9).
+    El peor caso del lote (usuarios sin ninguna historia en 44 zonas) queda en ~12 s; en
+    producción depende de cuántos vencidos visibles no tienen nada en 7 días: INFERIDO.
+  - **Pruebas (MEDIDO 2026-10-18, rojas al revertir, `git diff` limpio tras cada una):**
+    tablero con alcance de 92 d → 4 rojas (`TestUltimoMovimiento_TableroSieteDiasFichaYLote92_E_INF_023`,
+    `TestContratoV22_TableroSieteDiasFichaYLote92_E_INF_023`, `…SemanaVencidaFueraDelLote…`,
+    `TestTablero_V22_UltimoMovimiento_E_INF_020`) y la integración
+    `TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023` (caso L, hace 30 días); ficha con 7 d → 5;
+    lote con 7 d → 7 y la integración; lote saltando la semana no leída → 5; sin deduplicar → 3;
+    sin tope de 100 → 2; lote sin zonas excluidas → 3 (incluida la de cableado
+    `TestDesempenoWiring_LoteUltimoMovimientoExcluyeZonas_E_INF_023`); sin exigir configurado → 2;
+    sin exigir contrato 2.2 → 2; alcance de 7 d sin la etapa de 7 → 7. La igualdad del lote (y de la
+    ficha) con la primera fila de Actividad en 92 días la amarran
+    `TestUltimosMovimientos_IgualAPrimeraFilaDeActividad_E_INF_023` (unitaria, control positivo 3
+    con fecha y 1 null) y la propiedad de integración con 10 casos sembrados (control positivo: los
+    diez con actividad y L sólo en el lote).
+  - **Consumidores (LEÍDO 2026-10-18, `grep -rn --include='*.go' -E 'UltimosMovimientos|VistaUltimosMovimientos|alcanceSieteDias|alcanceNoventaYDosDias|calcularFilas\(|llenarUltimoMovimiento\(|aUltimosMovimientosDTO' internal cmd`,
+    sin pruebas; control positivo: el mismo tipo de grep encuentra `ultimoEnVentana`, que ya
+    existía):** `app/tablero.go` (Tablero → 7 d), `app/usuario.go` (ficha → 92 d),
+    `app/ultimo_movimiento.go` (lote → 92 d), `app/movimientos.go`, `desempenohttp/{handlers,routes,
+    dto_v22,mapper_v22}.go`, montado por `cmd/api/server.go` vía `MountRouter`. El escritorio
+    (`dtos.ts`) es de otra tarea.
+  - **No medido:** producción; el lote por HTTP (sólo el servicio); cuántos vencidos sin nada en
+    7 días hay en producción; el lote con más de 55 uids.

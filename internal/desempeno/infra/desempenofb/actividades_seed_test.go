@@ -55,6 +55,8 @@ type pagoRecibidoSembrado struct {
 	estado       string
 	intentos     int
 	createdBy    uuid.UUID
+	sinCreador   bool // CREATED_BY NULL: se atribuye por COBRADOR_ID
+	sinCargo     bool // CARGO_DOCTO_CC_ID NULL (así son las capturas aplicadas de dev)
 }
 
 func sembrarPagoRecibido(ctx context.Context, t *testing.T, q firebird.Querier, p pagoRecibidoSembrado) {
@@ -63,14 +65,21 @@ func sembrarPagoRecibido(ctx context.Context, t *testing.T, q firebird.Querier, 
 	if p.impteID != 0 {
 		impte, docto = p.impteID, p.doctoCCID
 	}
+	var cargo, creador any = p.cargoID, p.createdBy.String()
+	if p.sinCargo {
+		cargo = nil
+	}
+	if p.sinCreador {
+		creador = nil
+	}
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO MSP_PAGOS_RECIBIDOS
 		 (ID, FECHA, IMPTE_DOCTO_CC_ID, DOCTO_CC_ID, CARGO_DOCTO_CC_ID, CLIENTE_ID, COBRADOR_ID, COBRADOR,
 		  IMPORTE, FORMA_COBRO_ID, CONCEPTO_CC_ID, LAT, LON, ESTADO, INTENTOS, RECEIVED_AT, UPDATED_AT, CREATED_BY)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 'JUAN CARLOS MENDEZ', ?, ?, ?, '18.4617', '-97.3928', ?, ?, ?, ?, ?)`,
-		p.id.String(), firebird.ToWallClock(p.fecha), impte, docto, p.cargoID, p.clienteID, p.cobradorID,
+		p.id.String(), firebird.ToWallClock(p.fecha), impte, docto, cargo, p.clienteID, p.cobradorID,
 		p.importe, p.formaCobroID, p.conceptoID, p.estado, p.intentos,
-		firebird.ToWallClock(p.recibido), firebird.ToWallClock(p.recibido), p.createdBy.String())
+		firebird.ToWallClock(p.recibido), firebird.ToWallClock(p.recibido), creador)
 	require.NoError(t, err, "sembrar MSP_PAGOS_RECIBIDOS")
 }
 
