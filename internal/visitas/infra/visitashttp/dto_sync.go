@@ -84,7 +84,7 @@ type IDsVisitasZonaOutput struct {
 type ByIDsVisitasZonaInput struct {
 	ZonaID int    `path:"zona_id" doc:"Zona del cliente"`
 	Desde  string `query:"desde"  doc:"El MISMO desde del sync (RFC3339); si se omite, el default del servidor"`
-	IDs    string `query:"ids"    doc:"Ids separados por coma, máximo 500"`
+	IDs    string `query:"ids"    doc:"Ids separados por coma, máximo 100 (≈ 3.7 KB de URL)"`
 }
 
 // ByIDsVisitasZonaBody are the rows among the ids that the download delivers.

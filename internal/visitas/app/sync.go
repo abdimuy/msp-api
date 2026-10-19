@@ -31,12 +31,19 @@ import (
 const RecursoEpochVisitas = "visitas"
 
 // Limits of the channels (plan P2, Tarea 10).
+//
+// MaxIDsByIDsBajada is 100, not the plan's 500 (gate "después" of T10): the
+// ids travel in the query string, 37 bytes each (36-character UUID + comma).
+// 100 ids ≈ 3.7 KB; 500 would be ≈ 18.5 KB, above the ~8 KB request-line
+// limit typical of proxies and above IIS's default maxQueryStringLength
+// (2,048). The same arithmetic set the cap of P1's GET /visitas/by-ids
+// (visitashttp.maxIDsPorRequest = 100). The phone chunks its rescue in 100s.
 const (
 	LimiteSyncPorOmision = 500
 	LimiteSyncMax        = 2000
 	LimiteIDsPorOmision  = 5000
 	LimiteIDsMax         = 10000
-	MaxIDsByIDsBajada    = 500
+	MaxIDsByIDsBajada    = 100
 )
 
 var (
@@ -59,7 +66,7 @@ var (
 		"visitas_sync_ids_requeridos", "ids es obligatorio",
 	)
 	errSyncIDsDemasiados = apperror.NewValidation(
-		"visitas_sync_ids_demasiados", "se aceptan como máximo 500 ids",
+		"visitas_sync_ids_demasiados", "se aceptan como máximo 100 ids",
 	)
 	errSyncIDInvalido = apperror.NewValidation(
 		"visitas_sync_id_invalido", "cada id debe ser un uuid",

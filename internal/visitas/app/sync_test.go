@@ -342,7 +342,7 @@ func TestBajada_ByIDs(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, "visitas_sync_ids_demasiados", codigoDe(t, err))
 	assert.Empty(t, b.llamadas)
-	assert.Equal(t, 500, app.MaxIDsByIDsBajada)
+	assert.Equal(t, 100, app.MaxIDsByIDsBajada, "el mismo tope que el by-ids de P1: 100 × 37 B ≈ 3.7 KB de URL")
 
 	// El texto del id viaja tal cual (sin pasar por uuid.String()): el repo
 	// compara el texto de la base.

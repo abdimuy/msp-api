@@ -2698,11 +2698,13 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   - `TestE2E_SyncVisitas_EpochEsElDeVisitas`: control positivo `pagos` = 1 y
     `visitas` = 0 en la base; `sync_epoch` = el de visitas; subir la global
     +2 y agregar la de zona 3 da +5. Solo se tocan filas `visitas`, revertidas.
-  - `TestE2E_SyncVisitas_ByIDsAceptaQuinientosIDs`: 500 ids (≈ 18.5 KB de
-    query) → 200; 501 → 422. Medido con `httptest` contra el servidor de Go
-    (`MaxHeaderBytes` por omisión, 1 MiB); **el túnel de producción no se
-    midió** (el by-ids de P1 eligió 100 por el límite de IIS; aquí el plan
-    fija 500).
+  - ~~`TestE2E_SyncVisitas_ByIDsAceptaQuinientosIDs`~~ (tope 500, primera
+    versión). **Corrección (compuerta después de T10, 2026-10-19):** el tope
+    bajó a **100**, el mismo de P1 (`maxIDsPorRequest`): los ids van en la
+    query, 37 bytes cada uno; 100 ≈ 3.7 KB, 500 ≈ 18.5 KB, por encima del
+    límite típico de 8 KB de un proxy. `TestE2E_SyncVisitas_ByIDsAceptaCienIDs`:
+    100 → 200, 101 → 422. Rojo al revertir a 500: esa prueba y
+    `TestBajada_ByIDs`.
 - **PLAN en la desechable (tabla vacía, sin estadísticas; E-VIS-015 sigue
   pendiente en dev y producción):** sync → `PLAN (V ORDER
   IDX_MSP_VISITAS_ZONA_UPD)`; digest e ids → `PLAN (V ORDER PK_MSP_VISITAS

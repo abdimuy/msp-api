@@ -617,24 +617,26 @@ func TestE2E_SyncVisitas_EpochEsElDeVisitas(t *testing.T) {
 	})
 }
 
-// TestE2E_SyncVisitas_ByIDsAceptaQuinientosIDs: el tope de by-ids es 500 ids
-// (plan P2, Tarea 10). 500 × 37 bytes ≈ 18.5 KB de query cabe en el servidor
-// de Go (MaxHeaderBytes por omisión, 1 MiB); 501 es 422.
+// TestE2E_SyncVisitas_ByIDsAceptaCienIDs: el tope de by-ids es 100 ids, el
+// mismo que el by-ids de P1 (maxIDsPorRequest). 100 × 37 bytes ≈ 3.7 KB de
+// query; 500 serían ≈ 18.5 KB, por encima del límite típico de 8 KB de un
+// proxy (compuerta después de T10). 101 es 422.
 //
 //nolint:paralleltest // serial: comparte el pool con las demás de solo-reversión.
-func TestE2E_SyncVisitas_ByIDsAceptaQuinientosIDs(t *testing.T) {
+func TestE2E_SyncVisitas_ByIDsAceptaCienIDs(t *testing.T) {
 	visitasE2ERequireFBEnv(t)
 	pool := fbtestutil.NewTestFirebirdPool(t)
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		b := nuevaBajadaE2E(ctx, t, pool, time.Now().UTC().Truncate(time.Second))
-		ids := make([]string, 0, 501)
-		for range 501 {
+		ids := make([]string, 0, 101)
+		for range 101 {
 			ids = append(ids, uuid.NewString())
 		}
-		b.sembrar(filaVisita{id: ids[499], zona: b.zona, fecha: b.desde.Add(time.Hour), updatedAt: ptrTiempo(b.upper.Add(-time.Minute))})
-		got := b.byIDs("", ids[:500])
+		b.sembrar(filaVisita{id: ids[99], zona: b.zona, fecha: b.desde.Add(time.Hour), updatedAt: ptrTiempo(b.upper.Add(-time.Minute))})
+		got := b.byIDs("", ids[:100])
 		require.Len(t, got, 1)
-		assert.Equal(t, ids[499], got[0].ID)
+		assert.Equal(t, ids[99], got[0].ID)
+		assert.Less(t, len(strings.Join(ids[:100], ",")), 8*1024, "100 ids caben en 8 KB de URL")
 		assert.Equal(t, http.StatusUnprocessableEntity, b.get("/by-ids", url.Values{"ids": {strings.Join(ids, ",")}}, nil))
 	})
 }
