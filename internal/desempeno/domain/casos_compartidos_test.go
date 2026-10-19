@@ -496,7 +496,7 @@ func TestCasosEstadoCuenta_CoberturaMinimaDelJuego(t *testing.T) {
 	for _, n := range []string{
 		"041-cita-a-futuro.json", "042-cita-hora-sin-dia-por-visitar.json", "043-promesa-vencida.json",
 		"044-promesa-de-hoy.json", "045-promesa-a-futuro-no-paga.json", "046-promesa-sin-fecha.json",
-		"047-se-nego-por-visitar.json", "048-parcial-en-pagados.json", "049-no-estaba-por-visitar.json",
+		"047-se-nego-por-visitar.json", "048-parcial-en-pagados.json", "049-no-estaba-por-visitar.json", "050-promesa-y-cita-a-la-vez-por-visitar.json",
 	} {
 		_, ok := todos[n]
 		assert.True(t, ok, "falta el caso obligatorio %s (spec §8.2)", n)
