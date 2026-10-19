@@ -68,12 +68,12 @@ const (
 const (
 	cubiertaCommitAmbiguo = "commit_ambiguo"
 	cubiertaSaltoReloj    = "salto_reloj"
-	// cubiertaReestampaFallida: la autocomprobación pasó con la estampa
-	// fresca, el COMMIT tardó en regresar y la reestampa falló (se registra
-	// `visitas.escritura.reestampa_fallida` y no se reintenta; el comentario
-	// de reestamparSiTardo en escritura_segura.go la deja al inventario).
-	// No está en la lista de E-VIS-056 "lo que NO cubre": E-VIS-070 lo dice.
-	cubiertaReestampaFallida = "reestampa_fallida"
+	// cubiertaReestampaAbandonada: la autocomprobación pasó con la estampa
+	// fresca, el COMMIT tardó en regresar y la reestampa falló la primera vez
+	// y en sus ReintentosReestampaMax reintentos de fondo (cada N/4): se
+	// registra `visitas.escritura.reestampa_abandonada` y la rescata el
+	// inventario de T18 (E-VIS-070; también si el proceso se reinicia).
+	cubiertaReestampaAbandonada = "reestampa_abandonada"
 )
 
 // versionB es una versión confirmada (o por aterrizar) de una fila de
@@ -87,7 +87,10 @@ type versionB struct {
 	// asentada cuando todas sus versiones aterrizaron y regresaron: antes de
 	// eso la reestampa puede estar en camino y el verificador no la juzga.
 	regreso time.Time
-	orden   int
+	// desde: cuándo empezó la transacción que la escribió. Entre desde y
+	// visible la PK está tomada (candado) para otra transacción.
+	desde time.Time
+	orden int
 }
 
 type filaB struct {
@@ -122,6 +125,25 @@ func (f *filaB) asentadaEn(r time.Time) bool {
 	return true
 }
 
+// asentada: la fila está asentada y no tiene una reestampa agendada.
+func (m *mundoB) asentada(f *filaB) bool {
+	return f.asentadaEn(m.ahora) && !m.reestampaPendiente(f.id)
+}
+
+// asentarTodo avanza el tiempo hasta que no quede escritura en vuelo ni
+// reestampa agendada (los reintentos de fondo agendan más).
+func (m *mundoB) asentarTodo() {
+	for {
+		if m.enVuelo.After(m.ahora) {
+			m.ahora = m.enVuelo
+		}
+		m.correrReestampas(m.ahora)
+		if len(m.reestampas) == 0 && !m.enVuelo.After(m.ahora) {
+			return
+		}
+	}
+}
+
 // pendienteEn es la versión más vieja que todavía no aterriza en r: un
 // candado sobre la PK para otra transacción.
 func (f *filaB) pendienteEn(r time.Time) (time.Time, bool) {
@@ -130,7 +152,7 @@ func (f *filaB) pendienteEn(r time.Time) (time.Time, bool) {
 		hay bool
 	)
 	for _, v := range f.versiones {
-		if v.visible.After(r) && (!hay || v.visible.Before(t)) {
+		if !v.desde.After(r) && v.visible.After(r) && (!hay || v.visible.Before(t)) {
 			t, hay = v.visible, true
 		}
 	}
@@ -144,10 +166,10 @@ type planEscritura struct {
 	regresa   time.Duration   // de que se ve a que el cliente recibe la respuesta
 	ambiguo   bool            // el COMMIT aterriza y el cliente recibe error
 	bloqueos  int             // intentos cortados por un candado ajeno (N/4 cada uno)
-	reestampa time.Duration   // lo que tarda la transacción de la reestampa
-	// reestampaFalla: la transacción de la reestampa falla (se registra y no
-	// se reintenta).
-	reestampaFalla bool
+	reestampa time.Duration   // lo que tarda cada intento de la transacción de la reestampa
+	// fallasReestampa: cuántas transacciones de reestampa (la primera y los
+	// reintentos de fondo) fallan antes de que una entre.
+	fallasReestampa int
 }
 
 func (p planEscritura) trabajoDe(intento int) time.Duration {
@@ -227,6 +249,8 @@ type mundoB struct {
 	afterPrevio  *string
 	// compromisosFinales: cuántos compromisos derivó I5 (cobertura).
 	compromisosFinales int
+	// reestampas: transacciones de reestampa agendadas y aún no corridas.
+	reestampas []reestampaAgendada
 }
 
 // ─── El repositorio falso ──────────────────────────────────────────────────
@@ -298,7 +322,9 @@ func (r *repoB) escribir(id string, aplicar func(vigente *domain.Visita) (*domai
 			continue
 		}
 		aterriza := fin.Add(p.aterriza)
-		v := versionB{visita: conEstampa(nueva, t1), estampa: &t1, visible: aterriza}
+		// La PK queda tomada desde el primer intento de la petición: los
+		// intentos revertidos también la tenían insertada sin confirmar.
+		v := versionB{visita: conEstampa(nueva, t1), estampa: &t1, visible: aterriza, desde: r.tReq}
 		if r.m.relojMax.Sub(t1) >= nBajada {
 			v.cubierta = cubiertaSaltoReloj
 		}
@@ -307,7 +333,7 @@ func (r *repoB) escribir(id string, aplicar func(vigente *domain.Visita) (*domai
 		}
 		regreso := aterriza.Add(p.regresa)
 		v.regreso = regreso
-		r.agregar(f, v)
+		ordenV := r.agregar(f, v)
 		r.m.extenderVuelo(regreso)
 		r.tReq = regreso
 		detalle := "estampa=" + fmtT(t1) + " aterriza=" + fmtT(aterriza) + " intentos=" + strconv.Itoa(intento+1)
@@ -317,7 +343,13 @@ func (r *repoB) escribir(id string, aplicar func(vigente *domain.Visita) (*domai
 		}
 		r.m.evento(evBajadaEscritura, id, detalle+" commit=ok")
 		if !r.m.op.sinReestampa && r.reloj(regreso).Sub(t1) >= umbral {
-			r.reestampar(f, nueva, t1, fin, regreso)
+			// La reestampa empieza cuando el COMMIT regresa: se agenda y corre
+			// cuando el mundo llega a ese instante, leyendo la fila de ESE
+			// momento (revisión de T12).
+			r.m.agendarReestampa(reestampaAgendada{
+				id: id, inicio: regreso, plan: p, ordenV: ordenV,
+				fresca: r.reloj(fin).Sub(t1) < umbral,
+			})
 		}
 		return true, nil
 	}
@@ -326,34 +358,126 @@ func (r *repoB) escribir(id string, aplicar func(vigente *domain.Visita) (*domai
 	return false, domain.ErrVisitaEscrituraReintentosAgotados
 }
 
-// reestampar es la regla 3: tras un COMMIT que regresó con la estampa t1 ya
-// vieja, UPDATED_AT se mueve a "ahora" en una transacción nueva.
-func (r *repoB) reestampar(f *filaB, nueva *domain.Visita, t1, fin, regreso time.Time) {
-	p := r.plan
-	if p.reestampaFalla {
-		if r.reloj(fin).Sub(t1) < nBajada/2 {
-			f.versiones[len(f.versiones)-1].cubierta = cubiertaReestampaFallida
+// reestampaAgendada es una transacción de reestampa por correr: la primera
+// al regresar el COMMIT, o un reintento de fondo k (1..5) N/4 después del
+// fallo anterior (escritura_segura.go, reestamparSiTardo).
+type reestampaAgendada struct {
+	id     string
+	inicio time.Time
+	k      int
+	plan   planEscritura
+	ordenV int  // la versión que la pidió
+	fresca bool // su autocomprobación pasó con la estampa fresca
+}
+
+func (m *mundoB) agendarReestampa(a reestampaAgendada) {
+	m.reestampas = append(m.reestampas, a)
+	m.extenderVuelo(a.inicio)
+}
+
+// correrReestampas corre, en orden, las reestampas agendadas hasta "hasta".
+func (m *mundoB) correrReestampas(hasta time.Time) {
+	for {
+		i := -1
+		for k, a := range m.reestampas {
+			if !a.inicio.After(hasta) && (i < 0 || a.inicio.Before(m.reestampas[i].inicio)) {
+				i = k
+			}
 		}
-		r.m.evento(evBajadaEscritura, f.id, "reestampa_fallida")
-		return
+		if i < 0 {
+			return
+		}
+		a := m.reestampas[i]
+		m.reestampas = slices.Delete(m.reestampas, i, i+1)
+		m.repo.reestampar(a)
 	}
-	t2 := r.reloj(regreso)
-	fin2 := regreso.Add(p.reestampa)
-	rv := versionB{visita: conEstampa(nueva, t2), estampa: &t2, visible: fin2, regreso: fin2}
-	if r.m.relojMax.Sub(t2) >= nBajada {
-		rv.cubierta = cubiertaSaltoReloj
+}
+
+func (m *mundoB) reestampaPendiente(id string) bool {
+	return slices.ContainsFunc(m.reestampas, func(a reestampaAgendada) bool { return a.id == id })
+}
+
+// reestampar es una transacción de la regla 3 como la real: escrituraSegura
+// con reestampar=false (autocomprobación N/2, tope de 3 intentos, candado
+// cortado a N/4) sobre `UPDATE … SET UPDATED_AT = ? WHERE ID = ? AND
+// UPDATED_AT < ?`: solo mueve UPDATED_AT hacia adelante y conserva lo que la
+// fila tenga en ese momento. Si falla, se reintenta en segundo plano cada N/4
+// hasta ReintentosReestampaMax veces; después se abandona al inventario.
+func (r *repoB) reestampar(a reestampaAgendada) {
+	f := r.fila(a.id)
+	p := a.plan
+	t := a.inicio
+	ok := false
+	if a.k < p.fallasReestampa {
+		r.m.evento(evBajadaEscritura, a.id, "reestampa_fallida reintento="+strconv.Itoa(a.k))
+	} else {
+		ok, t = r.unaReestampa(f, t, p)
 	}
-	r.agregar(f, rv)
-	r.m.extenderVuelo(fin2)
-	r.m.evento(evBajadaEscritura, f.id, "reestampa="+fmtT(t2))
+	switch {
+	case ok:
+	case a.k < visitasfb.ReintentosReestampaMax:
+		a.k++
+		a.inicio = t.Add(nBajada / 4)
+		r.m.agendarReestampa(a)
+	default:
+		r.m.evento(evBajadaEscritura, a.id, "reestampa_abandonada")
+		if a.fresca {
+			for i := range f.versiones {
+				if f.versiones[i].orden == a.ordenV && f.versiones[i].cubierta == "" {
+					f.versiones[i].cubierta = cubiertaReestampaAbandonada
+				}
+			}
+		}
+	}
+}
+
+// unaReestampa es una transacción de reestampa; devuelve si entró y cuándo
+// terminó.
+func (r *repoB) unaReestampa(f *filaB, t time.Time, p planEscritura) (bool, time.Time) {
+	for intento := range visitasfb.IntentosEscrituraMax {
+		if fin, hay := f.pendienteEn(t); hay {
+			if fin.After(t.Add(nBajada / 4)) {
+				t = t.Add(nBajada / 4)
+				r.m.evento(evBajadaEscritura, f.id, "reestampa intento="+strconv.Itoa(intento+1)+" motivo=bloqueo_tiempo_agotado")
+				continue
+			}
+			t = fin
+		}
+		t2 := r.reloj(t)
+		fin := t.Add(p.reestampa)
+		if !r.m.op.sinAutocomprobacion && r.reloj(fin).Sub(t2) >= nBajada/2 {
+			r.m.evento(evBajadaEscritura, f.id, "reestampa intento="+strconv.Itoa(intento+1)+" motivo=estampa_vieja")
+			t = fin
+			continue
+		}
+		cur, hay := f.actual(t)
+		if !hay || cur.estampa == nil || !cur.estampa.Before(t2) {
+			r.m.evento(evBajadaEscritura, f.id, "reestampa_sin_efecto")
+			return true, fin
+		}
+		rv := versionB{visita: conEstampa(cur.visita, t2), estampa: &t2, visible: fin, regreso: fin, desde: t}
+		if r.m.relojMax.Sub(t2) >= nBajada {
+			rv.cubierta = cubiertaSaltoReloj
+		}
+		r.agregar(f, rv)
+		r.m.extenderVuelo(fin)
+		r.m.evento(evBajadaEscritura, f.id, "reestampa="+fmtT(t2))
+		return true, fin
+	}
+	r.m.evento(evBajadaEscritura, f.id, "reestampa reintentos_agotados")
+	return false, t
 }
 
 var errCommitAmbiguoB = errors.New("sim: error de COMMIT con el COMMIT aterrizado")
 
-func (r *repoB) agregar(f *filaB, v versionB) {
+func (r *repoB) agregar(f *filaB, v versionB) int {
 	r.orden++
 	v.orden = r.orden
+	if v.desde.IsZero() {
+		v.desde = v.visible
+	}
 	f.versiones = append(f.versiones, v)
+	return v.orden
 }
 
 // paramsCompletos es paramsDe con los bloques, la estampa y el autor.

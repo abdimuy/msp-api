@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"pgregory.net/rapid"
+
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
 )
 
 // Pruebas del mundo de la bajada (P2 Tarea 12, E-VIS-070).
@@ -37,7 +39,16 @@ func planAleatorio(r *rand.Rand, a *AccionB) {
 		a.Regresa = r.Int64N(2 * nMs)
 	}
 	a.Ambiguo = r.IntN(10) == 0
-	a.FallaReestampa = r.IntN(8) == 0
+	if r.IntN(4) == 0 {
+		a.FallasReestampa = 1 + r.IntN(5) // la salva un reintento de fondo
+		if r.IntN(2) == 0 {
+			a.FallasReestampa = 1 + visitasfb.ReintentosReestampaMax // se abandona
+		}
+	}
+	a.Reestampa = r.Int64N(nMs / 10)
+	if r.IntN(12) == 0 {
+		a.Reestampa = nMs/2 + r.Int64N(nMs/2) // su autocomprobación la revierte
+	}
 	if r.IntN(12) == 0 {
 		a.Bloqueos = 1 + r.IntN(3)
 	}
@@ -88,6 +99,11 @@ func accionAleatoria(r *rand.Rand) AccionB {
 	}
 	return a
 }
+
+// pasosGuionB: largo de los guiones deterministas. Con la reestampa fiel
+// (reintentos de fondo hasta 6 × N/4) una pérdida sin la regla 2 tarda más en
+// asentarse; con 60 pasos el control de la regla 2 no la alcanzaba.
+const pasosGuionB = 120
 
 func guionAleatorioB(semilla uint64, pasos int) GuionB {
 	r := rand.New(rand.NewPCG(semilla, 2012))
@@ -183,7 +199,7 @@ func TestSim_EVIS070_Cobertura(t *testing.T) {
 	cuenta := map[string]int{}
 	compromisos := 0
 	for semilla := uint64(1); semilla <= 400; semilla++ {
-		g := guionAleatorioB(semilla, 60)
+		g := guionAleatorioB(semilla, pasosGuionB)
 		m, err := correrGuionB(g, opcionesBajada{})
 		if err != nil {
 			t.Fatalf("%s: %v\nhistorial:\n%s", g.Nombre, err, volcar(m.h))
@@ -215,8 +231,8 @@ var clavesCobertura = []string{
 	"reinicio_por_epoch", "cambiar_zona zona=", "binario_p1", "relleno_t6 filas=1",
 	"proceso_muerto_entre_pagina_y_cursor", "salto_reloj d=-1m0s", "salto_reloj d=-15s",
 	"digest=distinto rescatadas=", "rescatada_declarada=" + cubiertaCommitAmbiguo,
-	"rescatada_declarada=" + cubiertaSaltoReloj, "rescatada_declarada=" + cubiertaReestampaFallida,
-	"reestampa_fallida", "has_more=1", "ajena zona=8",
+	"rescatada_declarada=" + cubiertaSaltoReloj, "rescatada_declarada=" + cubiertaReestampaAbandonada,
+	"reestampa_fallida", "reestampa_abandonada", "reestampa intento=1 motivo=estampa_vieja", "has_more=1", "ajena zona=8",
 }
 
 // ─── Controles positivos: un defecto por regla; el verificador lo caza ─────
@@ -227,7 +243,7 @@ var clavesCobertura = []string{
 func rojoEnB(t *testing.T, op opcionesBajada, quiere string) {
 	t.Helper()
 	for semilla := uint64(1); semilla <= 200; semilla++ {
-		g := guionAleatorioB(semilla, 60)
+		g := guionAleatorioB(semilla, pasosGuionB)
 		if _, err := correrGuionB(g, op); err != nil {
 			var ei *InvarianteError
 			if !errors.As(err, &ei) || !slices.Contains(strings.Split(quiere, "|"), ei.Inv) {

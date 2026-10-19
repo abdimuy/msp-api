@@ -30,11 +30,14 @@ type AccionB struct {
 	Regresa  int64   `json:"regresa_ms,omitempty"`
 	Ambiguo  bool    `json:"ambiguo,omitempty"`
 	Bloqueos int     `json:"bloqueos,omitempty"`
-	// FallaReestampa: la reestampa de esta escritura falla.
-	FallaReestampa bool `json:"falla_reestampa,omitempty"`
-	Promesa        bool `json:"promesa,omitempty"`
-	Cita           bool `json:"cita,omitempty"`
-	Viejo          bool `json:"apk_viejo,omitempty"`
+	// FallasReestampa: cuántas transacciones de reestampa fallan (la primera
+	// y los reintentos de fondo); 6 o más la abandonan al inventario.
+	FallasReestampa int `json:"fallas_reestampa,omitempty"`
+	// Reestampa: lo que tarda cada intento de la reestampa (ms).
+	Reestampa int64 `json:"reestampa_ms,omitempty"`
+	Promesa   bool  `json:"promesa,omitempty"`
+	Cita      bool  `json:"cita,omitempty"`
+	Viejo     bool  `json:"apk_viejo,omitempty"`
 	// Tiempo y bajada.
 	D       int64 `json:"d_ms,omitempty"`
 	Limite  int   `json:"limite,omitempty"`
@@ -57,7 +60,10 @@ type GuionB struct {
 func ms(d int64) time.Duration { return time.Duration(d) * time.Millisecond }
 
 func (a AccionB) plan() planEscritura {
-	p := planEscritura{aterriza: ms(a.Aterriza), regresa: ms(a.Regresa), ambiguo: a.Ambiguo, bloqueos: a.Bloqueos, reestampaFalla: a.FallaReestampa}
+	p := planEscritura{
+		aterriza: ms(a.Aterriza), regresa: ms(a.Regresa), ambiguo: a.Ambiguo, bloqueos: a.Bloqueos,
+		fallasReestampa: a.FallasReestampa, reestampa: ms(a.Reestampa),
+	}
 	for _, t := range a.Trabajo {
 		p.trabajo = append(p.trabajo, ms(t))
 	}
@@ -68,6 +74,8 @@ func (a AccionB) plan() planEscritura {
 // violación que la propia acción detecte.
 func (m *mundoB) aplicar(a AccionB) {
 	m.guion.Acciones = append(m.guion.Acciones, a)
+	m.correrReestampas(m.ahora)
+	defer m.correrReestampas(m.ahora)
 	switch a.Nombre {
 	case "capturar":
 		m.capturar(a.Promesa, a.Cita, a.Viejo)
@@ -327,9 +335,7 @@ func (m *mundoB) avanzar(d time.Duration) {
 // saltoReloj mueve el reloj del API. Espera antes a que no quede escritura en
 // vuelo (ver el comentario del mundo).
 func (m *mundoB) saltoReloj(d time.Duration) {
-	if m.enVuelo.After(m.ahora) {
-		m.ahora = m.enVuelo
-	}
+	m.asentarTodo()
 	m.desfase += d
 	m.evento(evFalla, "", "salto_reloj d="+d.String())
 }
@@ -513,7 +519,7 @@ func (m *mundoB) exigirInventario() {
 	for _, id := range slices.Sorted(maps.Keys(m.repo.filas)) {
 		f := m.repo.filas[id]
 		v, hay := f.actual(m.ahora)
-		if !hay || v.cubierta == "" || v.estampa == nil || !f.asentadaEn(m.ahora) {
+		if !hay || v.cubierta == "" || v.estampa == nil || !m.asentada(f) {
 			continue
 		}
 		if v.visita.ZonaClienteID() != m.tel.zona || v.visita.Fecha().Before(desde) || v.estampa.After(marca.Upper) {

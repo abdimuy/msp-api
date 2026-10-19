@@ -1,0 +1,49 @@
+{
+  "nombre": "reestampa-fallida-se-reintenta-en-segundo-plano",
+  "por": "Revisión de T12 (b): la reestampa falla dos veces y el reintento de fondo (cada N/4) entra al tercer intento; la fila llega por el sync sin declararse.",
+  "semilla": 7002,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        100
+      ],
+      "aterriza_ms": 40000,
+      "fallas_reestampa": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 2000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 33000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "reestampa_fallida reintento=0",
+    "reestampa_fallida reintento=1",
+    "reestampa="
+  ]
+}

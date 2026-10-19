@@ -1,6 +1,6 @@
 {
   "nombre": "reestampa-fallida-lo-encuentra-el-inventario",
-  "por": "Hueco declarado (E-VIS-070): COMMIT lento tras una autocomprobación limpia y la reestampa falla (se registra, no se reintenta). La fila queda bajo el cursor; el inventario (digest/ids/by-ids) la rescata. Sin rescate: I-inventario.",
+  "por": "Hueco declarado (E-VIS-070): COMMIT lento tras una autocomprobación limpia; la reestampa falla la primera vez y en sus 5 reintentos de fondo cada N/4, y se abandona (reestampa_abandonada). La fila queda bajo el cursor; el inventario (digest/ids/by-ids) la rescata. Sin rescate: I-inventario.",
   "semilla": 7000,
   "acciones": [
     {
@@ -13,7 +13,7 @@
         100
       ],
       "aterriza_ms": 40000,
-      "falla_reestampa": true
+      "fallas_reestampa": 6
     },
     {
       "accion": "avanzar",
@@ -41,11 +41,16 @@
       "paginas": 2
     },
     {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
       "accion": "inventario"
     }
   ],
   "exige": [
-    "reestampa_fallida",
-    "rescatada_declarada=reestampa_fallida"
+    "reestampa_fallida reintento=5",
+    "reestampa_abandonada",
+    "rescatada_declarada=reestampa_abandonada"
   ]
 }

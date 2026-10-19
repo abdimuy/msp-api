@@ -1,0 +1,42 @@
+{
+  "nombre": "reestampa-solo-mueve-updated-at",
+  "por": "Revisión de T12 (c): la reestampa real es UPDATE … SET UPDATED_AT = ? WHERE ID = ? AND UPDATED_AT < ?; no reescribe la fila. Aquí el COMMIT de la primera escritura regresa 40 s tarde y, mientras, el APK nuevo rellena la promesa. La reestampa que corre al regresar debe conservar la promesa (I10 sobre la versión visible).",
+  "semilla": 7001,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true,
+      "apk_viejo": true
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        100
+      ],
+      "regresa_ms": 40000
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 5000
+    },
+    {
+      "accion": "relleno",
+      "trabajo_ms": [
+        100
+      ]
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "relleno_bloques",
+    "reestampa="
+  ]
+}

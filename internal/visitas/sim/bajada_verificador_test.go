@@ -50,12 +50,20 @@ func (m *mundoB) verificar() error {
 	return nil
 }
 
-// verificarI10: en el orden en que se escribieron, ninguna versión pierde un
-// bloque que la anterior tenía.
+// verificarI10: en el orden en que se VEN (instante en que aterrizan, y a
+// igual instante la escrita después), ninguna versión pierde un bloque que la
+// anterior visible tenía. El orden de escritura no basta: una reestampa que
+// se escribe antes y aterriza después de un relleno podría borrar el bloque
+// sin que el orden de escritura lo muestre (revisión de T12).
 func (m *mundoB) verificarI10() error {
 	for _, id := range slices.Sorted(maps.Keys(m.repo.filas)) {
 		vs := slices.Clone(m.repo.filas[id].versiones)
-		sort.Slice(vs, func(i, j int) bool { return vs[i].orden < vs[j].orden })
+		sort.Slice(vs, func(i, j int) bool {
+			if !vs[i].visible.Equal(vs[j].visible) {
+				return vs[i].visible.Before(vs[j].visible)
+			}
+			return vs[i].orden < vs[j].orden
+		})
 		for i := 1; i < len(vs); i++ {
 			a, b := vs[i-1].visita, vs[i].visita
 			if (a.Promesa() != nil && b.Promesa() == nil) || (a.Cita() != nil && b.Cita() == nil) {
@@ -110,7 +118,7 @@ func (m *mundoB) verificarEntrega() error {
 	for _, id := range slices.Sorted(maps.Keys(m.repo.filas)) {
 		f := m.repo.filas[id]
 		v, hay := f.actual(m.ahora)
-		if !hay || v.estampa == nil || !f.asentadaEn(m.ahora) || v.cubierta != "" {
+		if !hay || v.estampa == nil || !m.asentada(f) || v.cubierta != "" {
 			continue
 		}
 		if v.visita.ZonaClienteID() != t.zona || v.visita.Fecha().Before(desde) {
@@ -216,9 +224,7 @@ func (m *mundoB) verificarI4() error {
 // drenar: todo aterriza y regresa, pasa 2N, y el teléfono corre el
 // inventario y la bajada hasta agotar.
 func (m *mundoB) drenar() {
-	if m.enVuelo.After(m.ahora) {
-		m.ahora = m.enVuelo
-	}
+	m.asentarTodo()
 	m.ahora = m.ahora.Add(2 * nBajada)
 	// Tras un salto atrás el reloj del API va detrás de estampas ya escritas:
 	// esas filas quedan sobre la marca hasta que el reloj las alcanza.
