@@ -2985,10 +2985,48 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Huecos declarados (versión marcada al escribirse, por causa):** commit
   ambiguo; estampa escrita con el reloj ≥ N por debajo del máximo que ya leyó
   un lector (salto atrás); y **uno que E-VIS-056 no listaba**: la reestampa
-  que FALLA (`visitas.escritura.reestampa_fallida`, no se reintenta; el
-  comentario de `reestamparSiTardo` la deja al inventario) tras una
-  autocomprobación limpia y un COMMIT lento. Las tres las rescata el
-  inventario en la simulación (`rescatada_declarada=…` en la cobertura).
+  que falla tras una autocomprobación limpia y un COMMIT lento. Las tres las
+  rescata el inventario en la simulación (`rescatada_declarada=…` en la
+  cobertura).
+- **Corrección (compuerta después de T12, 2026-10-19): la reestampa fallida
+  se reintenta** (`19a6721`, decisión técnica del coordinador, opción
+  mínima). Antes se registraba y no se reintentaba. Ahora
+  `reestamparSiTardo` la reintenta en segundo plano cada N/4, hasta
+  `ReintentosReestampaMax = 5` veces; cada fallo va a
+  `visitas.escritura.reestampa_fallida` con `reintento` y el contador del
+  proceso `fallos_total`; tras el quinto, `visitas.escritura.reestampa_abandonada`.
+  **Si el proceso se reinicia antes de que un reintento entre, o si los cinco
+  fallan, la fila la rescata el inventario de T18** (digest/ids/by-ids y la
+  conciliación diaria del teléfono): el hueco declarado es ahora la
+  reestampa ABANDONADA (`reestampa_abandonada` en la simulación). Pruebas:
+  `TestEVIS070_ReestampaFallidaSeReintentaEnSegundoPlanoCadaNCuartos`,
+  `…QueSiempreFallaSeAbandonaTrasCincoReintentos`,
+  `…QueEntraALaPrimeraNoEspera`. Rojo al revertir (cada uno restaurado):
+  sin segundo plano, espera N/2 en vez de N/4, tope 4, sin contador, sin el
+  log de abandono → rojas.
+- **Corrección (compuerta después de T12): la reestampa de la simulación era
+  optimista** (`3d1fdb9`). (b) Era instantánea, sin autocomprobación ni
+  reintentos; (c) reescribía la fila entera, cuando la real es `UPDATE …
+  SET UPDATED_AT = ? WHERE ID = ? AND UPDATED_AT < ?`. Ahora se agenda al
+  regresar el COMMIT y corre cuando el mundo llega a ese instante, con su
+  propia autocomprobación N/2, tope de 3 intentos, candado cortado a N/4,
+  reintentos de fondo cada N/4 hasta 5 y abandono; solo mueve `UPDATED_AT`
+  sobre la fila de ESE momento. **I10 compara ahora la secuencia VISIBLE**
+  (instante en que aterriza cada versión), no el orden de escritura. Al
+  hacerla fiel, rapid encontró que el candado de la PK del modelo contaba
+  solo desde el último intento; los intentos revertidos también tenían la
+  fila insertada, así que cuenta desde el primero (semilla
+  `rapid-candado-desde-el-primer-intento`). Semillas nuevas:
+  `reestampa-solo-mueve-updated-at`, `…-se-reintenta-en-segundo-plano`,
+  `reestampa-lenta-la-revierte-su-autocomprobacion`. Rojo al revertir:
+  reestampa que reescribe la fila (I10 en `reestampa-solo-mueve-updated-at`),
+  sin autocomprobación de la reestampa, sin reintentos de fondo, candado
+  desde el último intento (I10), reestampa corrida al escribir en vez de al
+  regresar (I10) → rojas. Con la reestampa fiel, el control de la regla 2
+  necesitó guiones de 120 pasos (antes 60): la pérdida tarda más en
+  asentarse. Nota honesta: con la reestampa agendada, el orden de escritura
+  y el visible coinciden en las semillas; revertir solo I10 al orden de
+  escritura no pone nada rojo por sí solo.
 - **Hallazgos:**
   1. **La regla 2 (autocomprobación) es redundante con la regla 3 mientras la
      reestampa no falle:** sin la regla 2 y con la reestampa siempre bien, 200
@@ -2998,11 +3036,28 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   2. **rapid encontró** (2026-10-19, `-rapid.checks=20000 -rapid.steps=200`,
      a los 8,041 casos) que tras un salto atrás de −60 s un relleno 5.2.3 deja
      la fila del cursor con `UPDATED_AT` POR DEBAJO del cursor una vez que el
-     inventario la rescata. No es pérdida (hueco declarado): era el verificador
-     de I6 el que exigía estampa ≥ cursor. Congelada como
+     inventario la rescata. No es pérdida (hueco declarado). Congelada como
      `rapid-salto-atras-el-inventario-baja-la-estampa-de-la-fila-del-cursor`.
-     Para T16/T18: el teléfono no debe suponer que la fila del cursor tiene
-     la estampa del cursor.
+     **Relajación de I6, explicada:** la primera versión del verificador
+     exigía que la fila del cursor (`AFTER_ID`) estuviera en `visita_zona` con
+     `UPDATED_AT ≥ CURSOR`. Esa segunda mitad no es una propiedad del sistema:
+     el cursor lo fija la página que lo entregó, y después el inventario puede
+     reemplazar esa fila por una versión posterior en el tiempo pero con
+     estampa MENOR (escrita con el reloj atrasado). I6 exige ahora lo que sí
+     garantiza la transacción de Room: el cursor es par, no retrocede salvo
+     reinicio (epoch o zona), y la fila `AFTER_ID` está aplicada en
+     `visita_zona`. La versión estricta queda refutada por esa semilla; la
+     relajada sigue cazando el cambio de zona que conserva el cursor y el
+     `AFTER_ID` que no se persiste.
+     **Condición para T16 (obligatoria):** el cursor **nunca se reconstruye
+     desde `visita_zona`** (p. ej. `MAX(UPDATED_AT)` o la fila con estampa
+     mayor). Se persiste SOLO desde la respuesta del sync, en la misma
+     transacción que aplica la página. Reconstruirlo desde la tabla daría un
+     cursor que no es el que el servidor entregó: tras esta secuencia daría
+     uno más bajo (se re-bajaría todo, aceptable) y, con una fila rescatada
+     por el inventario con estampa sobre la marca, uno MÁS ALTO que la marca,
+     que salta filas para siempre. Lo que el inventario rescata no mueve el
+     cursor.
   3. **Para T18 (decisión de diseño):** un inventario que podara lo que el
      servidor no devuelve en ese instante borraría por un momento filas
      reestampadas que están sobre la marca. El modelo no poda.
@@ -3064,6 +3119,15 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
     no listaban: epoch con `&&` en vez de `||`, epoch asignado en vez de
     sumado, tanda de la agenda que pierde el último id, dedupe invertido →
     **4 de 4 muertas**.
+- **Prueba frágil estabilizada (compuerta después de T12, `bb49682`):**
+  `TestE2E_EVIS013_ControlPositivo_SinMarcaSePierde` medía la inactividad de
+  T1 con el reloj de pared; con carga pasaban más de N/2 entre la estampa y
+  el COMMIT y la autocomprobación reintentaba (`intentos = 2`). Ahora
+  escritor y lector comparten un reloj que solo avanza cuando la prueba lo
+  pide (10 ms entre t1 y t2). Medido en la desechable: la versión anterior
+  con 2.5 s de carga simulada antes de soltar T1 → roja (`expected: 1,
+  actual: 2`); la nueva con la misma carga → verde; la nueva 10 veces
+  seguidas → verde.
 - **Exploración con rapid:** `-rapid.checks=20000 -rapid.steps=200` dos veces
   (2026-10-19): la primera encontró la semilla de rapid de arriba; la segunda,
   con el verificador corregido, **20,000 casos verdes** (1,614 s).
@@ -3084,6 +3148,15 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   ("Incompatible wire encryption levels"); con `WireCrypt = Enabled` en el
   `firebird.conf` de la desechable (como dice
   `docs/base-de-datos-de-pruebas.md`) verdes las 3 corridas.
+- **Suite tras la compuerta después de T12 (2026-10-19, `6890fe8`, misma
+  desechable recreada con `WireCrypt = Enabled`, `go clean -testcache`):**
+  lint 0 issues; `-race -short ./...` verde; integración 3 veces → **1,091
+  PASS, 2 SKIP, 1 FAIL** (la roja previa de las 200,000 filas). Una corrida
+  intermedia en `bb49682` dio 13 rojas: todas por UN reporte de `-race` —
+  `TestEVIS056_ReestampaFallidaSeAvisaYLaEscrituraNoFalla` leía el log
+  mientras el reintento de fondo nuevo escribía en él. Reproducido 2 de 200
+  con `-count=200 -race`; con la espera de los reintentos antes de leer
+  (`6890fe8`), 0 de 200. Residuo `ZONA_CLIENTE_ID >= 900000` → 0.
 - **Cobertura** (`scripts/go-cover-gate.sh` con la desechable): `domain`
   100 %, `app` 97.0 %, `visitashttp` 84.3 %, `visitasfb` 82.3 %, el resto
   100 %; todos sobre su piso. La compuerta sale 1 por la roja previa de
