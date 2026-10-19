@@ -1211,3 +1211,19 @@ func TestHTTP_CrearVisita_Multipart_EVIS004_ClaveDeBlobLlevaNoncePorIntento(t *t
 	}
 	assert.NotEqual(t, store.claves[0], store.claves[1], "E-VIS-004: la clave es por intento, no determinista")
 }
+
+// ListImagenesDeVisitas (E-VIS-050) se arma sobre ListImagenes de este mismo
+// fake; una visita sin fotos no aparece en el mapa.
+func (r *httpFakeImagenesRepo) ListImagenesDeVisitas(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]*domain.Imagen, error) {
+	out := map[uuid.UUID][]*domain.Imagen{}
+	for _, id := range ids {
+		imgs, err := r.ListImagenes(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if len(imgs) > 0 {
+			out[id] = imgs
+		}
+	}
+	return out, nil
+}

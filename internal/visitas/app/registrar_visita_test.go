@@ -361,3 +361,25 @@ func TestRegistrarVisita_RepoNonConflictError_Propagates(t *testing.T) {
 	require.ErrorIs(t, err, wantErr)
 	assert.Equal(t, 0, repo.findByIDCalls, "FindByID must not be called for a non-conflict error")
 }
+
+// FindByIDs (E-VIS-050) se arma sobre FindByID de este mismo fake: los que
+// existen, una vez cada uno.
+func (r *fakeVisitasRepo) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error) {
+	out := []*domain.Visita{}
+	vistos := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if vistos[id] {
+			continue
+		}
+		vistos[id] = true
+		v, err := r.FindByID(ctx, id)
+		if errors.Is(err, domain.ErrVisitaNoEncontrada) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}

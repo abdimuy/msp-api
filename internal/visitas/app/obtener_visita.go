@@ -84,15 +84,27 @@ func (s *Service) ObtenerVisitaConImagenIDs(ctx context.Context, id uuid.UUID) (
 	if err != nil {
 		return nil, nil, err
 	}
+	out, err := s.imagenIDsConArchivo(ctx, id, imgs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return v, out, nil
+}
+
+// imagenIDsConArchivo es la regla de qué fotos de una visita se anuncian
+// (E-VIS-022): solo las de clave segura cuyo archivo está en disco, ordenadas
+// como texto. La comparten GET /visitas/{id} y by-ids?detalle=1, para que las
+// dos lecturas no puedan derivar (E-VIS-050).
+func (s *Service) imagenIDsConArchivo(ctx context.Context, id uuid.UUID, imgs []*domain.Imagen) ([]uuid.UUID, error) {
 	out := make([]uuid.UUID, 0, len(imgs))
 	for _, img := range imgs {
 		key := img.Storage().Key()
 		if !domain.IsSafeStorageKey(key) {
-			return nil, nil, errClaveImagenInsegura.WithField("imagen_id", img.ID().String())
+			return nil, errClaveImagenInsegura.WithField("imagen_id", img.ID().String())
 		}
 		ok, err := s.storage.Exists(ctx, key)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if !ok {
 			s.logger().WarnContext(ctx, "visitas.imagen_sin_archivo",
@@ -103,5 +115,5 @@ func (s *Service) ObtenerVisitaConImagenIDs(ctx context.Context, id uuid.UUID) (
 		out = append(out, img.ID())
 	}
 	slices.SortFunc(out, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-	return v, out, nil
+	return out, nil
 }

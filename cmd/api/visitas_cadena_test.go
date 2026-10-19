@@ -833,3 +833,25 @@ func TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope(t *testing.T) {
 		assert.Equal(t, http.StatusCreated, got.code)
 	})
 }
+
+// FindByIDs (E-VIS-050) se arma sobre FindByID de este mismo fake: los que
+// existen, una vez cada uno.
+func (r *cadenaVisitas) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error) {
+	out := []*domain.Visita{}
+	vistos := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if vistos[id] {
+			continue
+		}
+		vistos[id] = true
+		v, err := r.FindByID(ctx, id)
+		if errors.Is(err, domain.ErrVisitaNoEncontrada) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}

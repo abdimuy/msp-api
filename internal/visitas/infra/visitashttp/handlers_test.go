@@ -663,3 +663,25 @@ func TestHTTP_CrearVisita_AceptaLiteralRetirado(t *testing.T) {
 
 	require.Equal(t, http.StatusCreated, rec.Code, "an unupdated phone must not be rejected; body=%s", rec.Body.String())
 }
+
+// FindByIDs (E-VIS-050) se arma sobre FindByID de este mismo fake: los que
+// existen, una vez cada uno.
+func (r *fakeVisitasRepo) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error) {
+	out := []*domain.Visita{}
+	vistos := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if vistos[id] {
+			continue
+		}
+		vistos[id] = true
+		v, err := r.FindByID(ctx, id)
+		if errors.Is(err, domain.ErrVisitaNoEncontrada) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}

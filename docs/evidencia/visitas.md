@@ -43,7 +43,7 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-050`.** (`E-VIS-046`…`E-VIS-049` son de la
+**Siguiente identificador libre: `E-VIS-051`.** (`E-VIS-046`…`E-VIS-050` son de la
 Tarea 8 de P2, 2026-10-18; verificado libre con `git grep` en todas las ramas ese día.
 `E-VIS-043`, `E-VIS-044` y `E-VIS-045` son de la Tarea 7 de P2, 2026-10-18. `E-VIS-030`…`E-VIS-042` viven en otras ramas
 de P1/P2 y no están en este archivo todavía; verificado con `git grep` en todas
@@ -1649,6 +1649,47 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 - **Qué lo volvería MEDIDO:** la prueba de la Tarea 13 Step 1 (8 tratos × 4
   fechas × cada `ColumnaSugerida`), cuando el documento 1 esté fusionado.
 - **Lo usa:** P2 Tareas 8 y 13.
+
+### E-VIS-050 · `by-ids?detalle=1` con 100 ids pasa de 201 lecturas a 2, con la misma salida byte a byte
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE
+- **Antes** (implementación de `d859f26`, una visita y sus fotos por id),
+  medido el 2026-10-18 en `msp-vis-p2-t08-desechable` (puerto 3059, misma
+  receta que E-VIS-046, reconstruido para esta medición), con 100 visitas
+  sembradas en `WithTestTransaction` (1 de cada 3 con promesa, 1 de cada 4 con
+  cita, 1 de cada 5 con una foto), 3 llamadas de calentamiento y 30 medidas,
+  `TestE2E_ByIDs_ConDetalleMedicion_EVIS050` (`MEDIR_BYIDS=1`):
+  **201 lecturas del repositorio por petición** (1 `FindExistingIDs` + 100
+  `FindByID` + 100 `ListImagenes`), **p50 287 ms, p90 565 ms, máx 754 ms**.
+  El revisor midió en su base p50 386 ms y máximo 583 ms.
+- **Después** (`FindByIDs` y `ListImagenesDeVisitas`, cada uno un
+  `SELECT … WHERE … IN (…)` por tanda de hasta 100, en una transacción de
+  lectura), misma prueba y misma base: **2 lecturas** (1 + 1), **p50 19 ms,
+  p90 21 ms, máx 22 ms**. Las lecturas se cuentan con un decorador del
+  repositorio real: cada método ejecuta una sentencia por tanda (LEÍDO,
+  `internal/visitas/infra/visitasfb/lote.go`). La latencia es del desechable
+  local, no de producción.
+- **Misma salida:** el golden
+  `internal/visitas/infra/visitashttp/testdata/by-ids-con-detalle.golden.json`
+  se grabó con la implementación de antes (caso con promesa completa, promesa
+  solo con fecha, cita con y sin hora, sin bloques, dos fotos desordenadas, una
+  foto sin archivo, ids repetidos y desconocidos), y
+  `TestHTTP_ByIDs_ConDetalleIgualALaDeUnaConsultaPorID_EVIS050` da los mismos
+  bytes con la de lotes. Contra Firebird,
+  `TestE2E_ByIDs_ConDetalleIgualAGetPorID_EVIS050` compara cada uno de los 100
+  objetos con `GET /v2/visitas/{id}` (que sigue leyendo una visita a la vez) y
+  exige 1 + 1 lecturas. Las fotos pasan por `imagenIDsConArchivo`, la misma
+  función que usa `GET /visitas/{id}` (E-VIS-022).
+- **Hallazgo al medir:** un id repetido en dos tandas distintas volvía dos
+  veces (252 de 250 en
+  `TestE2E_FindByIDsYListImagenesDeVisitas_EnTandas_EVIS050`); se quitan los
+  repetidos antes de partir en tandas. El HTTP ya acota a 100 ids, así que no
+  se alcanzaba por la ruta, pero el repositorio queda correcto por sí mismo.
+- **Rojo al revertir** (cada uno comprobado y restaurado): sin quitar
+  repetidos, rojo; una tanda que pierde su último id, rojo; sin ordenar por
+  id, el golden rojo; las fotos sin el filtro de archivo, el golden rojo; de
+  vuelta a una lectura por id, rojo la E2E de conteo.
+- **Lo usa:** P2 Tarea 8; P2 Tarea 15 (reconciliador del teléfono).
 
 ---
 

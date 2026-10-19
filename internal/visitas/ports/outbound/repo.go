@@ -46,6 +46,12 @@ type VisitasRepo interface {
 	// itself generated and uploaded — do you already have?"). An empty ids
 	// slice returns an empty slice without issuing a query.
 	FindExistingIDs(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error)
+
+	// FindByIDs returns the visitas among ids that exist, in no particular
+	// order, each row once even if its id repeats. One read transaction, one
+	// SELECT ... WHERE ID IN (...) per batch of up to 100 ids (E-VIS-050). An
+	// empty ids answers an empty slice without a query.
+	FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error)
 }
 
 // VisitasImagenesRepo is the write side of MSP_VISITAS_IMAGENES (migration
@@ -80,6 +86,12 @@ type VisitasImagenesRepo interface {
 
 	// ListImagenes devuelve las imágenes de la visita en orden de CREATED_AT.
 	ListImagenes(ctx context.Context, visitaID uuid.UUID) ([]*domain.Imagen, error)
+
+	// ListImagenesDeVisitas is ListImagenes for several visitas at once:
+	// one read transaction, one SELECT ... WHERE VISITA_ID IN (...) per batch
+	// of up to 100 ids (E-VIS-050). A visita without photos is absent from
+	// the map. Each list keeps ListImagenes' order (CREATED_AT, ID).
+	ListImagenesDeVisitas(ctx context.Context, visitaIDs []uuid.UUID) (map[uuid.UUID][]*domain.Imagen, error)
 
 	// FindImagenDeVisita carga una imagen SOLO si pertenece a visitaID;
 	// si no, domain.ErrImagenNoEncontrada.
