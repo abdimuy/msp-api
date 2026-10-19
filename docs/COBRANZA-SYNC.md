@@ -375,6 +375,9 @@ hasta el siguiente tick, y un `ESTADO_COBRANZA` que cambia en medio **se pisa
 sin plazo**, porque ese campo sale de `existing` y el servidor no lo corrige.
 MEDIDO en JVM/Robolectric (20/20): también se pierde el PAGADO de un abono o una
 condonación. La frecuencia en campo sigue sin medir; detalle en E-APP-081.
+El arreglo (una transacción por venta, rama `feat/captura-nunca-se-pierde`)
+**no** cubre al abono contra la rama saldada: el abono valida la venta fuera de
+su transacción y queda registrado sobre la venta borrada (E-APP-083, ABIERTA).
 **Quien toque `mergeVentas` o agregue un escritor de `sales` debe leer esa
 entrada antes.**
 

@@ -2029,6 +2029,45 @@ afirmación.
 - **Se volvería falsa si:** `mergeVentas` pasa a correr dentro de `withTransaction`
   (o con una lectura y escritura atómicas por fila), o los escritores de
   `sales` toman el mismo candado que el sync.
+- **Arreglo (rama `feat/captura-nunca-se-pierde`, sin desplegar):** `mergeVentas`
+  aplica cada venta en una `withTransaction` (`mergeUnaVenta`); la reinserción
+  de faltantes de `CobranzaReconciler` re-verifica dentro de su transacción.
+  Compuerta DESPUÉS (2026-10-19, Robolectric, revisor independiente): rojo al
+  revertir cada parte y verde 20/20 en la punta (MEDIDO). El arreglo **no**
+  cubre la rama saldada para el abono; ver el hueco de abajo.
+- **Rama saldada (MEDIDO 2026-10-19 16:13–16:16 CST, Mac, Robolectric, Room
+  real; autor de los cambios de la compuerta DESPUÉS):** la transacción hace que
+  `countPagosDesde` y el borrado vean el mismo estado. Lo que eso cambia sólo
+  alcanza a un escritor que relee la venta DENTRO de su transacción (la
+  condonación). Prueba
+  `MergeVentasCarreraEAPP081Test.EAPP081 S condonacion tras contar los pagos de una venta saldada no queda sobre la venta borrada`
+  (servidor manda saldo 0, merge detenido tras contar 0, condonación de 300 en
+  la ventana):
+  - Con el arreglo: 20/20 `ventana_cerrada=true`, condonación
+    `VENTA_NO_ESTA_EN_EL_TELEFONO`, venta borrada, 0 pagos en ventana.
+  - Revertida **sólo** la rama saldada (cuenta y borrado fuera de la
+    transacción, el resto igual): 20/20 `ventana_cerrada=false`, condonación
+    `GUARDADA`, venta borrada, **1 pago en ventana** → la prueba se pone roja
+    (14 testcase, 1 falla: ésa). Restaurado: `git diff` idéntico al previo.
+  - **Control positivo** (`EAPP081 S control …`, verde en las dos corridas):
+    condonación antes del merge → `GUARDADA`, venta presente, 1 pago, 20/20;
+    después → `VENTA_NO_ESTA_EN_EL_TELEFONO`, venta borrada, 0 pagos, 20/20.
+- **Hueco ABIERTO — abono contra la rama saldada (MEDIDO 20/20 en la punta
+  `3a43f074`, compuerta DESPUÉS 2026-10-19, prueba del revisor
+  `RevisorSaldadaCarreraTest.kt`, sin versionar, copia en el scratchpad de la
+  sesión `captura-despues-sync/`):** un abono lanzado durante la pausa tras
+  `countPagosDesde` queda REGISTRADO, la venta borrada y `pagos_en_ventana=1`.
+  Sin el arreglo el resultado es el mismo (20/20); sólo cambia que el abono
+  espera. Causa (LEÍDO): `RegistroDeAbonoAdapter.kt:160` lee y valida la venta
+  FUERA de su transacción y `:205` escribe; `updateTotal` toca 0 filas sobre la
+  venta ya borrada. No hay regresión y el `Payment` no se pierde, pero la venta
+  desaparece de la lista con un abono en ventana. Una afirmación anterior de que
+  el arreglo cubría "también la saldada" queda **corregida**: no la cubre para
+  el abono. Seguimiento: **E-APP-083**, espera decisión del dueño.
+- **NO MEDIDOS (fuera del cambio, una sentencia cada uno, sin transacción
+  nueva):** `deleteSaldadasFueraDeVentana` (`SaleDao` `:408`) y el borrado de
+  fantasmas (`CobranzaReconciler.kt:378`). Ninguna prueba ejercita su carrera
+  contra un escritor de captura.
 
 ### E-APP-082 · "Inicio de semana" (`AuthViewModel.updateStartOfWeekDate`) lee toda `sales` fuera de transacción y la reescribe completa: pierde el abono o el saldo nuevo que confirmen en medio
 
@@ -2053,3 +2092,27 @@ afirmación.
   réplica; aparato; frecuencia (botón manual).
 - **Se volvería falsa si:** la lectura y el `replaceAll` pasan a una sola
   transacción, o la operación deja de reescribir la tabla completa.
+
+### E-APP-083 · El abono valida la venta fuera de su transacción: contra la rama saldada de `mergeVentas` queda registrado sobre una venta que el merge acaba de borrar
+
+- **Nivel:** MEDIDO (JVM/Robolectric; sin aparato) · **Estado:** ABIERTA — decisión del dueño pendiente. No se propone arreglo aquí.
+- **Medido:** 2026-10-19 11:13–11:40 CST, compuerta DESPUÉS de "captura nunca
+  se pierde" (revisor independiente), Room real sobre archivo, msp-app-kt
+  `feat/captura-nunca-se-pierde` @`3a43f074`; prueba del revisor
+  `RevisorSaldadaCarreraTest.kt` (sin versionar; copia en el scratchpad de la
+  sesión `captura-despues-sync/`). El servidor manda la venta saldada (saldo 0),
+  `mergeVentas` cuenta 0 pagos en ventana y se detiene tras `countPagosDesde`;
+  en la pausa, un abono real por `RegistroDeAbonoAdapter.registrar`:
+  - En la punta: 20/20 `abono=REGISTRADO`, venta borrada, `pagos_en_ventana=1`,
+    `leyo_venta_en_pausa=true`, `ventana_cerrada=true`.
+  - Sin el arreglo de E-APP-081: mismo resultado 20/20; sólo `ventana_cerrada=false`.
+- **Leído:** `RegistroDeAbonoAdapter.kt:160` (`saleDao.getById`, fuera de la
+  transacción) frente a `:205` (`db.withTransaction { pagos.saveAndEnqueue(...) }`);
+  `updateTotal` toca 0 filas sobre la venta ya borrada.
+- **Consecuencia:** sin regresión respecto de antes del arreglo y el `Payment`
+  no se pierde; la venta desaparece de la lista con un abono en ventana.
+- **Sin medir:** aparato real; frecuencia en campo; qué ve el cobrador después
+  (si el siguiente sync la reinserta).
+- **Se volvería falsa si:** el abono vuelve a leer y validar la venta dentro de
+  la misma transacción que escribe, o el merge deja de borrar la saldada sin
+  pagos en ventana.
