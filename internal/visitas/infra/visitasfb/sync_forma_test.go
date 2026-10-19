@@ -16,8 +16,10 @@ import (
 )
 
 // canalesDeBajada son las funciones que entregan filas de la bajada de visitas
-// (spec §5.4.1, I4). La Tarea 11 agrega aquí la lectura de la agenda.
-var canalesDeBajada = []string{"SyncPorZona", "DigestZona", "IDsZona", "ByIDsZona"}
+// (spec §5.4.1, I4) y la lectura de visitas de la agenda del servidor (Tarea
+// 11, spec §5.5, E-VIS-069): la agenda deriva sobre lo mismo que el teléfono
+// puede bajar.
+var canalesDeBajada = []string{"SyncPorZona", "DigestZona", "IDsZona", "ByIDsZona", "VisitasDeAgenda"}
 
 // fuentesDelPaquete devuelve, por archivo, el texto de cada .go del paquete
 // que no es de prueba.
@@ -122,13 +124,17 @@ func joinsQueNoSonLeft(sql string) []string {
 // TestPredicado_SinInnerJoin (COBRANZA-SYNC.md:211-214): la entrega de una
 // visita no puede depender de que exista su cliente, su zona o su venta.
 // Ninguna sentencia de la bajada (sync_repo.go y las columnas que selecciona)
-// tiene un JOIN que no sea LEFT.
+// ni de la agenda (agenda_repo.go, E-VIS-069) tiene un JOIN que no sea LEFT:
+// un pago o una cuenta tampoco puede desaparecer de la agenda porque falte su
+// cliente o su documento.
 func TestPredicado_SinInnerJoin(t *testing.T) {
 	t.Parallel()
 	fuentes := fuentesDelPaquete(t)
-	src, ok := fuentes["sync_repo.go"]
-	require.True(t, ok, "la bajada vive en sync_repo.go")
-	assert.Empty(t, joinsQueNoSonLeft(string(src)), "sync_repo.go")
+	for _, archivo := range []string{"sync_repo.go", "agenda_repo.go"} {
+		src, ok := fuentes[archivo]
+		require.True(t, ok, "%s existe", archivo)
+		assert.Empty(t, joinsQueNoSonLeft(string(src)), archivo)
+	}
 	assert.Empty(t, joinsQueNoSonLeft(selectVisitaZonaCols), "selectVisitaZonaCols")
 	assert.Empty(t, joinsQueNoSonLeft(whereBajada("v")), "whereBajada")
 

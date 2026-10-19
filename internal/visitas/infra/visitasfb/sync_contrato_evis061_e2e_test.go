@@ -90,7 +90,7 @@ func (r *relojQueConfirma) confirmadaEnLaLectura(t *testing.T, antes int) string
 }
 
 // TestIntegracion_EVIS061_LosCuatroCanalesLeenLaMarcaAntesDelSnapshot: cada
-// canal entrega la visita confirmada en el instante en que leyó la marca. Rojo
+// canal (y la lectura de visitas de la agenda, E-VIS-069) entrega la visita confirmada en el instante en que leyó la marca. Rojo
 // si cualquiera abre un snapshot antes de leerla.
 func TestIntegracion_EVIS061_LosCuatroCanalesLeenLaMarcaAntesDelSnapshot(t *testing.T) {
 	t.Parallel()
@@ -142,4 +142,16 @@ func TestIntegracion_EVIS061_LosCuatroCanalesLeenLaMarcaAntesDelSnapshot(t *test
 		delByIDs = append(delByIDs, f.IDCrudo)
 	}
 	assert.Contains(t, delByIDs, id, "E-VIS-061: by-ids lo rescata")
+
+	// La agenda del servidor (Tarea 11, E-VIS-069) lee las visitas con el
+	// mismo contrato.
+	antes = reloj.armar()
+	deAgenda, err := repo.VisitasDeAgenda(ctx, e.zona, desde)
+	require.NoError(t, err)
+	id = reloj.confirmadaEnLaLectura(t, antes)
+	var idsAgenda []string
+	for _, f := range deAgenda {
+		idsAgenda = append(idsAgenda, f.IDCrudo)
+	}
+	assert.Contains(t, idsAgenda, id, "E-VIS-061: la agenda deriva sobre el commit que aterrizó al leer la marca")
 }
