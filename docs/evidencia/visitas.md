@@ -43,8 +43,9 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-046`.** (`E-VIS-043`, `E-VIS-044` y
-`E-VIS-045` son de la Tarea 7 de P2, 2026-10-18. `E-VIS-030`…`E-VIS-042` viven en otras ramas
+**Siguiente identificador libre: `E-VIS-050`.** (`E-VIS-046`…`E-VIS-049` son de la
+Tarea 8 de P2, 2026-10-18; verificado libre con `git grep` en todas las ramas ese día.
+`E-VIS-043`, `E-VIS-044` y `E-VIS-045` son de la Tarea 7 de P2, 2026-10-18. `E-VIS-030`…`E-VIS-042` viven en otras ramas
 de P1/P2 y no están en este archivo todavía; verificado con `git grep` en todas
 las ramas el 2026-10-18. Lo anterior: `E-VIS-029` es de la revisión
 de la Tarea 14, 2026-10-18. `E-VIS-018` lo reserva el
@@ -1539,7 +1540,7 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
 
 ### E-VIS-045 · Un campo base INTEGER de la visita que no cabe en int32 responde 500, no 422
 
-- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE · arreglo PENDIENTE (P2 Tarea 8)
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE · arreglo HECHO en P2 Tarea 8 (E-VIS-046)
 - **Leído:** `NewVisita` (`internal/visitas/domain/visita.go`) no acota
   `CobradorID`, `FormaCobroID`, `ZonaClienteID`, `ClienteID` (solo `> 0`) ni
   `ImpteDoctoCCID`; las columnas de `MSP_VISITAS` son `INTEGER` (int32). El
@@ -1559,6 +1560,95 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
   usa `COBRADOR_ID = MaxInt32+1` para hacer fallar el `INSERT` después de leer
   el reloj) tiene que buscar otra falla forzada; nunca un `COMMIT`.
 - **Lo usa:** P2 Tarea 8.
+
+### E-VIS-046 · Con el arreglo, cada campo base INTEGER fuera de int32 responde 422 con su código y queda en la bandeja
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, contenedor desechable `msp-vis-p2-t08-desechable`
+  (puerto 3059; artefacto `msp-test-db.fbk.gz` + migraciones 47, 50 y 52–68, la
+  66 de `feat/desempeno-pulido-2`; la 51 ya venía aplicada en el artefacto),
+  prueba `visitashttp.TestE2E_CampoBaseFueraDeInt32Es422_EVIS046`: `cliente_id`,
+  `cobrador_id`, `forma_cobro_id`, `zona_cliente_id` e `impte_docto_cc_id` con
+  `2147483648`, uno por uno → **422** con
+  `visita_cliente_id_out_of_range`, `visita_cobrador_id_out_of_range`,
+  `visita_forma_cobro_id_out_of_range`, `visita_zona_cliente_id_out_of_range`
+  y `visita_impte_docto_cc_id_out_of_range`, `X-Intent-Captured` presente,
+  cero filas en `MSP_VISITAS` y una fila nueva en la bandeja por cada uno.
+- **Control positivo:** la misma petición con `2147483647` en `cobrador_id` e
+  `impte_docto_cc_id` → 201, sin captura. **Rojo al revertir:** con la regla
+  apagada en `NewVisita` la misma prueba da `expected: 422, actual: 500`
+  (reproduce E-VIS-045) y 10 subcasos de
+  `domain.TestNewVisita_CampoBaseFueraDeInt32_EVIS046` fallan.
+- **Dónde:** `internal/visitas/domain/visita.go` (`validarCamposInt32`), códigos
+  en `errors.go`. Los códigos los propone esta tarea: el spec §5.2.2 no los
+  define. Mensajes: «el id del cliente no es válido», «el id del cobrador no es
+  válido», «la forma de cobro no es válida», «la zona del cliente no es
+  válida», «el pago vinculado a la visita no es válido».
+- **Consecuencia para E-VIS-043:** la falla forzada de
+  `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` ya no puede salir de
+  `NewVisita`; la visita se arma con `RehydrateVisita` (que no valida) y el
+  servidor sigue rechazando el mismo `INSERT` después del reloj. Sin `COMMIT`.
+  Medido verde ese día, con `visita_not_found` al releer (revertida).
+- **Lo usa:** P2 Tarea 8.
+
+### E-VIS-047 · El reenvío con un compromiso distinto es 422, queda en la bandeja con `X-Intent-Captured` y no cambia la fila
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, misma base que E-VIS-046, prueba
+  `visitashttp.TestE2E_Reenvio_CompromisoDistintoSeCapturaEnLaBandeja` (la que
+  la Tarea 7 dejó a esta), con la captura montada como en producción: primer
+  envío con promesa `2026-10-20` → 201; reenvío igual → 201; reenvío con
+  `2026-10-21` → **422** `visita_compromiso_distinto` («esta visita ya tiene
+  otro compromiso registrado»), `X-Intent-Captured` presente, una fila en la
+  bandeja, y `PROMESA_FECHA` sigue en `2026-10-20`.
+- **Control positivo:** los dos 201 no dejan fila en la bandeja (cero
+  capturas antes del distinto). **Rojo al revertir:** con `case d.Distinto`
+  apagado en `app/reenvio.go` la prueba falla.
+- **Lo usa:** P2 Tarea 8; P2 Tarea 15 (el teléfono resguarda el 422).
+
+### E-VIS-048 · `GET /v2/visitas/by-ids` sin `detalle` responde byte a byte lo de antes del contrato 3
+
+- **Nivel:** MEDIDO (pruebas con fakes) · **Estado:** VIGENTE
+- **Medido:** 2026-10-18. El golden
+  `internal/visitas/infra/visitashttp/testdata/by-ids-sin-detalle.golden.json`
+  se grabó con el código de **antes** del cambio (HEAD `1812811` más solo la
+  prueba), y `TestHTTP_ByIDs_SinDetalleIgualAHoy_EVIS048` compara cuerpo y
+  `Content-Type: application/json` contra él con el código nuevo: igual.
+  `detalle=0` también responde el arreglo de ids
+  (`TestHTTP_ByIDs_DetalleCeroEsElArregloDeIDs`).
+- **Control positivo:** devolver otra forma sin detalle (un objeto
+  `{"ids": …}`) pone roja la prueba.
+- **Cómo:** una sola operación de Huma con `Body any` y `detalle` como query
+  `bool`, no la ruta chi aparte que sugería el plan: así los errores
+  (`ids_required`, `ids_invalid`, `ids_too_many`) y la autorización son los
+  mismos con y sin detalle, y la OpenAPI publica el parámetro y un `oneOf` de
+  las dos respuestas (`TestOpenAPI_ContratoV3`, rojo si se quita
+  `describeByIDsResponse`).
+- **No medido:** contra un teléfono viejo real; solo contra el golden.
+- **Lo usa:** P2 Tarea 8; P2 Tarea 15.
+
+### E-VIS-049 · `ColumnaDe` del documento 1 está fusionada en su rama de integración con la forma del plan, sin compromiso
+
+- **Nivel:** LEÍDO · **Estado:** VIGENTE
+- **Leído:** 2026-10-18,
+  `git show feat/desempeno-pulido-2:internal/desempeno/domain/columna.go:37`
+  (lo mismo en `feat/desempeno-p2-t04` y `feat/desempeno-p2-t12`):
+  `func ColumnaDe(r ResultadoCuenta, hoy Fecha) Columna`, con `Columna`
+  `por_visitar`/`no_paga`/`pagados`. Ningún `.go` de `internal/desempeno` en esa rama
+  importa `internal/visitas` (`git grep '"github.com/abdimuy/msp-api/internal/visitas'
+  feat/desempeno-pulido-2 -- internal/desempeno/` → sin coincidencias; control
+  positivo: el mismo grep sobre `cmd/api/` encuentra 2 en `server.go` y 3 en
+  `visitas_wiring.go`). No está en `main`
+  (`git merge-base --is-ancestor feat/desempeno-p2-t04 main` → no).
+- **Consecuencia:** la forma coincide con el plan del documento 1 (Tarea 4);
+  todavía no consume `visitas.AgendaReader` ni `ColumnaSugerida`. La Tarea 13
+  de visitas P2 es la que agrega `*CompromisoCuenta` a `ColumnaDe`, coordinada
+  con el dueño del documento 1. La Tarea 8 no toca `internal/desempeno`. Los
+  literales de `visitas.ColumnaSugerida` (`por_visitar`, `no_paga`) son los de
+  `desempeno.Columna`.
+- **Qué lo volvería MEDIDO:** la prueba de la Tarea 13 Step 1 (8 tratos × 4
+  fechas × cada `ColumnaSugerida`), cuando el documento 1 esté fusionado.
+- **Lo usa:** P2 Tareas 8 y 13.
 
 ---
 
