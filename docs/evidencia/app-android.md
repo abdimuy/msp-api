@@ -1964,3 +1964,39 @@ afirmación.
    no sale del teléfono. Sin una cuenta que llegue al servidor no hay forma de
    saber, después del hecho, si una corrida borró tres filas o tres mil — y ése
    es exactamente el dato que hace falta para poner la cota de E-APP-014.
+
+### E-APP-081 · `mergeVentas` no va en transacción: un abono o una visita que confirma entre su lectura y su REPLACE puede perder el descuento local (hasta el siguiente tick) y el ESTADO_COBRANZA (sin plazo)
+
+- **Nivel:** LEÍDO · **Estado:** ABIERTA (fuera del alcance de "captura nunca se pierde"; decisión del dueño junto con el resto del sync)
+- **Leído:** 2026-10-19, msp-app-kt `37db01f4` (rama `feat/captura-nunca-se-pierde`).
+  También lo leyó, por su cuenta, la compuerta ANTES de "captura nunca se pierde" (2026-10-18, Q7).
+- **Afirmación:** `CobranzaSyncManager.mergeVentas`
+  (`app/src/main/java/com/example/msp_app/core/sync/cobranza/CobranzaSyncManager.kt:676-718`)
+  hace, por venta y **sin `withTransaction`**:
+  1. `saleDao.findByDoctoCcId` (`:696`) → `existing`;
+  2. `paymentDao.sumImporteNoReconocidoPorElServidor` (`:702-704`) para ajustar el saldo entrante;
+  3. `saleDao.insertAll(listOf(merged))` (`:715`), un REPLACE de la fila completa que
+     **copia `ESTADO_COBRANZA` y `DIA_TEMPORAL_COBRANZA` de `existing`** (`:707-713`).
+  La página se aplica con `page.apply.invoke()` (`:601`) y la ruta by-ids con
+  `mergeVentas(ventas, desdeIso)` (`:345`), las dos fuera de transacción. El
+  `cobranzaWriteMutex` sólo serializa sync contra `CobranzaReconciler`; el
+  abono (`RegistroDeAbonoAdapter`) y la visita no lo toman (LEÍDO por la compuerta).
+- **Consecuencias (INFERIDO):**
+  - Abono o condonación que confirma entre (2) y (3): el REPLACE escribe un
+    `SALDO_REST` calculado sin ese pago. El cobrador ve el saldo sin el
+    descuento hasta el siguiente tick (~30 s), que lo vuelve a restar.
+  - Visita o abono que cambia `ESTADO_COBRANZA` entre (1) y (3): el REPLACE
+    devuelve el valor viejo. Como el servidor no es dueño de ese campo,
+    **ningún tick posterior lo corrige**: queda pisado hasta que el cobrador
+    vuelva a actuar sobre la cuenta.
+- **Lo que lo volvería MEDIDO:** una prueba Robolectric con Room real
+  (`AppDatabase.buildDatabase`) que pause `mergeVentas` entre `findByDoctoCcId`
+  y `insertAll` (DAO envuelto o dispatcher de prueba), confirme en medio un
+  abono por `PaymentsLocalDataSource.insertPaymentAndUpdateSale` y una visita
+  por `updateEstadoCobranzaActivasByClienteId`, y lea `SALDO_REST` y
+  `ESTADO_COBRANZA` después. Control positivo: sin la pausa, los dos valores
+  quedan bien. Hecho eso, falta además la frecuencia en campo (ventana de
+  microsegundos contra un sync de 30 s más SSE): no medida.
+- **Se volvería falsa si:** `mergeVentas` pasa a correr dentro de `withTransaction`
+  (o con una lectura y escritura atómicas por fila), o los escritores de
+  `sales` toman el mismo candado que el sync.
