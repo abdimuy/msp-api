@@ -41,11 +41,13 @@ func TestTablero_V22_SemanaVencidaFueraDelLote_E_INF_020(t *testing.T) {
 	assert.Equal(t, 0, f.CoberturaTotal)
 	require.NotNil(t, f.UltimoMovimiento)
 	assert.Equal(t, "visita:vieja", f.UltimoMovimiento.ID)
-	require.Len(t, lote.lotes, 2, "el lote del tablero y la lectura de último movimiento")
+	require.Len(t, lote.lotes, 4, "el lote del tablero y una lectura por etapa (1 d, 7 d, 92 d)")
 	for _, c := range lote.lotes[0] {
 		assert.NotEqual(t, zonaRuta34, c.ZonaID, "la ventana del vencido no se lee en el lote")
 	}
-	assert.Equal(t, []int{zonaRuta34}, zonasDe(lote.lotes[1]), "último movimiento: una ventana por zona")
+	for _, l := range lote.lotes[1:] {
+		assert.Equal(t, []int{zonaRuta34}, zonasDe(l), "último movimiento: una ventana por zona")
+	}
 
 	// v2.1: el mismo usuario se sigue calculando completo (spec §6.1, costo aceptado).
 	tb21, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Periodo: "semana"})
@@ -113,9 +115,17 @@ func TestTablero_V22_UltimoMovimiento_E_INF_020(t *testing.T) {
 	tb, err = svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
 	require.NoError(t, err)
 	assert.Nil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento, "92 d + 1 min: nada")
-	require.Len(t, lote.lotes, 2, "el lote del tablero y UNA lectura de último movimiento")
-	require.Len(t, lote.lotes[1], 1)
-	assert.Equal(t, m.ahora.Add(-92*24*time.Hour), lote.lotes[1][0].Desde)
+	require.Len(t, lote.lotes, 4, "el lote del tablero y UNA lectura por etapa")
+	assert.Equal(t, []time.Time{m.ahora.Add(-24 * time.Hour), m.ahora.Add(-7 * 24 * time.Hour), m.ahora.Add(-92 * 24 * time.Hour)},
+		desdesDe(lote.lotes[1:]), "etapas 1 d → 7 d → 92 d; la última es RangoMaximo")
+}
+
+func desdesDe(lotes [][]outbound.ConsultaActividades) []time.Time {
+	var out []time.Time
+	for _, l := range lotes {
+		out = append(out, l[0].Desde)
+	}
+	return out
 }
 
 func zonasDe(cs []outbound.ConsultaActividades) []int {
@@ -166,7 +176,7 @@ func TestTablero_V22_UltimoMovimientoSeAtribuyePorUsuario_E_INF_020(t *testing.T
 	svc := desempenoapp.NewService(m.usuarios, lote, m.cuentas, relojFijo{m.ahora}, cdmx(t))
 	tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
 	require.NoError(t, err)
-	require.Len(t, lote.lotes, 2)
+	require.Len(t, lote.lotes, 4)
 	assert.Len(t, lote.lotes[1], 1, "dos vencidos de la misma zona: una sola ventana")
 	require.NotNil(t, filaDe(t, tb, "uid-ivan").UltimoMovimiento)
 	require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento)
@@ -194,4 +204,103 @@ func TestTablero_V22_UltimoMovimientoOrdenaComoActividad_E_INF_020(t *testing.T)
 	require.NoError(t, err)
 	require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento)
 	assert.Equal(t, "visita:b", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID)
+}
+
+// E-INF-023: las etapas se detienen en la primera ventana que trae una propia.
+// Una visita de hace 3 días sale en la etapa de 7 d; la de 92 d no se lee.
+func TestTablero_V22_UltimoMovimientoSeDetieneEnLaPrimeraEtapa_E_INF_023(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(t)
+	viejo := m.ahora.AddDate(0, 0, -200)
+	ana := domain.UsuarioCobranza{UID: "uid-ana", Nombre: "Ana Lilia Ortega", CobradorID: 12000, ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &viejo}
+	m.usuarios.usuarios = append(m.usuarios.usuarios, ana)
+	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
+		visitaDe("visita:de-hace-40", ana, m.ahora.AddDate(0, 0, -40), 0, 91, domain.TipoVisitaNoSeEncontraba),
+		visitaDe("visita:de-hace-3", ana, m.ahora.AddDate(0, 0, -3), 0, 92, domain.TipoVisitaNoSeEncontraba),
+	}
+	lote := &fakeActividadesLote{fakeActividades: m.actividades}
+	svc := desempenoapp.NewService(m.usuarios, lote, m.cuentas, relojFijo{m.ahora}, cdmx(t))
+	tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
+	require.NoError(t, err)
+	require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento)
+	assert.Equal(t, "visita:de-hace-3", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID)
+	assert.Equal(t, []time.Time{m.ahora.Add(-24 * time.Hour), m.ahora.Add(-7 * 24 * time.Hour)}, desdesDe(lote.lotes[1:]),
+		"encontrada en 7 d: la etapa de 92 d no se lee")
+}
+
+// E-INF-023 (D de la revisión): todas las etapas terminan en `ahora`. Una
+// visita de hace 30 minutos es el último movimiento; con Hasta = ahora − 1 h
+// se perdía y nada se ponía rojo.
+func TestTablero_V22_UltimoMovimientoLlegaHastaAhora_E_INF_023(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(t)
+	viejo := m.ahora.AddDate(0, 0, -200)
+	ana := domain.UsuarioCobranza{UID: "uid-ana", Nombre: "Ana Lilia Ortega", CobradorID: 12000, ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &viejo}
+	m.usuarios.usuarios = append(m.usuarios.usuarios, ana)
+	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
+		visitaDe("visita:de-ayer", ana, m.ahora.Add(-20*time.Hour), 0, 91, domain.TipoVisitaNoSeEncontraba),
+		visitaDe("visita:hace-30-min", ana, m.ahora.Add(-30*time.Minute), 0, 92, domain.TipoVisitaNoSeEncontraba),
+	}
+	lote := &fakeActividadesLote{fakeActividades: m.actividades}
+	svc := desempenoapp.NewService(m.usuarios, lote, m.cuentas, relojFijo{m.ahora}, cdmx(t))
+	tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
+	require.NoError(t, err)
+	require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento)
+	assert.Equal(t, "visita:hace-30-min", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID)
+	for _, l := range lote.lotes[1:] {
+		for _, c := range l {
+			assert.Equal(t, m.ahora, c.Hasta, "cada etapa llega hasta ahora")
+		}
+	}
+}
+
+// E-INF-023: una etapa que cae dentro de la semana ya leída (sin nada propio)
+// no se vuelve a leer. Semana de hace 6 días: la de 1 d se salta; la de 7 d
+// sí se lee (un día más atrás) y la de 92 d encuentra la de hace 10 días.
+func TestTablero_V22_UltimoMovimientoNoReleeLaSemana_E_INF_023(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(t)
+	inicio := m.ahora.AddDate(0, 0, -6)
+	ana := domain.UsuarioCobranza{UID: "uid-ana", Nombre: "Ana Lilia Ortega", CobradorID: 12000, ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &inicio}
+	m.usuarios.usuarios = append(m.usuarios.usuarios, ana)
+	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
+		visitaDe("visita:de-hace-10", ana, m.ahora.AddDate(0, 0, -10), 0, 91, domain.TipoVisitaNoSeEncontraba),
+	}
+	lote := &fakeActividadesLote{fakeActividades: m.actividades}
+	svc := desempenoapp.NewService(m.usuarios, lote, m.cuentas, relojFijo{m.ahora}, cdmx(t))
+	for _, periodo := range []string{"hoy", "semana"} {
+		lote.lotes = nil
+		tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Periodo: periodo, Contrato: "2.2"})
+		require.NoError(t, err)
+		require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento, periodo)
+		assert.Equal(t, "visita:de-hace-10", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID, periodo)
+		assert.Equal(t, []time.Time{m.ahora.Add(-7 * 24 * time.Hour), m.ahora.Add(-92 * 24 * time.Hour)}, desdesDe(lote.lotes[1:]), periodo)
+	}
+}
+
+// E-INF-023: el servicio pide al repositorio el filtro previo con las claves
+// de los usuarios que faltan (uid de todos, COBRADOR_ID > 0) y nada más; el
+// falso, como el repositorio real, sólo devuelve lo que trae una de esas claves.
+func TestTablero_V22_UltimoMovimientoPideLosRegistradoresQueFaltan_E_INF_023(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(t)
+	viejo := m.ahora.AddDate(0, 0, -200)
+	ana := domain.UsuarioCobranza{UID: "uid-ana", Nombre: "Ana Lilia Ortega", CobradorID: 12000, ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &viejo}
+	beto := domain.UsuarioCobranza{UID: "uid-beto", Nombre: "Alberto Ruiz Cano", ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &viejo}
+	m.usuarios.usuarios = append(m.usuarios.usuarios, ana, beto)
+	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
+		visitaDe("visita:de-ana", ana, m.ahora.Add(-2*time.Hour), 0, 91, domain.TipoVisitaNoSeEncontraba),
+		pagoDe("pago:de-beto", beto, m.ahora.Add(-3*time.Hour), 7, 92, "100.00", domain.FormaCobroEfectivo),
+	}
+	reg := &fakeActividadesRegistradas{fakeActividadesLote: &fakeActividadesLote{fakeActividades: m.actividades}}
+	svc := desempenoapp.NewService(m.usuarios, reg, m.cuentas, relojFijo{m.ahora}, cdmx(t))
+	tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
+	require.NoError(t, err)
+	require.Len(t, reg.regs, 1, "los dos salen en la etapa de 1 d")
+	assert.ElementsMatch(t, []string{"uid-ana", "uid-beto"}, reg.regs[0].UIDs)
+	assert.Equal(t, []int{12000}, reg.regs[0].CobradorIDs, "sin COBRADOR_ID no se pide")
+	require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento)
+	require.NotNil(t, filaDe(t, tb, "uid-beto").UltimoMovimiento)
+	assert.Equal(t, "visita:de-ana", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID)
+	assert.Equal(t, "pago:de-beto", filaDe(t, tb, "uid-beto").UltimoMovimiento.ID)
 }

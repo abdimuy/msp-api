@@ -137,6 +137,43 @@ func (f *fakeActividadesLote) ActividadesZonas(
 	return out, nil
 }
 
+// fakeActividadesRegistradas implementa el filtro previo por registradores
+// como el repositorio real: de cada ventana deja sólo lo de la app con un uid
+// o un COBRADOR_ID crudo de reg, y anota cada reg recibido.
+type fakeActividadesRegistradas struct {
+	*fakeActividadesLote
+	regs []outbound.Registradores
+}
+
+func (f *fakeActividadesRegistradas) ActividadesZonasDe(
+	ctx context.Context, cs []outbound.ConsultaActividades, reg outbound.Registradores,
+) ([][]domain.Actividad, error) {
+	f.regs = append(f.regs, reg)
+	out, err := f.ActividadesZonas(ctx, cs)
+	if err != nil {
+		return nil, err
+	}
+	uids := map[string]bool{}
+	for _, u := range reg.UIDs {
+		uids[u] = true
+	}
+	cobs := map[int]bool{}
+	for _, c := range reg.CobradorIDs {
+		cobs[c] = true
+	}
+	for i, acts := range out {
+		var quedan []domain.Actividad
+		for _, a := range acts {
+			rp := a.RegistradoPor
+			if rp.Origen == domain.OrigenApp && (uids[rp.UsuarioUID] || cobs[rp.CobradorID]) {
+				quedan = append(quedan, a)
+			}
+		}
+		out[i] = quedan
+	}
+	return out, nil
+}
+
 type fakeCuentasLote struct {
 	*fakeCuentas
 	lotes [][]outbound.ConsultaUniverso

@@ -35,6 +35,10 @@ func TestDesempenoWiring_TableroPorLote(t *testing.T) {
 	d := desempenoDeps(&firebird.Pool{}, rutasapp.NewService(nil, nil, nil), configapp.NewService(nil, nil, nil, nil, nil, nil, time.Now))
 	_, ok := d.actividades.(desempenooutbound.ActividadesLoteRepo)
 	require.True(t, ok, "las actividades del API deben leer por lote")
+	// E-INF-023: sin el filtro previo por registradores, el último movimiento
+	// leería todas las filas de cada ventana (mismo resultado, mucho más caro).
+	_, ok = d.actividades.(desempenooutbound.ActividadesRegistradasLoteRepo)
+	require.True(t, ok, "las actividades del API deben filtrar por registradores")
 	_, ok = d.cuentas.(desempenooutbound.CuentasLoteRepo)
 	require.True(t, ok, "el universo del API debe leerse por lote")
 	_, ok = d.usuarios.(desempenooutbound.CobrosLote)

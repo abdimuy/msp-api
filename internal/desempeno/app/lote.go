@@ -29,6 +29,32 @@ func (s *Service) actividadesLote(
 	return out, nil
 }
 
+// actividadesRegistradas es actividadesLote con el filtro previo por
+// registradores si el repositorio lo ofrece (outbound.ActividadesRegistradasLoteRepo,
+// E-INF-023). Sin él lee lo mismo sin filtrar: el resultado atribuido es
+// idéntico, sólo cuesta más.
+func (s *Service) actividadesRegistradas(
+	ctx context.Context, ix domain.IndiceUsuarios, consultas []outbound.ConsultaActividades, reg outbound.Registradores,
+) ([][]domain.Actividad, error) {
+	l, ok := s.actividades.(outbound.ActividadesRegistradasLoteRepo)
+	if !ok {
+		return s.actividadesLote(ctx, ix, consultas)
+	}
+	out, err := l.ActividadesZonasDe(ctx, consultas, reg)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) != len(consultas) {
+		return nil, domain.ErrLoteIncompleto
+	}
+	for _, acts := range out {
+		for i := range acts {
+			acts[i] = ix.Completar(acts[i])
+		}
+	}
+	return out, nil
+}
+
 // leerActividades lee por lote si el repositorio sabe, si no por ventana.
 func (s *Service) leerActividades(ctx context.Context, consultas []outbound.ConsultaActividades) ([][]domain.Actividad, error) {
 	if l, ok := s.actividades.(outbound.ActividadesLoteRepo); ok {

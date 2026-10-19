@@ -14,6 +14,7 @@ import (
 	desempenoapp "github.com/abdimuy/msp-api/internal/desempeno/app"
 	"github.com/abdimuy/msp-api/internal/desempeno/domain"
 	"github.com/abdimuy/msp-api/internal/desempeno/infra/desempenofb"
+	"github.com/abdimuy/msp-api/internal/desempeno/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	"github.com/abdimuy/msp-api/internal/platform/microsipseed"
@@ -29,6 +30,9 @@ const (
 	cobMovF = 987006 // 260 capturas posteriores de otra zona no deben ocupar el lote
 	cobMovJ = 987010 // captura aplicada sin cargo + una invisible reciente
 	cobMovI = 987009 // la hora del abono (Actividad) contradice la de la captura
+	cobMovK = 987011 // COBRADOR_ID de la captura de K: no es el de K (se atribuye por uid)
+	cobMovX = 987012 // COBRADOR_ID de K, sin ninguna fila
+	cobMovL = 987013 // sin uid: su única visita es de hace 30 días
 )
 
 type usuarioMov struct {
@@ -45,6 +49,7 @@ type mundoMov struct {
 	esperado                                          map[string]string // uid → id de actividad que debe salir
 	capCancelada, visitaA                             string            // ids de actividad esperados
 	capB, capC, capD, capE, capF, capI, capJ, visitaB string
+	uidK, capK, visitaL                               string
 }
 
 // sembrarMovimientos arma, dentro de la transacción de la prueba, un mundo con
@@ -59,21 +64,22 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	idC, uidC := usuarioSembrado(ctx, t, q)
 	w.uidA, w.uidC = uidA, uidC
 
-	abonoEn := func(fecha time.Time) (int, int) {
+	abonoEn := func(fecha time.Time) (microsipseed.Abono, int, int) {
 		a := microsipseed.AbonoAplicado(t, q, venta, microsipseed.OpcionesAbono{
 			ConceptoCCID: domain.ConceptoCobranzaEnRuta, Importe: decimal.NewFromInt(200), Fecha: fecha,
 			ConFormaCobro: true, FormaCobroID: domain.FormaCobroEfectivo,
 		})
-		return impteDe(ctx, t, q, a.DoctoCCID), a.DoctoCCID
+		return a, impteDe(ctx, t, q, a.DoctoCCID), a.DoctoCCID
 	}
-	abono := func() (int, int) { return abonoEn(diaAbono) }
+	abono := func() (microsipseed.Abono, int, int) { return abonoEn(diaAbono) }
 	cargoDe, clienteDe := venta.CargoCCID, cliente
+	sinCargo := false
 	var capturaX func(id uuid.UUID, estadoForzado string, creador *uuid.UUID, cob, impte, docto int, h time.Time) uuid.UUID
 	captura := func(creador *uuid.UUID, cob, impte, docto int, h time.Time) uuid.UUID {
 		return capturaX(uuid.New(), "", creador, cob, impte, docto, h)
 	}
 	capturaX = func(id uuid.UUID, estadoForzado string, creador *uuid.UUID, cob, impte, docto int, h time.Time) uuid.UUID {
-		estado, creadoPor := "P", idA // sin autor: se anula abajo
+		estado, creadoPor := "P", uuid.Nil
 		if impte != 0 {
 			estado = "A"
 		}
@@ -87,18 +93,10 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 			id: id, impteID: impte, doctoCCID: docto, cargoID: cargoDe, clienteID: clienteDe, cobradorID: cob,
 			importe: decimal.NewFromInt(200), formaCobroID: domain.FormaCobroEfectivo,
 			conceptoID: domain.ConceptoCobranzaEnRuta, fecha: h, recibido: h, estado: estado, createdBy: creadoPor,
+			sinCreador: creador == nil, // captura sin autor: se atribuye por COBRADOR_ID
+			sinCargo:   sinCargo,
 		})
-		if creador == nil { // captura sin autor: se atribuye por COBRADOR_ID
-			_, err := q.ExecContext(ctx, `UPDATE MSP_PAGOS_RECIBIDOS SET CREATED_BY = NULL WHERE ID = ?`, id.String())
-			require.NoError(t, err)
-		}
 		return id
-	}
-	cancelar := func(impte int) {
-		for _, tabla := range []string{"MSP_PAGOS_VENTAS", "IMPORTES_DOCTOS_CC"} {
-			_, err := q.ExecContext(ctx, `UPDATE `+tabla+` SET CANCELADO = 'S' WHERE IMPTE_DOCTO_CC_ID = ?`, impte)
-			require.NoError(t, err, tabla)
-		}
 	}
 	visita := func(cob int, h time.Time) string {
 		id := uuid.New()
@@ -110,9 +108,13 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	}
 
 	// A (con uid): la captura más reciente está cancelada; la visita anterior es la válida.
-	iA, dA := abono()
+	aA, iA, dA := abono()
 	capA := captura(&idA, cobMovA, iA, dA, w.base.Add(2*time.Hour))
-	cancelar(iA)
+	microsipseed.CancelarAbono(t, q, aA)
+	var vivos int
+	require.NoError(t, q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM MSP_PAGOS_VENTAS WHERE IMPTE_DOCTO_CC_ID = ? AND CANCELADO = 'N'`, iA).Scan(&vivos))
+	require.Zero(t, vivos, "la caché sigue la cancelación por su trigger, sin escribirla desde la prueba")
 	w.capCancelada = domain.IDPagoAplicado(iA)
 	_ = capA
 	w.visitaA = visita(cobMovA, w.base.Add(time.Hour))
@@ -120,7 +122,7 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	visita(cobMovA, w.base.Add(24*time.Hour))
 
 	// B (sin uid): captura aplicada y vigente, más reciente que su visita.
-	iB, dB := abono()
+	_, iB, dB := abono()
 	captura(nil, cobMovB, iB, dB, w.base)
 	w.capB = domain.IDPagoAplicado(iB)
 	w.visitaB = visita(cobMovB, w.base.Add(-30*time.Minute))
@@ -131,9 +133,9 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	w.capC = domain.IDPagoPendiente(nueva.String())
 
 	// D (sin uid): la más reciente cancelada; el retroceso encuentra la pendiente anterior.
-	iD, dD := abono()
+	aD, iD, dD := abono()
 	captura(nil, cobMovD, iD, dD, w.base.Add(3*time.Hour))
-	cancelar(iD)
+	microsipseed.CancelarAbono(t, q, aD)
 	vieja := captura(nil, cobMovD, 0, 0, w.base.Add(45*time.Minute))
 	w.capD = domain.IDPagoPendiente(vieja.String())
 
@@ -158,10 +160,10 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	// dev) y hay una invisible reciente; el filtro por cargo de una versión
 	// anterior la perdía.
 	cargoDe, clienteDe = venta.CargoCCID, cliente
-	iJ, dJ := abono()
-	capJ := captura(nil, cobMovJ, iJ, dJ, w.base.Add(15*time.Minute))
-	_, err := q.ExecContext(ctx, `UPDATE MSP_PAGOS_RECIBIDOS SET CARGO_DOCTO_CC_ID = NULL WHERE ID = ?`, capJ.String())
-	require.NoError(t, err)
+	_, iJ, dJ := abono()
+	sinCargo = true
+	captura(nil, cobMovJ, iJ, dJ, w.base.Add(15*time.Minute))
+	sinCargo = false
 	capturaX(uuid.New(), "A", nil, cobMovJ, 0, 0, w.base.Add(55*time.Minute))
 	w.capJ = domain.IDPagoAplicado(iJ)
 
@@ -169,11 +171,22 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	// (pr.FECHA) cuelga de un abono de un día ANTES; la anterior, de uno del día
 	// del reloj. La propiedad contra Actividad decide quién gana (E-INF-023).
 	cargoDe, clienteDe = venta.CargoCCID, cliente
-	iViejo, dViejo := abonoEn(diaAbono.AddDate(0, 0, -1))
-	iNuevo, dNuevo := abonoEn(diaAbono)
+	_, iViejo, dViejo := abonoEn(diaAbono.AddDate(0, 0, -1))
+	_, iNuevo, dNuevo := abonoEn(diaAbono)
 	captura(nil, cobMovI, iViejo, dViejo, w.base.Add(2*time.Hour+30*time.Minute))
 	captura(nil, cobMovI, iNuevo, dNuevo, w.base.Add(20*time.Minute))
 	w.capI = domain.IDPagoAplicado(iViejo) // MEDIDO: Actividad sigue la fecha de la captura, no la del abono
+
+	// K (con uid, E-INF-023): su captura, de hace 3 días (etapa de 7 d), trae
+	// un COBRADOR_ID que no es el suyo: sólo el uid la atribuye, así que el
+	// filtro previo por registradores necesita la rama del uid.
+	idK, uidK := usuarioSembrado(ctx, t, q)
+	w.uidK = uidK
+	cargoDe, clienteDe = venta.CargoCCID, cliente
+	w.capK = domain.IDPagoPendiente(captura(&idK, cobMovK, 0, 0, w.base.AddDate(0, 0, -3)).String())
+
+	// L (sin uid, E-INF-023): su única visita es de hace 30 días (etapa de 92 d).
+	w.visitaL = visita(cobMovL, w.base.AddDate(0, 0, -30))
 
 	w.usuarios = []usuarioMov{
 		{UID: uidA, CobradorID: cobMovA, ZonaID: w.zona},
@@ -184,10 +197,12 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 		{UID: "uid-f", CobradorID: cobMovF, ZonaID: w.zona},
 		{UID: "uid-i", CobradorID: cobMovI, ZonaID: w.zona},
 		{UID: "uid-j", CobradorID: cobMovJ, ZonaID: w.zona},
+		{UID: uidK, CobradorID: cobMovX, ZonaID: w.zona},
+		{UID: "uid-l", CobradorID: cobMovL, ZonaID: w.zona},
 	}
 	w.esperado = map[string]string{
 		uidA: w.visitaA, "uid-b": w.capB, uidC: w.capC, "uid-d": w.capD, "uid-e": w.capE,
-		"uid-f": w.capF, "uid-i": w.capI, "uid-j": w.capJ,
+		"uid-f": w.capF, "uid-i": w.capI, "uid-j": w.capJ, uidK: w.capK, "uid-l": w.visitaL,
 	}
 	return w
 }
@@ -219,7 +234,7 @@ func TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023(t *testing.T) {
 		var us []domain.UsuarioCobranza
 		for i, u := range w.usuarios {
 			us = append(us, domain.UsuarioCobranza{
-				UID: u.UID, Nombre: []string{"Ana Lilia Ortega", "Beto Ruiz Cano", "Carla Mena Soto", "Diego Paz Luna", "Elena Rios Paz", "Fabian Leal Mora", "Irma Soto Vega", "Julia Pena Rey"}[i],
+				UID: u.UID, Nombre: []string{"Ana Lilia Ortega", "Beto Ruiz Cano", "Carla Mena Soto", "Diego Paz Luna", "Elena Rios Paz", "Fabian Leal Mora", "Irma Soto Vega", "Julia Pena Rey", "Karla Ibarra Nava", "Luis Mora Cid"}[i],
 				CobradorID: u.CobradorID, ZonaID: u.ZonaID, ZonaNombre: "ZONA", InicioSemana: &viejo,
 			})
 		}
@@ -245,6 +260,52 @@ func TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023(t *testing.T) {
 			assert.Equal(t, pag.Items[0].Tipo, f.UltimoMovimiento.Tipo, f.Usuario.UID)
 			assert.Equal(t, w.esperado[f.Usuario.UID], f.UltimoMovimiento.ID, "el caso sembrado de "+f.Usuario.UID)
 		}
-		assert.Equal(t, len(w.usuarios), con, "control positivo: los ocho sembrados tienen actividad")
+		assert.Equal(t, len(w.usuarios), con, "control positivo: los diez sembrados tienen actividad")
+	})
+}
+
+// E-INF-023: el filtro previo por registradores de ActividadesZonasDe deja
+// EXACTAMENTE las actividades de la app de ActividadesZonas cuyo uid o
+// COBRADOR_ID crudo está en la lista (ni una de menos: si quitara alguna, el
+// último movimiento podría salir distinto de Actividad), en el mismo orden.
+func TestActividadesZonasDe_SubconjuntoPorRegistradores_E_INF_023(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		w := sembrarMovimientos(ctx, t, firebird.GetQuerier(ctx, pool.DB))
+		ahora := w.base.Add(4 * time.Hour)
+		repo := desempenofb.NewActividadesRepo(pool)
+		cs := []outbound.ConsultaActividades{{ZonaID: w.zona, Desde: ahora.Add(-desempenoapp.RangoMaximo), Hasta: ahora}}
+		var reg outbound.Registradores
+		for _, u := range w.usuarios {
+			reg.UIDs = append(reg.UIDs, u.UID)
+			reg.CobradorIDs = append(reg.CobradorIDs, u.CobradorID)
+		}
+		todas, err := repo.ActividadesZonas(ctx, cs)
+		require.NoError(t, err)
+		filtradas, err := repo.ActividadesZonasDe(ctx, cs, reg)
+		require.NoError(t, err)
+		uids, cobs := map[string]bool{}, map[int]bool{}
+		for _, u := range reg.UIDs {
+			uids[u] = true
+		}
+		for _, c := range reg.CobradorIDs {
+			cobs[c] = true
+		}
+		var esperadas []string
+		for _, a := range todas[0] {
+			rp := a.RegistradoPor
+			if rp.Origen == domain.OrigenApp && (uids[rp.UsuarioUID] || cobs[rp.CobradorID]) {
+				esperadas = append(esperadas, a.ID)
+			}
+		}
+		var obtenidas []string
+		for _, a := range filtradas[0] {
+			obtenidas = append(obtenidas, a.ID)
+		}
+		assert.Equal(t, esperadas, obtenidas)
+		assert.Contains(t, obtenidas, w.capK, "control positivo: la de K sólo casa por uid")
+		assert.Contains(t, obtenidas, w.visitaL, "control positivo: una visita casa por COBRADOR_ID")
+		assert.Less(t, len(obtenidas), len(todas[0]), "control positivo: el filtro sí quita filas ajenas")
 	})
 }

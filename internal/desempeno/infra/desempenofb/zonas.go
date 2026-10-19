@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abdimuy/msp-api/internal/desempeno/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 )
 
@@ -78,6 +79,43 @@ func ramasPorGrupo(colZona, colFecha string, grupos []grupoDesde, hasta time.Tim
 			filtro: colZona + " IN (" + marcadores(len(g.zonas)) + ")\n  AND " + colFecha + " >= ?\n  AND " + colFecha + " <= ?",
 			args:   args,
 		})
+	}
+	return out
+}
+
+// conRegistradores agrega a cada rama, al final de su filtro y de sus
+// argumentos (el filtro es lo único con parámetros de cada consulta),
+//
+//	AND (colCobrador IN (?, ...) OR colUID IN (?, ...))
+//
+// con las listas no vacías de reg; sin ninguna, la rama no devuelve nada.
+func conRegistradores(ramas []ramaGrupo, colCobrador, colUID string, reg outbound.Registradores) []ramaGrupo {
+	var (
+		partes []string
+		args   []any
+	)
+	if len(reg.CobradorIDs) > 0 {
+		partes = append(partes, colCobrador+" IN ("+marcadores(len(reg.CobradorIDs))+")")
+		for _, c := range reg.CobradorIDs {
+			args = append(args, c)
+		}
+	}
+	if colUID != "" && len(reg.UIDs) > 0 {
+		partes = append(partes, colUID+" IN ("+marcadores(len(reg.UIDs))+")")
+		for _, u := range reg.UIDs {
+			args = append(args, u)
+		}
+	}
+	pred := "1 = 0"
+	if len(partes) > 0 {
+		pred = "(" + strings.Join(partes, " OR ") + ")"
+	}
+	out := make([]ramaGrupo, len(ramas))
+	for i, r := range ramas {
+		out[i] = ramaGrupo{
+			filtro: r.filtro + "\n  AND " + pred,
+			args:   append(append(make([]any, 0, len(r.args)+len(args)), r.args...), args...),
+		}
 	}
 	return out
 }
