@@ -2625,6 +2625,200 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 
 ---
 
+### E-VIS-039 · Las migraciones 000067 y 000068 no ponen lógica en la base, y el relleno de `UPDATED_AT` va en tandas sin huecos (P2 Tarea 6)
+
+- **Nivel:** MEDIDO (copia desechable; dev en la adenda del 2026-10-18) · **Estado:** VIGENTE
+- **Leído:** spec §5.1, §5.1.2, §5.4.5 y §11; plan P2 Tarea 6. El plan las
+  llamaba 000066/000067; 000066 lo tomó `feat/desempeno-pulido-2`
+  (`git ls-tree` en todas las ramas, 2026-10-18), así que van en 000067
+  (siete columnas nullable más `IDX_MSP_VISITAS_ZONA_UPD`) y 000068 (filas
+  `visitas`/`tareas` de `MSP_CFG_SYNC_EPOCH`, zona 0, epoch 0, `UPDATED_AT`
+  literal). `PROMESA_FECHA` y `CITA_FECHA` son `DATE` por E-VIS-014.
+- **Medido por el autor (2026-10-18, contenedor nuevo
+  `firebirdsql/firebird:5.0.4`, aparte de `mueblera-firebird`):** base
+  restaurada del artefacto de pruebas local (`msp-test-db.fbk.gz` del 31-jul).
+  El artefacto trae las migraciones 000001–000046 más la 000051 (corrección del
+  revisor; el autor solo leyó `MAX(ID) = 51` y lo tomó por «hasta 000051»).
+  Antes se aplicaron 000052–000065, **sin** 000047–000050 (000066 no está en
+  esta rama). Faltar la 000050 (garantías) es la causa probable de la falla
+  parcial de la 000057 en esta corrida; con 000047–000066 aplicadas el revisor
+  no tuvo errores. Sin las previas la 000068 falla (`MSP_CFG_SYNC_EPOCH` nace
+  en 000055) y, como isql corre sin `-bail`, aun así queda registrada en
+  `MSP_MIGRATIONS`.
+  - up → down → up sin errores; el catálogo tras el down es idéntico al de
+    antes del up (`diff` vacío).
+  - Tras el up, en `RDB$RELATION_FIELDS`/`RDB$FIELDS`: las siete columnas con
+    `NULL_FLAG` 0 y `DEFAULT_SOURCE` nulo; tipos 8, 12, 16, 12, 14 (ASCII),
+    35, 14 (ASCII). En `RDB$INDICES`: `IDX_MSP_VISITAS_ZONA_UPD` (ZONA_CLIENTE_ID,
+    UPDATED_AT, ID), activo. Triggers de usuario 0, CHECK 0. Filas de `pagos` y
+    `ventas` sin cambio.
+  - Relleno, con 5 filas sintéticas: llena las 2 que están en rango; deja
+    intactas la del día siguiente, la de julio y la que ya traía
+    `UPDATED_AT`. La segunda corrida afecta 0 filas; `ATORADAS 0` en cada
+    tanda. PLAN del UPDATE: `INDEX (IDX_MSP_VISITAS)`; PLAN del cursor
+    (literal): `ORDER IDX_MSP_VISITAS_ZONA_UPD`.
+- **Medido por el revisor independiente (2026-10-18, informado por el
+  coordinador):** con 000047–000066 aplicadas antes, up/down/up limpio, y la
+  fila de control `pagos` de la zona 7 sobrevivió up/down/up; 186 tandas con
+  `ATORADAS 0`; `--conteo` bajo `READ ONLY`, con su control (25006);
+  6 mutaciones de las migraciones más 1 de un `.go` que borra `MSP_VISITAS`,
+  todas rojas; 4 mutaciones del script del relleno, todas rojas.
+- **Control positivo:** las consultas al catálogo ven lo que buscan. La tabla
+  heredada trae `DEFAULT ''` en `COBRADOR` (sale CON_DEFAULT) y el trigger de
+  sistema `CHECK_1123` (`RDB$SYSTEM_FLAG` 4, cuenta en TRIGGERS_TODOS); una
+  tabla de control con DEFAULT, CHECK y trigger de usuario los muestra todos
+  (CON_DEFAULT, 1 de usuario, CHECKS 1), y después se borró.
+- **Pruebas que lo guardan:**
+  - `TestMigracion000067_EVIS039_*` y `TestMigracion000068_EVIS039_*` (forma
+    de up y down, sin DEFAULT, trigger, CHECK, procedimiento ni columna de
+    estado);
+  - `TestNingunaRutaBorraVisitas_EVIS039` (spec §5.4.7);
+  - `TestRellenoScript_EVIS039_*`: solo `UPDATE MSP_VISITAS SET UPDATED_AT = FECHA`,
+    `--conteo` solo con SELECT bajo READ ONLY, tandas sin huecos ni solapes,
+    argumentos fuera de regla rechazados.
+  - **Modelo de amenaza del guion** `scripts/visitas-p2-aplicar-dev.sh`
+    (decisión del coordinador, 2026-10-18): el **error accidental**, no un
+    atacante local. Cubre un `.env`, un entorno o un contexto de docker que
+    quedaron apuntando a otro lado; no cubre a quien puede escribir en el
+    repositorio, en el `PATH` o en el propio guion, porque ese puede cambiar
+    el guion mismo. Defensas en `HEAD`: contenedor y base fijos y `readonly`;
+    el `.env` no se ejecuta (se valida y se leen con grep `FB_USER` y
+    `FB_PASSWORD`), tiene que ser `$RAIZ/.env` regular y no enlace (`realpath`
+    del archivo), cada renglón es comentario, vacío o `CLAVE=valor` sin `$`,
+    `` ` `` ni `\`, y solo se aceptan las claves de la lista blanca
+    `CLAVES_ENV` del guion (las de `.env.example` más `PG_*` y las llaves de
+    LLM que trae el `.env` de dev: sin eso el guion rechazaría el `.env` real);
+    `make` y `docker` van por ruta absoluta con `env -i`, `PATH` mínimo,
+    `HOME` y `DOCKER_CONFIG` en un directorio temporal vacío y
+    `DOCKER_CONTEXT=default`, sin `DOCKER_HOST`, `MAKEFILES`, `MAKEFLAGS` ni
+    `GNUMAKEFLAGS`; antes del snapshot se verifica que `docker context show`
+    dé `default`, que ese contexto apunte a un socket `unix://` y que
+    `docker inspect mueblera-firebird` dé `/mueblera-firebird true`.
+  - MEDIDO (2026-10-18, solo lectura, Mac del dueño): el contexto activo es
+    `desktop-linux`, pero `default` (`unix:///var/run/docker.sock`, enlace a
+    `~/.docker/run/docker.sock`) llega al mismo daemon: `docker inspect` de
+    `mueblera-firebird` da el mismo id con los dos contextos y también con
+    `env -i … DOCKER_CONTEXT=default DOCKER_CONFIG=<vacío>`. Forzar `default`
+    no rompe el guion en esta máquina.
+  - `TestAplicarDev_EVIS039_*` (estado en `HEAD`): cada corrida arma un
+    repositorio temporal con una copia del guion, del generador, de la
+    consulta de catálogo y un `.env` propio, y pone `docker` y `make` falsos
+    al frente del `PATH`; no toca nada real. Lo que cubren, y nada más:
+    - orden identidad → snapshot → migraciones → conteo → relleno →
+      catálogo; sin la palabra `detenido` (ni `--ya-detuve-api`) no hay
+      ninguna llamada;
+    - alto antes del snapshot si el contexto no es `default`, si su endpoint
+      no es `unix://`, si el contenedor es otro o está detenido, o si ya existe
+      un snapshot con el mismo nombre (este, sin ninguna llamada);
+    - alto si falla el snapshot o falta su archivo; ante un SQLSTATE o un
+      código distinto de 0 en las migraciones, con la restauración `cd <raíz>
+      && env -u MAKEFILES -u MAKEFLAGS -u GNUMAKEFLAGS make fb-restore
+      NAME=antes-000067 …`; ante una tanda (o un día, con 24 h) de más de
+      10,000 filas; ante un SQLSTATE en el conteo o el relleno; ante una
+      tanda atorada o sin tandas;
+    - con `--horas` < 24, el conteo que se manda agrupa por
+      `EXTRACT(HOUR FROM FECHA) / horas`;
+    - sin llamada ninguna y con ALTO: `FB_DATABASE` o `FB_CONTAINER`
+      distintos en el entorno; `FB_DATABASE` con `:` aun con
+      `MSP_GUION_PRUEBA=1`; un `.env` con otro `FB_DATABASE`, con
+      `FB_CONTAINER`, `PATH`, `HOME`, una clave desconocida, un renglón
+      `override …` o `$(shell …)` (y el archivo que ese `$(shell)` crearía no
+      aparece: el `.env` no se ejecuta); sin `.env`; y los desvíos que el
+      revisor midió con falsos: (1) `.env` con `prueba=1` o
+      `MSP_GUION_PRUEBA=1`, (3) `.env` enlazado a un archivo de fuera y
+      (4) `.env` con `DOCKER_HOST` o `DOCKER_CONTEXT` (el Makefile hace
+      `include .env` y `export`, `Makefile:48-50`);
+    - desvío (2), `MAKEFILES`/`MAKEFLAGS`/`GNUMAKEFLAGS` en el entorno: el
+      `make` falso no recibe ninguno (ni `FB_DATABASE` ni `FB_SNAPSHOTS_DIR`)
+      y todas las llamadas van a lo fijo;
+    - desvío (5), `HOME` con un `.docker/config.json` de `currentContext`
+      ajeno, más `DOCKER_HOST`, `DOCKER_CONTEXT` y `DOCKER_CONFIG` en el
+      entorno: `docker` y `make` falsos reciben `DOCKER_CONTEXT=default`, sin
+      `DOCKER_HOST`, y `HOME` igual a `DOCKER_CONFIG`, un directorio que no es
+      el ajeno y que docker ve vacío;
+    - las credenciales de isql salen del `.env` leído con grep (sin comillas);
+    - controles positivos: sin desvío corre completo contra lo fijo; con
+      `MSP_GUION_PRUEBA=1` acepta un contenedor propio.
+    No cubren: `make` y `docker` reales (si `make` real o el `include .env`
+    se comportaran distinto de lo que asume el patrón de renglones, o si
+    alguna clave de la lista blanca afectara a docker por una vía que no
+    conocemos), a un atacante local (fuera del modelo), ni la base de dev.
+  - **Corrección (2026-10-18, REFUTADO):** la versión de esta entrada de
+    `2f32c70` decía que, sin la bandera, «un valor distinto en el entorno o en
+    el `.env` detiene antes de cualquier llamada». Era falso: el revisor
+    midió con falsos que un `.env` con `prueba=1` encendía el modo de prueba,
+    que `MAKEFILES` con override le ganaba a la línea de comandos de make y
+    que un `.env` enlazado afuera pasaba la revisión; y sobre `840638e`, que
+    `DOCKER_HOST`/`DOCKER_CONTEXT` en el `.env` y el `HOME` del entorno
+    llevaban docker a otro daemon. Lo que vale hoy es la lista de arriba.
+  - Rojo al revertir, sobre el guion de `HEAD` (16 mutaciones, todas
+    rojas): quitar la lista blanca (desvío 4); volver a `HOME` del usuario sin
+    variables de docker (desvío 5), y por separado quitar `DOCKER_CONTEXT`,
+    usar el `HOME` del usuario, quitar `DOCKER_CONFIG` o quitar `env -i` de
+    docker; quitar cada chequeo de identidad (contexto, socket, contenedor) y
+    mover la identidad después del snapshot; volver a ejecutar el `.env` con
+    una bandera mutable (desvío 1); quitar `unset` y `env -i` de make
+    (desvío 2); quitar el rechazo de enlace y la comparación con `realpath`
+    (desvío 3); aceptar el snapshot viejo; quitar el `cd` de la restauración;
+    quitar el rechazo de `:`. Siguen verdes por defensa doble, no por hueco de
+    la prueba: quitar solo el `unset` (lo tapa `env -i`) y quitar solo la
+    exigencia de que exista el `.env` (lo tapa la comparación con
+    `realpath`), medidos en `840638e`.
+  - Conteo por tanda MEDIDO (2026-10-18, Firebird 5.0.4 desechable con base
+    vacía y una tabla de 6 filas sintéticas; contenedor borrado después): con
+    8 h, 07:59:59 cae en la tanda 0 y 08:00:00 en la 1; con 12 h y por día los
+    totales coinciden con las filas sembradas y la fila con `UPDATED_AT` no
+    cuenta.
+  - Rojo al revertir: 10 mutaciones de las migraciones, un `.go` con
+    `DELETE FROM MSP_VISITAS` y 9 mutaciones del script, todas rojas.
+- **Condición de uso del relleno:** `UPDATED_AT = FECHA` solo es seguro antes
+  de que algún teléfono tenga cursor de visitas (paso 7 de §11). Se corre en
+  el paso 4 y otra vez después del 5 y antes del 7. Rompe §5.4.4-2 a
+  propósito: es un relleno de dato que pide §5.1.2.
+- **Sin medir:** dev (FB 4.0.2) y producción (FB 5.0.3, nombres de índice
+  distintos); el volumen real por día; el PLAN con `FECHA >= ?` como
+  parámetro, que depende de E-VIS-015; que `ATORADAS` llegue a contar una
+  sentencia atorada (sin control positivo).
+- **Adenda 2026-10-18 · MEDIDO en dev (`mueblera-firebird`, Firebird
+  4.0.2.2816, `/firebird/data/MUEBLERA.FDB`), con autorización del dueño:**
+  aplicadas 000067 y 000068 con `scripts/visitas-p2-aplicar-dev.sh
+  --ya-detuve-api` desde `feat/visitas-p2-aplicar-dev` (`b4d861a`: t06 más el
+  merge de `main` `2fdc4b2`, Makefile con `isql -bail` y `fb-restore` que exige
+  `NAME`). Corrida 19:49:09–19:52:53 CST, `msp-api-dev` detenido durante ella.
+  - Antes, en solo lectura: `MON$ATTACHMENTS` solo con `Cache Writer`,
+    `Garbage Collector` y cinco conexiones `SYSDBA` de `msp-api-dev`
+    (172.19.0.3, `/app/tmp/api`); ningún `go test` contra dev (uno ajeno
+    apuntaba a 192.0.2.1 y terminó solo). Pendientes según `MSP_MIGRATIONS`:
+    solo 67 y 68.
+  - Guion, salida 0: snapshot único `antes-visitas-p2-000067-000068.fbk`
+    (2.4 GB, en `<checkout principal>/data/firebird-snapshots`, no existía
+    antes); `fb-migrate-up` aplicó 67 y 68, sin `SQLSTATE` en toda la salida;
+    conteo por día en la ventana 2026-07-18 a 2026-10-18: 1, 6, 1, 2, 1, 2
+    (13 filas, máximo 6 por tanda); 93 tandas de 24 h, todas `ATORADAS 0`;
+    catálogo con las siete columnas nullable `sin_default`, tipos 8, 12, 16,
+    12, 14 (CSET 2), 35, 14 (CSET 2), `IDX_MSP_VISITAS_ZONA_UPD` activo
+    (ZONA_CLIENTE_ID, UPDATED_AT, ID), `TRIGGERS_DE_USUARIO 0`, `CHECKS 0`.
+  - Después, en solo lectura (19:53:41): 7 columnas nuevas en
+    `RDB$RELATION_FIELDS`; el índice existe; `MSP_MIGRATIONS` tiene 67 y 68;
+    de 226,759 filas, 0 con valor en las seis columnas nuevas que no son
+    `UPDATED_AT`; dentro de la ventana 13 filas, 13 con `UPDATED_AT = FECHA`,
+    0 nulas, 0 distintas; fuera de ella 226,746 filas, todas con `UPDATED_AT`
+    nulo. `MSP_CFG_SYNC_EPOCH`: `visitas` y `tareas` con zona 0, epoch 0,
+    `2026-10-18 00:00:00`; `pagos` 0/3/2026-08-15, `ventas` 0/3/2026-08-15,
+    21550/1/2026-08-20 y 21563/2/2026-08-21 12:00, idénticas a la lectura de
+    antes.
+  - Controles: `SELECT COLUMNA_QUE_NO_EXISTE FROM MSP_VISITAS` da
+    `SQLSTATE 42S22`, código -206; el conteo de la ventana (13) coincide con la
+    suma del conteo previo al relleno.
+  - `msp-api-dev` levantado al final: `/readyz` 200
+    (`{"status":"ok","probes":{"firebird":"ok"}}`), `/healthz` 200.
+  - Sin medir: que el binario de `msp-api-dev` (sin el código de P2) siga
+    insertando visitas con `UPDATED_AT` nulo; hay que volver a correr el
+    relleno antes del paso 7, como dice la condición de uso.
+- **Lo usa:** P2 Tareas 7, 9, 10 y 11; paso 4 de §11.
+
+---
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
