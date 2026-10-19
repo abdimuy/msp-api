@@ -1770,12 +1770,29 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   relee la fila en ESA visita dentro de la transacción (READ COMMITTED). Si
   está, se absorbe como antes: el reintento idempotente de la misma visita
   sigue siendo 2xx. Si no está, la petición falla con
-  `domain.ErrImagenIDDeOtraVisita` (409, código
+  `domain.ErrImagenIDDeOtraVisita` (**422**, código
   `visita_imagen_id_de_otra_visita`, "el id de la foto ya pertenece a otra
   visita"). La captura de visitas guarda todo ≥ 400
   (`cmd/api/failedintent_wiring.go`, `CaptureStatuses` vacío), así que la
-  petición queda entera en la bandeja con `X-Intent-Captured` y el teléfono
-  la custodia. **Blobs:** es un error de `fn`, la transacción se revirtió
+  petición queda entera en la bandeja con `X-Intent-Captured`.
+  - **Corrección (re-revisión, 2026-10-18):** la primera versión respondía
+    **409**, y este texto decía que "el teléfono la custodia". Era falso: el
+    teléfono v3 **reintenta todo 409 para siempre** sin mirar la custodia.
+    LEÍDO en msp-app-kt `feat/visitas-envio-blindado` @ `37db01f4`:
+    `core/upload/.../UploadDecision.kt:36` (`ALWAYS_RETRY` incluye 409), que
+    se evalúa en `:72` antes de `captureConfirmed` en `:75`;
+    `DecisionDeEnvio.kt:59-73` (`salidaTrasError`) lo vuelve `REINTENTA`. Por
+    eso el status pasó a 422, como `visita_compromiso_distinto`.
+  - **Con 422 + `X-Intent-Captured` el teléfono v3 la resguarda y no la
+    reintenta (LEÍDO, misma rama y commit):** `PendingVisitsWorker.kt:192`
+    lee la cabecera; `trasError` (`:262-272`) consulta el GET, que da 404
+    porque V2 se revirtió, así que la existencia no es COMPLETA; 422 no está
+    en `ALWAYS_RETRY` (`UploadDecision.kt:36`) y con custodia sale `RELEASE`
+    (`:75`), que `DecisionDeEnvio.kt:70` convierte en `RESGUARDADA`;
+    `PendingVisitsWorker.kt:291-296` marca `RESGUARDADA_EN` y devuelve
+    `success`, y `:177-180` no vuelve a mandar una resguardada. Las fotos
+    locales no se tocan (`:87-89`). Que corra así en un teléfono es
+    INFERIDO. **Blobs:** es un error de `fn`, la transacción se revirtió
   con certeza y `cleanupBlobs` borra solo las claves de este intento; un
   error de COMMIT sigue cayendo en la regla de E-VIS-030 (no se borra nada).
   La foto de V1 y su archivo no se tocan.
@@ -1784,8 +1801,9 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   adversario, invertida), app
   `TestRegistrarVisitaConImagenes_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito`
   y su control `…EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExito`, y
-  `cmd/api` `TestEVIS051_ImagenIDDeOtraVisitaResponde409ConLaVisitaEnLaBandeja`
-  (409, código, una fila entera, `X-Intent-Captured` = id de la fila). El
+  `cmd/api` `TestEVIS051_ImagenIDDeOtraVisitaResponde422ConLaVisitaEnLaBandeja`
+  (422, código, una fila entera con status 422, `X-Intent-Captured` = id de
+  la fila; volver a `NewConflict` la pone roja con `HTTP 409`). El
   falso de app pasó a modelar la PK global de la tabla.
 - **Rojo al revertir (2026-10-18):** con el servicio de antes del arreglo se
   ponen rojas las tres (app: `got nil`; integración: `err=<nil> fotos=0`;
