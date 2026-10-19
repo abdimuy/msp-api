@@ -38,6 +38,11 @@ import (
 // backwards larger than N, are covered by the inventory of T10/T18, not
 // here.
 
+// ReintentosReestampaMax is how many times a failed restamp is retried in the
+// background, every N/4, before it is abandoned to the inventory of T18
+// (E-VIS-070, decision of the coordinator after the gate on T12).
+const ReintentosReestampaMax = 5
+
 // registroEstampas collects the UPDATED_AT stamps written by one attempt of a
 // transaction, and the visitas they belong to. One per attempt: a retried
 // closure starts with a new one.
@@ -189,24 +194,73 @@ func motivoDeReintento(err error) (string, bool) {
 // reestamparSiTardo is rule 3: after a COMMIT that returned when the stamp
 // was already N/2 old, UPDATED_AT is moved forward in a new transaction so a
 // reader whose cursor passed t1 meanwhile still gets the row. A failure is
-// logged, not returned: the write is committed and answering an error would
-// make the phone resend something that is already stored; the row is found
-// by the inventory of T10/T18.
+// not returned: the write is committed and answering an error would make the
+// phone resend something that is already stored. Instead it is retried in
+// the background every N/4, at most ReintentosReestampaMax times, each
+// failure logged as visitas.escritura.reestampa_fallida with the process
+// counter fallos_total (E-VIS-070). If every retry fails, or the process
+// restarts before one succeeds, the row is found by the inventory of T18
+// (digest/ids/by-ids and the phone's daily direct reconciliation).
 func (r *Repo) reestamparSiTardo(ctx context.Context, reg *registroEstampas) {
 	t1, ids, hay := reg.leer()
 	if !hay || !estampaVieja(r.clock.Now(), t1, r.retraso) || r.sinReestampa {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
+	if r.intentarReestampa(ctx, ids, t1, 0) {
+		return
+	}
+	r.segundoPlano.Add(1)
+	go func() {
+		defer r.segundoPlano.Done()
+		r.reintentarReestampa(ctx, ids, t1)
+	}()
+}
+
+// intentarReestampa runs one restamp and logs its outcome; true when it
+// committed.
+func (r *Repo) intentarReestampa(ctx context.Context, ids []string, t1 time.Time, reintento int) bool {
 	err := r.reestampar(ctx, ids)
 	if err != nil {
 		r.logger().ErrorContext(ctx, "visitas.escritura.reestampa_fallida",
-			"evidencia", "E-VIS-056", "visita_ids", ids, "error", err)
-		return
+			"evidencia", "E-VIS-070", "visita_ids", ids, "reintento", reintento,
+			"fallos_total", r.fallosReestampa.Add(1), "error", err)
+		return false
 	}
 	r.logger().InfoContext(ctx, "visitas.escritura.reestampada",
-		"evidencia", "E-VIS-056", "visita_ids", ids,
+		"evidencia", "E-VIS-056", "visita_ids", ids, "reintento", reintento,
 		"retraso_commit", transcurridoPared(r.clock.Now(), t1).String())
+	return true
+}
+
+// reintentarReestampa is the background retry of a failed restamp.
+func (r *Repo) reintentarReestampa(ctx context.Context, ids []string, t1 time.Time) {
+	for k := 1; k <= ReintentosReestampaMax; k++ {
+		if err := r.esperar(ctx, tiempoMaximoDeBloqueo(r.retraso)); err != nil {
+			break
+		}
+		if r.intentarReestampa(ctx, ids, t1, k) {
+			return
+		}
+	}
+	r.logger().ErrorContext(ctx, "visitas.escritura.reestampa_abandonada",
+		"evidencia", "E-VIS-070", "visita_ids", ids, "reintentos", ReintentosReestampaMax,
+		"rescate", "inventario de T18 (digest/ids/by-ids y conciliación diaria)")
+}
+
+// esperar waits d (a timer in production; esperarFn in unit tests).
+func (r *Repo) esperar(ctx context.Context, d time.Duration) error {
+	if r.esperarFn != nil {
+		return r.esperarFn(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // reestampar stamps UPDATED_AT of ids again, in a new guarded transaction

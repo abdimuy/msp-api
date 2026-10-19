@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -91,6 +92,8 @@ func nuevoEscenarioGuardia(t *testing.T) *escenarioGuardia {
 	e := &escenarioGuardia{reloj: reloj, tx: &txFalsa{reloj: reloj}, log: &log}
 	e.repo = New(nil, reloj, WithRetrasoBajada(nPrueba), WithLogger(slog.New(slog.NewTextHandler(&log, nil))))
 	e.repo.correrTx = e.tx.correr
+	// El reintento de una reestampa fallida corre sin dormir en las pruebas.
+	e.repo.esperarFn = func(context.Context, time.Duration) error { return nil }
 	e.repo.reestamparFn = func(_ context.Context, ids []string) error {
 		e.reestampas = append(e.reestampas, ids)
 		return nil
@@ -342,4 +345,89 @@ func TestEVIS056_CancelacionConEstampaViejaEsRollbackCiertoNoIncierto(t *testing
 	require.ErrorIs(t, err, context.Canceled, "conserva la causa")
 	assert.Equal(t, 1, e.tx.intentos, "cancelado: no se reintenta")
 	assert.Equal(t, 0, e.tx.commits)
+}
+
+// ─── Reestampa fallida: reintento en segundo plano (revisión de T12, E-VIS-070) ──
+
+// esperasFalsas registra cada espera del reintento sin dormir.
+type esperasFalsas struct {
+	mu sync.Mutex
+	d  []time.Duration
+}
+
+func (f *esperasFalsas) esperar(_ context.Context, d time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.d = append(f.d, d)
+	return nil
+}
+
+func (f *esperasFalsas) leer() []time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Duration(nil), f.d...)
+}
+
+// escenarioReestampa: COMMIT que regresa con la estampa vieja y una
+// reestampa que falla las primeras `fallas` veces.
+func escenarioReestampa(t *testing.T, fallas int) (*escenarioGuardia, *esperasFalsas, *int) {
+	t.Helper()
+	e := nuevoEscenarioGuardia(t)
+	esp := &esperasFalsas{}
+	e.repo.esperarFn = esp.esperar
+	e.tx.tardaCommit = func(int) time.Duration { return nPrueba }
+	var mu sync.Mutex
+	llamadas := 0
+	e.repo.reestamparFn = func(_ context.Context, ids []string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		llamadas++
+		if llamadas <= fallas {
+			return errors.New("la base se cayó")
+		}
+		e.reestampas = append(e.reestampas, ids)
+		return nil
+	}
+	require.NoError(t, e.repo.RunInTx(context.Background(), func(ctx context.Context) error {
+		e.escribir(ctx, "v1")
+		return nil
+	}), "la visita está confirmada: no se responde error")
+	e.repo.segundoPlano.Wait()
+	return e, esp, &llamadas
+}
+
+func TestEVIS070_ReestampaFallidaSeReintentaEnSegundoPlanoCadaNCuartos(t *testing.T) {
+	t.Parallel()
+	e, esp, llamadas := escenarioReestampa(t, 2)
+	assert.Equal(t, 3, *llamadas, "la inicial y dos reintentos; el segundo entra")
+	assert.Equal(t, []time.Duration{nPrueba / 4, nPrueba / 4}, esp.leer(), "cada reintento espera N/4")
+	assert.Equal(t, [][]string{{"v1"}}, e.reestampas)
+	log := e.log.String()
+	assert.Equal(t, 2, strings.Count(log, "msg=visitas.escritura.reestampa_fallida"), "cada fallo se registra")
+	assert.Contains(t, log, "fallos_total=1")
+	assert.Contains(t, log, "fallos_total=2")
+	assert.Contains(t, log, "visitas.escritura.reestampada")
+	assert.NotContains(t, log, "reestampa_abandonada")
+}
+
+func TestEVIS070_ReestampaQueSiempreFallaSeAbandonaTrasCincoReintentos(t *testing.T) {
+	t.Parallel()
+	e, esp, llamadas := escenarioReestampa(t, 1000)
+	assert.Equal(t, 1+ReintentosReestampaMax, *llamadas, "la inicial y cinco reintentos")
+	assert.Equal(t, 5, ReintentosReestampaMax)
+	assert.Len(t, esp.leer(), ReintentosReestampaMax)
+	log := e.log.String()
+	assert.Equal(t, 6, strings.Count(log, "msg=visitas.escritura.reestampa_fallida"))
+	assert.Contains(t, log, "fallos_total=6")
+	assert.Contains(t, log, "msg=visitas.escritura.reestampa_abandonada")
+	assert.Contains(t, log, "inventario", "el abandono dice quién la rescata")
+	assert.Empty(t, e.reestampas)
+}
+
+func TestEVIS070_ReestampaQueEntraALaPrimeraNoEspera(t *testing.T) {
+	t.Parallel()
+	e, esp, llamadas := escenarioReestampa(t, 0)
+	assert.Equal(t, 1, *llamadas)
+	assert.Empty(t, esp.leer())
+	assert.NotContains(t, e.log.String(), "reestampa_fallida")
 }

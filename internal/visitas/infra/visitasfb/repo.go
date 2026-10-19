@@ -14,6 +14,8 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,6 +50,14 @@ type Repo struct {
 	sinMarca bool
 	// reestamparFn replaces the restamp's SQL in unit tests; nil in production.
 	reestamparFn func(ctx context.Context, ids []string) error
+	// esperarFn replaces the wait between background restamp retries in unit
+	// tests; nil in production (a timer).
+	esperarFn func(ctx context.Context, d time.Duration) error
+	// segundoPlano tracks the background restamp retries (tests wait on it).
+	segundoPlano sync.WaitGroup
+	// fallosReestampa counts every failed restamp of this process: the
+	// fallos_total of visitas.escritura.reestampa_fallida.
+	fallosReestampa atomic.Int64
 }
 
 // Opcion configures a Repo.
