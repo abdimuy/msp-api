@@ -43,6 +43,9 @@ type Service struct {
 	log      *slog.Logger
 	// bajada is the visitas download by zona (WithBajada); nil until wired.
 	bajada *configBajada
+	// agenda is the server agenda's read repository (WithAgenda, P2 Tarea
+	// 11); nil until wired. It takes V and the zone from bajada.
+	agenda outbound.AgendaRepo
 
 	// conservados counts the blobs kept after an uncertain COMMIT
 	// (E-VIS-030); see BlobsConservadosPorCommitIncierto.

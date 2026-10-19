@@ -52,9 +52,9 @@ func TestVisitasExistentesConDetalle_SinIDsEsVacio(t *testing.T) {
 }
 
 // AgendaDeZona: la firma del acuerdo con el documento 1 existe desde la Tarea
-// 8; el repositorio de la agenda llega en la Tarea 11. Mientras, responde un
-// error de configuración (nunca una lista vacía, que se leería como "sin
-// compromisos").
+// 8; un servicio sin el repositorio de la agenda (Tarea 11, WithAgenda)
+// responde un error de configuración (nunca una lista vacía, que se leería
+// como "sin compromisos").
 func TestAgendaDeZona_SinRepositorioEsErrorDeConfiguracion(t *testing.T) {
 	t.Parallel()
 
