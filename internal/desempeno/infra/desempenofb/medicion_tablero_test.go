@@ -394,6 +394,37 @@ func TestMedirTablero(t *testing.T) {
 	}
 }
 
+// TestMedirUltimoMovimientoLote (E-INF-020, E-INF-023, contrato §8): el lote
+// GET /desempeno/ultimo-movimiento con los uids de todo el escenario (hasta
+// 55; con MEDIR_TODOS_VIEJOS, todos vencidos), dos corridas (frío/tibio), con
+// tiempo, sentencias y lecturas por etapa. MEDIR_LOTE_USUARIOS acota cuántos
+// uids se piden.
+func TestMedirUltimoMovimientoLote_E_INF_023(t *testing.T) {
+	e := armarEscenarioMed(t)
+	n := len(e.us)
+	if v := os.Getenv("MEDIR_LOTE_USUARIOS"); v != "" {
+		_, _ = fmt.Sscanf(v, "%d", &n)
+	}
+	uids := make([]string, 0, n)
+	for _, u := range e.us[:n] {
+		uids = append(uids, u.UID)
+	}
+	ctx := context.Background()
+	for _, corrida := range []string{"1", "2"} {
+		s0, t0 := sentencias.Load(), time.Now()
+		v, err := e.svc.UltimosMovimientos(ctx, desempenoapp.UltimosMovimientosInput{Contrato: "2.2", UIDs: strings.Join(uids, ",")})
+		require.NoError(t, err)
+		con := 0
+		for _, u := range v.Usuarios {
+			if u.UltimoMovimiento != nil {
+				con++
+			}
+		}
+		e.c.informe(t, fmt.Sprintf("Lote corrida=%s uids=%d salen=%d con_movimiento=%d", corrida, len(uids), len(v.Usuarios), con),
+			time.Since(t0), sentencias.Load()-s0)
+	}
+}
+
 // TestMedirActividad mide la consulta de actividad (todas las páginas) y
 // Cuentas de un usuario de cada una de las cinco zonas más densas.
 func TestMedirActividad(t *testing.T) {
