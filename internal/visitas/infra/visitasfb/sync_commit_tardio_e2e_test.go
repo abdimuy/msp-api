@@ -187,16 +187,27 @@ func escenarioEVIS013(t *testing.T, e *escenarioMarca, escritor, lectorRepo *vis
 // marca, el canal no entrega T2 hasta t2 + N, así que su cursor no puede
 // pasar t1 antes de que T1 confirme: el sync entrega las dos, y digest, ids y
 // by-ids coinciden con él.
+//
+// Barreras (re-revisión de T12): con el reloj de pared salió roja 1 de 10
+// con carga (intentos = 2: entre la estampa de T1 y su COMMIT pasaban más de
+// N/2). Escritor y lector comparten el reloj de barrera de
+// ControlPositivo_SinMarcaSePierde: T1 queda inactiva N/4 de ESE reloj, y la
+// marca solo deja pasar a T2 cuando la prueba avanza el reloj N + 1 s.
 func TestE2E_EVIS013_CommitTardioSeEntrega(t *testing.T) {
 	t.Parallel()
 	e := nuevoEscenarioMarca(t)
-	c, v1, v2, intentos := escenarioEVIS013(t, e, nil, e.repo(e.directo), nil, nIntegracion/4, func(c *canalReal, _, v2 *domain.Visita) {
+	reloj := &relojDeBarrera{t: time.Now().UTC()}
+	repo := e.repoConReloj(reloj)
+	c, v1, v2, intentos := escenarioEVIS013(t, e, repo, repo, reloj, 0, func(c *canalReal, _, v2 *domain.Visita) {
+		time.Sleep(retrasoAntesDeSoltarEVIS013)
 		c.leer(t)
 		require.False(t, c.vio(v2.ID()), "control: con la marca, T2 todavía no se entrega")
+		reloj.avanzar(nIntegracion / 4) // T1 inactiva N/4 (< N/2)
 	})
 	assert.Equal(t, int32(1), intentos, "control: T1 confirmó a la primera, sin reintento")
 	assert.True(t, e.updatedAt(t, v1.ID()).Before(e.updatedAt(t, v2.ID())), "control: T1 confirmó con t1 < t2")
 
+	reloj.avanzar(nIntegracion + time.Second)
 	require.True(t, c.leerHasta(t, 3*nIntegracion, func() bool { return c.vio(v1.ID()) && c.vio(v2.ID()) }),
 		"E-VIS-013: el sync entrega la visita del commit tardío")
 	inv := c.inventario(t, []uuid.UUID{v1.ID(), v2.ID()})
