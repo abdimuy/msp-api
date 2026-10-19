@@ -492,3 +492,28 @@ func TestRegistrarVisitaConImagenes_CarreraPasaPorLaTabla523(t *testing.T) {
 		})
 	}
 }
+
+// TestRegistrarVisita_RellenoDeCitaQueAfecta0FilasRelee_EVIS070: el mismo
+// compare-and-set que la promesa, pero pidiendo solo la cita. Otro reenvío
+// rellenó OTRA cita en medio: el UPDATE afecta 0 filas, se relee y es 422.
+// Mutante vivo de gremlins en T12 (reenvio.go:73, `pedidos++` → `pedidos--`):
+// con el contador al revés no se relee y responde 201 con una cita ajena.
+func TestRegistrarVisita_RellenoDeCitaQueAfecta0FilasRelee_EVIS070(t *testing.T) {
+	t.Parallel()
+	f := newImagenesFixture(t)
+	id := uuid.New()
+	_, err := f.svc.RegistrarVisita(context.Background(), inputSinCompromiso(id), uuid.New())
+	require.NoError(t, err)
+	f.repo.antesDeRellenar = func(r *fakeVisitasRepo) {
+		c, cerr := domain.NuevaCita(ptr("2026-10-25"), ptr("09:00"))
+		require.NoError(t, cerr)
+		r.byID[id] = conBloques(r.byID[id], nil, c)
+	}
+	lecturasAntes := f.repo.findByIDCalls
+
+	v, err := f.svc.RegistrarVisita(context.Background(), inputConCita(id, "2026-10-20", "10:00"), uuid.New())
+
+	require.ErrorIs(t, err, domain.ErrVisitaCompromisoDistinto)
+	assert.Nil(t, v)
+	assert.Equal(t, 2, f.repo.findByIDCalls-lecturasAntes, "la inicial y UNA relectura")
+}

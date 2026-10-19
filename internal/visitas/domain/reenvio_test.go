@@ -367,3 +367,23 @@ func TestReenvio_Propiedad_MismoContenidoNoHaceNada(t *testing.T) {
 		}
 	})
 }
+
+// TestReenvio_ToleranciaExactaEsIgual_EVIS070 fija el borde: una diferencia de
+// exactamente 1e-7 (la tolerancia del spec §5.2.3) no es base distinta.
+// Mutante vivo de gremlins en T12 (reenvio.go:76-77, `>` → `>=`).
+func TestReenvio_ToleranciaExactaEsIgual_EVIS070(t *testing.T) {
+	t.Parallel()
+	a := visitaCon(t, func(r *domain.RehydrateVisitaParams) { r.Lat, r.Lng = 0, 0 })
+	b := visitaCon(t, func(r *domain.RehydrateVisitaParams) { r.Lat, r.Lng = 1e-7, -1e-7 })
+	assert.Empty(t, domain.CompararReenvio(a, b).BaseDistinta)
+}
+
+// TestReenvio_UnLadoNuloNoDecideNada_EVIS070: con cualquiera de las dos
+// visitas en nil la decisión es la vacía (sin pánico). Mutante vivo de
+// gremlins en T12 (reenvio.go:46, `||` → `&&`).
+func TestReenvio_UnLadoNuloNoDecideNada_EVIS070(t *testing.T) {
+	t.Parallel()
+	v := visitaDePrueba(t, promesa(t, "2026-10-20"), nil)
+	assert.Equal(t, domain.DecisionReenvio{}, domain.CompararReenvio(nil, v))
+	assert.Equal(t, domain.DecisionReenvio{}, domain.CompararReenvio(v, nil))
+}

@@ -374,3 +374,20 @@ func TestBajada_ErrorDelRepoSePropaga(t *testing.T) {
 	_, err := svc.SyncVisitasZona(context.Background(), 7, nil, outbound.CursorBajada{}, 0)
 	require.ErrorIs(t, err, boom)
 }
+
+// TestBajada_ByIDsAceptaExactamenteElTope_EVIS070: 100 ids pasan al repo.
+// Mutante vivo de gremlins en T12 sin base (sync.go:257, `>` → `>=`); la
+// prueba e2e ByIDsAceptaCienIDs lo mata solo con Firebird.
+func TestBajada_ByIDsAceptaExactamenteElTope_EVIS070(t *testing.T) {
+	t.Parallel()
+	b := &fakeBajada{}
+	svc := nuevoServicioBajada(t, b, nil, nil)
+	ids := make([]string, app.MaxIDsByIDsBajada)
+	for i := range ids {
+		ids[i] = "0b9f6c1e-0000-4000-8000-000000000001"
+	}
+	_, err := svc.ByIDsVisitasZona(context.Background(), 7, nil, ids)
+	require.NoError(t, err)
+	require.Len(t, b.llamadas, 1)
+	assert.Len(t, b.llamadas[0].ids, app.MaxIDsByIDsBajada)
+}
