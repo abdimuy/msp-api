@@ -1602,8 +1602,16 @@ Verificado con `git grep` en todas las `refs/heads` y en los worktrees el
     vuelve (`firebird: commit: EOF`), la fila **no** se ve justo después y
     **sí** aparece después. `TestIntegracion_EVIS030_ControlSinRetencionConfirmaConArchivo`
     es el control con el proxy transparente. **Confirma filas:** exige
-    `VISITAS_FB_DESECHABLE=1` además de `FB_DATABASE`, y borra en
-    `t.Cleanup` (imágenes antes que visita, sin descartar el error).
+    `VISITAS_FB_DESECHABLE=1` además de `FB_DATABASE`, y se salta antes de
+    abrir el pool si `FB_PORT` está vacío o es 3050, o si `FB_DATABASE`
+    contiene `MUEBLERA.FDB` sin distinguir mayúsculas
+    (`motivoParaNoConfirmarFilas`, compuerta después, 2026-10-18). La guarda
+    la prueba `TestMotivoParaNoConfirmarFilas_EVIS030_SeNiegaALaBaseDeDev` sin
+    conectarse a nada; cada condición quitada pone rojos sus casos, y sin la
+    llamada la prueba intenta conectarse (MEDIDO con `FB_HOST=192.0.2.1`,
+    inalcanzable: `dial tcp 192.0.2.1:3050: operation timed out`). El
+    desechable se restaura como `E030-DESECHABLE.FDB`. Borra en `t.Cleanup`
+    (imágenes antes que visita, sin descartar el error).
 - **Medido (2026-10-18, Mac del desarrollador, contenedor
   `msp-vis-p1-e030-desechable`, Firebird 5.0.3, puerto 3063, restaurado de
   `msp-test-db.fbk.gz` + migraciones 47, 50, 52-65 de la rama; borrado al

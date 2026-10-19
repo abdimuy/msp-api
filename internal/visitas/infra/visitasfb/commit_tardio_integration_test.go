@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -44,7 +45,9 @@ import (
 // dentro de WithTestTransaction. Por eso exige, además de FB_DATABASE,
 // VISITAS_FB_DESECHABLE=1, y solo se corre contra un contenedor Firebird
 // desechable. Las filas se borran en t.Cleanup (hijos antes que padres, sin
-// descartar el error).
+// descartar el error). motivoParaNoConfirmarFilas se niega además a la base de
+// dev por puerto (vacío o 3050) y por nombre (MUEBLERA.FDB): el desechable se
+// restaura con otro nombre y en otro puerto.
 
 // proxyCommitTardio es el intermediario TCP. armado se enciende cuando el
 // closure terminó bien; el primer paquete con op_commit después de eso se
@@ -232,10 +235,32 @@ type escenarioCommitTardio struct {
 	log     *bytes.Buffer
 }
 
+// motivoParaNoConfirmarFilas devuelve por qué esta prueba NO puede confirmar
+// filas en la base que señalan las variables, o "" si puede. Se niega salvo
+// VISITAS_FB_DESECHABLE=1, con FB_PORT vacío o 3050 (el puerto de dev) y con
+// FB_DATABASE que contenga MUEBLERA.FDB sin distinguir mayúsculas (el nombre
+// de la base de dev y de producción). Recibe getenv para probarse sin
+// conectarse a nada.
+func motivoParaNoConfirmarFilas(getenv func(string) string) string {
+	if getenv("VISITAS_FB_DESECHABLE") != "1" {
+		return "confirma filas: solo con VISITAS_FB_DESECHABLE=1 contra un Firebird desechable"
+	}
+	switch strings.TrimSpace(getenv("FB_PORT")) {
+	case "":
+		return "confirma filas: FB_PORT vacío cae en 3050, el puerto de dev"
+	case "3050":
+		return "confirma filas: FB_PORT=3050 es el puerto de dev"
+	}
+	if strings.Contains(strings.ToUpper(getenv("FB_DATABASE")), "MUEBLERA.FDB") {
+		return "confirma filas: FB_DATABASE nombra MUEBLERA.FDB, la base de dev"
+	}
+	return ""
+}
+
 func nuevoEscenarioCommitTardio(t *testing.T, pasar bool) escenarioCommitTardio {
 	t.Helper()
-	if os.Getenv("VISITAS_FB_DESECHABLE") != "1" {
-		t.Skip("confirma filas: solo con VISITAS_FB_DESECHABLE=1 contra un Firebird desechable")
+	if motivo := motivoParaNoConfirmarFilas(os.Getenv); motivo != "" {
+		t.Skip(motivo) // antes de abrir cualquier pool
 	}
 	cfg := fbtestutil.TestFirebirdConfig(t)
 	directo := fbtestutil.NewTestFirebirdPool(t)
@@ -342,4 +367,37 @@ func TestIntegracion_EVIS030_ControlSinRetencionConfirmaConArchivo(t *testing.T)
 	assert.Equal(t, [2]int{1, 1}, [2]int{nv, ni})
 	assert.True(t, e.disco.tiene(clave))
 	assert.NotContains(t, e.log.String(), "blob_conservado_commit_incierto")
+}
+
+// TestMotivoParaNoConfirmarFilas_EVIS030_SeNiegaALaBaseDeDev prueba la guarda
+// sin conectarse a ninguna base: los casos prohibidos devuelven un motivo (y
+// la prueba de integración se salta antes de abrir el pool).
+func TestMotivoParaNoConfirmarFilas_EVIS030_SeNiegaALaBaseDeDev(t *testing.T) {
+	t.Parallel()
+	const desechable = "/var/lib/firebird/data/E030-DESECHABLE.FDB"
+	for _, tc := range []struct {
+		nombre  string
+		env     map[string]string
+		permite bool
+	}{
+		{"sin bandera", map[string]string{"FB_PORT": "3063", "FB_DATABASE": desechable}, false},
+		{"bandera distinta de 1", map[string]string{"VISITAS_FB_DESECHABLE": "true", "FB_PORT": "3063", "FB_DATABASE": desechable}, false},
+		{"puerto vacío", map[string]string{"VISITAS_FB_DESECHABLE": "1", "FB_DATABASE": desechable}, false},
+		{"puerto en blanco", map[string]string{"VISITAS_FB_DESECHABLE": "1", "FB_PORT": " ", "FB_DATABASE": desechable}, false},
+		{"puerto 3050", map[string]string{"VISITAS_FB_DESECHABLE": "1", "FB_PORT": "3050", "FB_DATABASE": desechable}, false},
+		{"MUEBLERA.FDB", map[string]string{"VISITAS_FB_DESECHABLE": "1", "FB_PORT": "3063", "FB_DATABASE": "/firebird/data/MUEBLERA.FDB"}, false},
+		{"mueblera.fdb minúsculas", map[string]string{"VISITAS_FB_DESECHABLE": "1", "FB_PORT": "3063", "FB_DATABASE": "/firebird/data/mueblera.fdb"}, false},
+		{"Mueblera.Fdb mixto", map[string]string{"VISITAS_FB_DESECHABLE": "1", "FB_PORT": "3063", "FB_DATABASE": `C:\Microsip datos\Mueblera.Fdb`}, false},
+		{"desechable (control positivo)", map[string]string{"VISITAS_FB_DESECHABLE": "1", "FB_PORT": "3063", "FB_DATABASE": desechable}, true},
+	} {
+		t.Run(tc.nombre, func(t *testing.T) {
+			t.Parallel()
+			motivo := motivoParaNoConfirmarFilas(func(k string) string { return tc.env[k] })
+			if tc.permite {
+				assert.Empty(t, motivo)
+			} else {
+				assert.NotEmpty(t, motivo, "E-VIS-030: la guarda debía negarse")
+			}
+		})
+	}
 }
