@@ -38,9 +38,9 @@ import "time"
 // (testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json) y su
 // espejo aquí, testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json.
 //
-// Hueco del spec todavía abierto, PENDIENTE DUEÑO (E-VIS-038): ¿una visita
-// posterior SIN compromiso, anterior al inicio de la cita, la reemplaza o no?
-// Aislado en desenlaceCitaAnterior y elegido por ReglaCitaAnteriorVigente.
+// Una visita posterior SIN compromiso, anterior al inicio de la cita, NO la
+// reemplaza: la cita sigue con su estado por pago o por día. DECIDIDO por el
+// dueño el 2026-10-18 (E-VIS-038, opción 2); vive en desenlaceCitaAnterior.
 
 // EstadoCompromiso es el estado derivado del compromiso vigente (tabla 5.3.2).
 type EstadoCompromiso string
@@ -130,9 +130,10 @@ const (
 	ReglaCitaSoloDesdeSuInicio ReglaCitaAnterior = "desde_inicio"
 )
 
-// ReglaCitaAnteriorVigente es la opción que usa DerivarCompromisos.
-// PENDIENTE DUEÑO: cambiar de opción es cambiar ESTA línea (y Compromisos.kt).
-const ReglaCitaAnteriorVigente = ReglaCitaReemplazadaPorCualquierVisita
+// ReglaCitaAnteriorVigente es la opción que usa DerivarCompromisos. DECIDIDA
+// por el dueño el 2026-10-18 (E-VIS-038): opción 2, una visita anterior a la
+// hora de la cita NO la reemplaza y la cita sigue vigente.
+const ReglaCitaAnteriorVigente = ReglaCitaSoloDesdeSuInicio
 
 // ReglasCitaAnterior devuelve las dos opciones en orden estable.
 func ReglasCitaAnterior() []ReglaCitaAnterior {

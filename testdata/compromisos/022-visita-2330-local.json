@@ -3,7 +3,6 @@
   "hoy": "2026-10-16",
   "ahora": "2026-10-17T05:45:00Z",
   "zona": "America/Mexico_City",
-  "regla_cita_anterior": "ambas",
   "cuentas": [
     {
       "venta_id": 100,

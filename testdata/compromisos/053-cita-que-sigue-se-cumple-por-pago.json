@@ -1,9 +1,8 @@
 {
-  "nombre": "opción 1: cita para el 20; 'No se encontraba' el 15 sin compromiso la reemplaza, sin entrada",
+  "nombre": "la cita que sigue tras un 'no estaba' se cumple con un pago posterior a su visita",
   "hoy": "2026-10-16",
   "ahora": "2026-10-16T18:00:00Z",
   "zona": "America/Mexico_City",
-  "regla_cita_anterior": "cualquier_visita",
   "cuentas": [
     {
       "venta_id": 100,
@@ -33,6 +32,25 @@
       "cita": null
     }
   ],
-  "pagos": [],
-  "esperado": []
+  "pagos": [
+    {
+      "venta_id": 100,
+      "instante": "2026-10-16T15:00:00Z",
+      "fecha": "2026-10-16",
+      "rechazado": false,
+      "local_pendiente": false
+    }
+  ],
+  "esperado": [
+    {
+      "venta_id": 100,
+      "visita_id": "00000000-0000-3000-8000-000000000001",
+      "tipo": "cita",
+      "estado": "cita_cumplida",
+      "dia": "2026-10-20",
+      "hora": "10:00",
+      "monto_centavos": null,
+      "columna": ""
+    }
+  ]
 }

@@ -1,9 +1,8 @@
 {
-  "nombre": "opción 2 de 034: la visita de las 21:00 locales del 13 no reemplaza la cita sin hora del 14: incumplida",
+  "nombre": "cita sin hora el 14; la visita de las 21:00 locales del 13 (ya es 14 en UTC) es anterior a su inicio: no la cumple ni la reemplaza, incumplida",
   "hoy": "2026-10-16",
   "ahora": "2026-10-16T18:00:00Z",
   "zona": "America/Mexico_City",
-  "regla_cita_anterior": "desde_inicio",
   "cuentas": [
     {
       "venta_id": 100,

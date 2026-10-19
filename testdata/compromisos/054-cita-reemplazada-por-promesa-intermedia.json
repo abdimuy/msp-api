@@ -1,9 +1,8 @@
 {
-  "nombre": "en las dos opciones: cita para el 20, promesa nueva el 14 y 'no estaba' el 15: la promesa reemplazó a la cita y el 'no estaba' a la promesa, sin entrada",
+  "nombre": "cita para el 20, promesa nueva el 14 y 'no estaba' el 15: una visita intermedia CON compromiso sí reemplaza la cita, y el 'no estaba' a la promesa; sin entrada",
   "hoy": "2026-10-16",
   "ahora": "2026-10-16T18:00:00Z",
   "zona": "America/Mexico_City",
-  "regla_cita_anterior": "ambas",
   "cuentas": [
     {
       "venta_id": 100,

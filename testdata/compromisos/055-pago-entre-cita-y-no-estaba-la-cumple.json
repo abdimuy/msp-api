@@ -1,9 +1,8 @@
 {
-  "nombre": "opción 2: la cita que sigue tras un 'no estaba' se cumple con un pago posterior a su visita",
+  "nombre": "pago entre la visita de la cita y un 'no estaba' posterior; el pago se mide desde la visita de la cita, no desde la más reciente: cita_cumplida",
   "hoy": "2026-10-16",
   "ahora": "2026-10-16T18:00:00Z",
   "zona": "America/Mexico_City",
-  "regla_cita_anterior": "desde_inicio",
   "cuentas": [
     {
       "venta_id": 100,
@@ -36,8 +35,8 @@
   "pagos": [
     {
       "venta_id": 100,
-      "instante": "2026-10-16T15:00:00Z",
-      "fecha": "2026-10-16",
+      "instante": "2026-10-14T15:00:00Z",
+      "fecha": "2026-10-14",
       "rechazado": false,
       "local_pendiente": false
     }
