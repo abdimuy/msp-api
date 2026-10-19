@@ -1788,10 +1788,10 @@ y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
   entrada; sin pagos no hay `cumplida`.
 - **Control positivo (rojo al revertir, medido):** todos ROJO, entre ellos:
   - `After` cambiado por `!Before` (caso 031); desempate por id mayor (021);
-  - pago sin hora en UTC (022); inicio de la cita en UTC (034);
+  - pago sin hora en UTC (022); inicio de la cita en UTC (049);
   - rechazado que cierra; gracia de 15 días;
   - promesa que aplica a otra venta; `>=` cambiado por `>`;
-  - quitar el punto 5; cita vieja que revive (042);
+  - quitar el punto 5; cita vieja que revive (056);
   - cita que no fuerza alcance cliente; columna de cita futura;
   - "hoy" calculado en UTC; un literal de alcance cambiado (paridad);
   - visitas de venta filtradas por cliente, que sobrevivía y ya muere con el
