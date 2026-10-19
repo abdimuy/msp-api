@@ -229,3 +229,27 @@ func TestRegistrarVisitaConImagenes_EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExi
 	require.Equal(t, 1, f.imgRepo.count(id))
 	assert.Equal(t, ka, f.imgRepo.porVisita[id][0].Storage().Key())
 }
+
+// TestRegistrarVisitaConImagenes_EVIS051_RelecturaFallidaTrasElChoqueNoRespondeExito:
+// el INSERT choca con la PK y la relectura que decide de quién es la foto
+// falla. Sin saber si es de esta visita, la petición no puede responder 2xx
+// (sería otra vez éxito sin la foto): falla con el error de la relectura. Es
+// error de fn: la transacción se revierte y el blob de este intento se borra.
+func TestRegistrarVisitaConImagenes_EVIS051_RelecturaFallidaTrasElChoqueNoRespondeExito(t *testing.T) {
+	t.Parallel()
+
+	f := newImagenesFixture(t)
+	v1, v2, p := uuid.New(), uuid.New(), uuid.New()
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(v1),
+		[]app.ImagenUploadInput{upload(v1, p, "FOTO-V1", conClave(claveDeIntento(v1, p, "1111111111111111")))}, uuid.New())
+	require.NoError(t, err)
+	f.imgRepo.findImagenErr = errBoom // la relectura tras el choque falla
+
+	k2 := claveDeIntento(v2, p, "2222222222222222")
+	_, err = f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(v2),
+		[]app.ImagenUploadInput{upload(v2, p, "FOTO-V2", conClave(k2))}, uuid.New())
+	require.ErrorIs(t, err, errBoom, "E-VIS-051: sin relectura no hay 2xx")
+	assert.NotContains(t, f.repo.byID, v2, "la transacción se revirtió")
+	_, sigue := f.store.blobs[k2]
+	assert.False(t, sigue, "error de fn: el blob de este intento se borra")
+}

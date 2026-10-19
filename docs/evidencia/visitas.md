@@ -1800,7 +1800,10 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   `TestIntegracion_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito` (la del
   adversario, invertida), app
   `TestRegistrarVisitaConImagenes_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito`
-  y su control `…EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExito`, y
+  y su control `…EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExito`,
+  `…EVIS051_RelecturaFallidaTrasElChoqueNoRespondeExito` (la relectura falla:
+  la petición falla con ese error, no 2xx; mata al mutante "el error de la
+  relectura se absorbe", comprobado), y
   `cmd/api` `TestEVIS051_ImagenIDDeOtraVisitaResponde422ConLaVisitaEnLaBandeja`
   (422, código, una fila entera con status 422, `X-Intent-Captured` = id de
   la fila; volver a `NewConflict` la pone roja con `HTTP 409`). El
