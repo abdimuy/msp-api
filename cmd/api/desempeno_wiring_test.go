@@ -77,3 +77,29 @@ func TestDesempenoWiring_ZonasExcluidasLlegaAlServicio_E_INF_018(t *testing.T) {
 	_, err := svc.Jornada(context.Background(), "mayoreo", desempenoapp.JornadaInput{})
 	require.ErrorIs(t, err, desempenodomain.ErrZonaExcluida)
 }
+
+type actividadesVaciasFake struct{}
+
+func (actividadesVaciasFake) ActividadesZona(context.Context, int, time.Time, time.Time) ([]desempenodomain.Actividad, error) {
+	return nil, nil
+}
+
+// E-INF-023 (contrato §8): el lote de último movimiento sale del mismo
+// servicio que arma el API, con sus zonas excluidas. Si el cableado dejara de
+// pasar ConZonasExcluidas, el mayoreo volvería a aparecer en el lote.
+func TestDesempenoWiring_LoteUltimoMovimientoExcluyeZonas_E_INF_023(t *testing.T) {
+	t.Parallel()
+	inicio := time.Now().Add(-3 * 24 * time.Hour)
+	svc := servicioDesempeno(dependenciasDesempeno{
+		usuarios: usuariosZonaFake{us: []desempenodomain.UsuarioCobranza{
+			{UID: "mayoreo", Nombre: "Mayoreo", CobradorID: 1, ZonaID: 23301, ZonaNombre: "MAYOREO", InicioSemana: &inicio},
+			{UID: "ruta", Nombre: "Juan Carlos Méndez", CobradorID: 2, ZonaID: 21563, ZonaNombre: "RUTA 21", InicioSemana: &inicio},
+		}},
+		actividades: actividadesVaciasFake{},
+		zonas:       zonasFake{23301: true},
+	})
+	v, err := svc.UltimosMovimientos(context.Background(), desempenoapp.UltimosMovimientosInput{Contrato: "2.2", UIDs: "mayoreo,ruta"})
+	require.NoError(t, err)
+	require.Len(t, v.Usuarios, 1, "el de zona excluida no aparece")
+	require.Equal(t, "ruta", v.Usuarios[0].UID, "control positivo: el de otra zona sí")
+}

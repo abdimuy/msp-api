@@ -16,7 +16,8 @@ const securitySchemeName = "bearerAuth"
 
 // MountRouter registra las operaciones sobre r. r ya trae el
 // middleware de autenticación (cmd/api/server.go); el permiso se revisa en
-// cada handler. Rutas finales: /v2/desempeno/usuarios[/{uid}[/jornada|actividad|cuentas]].
+// cada handler. Rutas finales: /v2/desempeno/usuarios[/{uid}[/jornada|actividad|cuentas]],
+// /v2/desempeno/catalogos y /v2/desempeno/ultimo-movimiento.
 func MountRouter(r chi.Router, svc *desempenoapp.Service, opts ...Option) huma.API {
 	cfg := huma.DefaultConfig("MSP API · Desempeño de cobradores", "v2")
 	cfg.DocsRenderer = huma.DocsRendererScalar
@@ -66,6 +67,13 @@ func MountRouter(r chi.Router, svc *desempenoapp.Service, opts ...Option) huma.A
 		OperationID: "desempeno-usuario", Method: http.MethodGet, Path: "/desempeno/usuarios/{uid}",
 		Summary: "Fila del tablero de un usuario (contrato 2.2)", Tags: tags, Security: security, DefaultStatus: http.StatusOK,
 	}, h.Usuario)
+	// Estática y fuera de /usuarios/{uid} para no chocar con el parámetro
+	// (contrato §8, E-INF-023).
+	huma.Register(api, huma.Operation{
+		OperationID: "desempeno-ultimo-movimiento", Method: http.MethodGet, Path: "/desempeno/ultimo-movimiento",
+		Summary: "Último movimiento de 92 días de varios usuarios (contrato 2.2)", Tags: tags, Security: security,
+		DefaultStatus: http.StatusOK,
+	}, h.UltimosMovimientos)
 	huma.Register(api, huma.Operation{
 		OperationID: "desempeno-jornada", Method: http.MethodGet, Path: "/desempeno/usuarios/{uid}/jornada",
 		Summary: "Jornada de un usuario", Tags: tags, Security: security, DefaultStatus: http.StatusOK,

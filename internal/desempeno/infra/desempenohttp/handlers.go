@@ -105,6 +105,17 @@ type UsuarioInput struct {
 // UsuarioOutput envuelve UsuarioV22DTO.
 type UsuarioOutput struct{ Body UsuarioV22DTO }
 
+// UltimosMovimientosInput — GET /desempeno/ultimo-movimiento (contrato §8,
+// E-INF-023). Todo llega como texto y se valida en app para que el 422 lleve
+// desempeno_parametro_invalido con su location.
+type UltimosMovimientosInput struct {
+	Contrato string `query:"contrato" doc:"2.2 (obligatorio)"`
+	UIDs     string `query:"uids"     doc:"uids separados por coma, de 1 a 100 distintos"`
+}
+
+// UltimosMovimientosOutput envuelve UltimosMovimientosDTO.
+type UltimosMovimientosOutput struct{ Body UltimosMovimientosDTO }
+
 // ActividadInput — GET /desempeno/usuarios/{uid}/actividad. Los repetibles van
 // "explode" (?tipo=pago&tipo=visita), como pide el contrato §4.
 type ActividadInput struct {
@@ -229,6 +240,22 @@ func (h *Handlers) Usuario(ctx context.Context, in *UsuarioInput) (*UsuarioOutpu
 		return nil, h.mapAppError(ctx, err)
 	}
 	return &UsuarioOutput{Body: aUsuarioV22DTO(v)}, nil
+}
+
+// UltimosMovimientos — el último movimiento de 92 días de varios usuarios en
+// una sola pasada (contrato §8, E-INF-023): lo que el tablero ya no calcula.
+// Mismo permiso que el tablero.
+func (h *Handlers) UltimosMovimientos(ctx context.Context, in *UltimosMovimientosInput) (*UltimosMovimientosOutput, error) {
+	if err := autorizar(ctx); err != nil {
+		return nil, err
+	}
+	v, err := h.svc.UltimosMovimientos(h.lectura(ctx), desempenoapp.UltimosMovimientosInput{
+		Contrato: in.Contrato, UIDs: in.UIDs,
+	})
+	if err != nil {
+		return nil, h.mapAppError(ctx, err)
+	}
+	return &UltimosMovimientosOutput{Body: aUltimosMovimientosDTO(v)}, nil
 }
 
 // Actividad — página de la actividad de toda la zona del usuario.

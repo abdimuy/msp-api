@@ -378,8 +378,9 @@ func provideRootHandler(
 		// se exige dentro de cada handler. MountRouter registra rutas
 		// /desempeno/*, así que va en un Group (como rutas), NO en
 		// r.Route("/desempeno"), que duplicaría el prefijo.
-		// Rutas finales: GET /v2/desempeno/catalogos y
-		// /v2/desempeno/usuarios[/{uid}/jornada|actividad|cuentas].
+		// Rutas finales: GET /v2/desempeno/catalogos,
+		// /v2/desempeno/usuarios[/{uid}[/jornada|actividad|cuentas]] y
+		// /v2/desempeno/ultimo-movimiento (E-INF-023).
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
 			// Tope de sentencia de Firebird por debajo del Timeout HTTP: el

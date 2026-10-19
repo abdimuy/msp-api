@@ -104,3 +104,17 @@ func aCuentasV22DTO(v desempenoapp.VistaCuentas) CuentasV22DTO {
 	}
 	return dto
 }
+
+// aUltimosMovimientosDTO mapea el lote (contrato §8, E-INF-023); usuarios
+// nunca es null.
+func aUltimosMovimientosDTO(v desempenoapp.VistaUltimosMovimientos) UltimosMovimientosDTO {
+	dto := UltimosMovimientosDTO{GeneradoAt: hora(v.GeneradoAt), Usuarios: make([]UltimoMovimientoUsuarioDTO, 0, len(v.Usuarios))}
+	for _, u := range v.Usuarios {
+		e := UltimoMovimientoUsuarioDTO{UID: u.UID}
+		if m := u.UltimoMovimiento; m != nil {
+			e.UltimoMovimiento = &MovimientoDTO{ID: m.ID, Tipo: string(m.Tipo), Hora: hora(m.Hora)}
+		}
+		dto.Usuarios = append(dto.Usuarios, e)
+	}
+	return dto
+}

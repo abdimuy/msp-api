@@ -14,7 +14,8 @@ import (
 )
 
 // E-INF-020: en v2.2 una semana vencida no entra al lote; su fila sale vacía,
-// configurada y marcada, con último movimiento.
+// configurada y marcada. Su último movimiento de hace 40 días no sale en el
+// tablero (etapas de 1 y 7 días, E-INF-023) y sí en la ficha (92 días).
 func TestTablero_V22_SemanaVencidaFueraDelLote_E_INF_020(t *testing.T) {
 	t.Parallel()
 	m := nuevoMundo(t)
@@ -39,15 +40,19 @@ func TestTablero_V22_SemanaVencidaFueraDelLote_E_INF_020(t *testing.T) {
 	assert.Nil(t, f.Cobro.Pct)
 	assert.Nil(t, f.PromedioDiario)
 	assert.Equal(t, 0, f.CoberturaTotal)
-	require.NotNil(t, f.UltimoMovimiento)
-	assert.Equal(t, "visita:vieja", f.UltimoMovimiento.ID)
-	require.Len(t, lote.lotes, 4, "el lote del tablero y una lectura por etapa (1 d, 7 d, 92 d)")
+	assert.Nil(t, f.UltimoMovimiento, "hace 40 días: fuera de las etapas del tablero")
+	require.Len(t, lote.lotes, 3, "el lote del tablero y una lectura por etapa (1 d, 7 d)")
 	for _, c := range lote.lotes[0] {
 		assert.NotEqual(t, zonaRuta34, c.ZonaID, "la ventana del vencido no se lee en el lote")
 	}
 	for _, l := range lote.lotes[1:] {
 		assert.Equal(t, []int{zonaRuta34}, zonasDe(l), "último movimiento: una ventana por zona")
 	}
+
+	v, err := svc.Usuario(context.Background(), "uid-ivan", desempenoapp.TableroInput{Periodo: "semana", Contrato: "2.2"})
+	require.NoError(t, err)
+	require.NotNil(t, v.Fila.UltimoMovimiento, "la ficha sí llega a 92 días")
+	assert.Equal(t, "visita:vieja", v.Fila.UltimoMovimiento.ID)
 
 	// v2.1: el mismo usuario se sigue calculando completo (spec §6.1, costo aceptado).
 	tb21, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Periodo: "semana"})
@@ -91,7 +96,8 @@ func TestTablero_V22_BordeDe14Dias_E_INF_020(t *testing.T) {
 	assert.True(t, filaDe(t, tb, "uid-pasado").SemanaVencida)
 }
 
-// ultimo_movimiento de un vigente sale de su ventana sin otra lectura; nulo a 92 d + 1 min.
+// ultimo_movimiento de un vigente sale de su ventana sin otra lectura; el
+// tablero lee sólo las etapas de 1 y 7 días (E-INF-023).
 func TestTablero_V22_UltimoMovimiento_E_INF_020(t *testing.T) {
 	t.Parallel()
 	m := nuevoMundo(t)
@@ -114,10 +120,10 @@ func TestTablero_V22_UltimoMovimiento_E_INF_020(t *testing.T) {
 	lote.lotes = nil
 	tb, err = svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
 	require.NoError(t, err)
-	assert.Nil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento, "92 d + 1 min: nada")
-	require.Len(t, lote.lotes, 4, "el lote del tablero y UNA lectura por etapa")
-	assert.Equal(t, []time.Time{m.ahora.Add(-24 * time.Hour), m.ahora.Add(-7 * 24 * time.Hour), m.ahora.Add(-92 * 24 * time.Hour)},
-		desdesDe(lote.lotes[1:]), "etapas 1 d → 7 d → 92 d; la última es RangoMaximo")
+	assert.Nil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento, "nada en 7 días")
+	require.Len(t, lote.lotes, 3, "el lote del tablero y UNA lectura por etapa")
+	assert.Equal(t, []time.Time{m.ahora.Add(-24 * time.Hour), m.ahora.Add(-7 * 24 * time.Hour)},
+		desdesDe(lote.lotes[1:]), "etapas 1 d → 7 d; la de 92 d no corre en el tablero")
 }
 
 func desdesDe(lotes [][]outbound.ConsultaActividades) []time.Time {
@@ -169,14 +175,14 @@ func TestTablero_V22_UltimoMovimientoSeAtribuyePorUsuario_E_INF_020(t *testing.T
 	m.usuarios.usuarios = append(m.usuarios.usuarios, ivan, ana)
 	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
 		visitaDe("visita:ajena", domain.UsuarioCobranza{CobradorID: 55555}, m.ahora.AddDate(0, 0, -1), 0, 90, domain.TipoVisitaNoSeEncontraba),
-		visitaDe("visita:de-ana", ana, m.ahora.AddDate(0, 0, -50), 0, 91, domain.TipoVisitaNoSeEncontraba),
-		visitaDe("visita:de-ivan", ivan, m.ahora.AddDate(0, 0, -40), 0, 92, domain.TipoVisitaNoSeEncontraba),
+		visitaDe("visita:de-ana", ana, m.ahora.AddDate(0, 0, -5), 0, 91, domain.TipoVisitaNoSeEncontraba),
+		visitaDe("visita:de-ivan", ivan, m.ahora.AddDate(0, 0, -4), 0, 92, domain.TipoVisitaNoSeEncontraba),
 	}
 	lote := &fakeActividadesLote{fakeActividades: m.actividades}
 	svc := desempenoapp.NewService(m.usuarios, lote, m.cuentas, relojFijo{m.ahora}, cdmx(t))
 	tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Contrato: "2.2"})
 	require.NoError(t, err)
-	require.Len(t, lote.lotes, 4)
+	require.Len(t, lote.lotes, 3)
 	assert.Len(t, lote.lotes[1], 1, "dos vencidos de la misma zona: una sola ventana")
 	require.NotNil(t, filaDe(t, tb, "uid-ivan").UltimoMovimiento)
 	require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento)
@@ -192,7 +198,7 @@ func TestTablero_V22_UltimoMovimientoOrdenaComoActividad_E_INF_020(t *testing.T)
 	viejo := m.ahora.AddDate(0, 0, -200)
 	ana := domain.UsuarioCobranza{UID: "uid-ana", Nombre: "Ana Ortega", CobradorID: 12000, ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &viejo}
 	m.usuarios.usuarios = append(m.usuarios.usuarios, ana)
-	hora := m.ahora.AddDate(0, 0, -40)
+	hora := m.ahora.AddDate(0, 0, -4)
 	m.actividades.descendente = true // como el repositorio real
 	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
 		visitaDe("visita:vieja", ana, hora.Add(-time.Hour), 0, 91, domain.TipoVisitaNoSeEncontraba),
@@ -256,7 +262,8 @@ func TestTablero_V22_UltimoMovimientoLlegaHastaAhora_E_INF_023(t *testing.T) {
 
 // E-INF-023: una etapa que cae dentro de la semana ya leída (sin nada propio)
 // no se vuelve a leer. Semana de hace 6 días: la de 1 d se salta; la de 7 d
-// sí se lee (un día más atrás) y la de 92 d encuentra la de hace 10 días.
+// sí se lee (un día más atrás) y encuentra la de hace 6 d 12 h. En la ficha,
+// la de hace 10 días sale en la etapa de 92 d, que el tablero no corre.
 func TestTablero_V22_UltimoMovimientoNoReleeLaSemana_E_INF_023(t *testing.T) {
 	t.Parallel()
 	m := nuevoMundo(t)
@@ -264,7 +271,7 @@ func TestTablero_V22_UltimoMovimientoNoReleeLaSemana_E_INF_023(t *testing.T) {
 	ana := domain.UsuarioCobranza{UID: "uid-ana", Nombre: "Ana Lilia Ortega", CobradorID: 12000, ZonaID: zonaRuta34, ZonaNombre: "RUTA 34", InicioSemana: &inicio}
 	m.usuarios.usuarios = append(m.usuarios.usuarios, ana)
 	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
-		visitaDe("visita:de-hace-10", ana, m.ahora.AddDate(0, 0, -10), 0, 91, domain.TipoVisitaNoSeEncontraba),
+		visitaDe("visita:de-hace-6-12h", ana, m.ahora.Add(-6*24*time.Hour-12*time.Hour), 0, 91, domain.TipoVisitaNoSeEncontraba),
 	}
 	lote := &fakeActividadesLote{fakeActividades: m.actividades}
 	svc := desempenoapp.NewService(m.usuarios, lote, m.cuentas, relojFijo{m.ahora}, cdmx(t))
@@ -273,8 +280,20 @@ func TestTablero_V22_UltimoMovimientoNoReleeLaSemana_E_INF_023(t *testing.T) {
 		tb, err := svc.Tablero(context.Background(), desempenoapp.TableroInput{Periodo: periodo, Contrato: "2.2"})
 		require.NoError(t, err)
 		require.NotNil(t, filaDe(t, tb, "uid-ana").UltimoMovimiento, periodo)
-		assert.Equal(t, "visita:de-hace-10", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID, periodo)
-		assert.Equal(t, []time.Time{m.ahora.Add(-7 * 24 * time.Hour), m.ahora.Add(-92 * 24 * time.Hour)}, desdesDe(lote.lotes[1:]), periodo)
+		assert.Equal(t, "visita:de-hace-6-12h", filaDe(t, tb, "uid-ana").UltimoMovimiento.ID, periodo)
+		assert.Equal(t, []time.Time{m.ahora.Add(-7 * 24 * time.Hour)}, desdesDe(lote.lotes[1:]), periodo)
+	}
+
+	m.actividades.porZona[zonaRuta34] = []domain.Actividad{
+		visitaDe("visita:de-hace-10", ana, m.ahora.AddDate(0, 0, -10), 0, 91, domain.TipoVisitaNoSeEncontraba),
+	}
+	for _, periodo := range []string{"hoy", "semana"} {
+		lote.lotes = nil
+		v, err := svc.Usuario(context.Background(), "uid-ana", desempenoapp.TableroInput{Periodo: periodo, Contrato: "2.2"})
+		require.NoError(t, err)
+		require.NotNil(t, v.Fila.UltimoMovimiento, periodo)
+		assert.Equal(t, "visita:de-hace-10", v.Fila.UltimoMovimiento.ID, periodo)
+		assert.Equal(t, []time.Time{m.ahora.Add(-7 * 24 * time.Hour), m.ahora.Add(-92 * 24 * time.Hour)}, desdesDe(lote.lotes[1:]), "ficha "+periodo)
 	}
 }
 

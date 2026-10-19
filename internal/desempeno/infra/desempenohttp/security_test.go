@@ -21,6 +21,7 @@ var rutas = []string{
 	"/desempeno/usuarios/abc123/actividad",
 	"/desempeno/usuarios/abc123/cuentas",
 	"/desempeno/usuarios/abc123?contrato=2.2",
+	"/desempeno/ultimo-movimiento?contrato=2.2&uids=abc123", // E-INF-023: el permiso del tablero
 }
 
 func TestSecurity_SinUsuarioEs401(t *testing.T) {

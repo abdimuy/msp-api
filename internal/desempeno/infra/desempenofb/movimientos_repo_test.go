@@ -3,6 +3,7 @@ package desempenofb_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,9 +222,12 @@ type relojPropiedad struct{ t time.Time }
 
 func (r relojPropiedad) Now() time.Time { return r.t }
 
-// Propiedad (E-INF-020, E-INF-023): para cada usuario sembrado, el
-// UltimoMovimiento del tablero v2.2 (semana vencida) es el primer id que
-// Actividad(uid) mostraría para él en [ahora − 92 d, ahora].
+// Propiedad (E-INF-020, E-INF-023, contrato §8 del 2026-10-18): para cada
+// usuario sembrado, el UltimoMovimiento del lote GET /desempeno/ultimo-movimiento
+// —y el de la ficha— es el primer id que Actividad(uid) mostraría para él en
+// [ahora − 92 d, ahora]. El tablero (semana vencida) da el mismo valor sólo si
+// cae en los últimos 7 días; si no, null. Control positivo: los diez tienen
+// actividad y L (hace 30 días) sale en el lote y no en el tablero.
 func TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023(t *testing.T) {
 	requireFBEnv(t)
 	pool := fbtestutil.NewTestFirebirdPool(t)
@@ -232,36 +236,69 @@ func TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023(t *testing.T) {
 		ahora := w.base.Add(4 * time.Hour)
 		viejo := ahora.AddDate(0, 0, -200)
 		var us []domain.UsuarioCobranza
+		var uids []string
 		for i, u := range w.usuarios {
 			us = append(us, domain.UsuarioCobranza{
 				UID: u.UID, Nombre: []string{"Ana Lilia Ortega", "Beto Ruiz Cano", "Carla Mena Soto", "Diego Paz Luna", "Elena Rios Paz", "Fabian Leal Mora", "Irma Soto Vega", "Julia Pena Rey", "Karla Ibarra Nava", "Luis Mora Cid"}[i],
 				CobradorID: u.CobradorID, ZonaID: u.ZonaID, ZonaNombre: "ZONA", InicioSemana: &viejo,
 			})
+			uids = append(uids, u.UID)
 		}
 		repo := desempenofb.NewActividadesRepo(pool)
 		svc := desempenoapp.NewService(usuariosPropiedad{us}, repo, desempenofb.NewCuentasRepo(pool),
 			relojPropiedad{ahora}, firebird.BusinessTZ())
+		lote, err := svc.UltimosMovimientos(ctx, desempenoapp.UltimosMovimientosInput{Contrato: "2.2", UIDs: strings.Join(uids, ",")})
+		require.NoError(t, err)
+		require.Len(t, lote.Usuarios, len(uids), "todos configurados: todos salen")
 		tb, err := svc.Tablero(ctx, desempenoapp.TableroInput{Contrato: "2.2"})
 		require.NoError(t, err)
-		con := 0
+		enTablero := map[string]*desempenoapp.UltimoMovimiento{}
 		for _, f := range tb.Filas {
-			pag, err := svc.Actividad(ctx, f.Usuario.UID, desempenoapp.FiltroActividadInput{
+			enTablero[f.Usuario.UID] = f.UltimoMovimiento
+		}
+		con, soloLote := 0, 0
+		for i, l := range lote.Usuarios {
+			uid := l.UID
+			require.Equal(t, uids[i], uid, "el orden de la consulta")
+			pag, err := svc.Actividad(ctx, uid, desempenoapp.FiltroActividadInput{
 				Desde: ahora.Add(-desempenoapp.RangoMaximo).Format(time.RFC3339), Hasta: ahora.Format(time.RFC3339),
-				RegistradoPor: []string{f.Usuario.UID},
+				RegistradoPor: []string{uid},
 			})
-			require.NoError(t, err, f.Usuario.UID)
+			require.NoError(t, err, uid)
 			if len(pag.Items) == 0 {
-				assert.Nil(t, f.UltimoMovimiento, f.Usuario.UID)
+				assert.Nil(t, l.UltimoMovimiento, uid)
 				continue
 			}
 			con++
-			require.NotNil(t, f.UltimoMovimiento, f.Usuario.UID)
-			assert.Equal(t, pag.Items[0].ID, f.UltimoMovimiento.ID, f.Usuario.UID)
-			assert.Equal(t, pag.Items[0].Tipo, f.UltimoMovimiento.Tipo, f.Usuario.UID)
-			assert.Equal(t, w.esperado[f.Usuario.UID], f.UltimoMovimiento.ID, "el caso sembrado de "+f.Usuario.UID)
+			require.NotNil(t, l.UltimoMovimiento, uid)
+			assert.Equal(t, pag.Items[0].ID, l.UltimoMovimiento.ID, uid)
+			assert.Equal(t, pag.Items[0].Tipo, l.UltimoMovimiento.Tipo, uid)
+			assert.Equal(t, w.esperado[uid], l.UltimoMovimiento.ID, "el caso sembrado de "+uid)
+
+			ficha, err := svc.Usuario(ctx, uid, desempenoapp.TableroInput{Contrato: "2.2"})
+			require.NoError(t, err, uid)
+			assert.Equal(t, l.UltimoMovimiento, ficha.Fila.UltimoMovimiento, "ficha = lote: "+uid)
+
+			if pag.Items[0].Hora.Before(ahora.Add(-7 * 24 * time.Hour)) {
+				soloLote++
+				assert.Nil(t, enTablero[uid], "más de 7 días: el tablero da null: "+uid)
+				continue
+			}
+			assert.Equal(t, l.UltimoMovimiento, enTablero[uid], "en 7 días el tablero coincide: "+uid)
 		}
 		assert.Equal(t, len(w.usuarios), con, "control positivo: los diez sembrados tienen actividad")
+		assert.Equal(t, 1, soloLote, "control positivo: L (hace 30 días) sale en el lote y no en el tablero")
+		assert.Equal(t, w.visitaL, movimientoDelLote(lote, "uid-l"))
 	})
+}
+
+func movimientoDelLote(v desempenoapp.VistaUltimosMovimientos, uid string) string {
+	for _, u := range v.Usuarios {
+		if u.UID == uid && u.UltimoMovimiento != nil {
+			return u.UltimoMovimiento.ID
+		}
+	}
+	return ""
 }
 
 // E-INF-023: el filtro previo por registradores de ActividadesZonasDe deja

@@ -159,3 +159,16 @@ type CuentasV22DTO struct {
 	Conteos      ConteosColumnasDTO `json:"conteos"`
 	Cuentas      []CuentaV22DTO     `json:"cuentas"`
 }
+
+// UltimoMovimientoUsuarioDTO — un elemento del lote; ultimo_movimiento null =
+// sin movimiento en 92 días (contrato §8, E-INF-023).
+type UltimoMovimientoUsuarioDTO struct {
+	UID              string         `json:"uid"`
+	UltimoMovimiento *MovimientoDTO `json:"ultimo_movimiento"`
+}
+
+// UltimosMovimientosDTO — GET /desempeno/ultimo-movimiento?contrato=2.2&uids=….
+type UltimosMovimientosDTO struct {
+	GeneradoAt string                       `json:"generado_at"`
+	Usuarios   []UltimoMovimientoUsuarioDTO `json:"usuarios"`
+}

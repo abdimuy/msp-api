@@ -79,8 +79,9 @@ type PromedioDiario struct {
 	Visitas        decimal.Decimal
 }
 
-// UltimoMovimiento es la actividad más reciente del usuario en los últimos
-// RangoMaximo (92 días); nil = nada en ese rango (v2.2, D19, E-INF-020).
+// UltimoMovimiento es la actividad más reciente que registró el usuario
+// dentro del alcance de la consulta (v2.2, D19, E-INF-020, E-INF-023): en el
+// tablero nil = nada en 7 días; en la ficha y el lote, nada en 92 días.
 type UltimoMovimiento struct {
 	ID   string
 	Tipo domain.TipoActividad
@@ -179,7 +180,9 @@ func (s *Service) Tablero(ctx context.Context, in TableroInput) (Tablero, error)
 		us = append(us, u)
 	}
 	ahora := s.clock.Now()
-	filas, err := s.calcularFilas(ctx, us, ix, ahora, periodo, p, c)
+	// El tablero no corre la etapa de 92 días: null = sin movimiento en 7
+	// días (contrato §8, E-INF-023).
+	filas, err := s.calcularFilas(ctx, us, ix, ahora, periodo, p, c, alcanceSieteDias)
 	if err != nil {
 		return Tablero{}, err
 	}
@@ -206,10 +209,11 @@ func (s *Service) Tablero(ctx context.Context, in TableroInput) (Tablero, error)
 }
 
 // calcularFilas lee la flota por lote y arma una fila por usuario en el orden
-// recibido. v2.2 suma promedio_diario en semana.
+// recibido. v2.2 suma promedio_diario en semana y ultimo_movimiento hasta el
+// alcance pedido (tablero 7 días, ficha 92; E-INF-023).
 func (s *Service) calcularFilas(
 	ctx context.Context, us []domain.UsuarioCobranza, ix domain.IndiceUsuarios, ahora time.Time,
-	periodo Periodo, p domain.ParametrosJornada, c Contrato,
+	periodo Periodo, p domain.ParametrosJornada, c Contrato, alcance alcanceUltimoMovimiento,
 ) ([]FilaTablero, error) {
 	semanas, err := s.semanasDelTablero(ctx, us, ix, ahora, c == Contrato22)
 	if err != nil {
@@ -220,7 +224,7 @@ func (s *Service) calcularFilas(
 		filas[i] = s.filaTablero(semanas, contexto{usuario: u, indice: ix, ahora: ahora}, periodo, p, c)
 	}
 	if c == Contrato22 {
-		if err := s.llenarUltimoMovimiento(ctx, filas, ix, ahora); err != nil {
+		if err := s.llenarUltimoMovimiento(ctx, filas, ix, ahora, alcance, true); err != nil {
 			return nil, err
 		}
 	}
