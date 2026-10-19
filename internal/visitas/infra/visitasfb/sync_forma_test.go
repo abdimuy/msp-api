@@ -172,7 +172,8 @@ func mencionaNota(sql string) bool {
 // (2026-10-19, E-VIS-066 adenda): ninguna consulta de la bajada por zona
 // (sync, digest, ids, by-ids) referencia la columna NOTA salvo como
 // CAST(NULL ...) AS NOTA. Ni lectura directa, ni LENGTH(v.NOTA) metido en otra
-// columna, ni `*`. Revisa las constantes SQL y todo sync_repo.go sin comentarios.
+// columna, ni `*`. Revisa las constantes SQL y todos los .go no-test del paquete
+// (menos repo.go) sin comentarios. NO cubre una cadena partida ("v.NO"+"TA").
 func TestBajadaNuncaLeeNota_EVIS066(t *testing.T) {
 	t.Parallel()
 	consultas := map[string]string{
@@ -186,12 +187,23 @@ func TestBajadaNuncaLeeNota_EVIS066(t *testing.T) {
 	for nombre, sql := range consultas {
 		assert.False(t, mencionaNota(sql), "%s referencia NOTA o *", nombre)
 	}
-	src, ok := fuentesDelPaquete(t)["sync_repo.go"]
-	require.True(t, ok)
-	assert.False(t, mencionaNota(string(src)), "sync_repo.go referencia NOTA o * fuera de CAST(NULL) AS NOTA")
+	// Todos los .go no-test del paquete, salvo repo.go: ahí vive la escritura
+	// y la lectura de UNA visita (INSERT/SELECT por id), que sí usan NOTA y no
+	// son la bajada. Un archivo nuevo entra al escaneo solo.
+	fuentes := fuentesDelPaquete(t)
+	require.Contains(t, fuentes, "sync_repo.go")
+	require.Contains(t, fuentes, "repo.go", "la excepción apunta a un archivo que existe")
+	for archivo, src := range fuentes {
+		if archivo == "repo.go" {
+			continue
+		}
+		assert.False(t, mencionaNota(string(src)), "%s referencia NOTA o * fuera de CAST(NULL) AS NOTA", archivo)
+	}
 
 	// Control positivo: la búsqueda sí encuentra cada forma prohibida y deja
 	// pasar la permitida; y la constante real sí contiene la forma permitida.
+	assert.True(t, mencionaNota(`SELECT COALESCE(v.nota, '') AS NOTA FROM MSP_VISITAS v`))
+	assert.True(t, mencionaNota(`SELECT v."NOTA" AS OBS FROM MSP_VISITAS v`))
 	assert.True(t, mencionaNota("SELECT v.NOTA FROM MSP_VISITAS v"))
 	assert.True(t, mencionaNota("SELECT LENGTH(v.NOTA) AS COBRADOR FROM MSP_VISITAS v"))
 	assert.True(t, mencionaNota("SELECT v.* FROM MSP_VISITAS v"))

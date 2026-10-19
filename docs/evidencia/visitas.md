@@ -2782,7 +2782,11 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   Guarda estructural en el origen (revisor, M3 con `LENGTH(nota)` en otra
   columna pasaba): `TestBajadaNuncaLeeNota_EVIS066` falla si cualquier consulta
   de la bajada referencia `NOTA` o `*` salvo `CAST(NULL ...) AS NOTA`; rojo
-  medido con `v.NOTA` y con `LENGTH(v.NOTA)`, restaurado.
+  medido con `v.NOTA` y con `LENGTH(v.NOTA)`, restaurado. Ampliada a todos los
+  `.go` no-test de `visitasfb` (salvo `repo.go`, la visita individual): rojo
+  medido con un `zz_mut.go` temporal con `v.NOTA` (borrado). **Límite NO
+  cubierto:** una cadena partida (`"v.NO"+"TA"`) no se detecta; tampoco otro
+  paquete que arme la respuesta (el DTO lo guarda la prueba E2E).
 - **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
   y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
 
