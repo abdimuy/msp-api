@@ -43,13 +43,17 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-030`.** (`E-VIS-029` es de la revisión
-de la Tarea 14, 2026-10-18. `E-VIS-018` lo reserva el
-plan P1 para el caos y `E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020`
-y `E-VIS-024` son de la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5,
-`E-VIS-023` sin asignar por el coordinador, `E-VIS-027` de la Tarea 16,
-`E-VIS-028` de la Tarea 13;
-verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
+**Siguiente identificador libre: `E-VIS-051`.** (`E-VIS-030`…`E-VIS-033` y
+`E-VIS-042` son de la Tarea 19 y del arreglo de E-VIS-030, 2026-10-18;
+`E-VIS-034`…`E-VIS-050` viven en las ramas de P2 —dominio, `t01`, `t06`, `t07`
+y `t08`, que usa hasta `E-VIS-050`— y entran con ellas. `E-VIS-029` es de la
+revisión de la Tarea 14. `E-VIS-018` lo reserva el plan P1 para el caos y
+`E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020` y `E-VIS-024` son de
+la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5, `E-VIS-023` sin asignar por
+el coordinador, `E-VIS-027` de la Tarea 16, `E-VIS-028` de la Tarea 13.
+Verificado con `git grep` en todas las `refs/heads` y en los worktrees el
+2026-10-18: el máximo usado es `E-VIS-050` (`feat/visitas-p2-t08`) y
+`E-VIS-051` solo aparece como "siguiente libre".)
 
 ---
 
@@ -1510,6 +1514,227 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   activos.
 - **Lo usa:** P1 Tarea 14; spec §12-5.
 
+### E-VIS-030 · Con error de COMMIT no se borra ningún archivo: el COMMIT puede quedar, o llegar 2 s tarde, y no se distingue (agente adversario T19 + compuerta antes)
+
+- **Nivel:** MEDIDO (compuerta antes, Firebird 4 y 5.0.3 desechables;
+  simulación; prueba de integración propia en Firebird 5.0.3 desechable) ·
+  **Estado:** VIGENTE (arreglado en `feat/visitas-p1-e030`)
+- **Origen (agente adversario, Tarea 19, `7e7a395`, 2026-10-18, MEDIDO en la
+  simulación):** A sube la visita con su foto; el COMMIT queda pero la llamada
+  de commit no regresa. El teléfono reintenta: B hace replay, el GET lista la
+  foto y el teléfono confirma y **borra su archivo local**. Después el commit
+  de A regresa con error y su `cleanupBlobs` borra la clave que la fila
+  confirmada nombra. by-ids no mira fotos y el barrido E-APP-079 exige
+  `SUBIDA_EN IS NULL`: **pérdida permanente** (I3-foto). Corrige a E-VIS-027:
+  su rama "sin resguardo, el reenvío repara" no vale con un reintento
+  concurrente.
+- **Compuerta antes del adversario (verificador independiente, 2026-10-18):**
+  PARCIAL. El defecto existe; la variante por **cancelación** del contexto
+  quedó **REFUTADA** (MEDIDO: cancelar durante el commit da `nil` a los
+  806 ms; cancelar antes da `ErrTxDone` sin confirmar,
+  `database/sql/sql.go:2287-2320`). Su semilla
+  `cancelacion-tras-commit-con-replay-concurrente` **no se integró** (nota en
+  `internal/visitas/sim/adversario_test.go`).
+- **Compuerta antes del arreglo (verificador independiente, 2026-10-19,
+  MEDIDO en `verif-commit-fb4-desechable` y `verif-commit-fb5-desechable`, con
+  el código real de `94e3b7d` y `7bdd3f1`, proxy TCP sobre el paquete
+  `op_commit` (`0000001e`), `wire_crypt=false`):**
+  1. `tx.Commit()` devuelve `firebird: commit: EOF` con la fila ya
+     confirmada (control: otra conexión ve `visita=1 imagen=1`; control
+     negativo descartando antes de reenviar: `0 0`). Con `94e3b7d`:
+     `archivo=false` sobre una fila confirmada.
+  2. "Commit perdido" y "commit hecho" dan el mismo texto, tipo y
+     `Is(io.EOF)=true`, `Is(ErrBadConn)=false`: **no se distinguen**. Sí se
+     distingue error de `fn` contra error de commit
+     (`internal/platform/firebird/transaction.go:127-131`; `fnOK` en
+     `internal/visitas/app/service.go`, `*commitInciertoError`).
+  3. **La relectura de T4b tiene ventana:** con el `op_commit` reenviado 2 s
+     después y la conexión muerta sacada del pool por un Ping, `7bdd3f1`
+     relee "ausente", borra, y "tras 2s: visita=1 imagen=1 archivo=false"
+     (FB4 y FB5). La misma ventana en la reparación (la relectura ve la clave
+     vieja y toma la nueva por huérfana) era LEÍDO; aquí queda MEDIDO en
+     proceso (abajo).
+  4. No hay conserje de blobs de visitas (`failedintentblobfs.SweepOrphans`
+     solo recorre `FailedIntentBlobDir`).
+  5. Hallazgo aparte: ver "Conexión muerta" abajo.
+  Salidas: `scratchpad/verif-commit/salida.txt` y `salida-drain.txt` de la
+  sesión del coordinador (fuera de git).
+- **Arreglo (opción (b) del coordinador, sobre T4b ya aprobada):** cuando el
+  error viene del COMMIT (`*commitInciertoError`) **no se borra ningún
+  archivo**, ni en el camino normal ni en la reparación, y no se relee.
+  `conservarTrasCommitIncierto`
+  (`internal/visitas/app/registrar_visita_con_imagenes.go`) emite un WARN
+  `visitas.blob_conservado_commit_incierto` por clave con `evidencia`,
+  `visita_id`, `imagen_id`, `storage_key`, `conservados_total` (contador
+  acumulado del proceso) y `error`; el mismo contador se lee con
+  `Service.BlobsConservadosPorCommitIncierto`. **No hay telemetría de
+  servidor:** no hay `MeterProvider` configurado (búsqueda de
+  `MeterProvider|otel.Meter|prometheus|expvar` en el repo, 2026-10-18: solo
+  el comentario de `internal/platform/firebird/firebird.go:91`, que cuenta con
+  el meter noop cuando no hay `MeterProvider`; control positivo: la misma
+  búsqueda sí encuentra ese comentario). El log estructurado es la única
+  medida de huérfanos. Con error de `fn` la transacción se revirtió con
+  certeza y `cleanupBlobs` borra como antes. El barrido posterior a un COMMIT
+  exitoso (E-VIS-004) no cambia.
+- **Pruebas que lo guardan:**
+  - app: `TestRegistrarVisitaConImagenes_EVIS030_CommitTardioNoBorraElArchivo`
+    (visita nueva y reparación en vuelo, con un falso cuyo COMMIT aterriza
+    después de la relectura),
+    `…EVIS030_CommitInciertoAvisaCadaClaveConservada` (3 WARN, contador
+    1-2-3), `…EVIS030_FalloAlHacerCommitConservaLosBlobs` (antes
+    `FalloAlHacerCommitLimpiaLosBlobs`), y cambian de esperado la fila
+    "revertido" de `…EVIS027_CommitAmbiguoNoBorraElArchivoDeLaFilaConfirmada`
+    y `…EVIS004_ReparacionConTxFallidaSoloBorraLoSuyo`. Se conserva
+    `…EVIS027_FalloDeFnConFirebirdCaidoNoDejaHuerfanos` (error de `fn`
+    borra).
+  - simulación: semilla nueva `testdata/semillas/commit-tardio-con-fotos`
+    (falla forzada `commit_ambiguo:tardio`: el COMMIT devuelve error y las
+    filas aterrizan al terminar la petición) y
+    `TestSim_EVIS030_CommitTardioConservaElArchivo`; la semilla del
+    adversario pasó a `testdata/semillas/adversario-commit-ambiguo-con-replay-concurrente`
+    y `TestSim_Adversario_CommitAmbiguoConReplayNoLoRecuperaNadie` se
+    invirtió en `TestSim_EVIS030_CommitAmbiguoConReplayConservaLaFoto`.
+  - integración (Firebird real):
+    `internal/visitas/infra/visitasfb/commit_tardio_integration_test.go`,
+    `TestIntegracion_EVIS030_CommitTardioDosSegundosConservaElArchivo`: proxy
+    TCP que corta al cliente en el `op_commit` y lo reenvía 2 s después.
+    Controles en la misma prueba: el proxy retuvo un `op_commit`, el error
+    vuelve (`firebird: commit: EOF`), la fila **no** se ve justo después y
+    **sí** aparece después. `TestIntegracion_EVIS030_ControlSinRetencionConfirmaConArchivo`
+    es el control con el proxy transparente. **Confirma filas:** exige
+    `VISITAS_FB_DESECHABLE=1` además de `FB_DATABASE`, y borra en
+    `t.Cleanup` (imágenes antes que visita, sin descartar el error).
+- **Medido (2026-10-18, Mac del desarrollador, contenedor
+  `msp-vis-p1-e030-desechable`, Firebird 5.0.3, puerto 3063, restaurado de
+  `msp-test-db.fbk.gz` + migraciones 47, 50, 52-65 de la rama; borrado al
+  terminar):** `go test -race -run TestIntegracion_EVIS030
+  ./internal/visitas/infra/visitasfb/` → 2 PASS. Control positivo de la
+  conexión: con el contenedor detenido la prueba falla con `dial tcp
+  127.0.0.1:3063: connection refused`. Residuo tras cada corrida:
+  `COUNT(*)` de `MSP_VISITAS` y `MSP_VISITAS_IMAGENES` → 0 y 0.
+- **Rojo al revertir (2026-10-18, cada uno restaurado y `git diff` limpio):**
+  | Revertido | Rojas |
+  |---|---|
+  | solo la regla nueva (T4b queda) | integración `CommitTardioDosSegundos…` ("la fila confirmada tarde conserva su archivo"), app `CommitTardio…` (las dos variantes), `CommitInciertoAvisa…`, `FalloAlHacerCommitConserva…`, `ReparacionConTxFallida…`, fila "revertido"; sim `TestSim_EVIS030_CommitTardio…` (`fotosEnDisco=0 estado=resguardada`) y la semilla `commit-tardio-con-fotos` |
+  | T4b y la regla (código de `fc965d4`) | lo anterior más la semilla del adversario (I3-foto, paso 12), `TestSim_EVIS030_CommitAmbiguoConReplay…`, `TestSim_EVIS027_CommitAmbiguoConserva…` y `falla-commit-ambiguo-con-fotos` |
+- **Lo que deja:** cuando el COMMIT de verdad no llegó, los archivos quedan
+  sin fila, uno por foto y por intento (clave con nonce), **sin tope y sin
+  conserje**. Solo los delatan los WARN `visitas.blob_conservado_commit_incierto`
+  (y los de T4b que siguen en el barrido post-commit,
+  `visitas.huerfano_no_verificado`). Un conserje futuro toma las claves de
+  esos WARN y borra las que `MSP_VISITAS_IMAGENES` no nombre tras un retraso
+  seguro. También caen aquí, como huérfanos, los rollbacks reales con error
+  de commit (p. ej. Firebird caído justo en el COMMIT).
+- **Conexión muerta (hallazgo, NO se arregla aquí: plataforma y dinero):**
+  después del EOF la conexión vuelve al pool y envenena al siguiente que la
+  tome (MEDIDO por la compuerta: la relectura de T4b falla con
+  `firebird: begin read tx: EOF`). Por LECTURA:
+  `firebirdsql@v0.9.19/transaction.go:120-128` (`Commit` devuelve el error
+  crudo de `opResponse`) y `wireprotocol.go:249-258` (`recvPackets` devuelve
+  `io.EOF` tal cual; solo `sendPackets`, `:220-229`, lo traduce a
+  `driver.ErrBadConn`); `database/sql` solo descarta la conexión con
+  `ErrBadConn` o `IsValid()==false`, y
+  `internal/platform/firebird/driverwrap.go:293` (`IsValid`) y `:301-311`
+  (`ResetSession`) solo miran `broken`, que marca la restauración del
+  statement timeout, no un EOF. Afecta a todo módulo que use el pool,
+  pagos y ventas incluidos. Al dueño.
+- **Sin verificar:** que el retraso de 2 s (o cualquier COMMIT perdido)
+  ocurra en la red de producción; con `wire_crypt=true` (producción) el proxy
+  no puede leer el opcode, así que la medición es con `false`. Cuántos
+  huérfanos deja en producción: se mide contando los WARN.
+- **Lo usa:** P1 Tarea 22 (runbook, condición 3); T18 (caos).
+
+### E-VIS-031 · Una visita legada con foto sin enviar se retenía para siempre (agente adversario T19)
+
+- **Nivel:** MEDIDO (simulación Kotlin) · **Estado:** VIGENTE (arreglado en
+  msp-app-kt `0b351bf4`, rama `feat/visitas-p1-t19fix`, sin integrar)
+- **Defecto (adversario, msp-app-kt `25a43fb0`, `AdversarioEnvioVisitasTest`;
+  compuerta antes: SOSTIENE, LEÍDO):** una legada (`GUARDADO_EN_MICROSIP=1`,
+  sin marcas) con foto sin `SUBIDA_EN` y con archivo: `VisitDao.confirmar`
+  (`:276-284`) la retiene por la foto, el barrido exige
+  `CONFIRMADA_EN IS NOT NULL` (`VisitImageDao.kt:69-74`), el worker solo lee
+  `GUARDADO_EN_MICROSIP=0` y la poda no se la lleva. Nadie la reencola.
+- **Arreglo (decisión del coordinador, opción (a)):**
+  `VisitImageDao.pendientesDeEntregadas` (antes `…DeConfirmadas`, solo
+  lectura) filtra `GUARDADO_EN_MICROSIP = 1 AND RESGUARDADA_EN IS NULL`:
+  entran confirmadas y legadas. Un id no canónico no se decide.
+- **Pruebas:** la ESPERADA-ROJA del adversario, invertida, y
+  `RoomDeliveredVisitsStoreTest` E-VIS-031; rojo al revertir: 2 rojas
+  (autor). `prePushCheck --rerun-tasks`: 6,302 testcase, 0 fallas.
+- **Sin verificar:** si hay en la flota legadas con foto pendiente
+  (consulta para el depurador remoto: `SELECT COUNT(*) FROM visita_imagenes i
+  JOIN Visit v ON v.ID=i.VISITA_ID WHERE i.SUBIDA_EN IS NULL AND
+  v.GUARDADO_EN_MICROSIP=1 AND v.CONFIRMADA_EN IS NULL`). Una legada con foto
+  **sin archivo** sigue retenida (no se pierde nada). El revisor
+  (2026-10-18) pidió cambios aún abiertos: que el barrido y la inversa no
+  corran con `!useV2`, y que la poda nunca borre una visita con foto
+  pendiente con archivo.
+
+### E-VIS-032 · Con el reloj atrasado y luego corregido, el barrido abandonaba la foto (agente adversario T19)
+
+- **Nivel:** MEDIDO (simulación Kotlin) · **Estado:** VIGENTE (arreglado en
+  msp-app-kt `0b351bf4`, sin integrar)
+- **Defecto (adversario; compuerta antes: SOSTIENE, LEÍDO):** la ventana del
+  barrido compara `CREADA_EN` (`AppClock.System`, `Instant.now()`,
+  `RegistroDeVisitaAdapter.kt:254`) contra `AppClock.System.now()`
+  (`VisitsReconcileModule.kt:79`, `ReglaDePoda.kt:47`): el mismo reloj de
+  pared. Un atraso corregido hace que la foto parezca de más de 7 días y se
+  abandone aunque la inversa corra ese día (residuo R1 de E-APP-079).
+  Control del verificador: con `FOTOS_SIN_ENVIAR_DIAS=30` la prueba se pone
+  roja.
+- **Arreglo (decisión del coordinador, (a): nunca abandonar, solo
+  telemetría):** el barrido devuelve toda foto que pueda viajar, tenga la
+  edad que tenga. Telemetría de enteros: `fotos_sin_enviar`,
+  `fotos_sin_enviar_viejas` (más de 7 días o fecha ilegible; alerta si > 0;
+  sustituye a `fotos_abandonadas`) y `foto_sin_enviar_mas_vieja_min`.
+- **Pruebas:** rojo al revertir, 5 rojas (4 de
+  `ReconcileDeliveredVisitsBarridoTest` y la del adversario); nuevas: reloj
+  adelantado/atrasado, 1,500 viejas sin tope, id no canónico.
+- **Sin verificar:** tableros de Firestore fuera de git que lean
+  `fotos_abandonadas`. Una foto que nunca se estampa reabre su visita en cada
+  corrida (POST idempotente). Residuo R2 (la poda de `syncSales` sin inversa)
+  sigue en pie.
+
+### E-VIS-033 · Un 200 que refleja el cuerpo de la petición confirma sin GET una visita sin fotos (agente adversario T19, "033a")
+
+- **Nivel:** MEDIDO (simulación) en el mecanismo · plausibilidad SUPUESTO ·
+  **Estado:** VIGENTE, documentado **sin cambio** (decisión del coordinador)
+- **Qué pasa:** sin fotos basta el eco del id (`DecisionDeEnvio.salidaTras2xx`)
+  y el id viaja en la propia petición: un intermediario que conteste 200 con
+  el cuerpo recibido hace confirmar una visita que el servidor nunca vio (I3
+  en la marca). La reconciliación inversa la devuelve a pendiente y el
+  reenvío la entrega: el daño es transitorio.
+- **Pruebas:** semilla ESPERADA-ROJA
+  `internal/visitas/sim/testdata/semillas-adversario-rojas/proxy-refleja-la-peticion-sin-fotos.json`
+  (la corre `TestSim_Adversario_EsperadasRojas`) y
+  `TestSim_Adversario_ProxyReflejaLaInversaLaDevuelve` (verde: la inversa la
+  recupera).
+- **Plausibilidad (compuerta antes):** la URL v2 es HTTPS
+  (`build.gradle.kts:168`); `loclx.io` admite texto plano por el kill-switch.
+  Nadie ha visto un intermediario así en la flota.
+- **Arreglo posible, no hecho:** exigir en el 2xx un campo que solo emita el
+  servidor (`created_at` o una cabecera).
+- **Ojo:** el número lo comparte hoy en msp-app-kt la prueba del kill-switch
+  (`AdversarioEnvioVisitasTest` "E-VIS-033 volver de v2_actual a v3…"); ese
+  escenario es **E-VIS-042** y la prueba debe renombrarse allá.
+
+### E-VIS-042 · El kill-switch de `v2_actual` a `v3` recupera lo que `v2_actual` soltó sin prueba (agente adversario T19, "033b")
+
+- **Nivel:** MEDIDO (simulación Kotlin) · **Estado:** VIGENTE — el código
+  **resiste** (verde)
+- **Qué se prueba:** ida y vuelta del kill-switch `config/visitas_envio`:
+  con `v2_actual` el teléfono suelta visitas sin prueba del servidor; al
+  volver a `v3`, la reconciliación las recupera y I1/I3 se sostienen.
+- **Prueba:** msp-app-kt `feat/visitas-p1-t19` (`25a43fb0`) y
+  `feat/visitas-p1-t19fix`, `AdversarioEnvioVisitasTest`, hoy nombrada
+  "E-VIS-033 volver de v2_actual a v3 recupera lo que v2_actual solto sin
+  prueba". El número se reservó para este escenario al separar 033a y 033b
+  (el bloque 030-033 del adversario era de cuatro). **Pendiente:** renombrarla
+  a E-VIS-042 en msp-app-kt.
+- **Sin verificar:** que las reglas de Firestore de producción dejen leer
+  `config/visitas_envio` (runbook, condición 6): sin eso el kill-switch no
+  existe en la flota.
+
 ---
 
 ## Compuerta antes P1 (2026-10-17)
@@ -1569,9 +1794,11 @@ requisitos.
    y reparación del archivo en el reenvío (`29302c3`, `890b9a5`, integrados en
    `feat/visitas-p1-envio`) **más la rama `feat/visitas-p1-t04b`** (relee la
    fila antes de borrar tras un error de commit: `6bf352a`, `eaceb92`,
-   `7bdd3f1`). La T4b está **PENDIENTE de decisión del dueño** (E-VIS-027,
-   rama "con resguardo": un commit ambiguo deja una fila de `MSP_VISITAS` sin
-   su archivo). Sin T4b en el binario, el canario v3 no arranca.
+   `7bdd3f1`) **más la regla de E-VIS-030** (con error de COMMIT no se borra
+   ningún archivo; rama `feat/visitas-p1-e030`). La T4b la **aprobó el dueño
+   el 2026-10-18** (E-VIS-027) y entra junto con E-VIS-030: T4b sola deja la
+   ventana del COMMIT tardío (MEDIDO, E-VIS-030). Sin las dos en el binario, el
+   canario v3 no arranca.
 4. **E-VIS-008 MEDIDO en producción** (fotos con fila y sin archivo; tamaño
    máximo por visita). Hoy está PENDIENTE: en dev no hay fotos de visitas y la
    comparación con disco del `.bat` no se ha corrido nunca (no hay Windows en
