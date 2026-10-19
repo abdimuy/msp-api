@@ -20,6 +20,7 @@ var rutas = []string{
 	"/desempeno/usuarios/abc123/jornada",
 	"/desempeno/usuarios/abc123/actividad",
 	"/desempeno/usuarios/abc123/cuentas",
+	"/desempeno/usuarios/abc123?contrato=2.2",
 }
 
 func TestSecurity_SinUsuarioEs401(t *testing.T) {
@@ -101,6 +102,11 @@ func TestErrores_CodigosDelContrato(t *testing.T) {
 		{"/desempeno/usuarios/futuro/jornada", http.StatusConflict, sinInicio},
 		{"/desempeno/usuarios/futuro/actividad", http.StatusConflict, sinInicio},
 		{"/desempeno/usuarios/futuro/cuentas", http.StatusConflict, sinInicio},
+		// v2.2: los mismos 409 de configuración, antes que el de semana vencida.
+		{"/desempeno/usuarios/sinzona/cuentas?contrato=2.2", http.StatusConflict, sinZona},
+		{"/desempeno/usuarios/sininicio/cuentas?contrato=2.2", http.StatusConflict, sinInicio},
+		{"/desempeno/usuarios/futuro/cuentas?contrato=2.2", http.StatusConflict, sinInicio},
+		{"/desempeno/usuarios/nadie?contrato=2.2", http.StatusNotFound, notFound},
 
 		// 422: pausa_min fuera de 5–240 o no entero.
 		{"/desempeno/usuarios?pausa_min=4", http.StatusUnprocessableEntity, invalido},

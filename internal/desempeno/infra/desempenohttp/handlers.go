@@ -86,10 +86,24 @@ type JornadaInput struct {
 	PausaMin  string `query:"pausa_min"`
 	DesdeHora string `query:"desde_hora"`
 	HastaHora string `query:"hasta_hora"`
+	Contrato  string `query:"contrato"   doc:"2.1 (por omisión) | 2.2"`
 }
 
-// JornadaOutput envuelve JornadaDTO.
-type JornadaOutput struct{ Body JornadaDTO }
+// JornadaOutput envuelve JornadaDTO (v2.1) o JornadaV22DTO (v2.2).
+type JornadaOutput struct{ Body any }
+
+// UsuarioInput — GET /desempeno/usuarios/{uid}; sólo existe con contrato=2.2.
+type UsuarioInput struct {
+	UID       string `path:"uid"         doc:"uid de Firestore del usuario"`
+	Periodo   string `query:"periodo"    doc:"hoy | semana (por omisión hoy)"`
+	PausaMin  string `query:"pausa_min"  doc:"umbral de pausa en minutos, 5–240 (por omisión 45)"`
+	DesdeHora string `query:"desde_hora" doc:"HH:MM, con hasta_hora"`
+	HastaHora string `query:"hasta_hora" doc:"HH:MM, con desde_hora"`
+	Contrato  string `query:"contrato"   doc:"2.2 (obligatorio)"`
+}
+
+// UsuarioOutput envuelve UsuarioV22DTO.
+type UsuarioOutput struct{ Body UsuarioV22DTO }
 
 // ActividadInput — GET /desempeno/usuarios/{uid}/actividad. Los repetibles van
 // "explode" (?tipo=pago&tipo=visita), como pide el contrato §4.
@@ -110,6 +124,7 @@ type ActividadInput struct {
 	Dir           string   `query:"dir"`
 	Cursor        string   `query:"cursor"`
 	Limit         string   `query:"limit"`
+	Contrato      string   `query:"contrato" doc:"2.1 (por omisión) | 2.2"`
 }
 
 // ActividadOutput envuelve PaginaActividadDTO.
@@ -118,14 +133,16 @@ type ActividadOutput struct{ Body PaginaActividadDTO }
 // CuentasInput — GET /desempeno/usuarios/{uid}/cuentas.
 type CuentasInput struct {
 	UID      string `path:"uid"`
-	Segmento string `query:"segmento"`
+	Segmento string `query:"segmento" doc:"sólo v2.1"`
+	Columna  string `query:"columna"  doc:"sólo v2.2: por_visitar | no_paga | pagados | sin_nada"`
 	Q        string `query:"q"`
 	Orden    string `query:"orden"`
 	Dir      string `query:"dir"`
+	Contrato string `query:"contrato" doc:"2.1 (por omisión) | 2.2"`
 }
 
-// CuentasOutput envuelve CuentasDTO.
-type CuentasOutput struct{ Body CuentasDTO }
+// CuentasOutput envuelve CuentasDTO (v2.1) o CuentasV22DTO (v2.2).
+type CuentasOutput struct{ Body any }
 
 // CatalogosInput — GET /desempeno/catalogos (sin parámetros).
 type CatalogosInput struct{}
@@ -187,11 +204,31 @@ func (h *Handlers) Jornada(ctx context.Context, in *JornadaInput) (*JornadaOutpu
 	}
 	v, err := h.svc.Jornada(h.lectura(ctx), in.UID, desempenoapp.JornadaInput{
 		Fecha: in.Fecha, PausaMin: in.PausaMin, DesdeHora: in.DesdeHora, HastaHora: in.HastaHora,
+		Contrato: in.Contrato,
 	})
 	if err != nil {
 		return nil, h.mapAppError(ctx, err)
 	}
+	if v.Contrato == desempenoapp.Contrato22 {
+		return &JornadaOutput{Body: aJornadaV22DTO(v)}, nil
+	}
 	return &JornadaOutput{Body: aJornadaDTO(v)}, nil
+}
+
+// Usuario — una fila del tablero calculada sólo para la zona del usuario
+// (contrato v2.2 §8, spec §3.5): la ficha ya no pide el tablero de la flota.
+func (h *Handlers) Usuario(ctx context.Context, in *UsuarioInput) (*UsuarioOutput, error) {
+	if err := autorizar(ctx); err != nil {
+		return nil, err
+	}
+	v, err := h.svc.Usuario(h.lectura(ctx), in.UID, desempenoapp.TableroInput{
+		Periodo: in.Periodo, PausaMin: in.PausaMin, DesdeHora: in.DesdeHora, HastaHora: in.HastaHora,
+		Contrato: in.Contrato,
+	})
+	if err != nil {
+		return nil, h.mapAppError(ctx, err)
+	}
+	return &UsuarioOutput{Body: aUsuarioV22DTO(v)}, nil
 }
 
 // Actividad — página de la actividad de toda la zona del usuario.
@@ -203,7 +240,7 @@ func (h *Handlers) Actividad(ctx context.Context, in *ActividadInput) (*Activida
 		Desde: in.Desde, Hasta: in.Hasta, Tipos: in.Tipo, FormasCobro: in.FormaCobro, TiposVisita: in.TipoVisita,
 		RegistradoPor: in.RegistradoPor, MontoMin: in.MontoMin, MontoMax: in.MontoMax,
 		ConFotos: in.ConFotos, ConGPS: in.ConGPS, Q: in.Q, Orden: in.Orden, Dir: in.Dir,
-		Cursor: in.Cursor, Limit: in.Limit,
+		Cursor: in.Cursor, Limit: in.Limit, Contrato: in.Contrato,
 	})
 	if err != nil {
 		return nil, h.mapAppError(ctx, err)
@@ -217,10 +254,13 @@ func (h *Handlers) Cuentas(ctx context.Context, in *CuentasInput) (*CuentasOutpu
 		return nil, err
 	}
 	v, err := h.svc.Cuentas(h.lectura(ctx), in.UID, desempenoapp.CuentasInput{
-		Segmento: in.Segmento, Q: in.Q, Orden: in.Orden, Dir: in.Dir,
+		Segmento: in.Segmento, Columna: in.Columna, Q: in.Q, Orden: in.Orden, Dir: in.Dir, Contrato: in.Contrato,
 	})
 	if err != nil {
 		return nil, h.mapAppError(ctx, err)
+	}
+	if v.Contrato == desempenoapp.Contrato22 {
+		return &CuentasOutput{Body: aCuentasV22DTO(v)}, nil
 	}
 	return &CuentasOutput{Body: aCuentasDTO(v)}, nil
 }

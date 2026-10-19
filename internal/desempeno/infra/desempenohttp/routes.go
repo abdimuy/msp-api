@@ -14,9 +14,9 @@ import (
 
 const securitySchemeName = "bearerAuth"
 
-// MountRouter registra las cuatro operaciones sobre r. r ya trae el
+// MountRouter registra las operaciones sobre r. r ya trae el
 // middleware de autenticación (cmd/api/server.go); el permiso se revisa en
-// cada handler. Rutas finales: /v2/desempeno/usuarios[/{uid}/jornada|actividad|cuentas].
+// cada handler. Rutas finales: /v2/desempeno/usuarios[/{uid}[/jornada|actividad|cuentas]].
 func MountRouter(r chi.Router, svc *desempenoapp.Service, opts ...Option) huma.API {
 	cfg := huma.DefaultConfig("MSP API · Desempeño de cobradores", "v2")
 	cfg.DocsRenderer = huma.DocsRendererScalar
@@ -63,8 +63,14 @@ func MountRouter(r chi.Router, svc *desempenoapp.Service, opts ...Option) huma.A
 		Summary: "Catálogos para los filtros", Tags: tags, Security: security, DefaultStatus: http.StatusOK,
 	}, h.Catalogos)
 	huma.Register(api, huma.Operation{
+		OperationID: "desempeno-usuario", Method: http.MethodGet, Path: "/desempeno/usuarios/{uid}",
+		Summary: "Fila del tablero de un usuario (contrato 2.2)", Tags: tags, Security: security, DefaultStatus: http.StatusOK,
+	}, h.Usuario)
+	huma.Register(api, huma.Operation{
 		OperationID: "desempeno-jornada", Method: http.MethodGet, Path: "/desempeno/usuarios/{uid}/jornada",
 		Summary: "Jornada de un usuario", Tags: tags, Security: security, DefaultStatus: http.StatusOK,
+		Responses: dosFormas(reg, "Jornada v2.1 (por omisión) o v2.2 (contrato=2.2)",
+			reflect.TypeFor[JornadaDTO](), "JornadaDTO", reflect.TypeFor[JornadaV22DTO](), "JornadaV22DTO"),
 	}, h.Jornada)
 	huma.Register(api, huma.Operation{
 		OperationID: "desempeno-actividad", Method: http.MethodGet, Path: "/desempeno/usuarios/{uid}/actividad",
@@ -73,6 +79,19 @@ func MountRouter(r chi.Router, svc *desempenoapp.Service, opts ...Option) huma.A
 	huma.Register(api, huma.Operation{
 		OperationID: "desempeno-cuentas", Method: http.MethodGet, Path: "/desempeno/usuarios/{uid}/cuentas",
 		Summary: "Cuentas de la semana del usuario", Tags: tags, Security: security, DefaultStatus: http.StatusOK,
+		Responses: dosFormas(reg, "Cuentas v2.1 (por omisión) o v2.2 (contrato=2.2)",
+			reflect.TypeFor[CuentasDTO](), "CuentasDTO", reflect.TypeFor[CuentasV22DTO](), "CuentasV22DTO"),
 	}, h.Cuentas)
 	return api
+}
+
+// dosFormas declara el 200 de un cuerpo que depende de `contrato` (Body any):
+// sin esto quedaría sin esquema.
+func dosFormas(reg huma.Registry, desc string, t21 reflect.Type, n21 string, t22 reflect.Type, n22 string) map[string]*huma.Response {
+	return map[string]*huma.Response{"200": {
+		Description: desc,
+		Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{OneOf: []*huma.Schema{
+			reg.Schema(t21, true, n21), reg.Schema(t22, true, n22),
+		}}}},
+	}}
 }

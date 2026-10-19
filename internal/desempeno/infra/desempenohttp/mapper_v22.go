@@ -46,3 +46,61 @@ func aFilaV22DTO(f desempenoapp.FilaTablero) UsuarioTableroV22DTO {
 	}
 	return dto
 }
+
+func aUsuarioV22DTO(v desempenoapp.VistaUsuario) UsuarioV22DTO {
+	dto := UsuarioV22DTO{
+		GeneradoAt: hora(v.GeneradoAt), Hoy: v.Hoy.String(), Periodo: string(v.Periodo), PausaMin: v.PausaMin,
+		Eje: aEjeDTO(v.Eje), Usuario: aFilaV22DTO(v.Fila), DiasNavegables: make([]string, 0, len(v.DiasNavegables)),
+	}
+	if v.InicioSemanaDia != nil {
+		s := v.InicioSemanaDia.String()
+		dto.InicioSemanaDia = &s
+	}
+	for _, d := range v.DiasNavegables {
+		dto.DiasNavegables = append(dto.DiasNavegables, d.String())
+	}
+	return dto
+}
+
+// aJornadaV22DTO parte de la jornada v2.1 para no duplicar actividades, línea
+// ni señales.
+func aJornadaV22DTO(v desempenoapp.VistaJornada) JornadaV22DTO {
+	b := aJornadaDTO(v)
+	r := v.Jornada.Resumen
+	dto := JornadaV22DTO{
+		UID: b.UID, Fecha: b.Fecha, Hoy: v.Hoy.String(), PausaMin: b.PausaMin, GeneradoAt: b.GeneradoAt,
+		Eje: aEjeDTO(v.Eje), Actividades: b.Actividades, Linea: b.Linea, Senales: b.Senales,
+		Resumen: ResumenJornadaV22DTO{
+			PrimeraActividad: b.Resumen.PrimeraActividad, UltimaActividad: b.Resumen.UltimaActividad,
+			MinutosActivos: b.Resumen.MinutosActivos, Pausas: b.Resumen.Pausas, Pagos: b.Resumen.Pagos,
+			Visitas: b.Resumen.Visitas, Condonaciones: conteo(r.Condonaciones), Clientes: b.Resumen.Clientes,
+		},
+	}
+	if h := v.Horario; h != nil {
+		dto.Horario = &HorarioDTO{DesdeHora: h.Desde.String(), HastaHora: h.Hasta.String()}
+	}
+	return dto
+}
+
+// aCuentasV22DTO parte de las cuentas v2.1 y cambia segmento por columna.
+func aCuentasV22DTO(v desempenoapp.VistaCuentas) CuentasV22DTO {
+	b := aCuentasDTO(v)
+	dto := CuentasV22DTO{
+		InicioSemana: b.InicioSemana,
+		Conteos: ConteosColumnasDTO{
+			PorVisitar: v.Columnas.PorVisitar, NoPaga: v.Columnas.NoPaga, Pagados: v.Columnas.Pagados,
+			SinNada: v.Columnas.SinNada, Total: v.Columnas.Total,
+		},
+		Cuentas: make([]CuentaV22DTO, 0, len(b.Cuentas)),
+	}
+	for i, c := range b.Cuentas {
+		dto.Cuentas = append(dto.Cuentas, CuentaV22DTO{
+			VentaID: c.VentaID, DoctoPVID: c.DoctoPVID, Folio: c.Folio, ClienteID: c.ClienteID,
+			ClienteNombre: c.ClienteNombre, Producto: c.Producto, Estado: c.Estado, Trato: c.Trato,
+			Etiqueta: c.Etiqueta, Detalle: c.Detalle, Columna: string(v.Cuentas[i].Columna), ConAlgo: c.ConAlgo,
+			DeterminadoPor: c.DeterminadoPor, UltimaActividad: c.UltimaActividad, Saldo: c.Saldo,
+			Parcialidad: c.Parcialidad, AbonoSemana: c.AbonoSemana, NumAtrasos: c.NumAtrasos, Nueva: c.Nueva,
+		})
+	}
+	return dto
+}

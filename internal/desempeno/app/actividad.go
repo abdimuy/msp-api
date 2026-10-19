@@ -50,6 +50,9 @@ type FiltroActividadInput struct {
 	Dir           string
 	Cursor        string
 	Limit         string
+	// Contrato: "" o "2.1" sirve v2.1 congelado; "2.2" cambia el rango por
+	// omisión de una semana vencida (spec §3.2). La forma es la misma.
+	Contrato string
 }
 
 // TotalesActividad son del filtro completo, no de la página.
@@ -139,8 +142,11 @@ func montoOpcional(s, param string) (*decimal.Decimal, error) {
 
 func (s *Service) parseFiltro(in FiltroActividadInput, c contexto) (filtroActividad, error) {
 	f := filtroActividad{orden: OrdenHora, desc: true, limit: LimitePorOmision}
-	var err error
-	if f.desde, f.hasta, err = parseRango(in.Desde, in.Hasta, c); err != nil {
+	ct, err := ParseContrato(in.Contrato)
+	if err != nil {
+		return f, err
+	}
+	if f.desde, f.hasta, err = parseRango(in.Desde, in.Hasta, c, ct); err != nil {
 		return f, err
 	}
 	if err := f.parseConjuntos(in); err != nil {
@@ -158,8 +164,10 @@ func (s *Service) parseFiltro(in FiltroActividadInput, c contexto) (filtroActivi
 
 // parseRango: por omisión [inicio de semana, ahora]; máximo 92 días. Sin desde
 // explícito y con un inicio de semana de hace más de 92 días, desde se recorta
-// a hasta − 92 d (el usuario no pidió ese rango: no es un 422).
-func parseRango(desdeS, hastaS string, c contexto) (time.Time, time.Time, error) {
+// a hasta − 92 d (el usuario no pidió ese rango: no es un 422). En 2.2, sin
+// desde y con semana vencida, el rango es [hasta − 14 d, hasta] sin rótulo
+// (spec §3.2, D19, E-INF-020); un desde explícito conserva los 92 d y su 422.
+func parseRango(desdeS, hastaS string, c contexto, ct Contrato) (time.Time, time.Time, error) {
 	var desde, hasta time.Time
 	var err error
 	hasta = c.ahora
@@ -175,6 +183,8 @@ func parseRango(desdeS, hastaS string, c contexto) (time.Time, time.Time, error)
 		}
 	case c.usuario.InicioSemana == nil:
 		return desde, hasta, domain.ErrUsuarioSinInicioSemana
+	case ct == Contrato22 && c.usuario.SemanaVencidaEn(c.ahora):
+		desde = hasta.Add(-domain.DiasSemanaVencida * 24 * time.Hour)
 	default:
 		desde = *c.usuario.InicioSemana
 		if minimo := hasta.Add(-RangoMaximo); desde.Before(minimo) {
