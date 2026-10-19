@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -135,4 +137,40 @@ func TestRegistrarVisitaConImagenes_EVIS030_CommitInciertoAvisaCadaClaveConserva
 	assert.Equal(t, "E-VIS-030", got[0].EvidenceI)
 	assert.Equal(t, 3, svc.BlobsConservadosPorCommitIncierto(), "el contador también se lee del servicio")
 	assert.Equal(t, 0, store.deleteCalls)
+}
+
+// TestRegistrarVisitaConImagenes_EVIS030_CommitConEOFNoSeTrataComoErrorDeFn:
+// el error de commit que MIDIÓ la compuerta en Firebird real es
+// `firebird: commit: EOF` (Is(io.EOF)=true), con la fila confirmada. Un EOF
+// del commit es un commit incierto, no un error de fn: el archivo que la fila
+// nombra no se borra. Mata al mutante que excluye io.EOF de commitInciertoError
+// (antes solo lo mataba la prueba de integración, que no corre en CI).
+func TestRegistrarVisitaConImagenes_EVIS030_CommitConEOFNoSeTrataComoErrorDeFn(t *testing.T) {
+	t.Parallel()
+
+	errEOF := fmt.Errorf("firebird: commit: %w", io.EOF)
+	for _, tc := range []struct {
+		nombre  string
+		ambiguo bool // true: la fila quedó; false: rollback real
+	}{
+		{"commit confirmado con EOF", true},
+		{"rollback real con EOF", false},
+	} {
+		t.Run(tc.nombre, func(t *testing.T) {
+			t.Parallel()
+			f := newImagenesFixture(t)
+			f.tx.failAfterFn = errEOF
+			f.tx.ambiguo = tc.ambiguo
+			id, imgID := uuid.New(), uuid.New()
+			clave := claveDeIntento(id, imgID, "eeeeeeeeeeeeeeee")
+
+			_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+				[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(clave))}, uuid.New())
+			require.ErrorIs(t, err, io.EOF)
+			_, sigue := f.store.blobs[clave]
+			assert.True(t, sigue, "E-VIS-030: un EOF del commit no borra el archivo")
+			assert.Equal(t, 0, f.store.deleteCalls)
+			assert.Equal(t, 1, f.svc.BlobsConservadosPorCommitIncierto(), "cuenta como posible huérfano")
+		})
+	}
 }

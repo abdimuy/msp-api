@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -118,7 +119,10 @@ func nuevaBaseFalsa() *baseFalsa {
 
 var (
 	errCommitFallido = errors.New("sim: commit fallido")
-	errCommitAmbiguo = errors.New("sim: commit ambiguo (confirmó, pero el cliente recibió error)")
+	// errCommitAmbiguo tiene la forma que MIDIÓ la compuerta en Firebird real
+	// (`firebird: commit: EOF`, Is(io.EOF)=true): así la simulación también
+	// mata a quien trate un EOF del commit como error de fn (E-VIS-030).
+	errCommitAmbiguo = fmt.Errorf("sim: commit ambiguo (confirmó, pero el cliente recibió error): %w", io.EOF)
 	errFKVisita      = errors.New("sim: FK_MSP_VISITAS_IMG_VISITA, la visita no existe")
 )
 
