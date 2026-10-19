@@ -2028,6 +2028,20 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   |---|---|
   | solo la regla nueva (T4b queda) | integración `CommitTardioDosSegundos…` ("la fila confirmada tarde conserva su archivo"), app `CommitTardio…` (las dos variantes), `CommitInciertoAvisa…`, `FalloAlHacerCommitConserva…`, `ReparacionConTxFallida…`, fila "revertido"; sim `TestSim_EVIS030_CommitTardio…` (`fotosEnDisco=0 estado=resguardada`) y la semilla `commit-tardio-con-fotos` |
   | T4b y la regla (código de `fc965d4`) | lo anterior más la semilla del adversario (I3-foto, paso 12), `TestSim_EVIS030_CommitAmbiguoConReplay…`, `TestSim_EVIS027_CommitAmbiguoConserva…` y `falla-commit-ambiguo-con-fotos` |
+- **Prueba estabilizada (2026-10-18, `6789905`):** con el paquete completo
+  `TestIntegracion_EVIS030_CommitTardioDosSegundosConservaElArchivo` fallaba
+  2 de 10 (MEDIDO por el revisor de la compuerta después de T9 de P2; ya
+  fallaba en `b212c91`): compartía el pool de `fbtestutil` y la relectura de
+  control podía llegar después del COMMIT retenido de 2 s. Ahora el escenario
+  abre su pool directo y el intermediario retiene el COMMIT hasta que la
+  prueba lo suelta, después de la relectura (barrera). Medido en un
+  desechable nuevo (FB 5.0.3, puerto 3069, `E030B-DESECHABLE.FDB`, artefacto
+  + migraciones 47, 50, 52-65 de esta rama; borrado al terminar): `go test
+  -race -count=1 ./internal/visitas/infra/visitasfb/` completo 10 veces → las
+  de E-VIS-030 y T19r2 en verde 10 de 10 (la única roja de cada corrida,
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`, exige más de
+  200,000 filas que el artefacto no tiene). Rojo al quitar la barrera: el
+  control "justo después del error la fila todavía no se ve" sale `{1, 1}`.
 - **Lo que deja:** cuando el COMMIT de verdad no llegó, los archivos quedan
   sin fila, uno por foto y por intento (clave con nonce), **sin tope y sin
   conserje**. Solo los delatan los WARN `visitas.blob_conservado_commit_incierto`

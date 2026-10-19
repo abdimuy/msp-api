@@ -34,8 +34,8 @@ import (
 // FB4 y FB 5.0.3 desechables): un intermediario TCP entre el pool y Firebird
 // deja pasar todo hasta que el closure de la transacción termina bien; en el
 // siguiente paquete op_commit (30) corta la conexión del cliente —el driver
-// devuelve `firebird: commit: EOF`— y reenvía ese COMMIT a Firebird 2 s
-// después. La fila aparece entonces.
+// devuelve `firebird: commit: EOF`— y reenvía ese COMMIT a Firebird cuando la
+// prueba lo suelta (barrera; antes eran 2 s fijos). La fila aparece entonces.
 //
 // Con T4b sola la relectura corre antes de que el COMMIT llegue, ve la visita
 // ausente y borra el archivo: la fila confirmada se queda sin foto. Con la
@@ -55,8 +55,11 @@ import (
 type proxyCommitTardio struct {
 	ln       net.Listener
 	upstream string
-	retraso  time.Duration
-	pasar    bool // control positivo: no corta nada
+	// soltar libera el COMMIT retenido: la prueba lo cierra (barrera) en vez
+	// de esperar un tiempo fijo.
+	soltar    chan struct{}
+	soltarUna sync.Once
+	pasar     bool // control positivo: no corta nada
 
 	armado    atomic.Bool
 	retenido  atomic.Bool
@@ -64,15 +67,28 @@ type proxyCommitTardio struct {
 	cerrarUna sync.Once
 }
 
-func nuevoProxyCommitTardio(t *testing.T, upstream string, retraso time.Duration, pasar bool) *proxyCommitTardio {
+func nuevoProxyCommitTardio(t *testing.T, upstream string, pasar bool) *proxyCommitTardio {
 	t.Helper()
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	p := &proxyCommitTardio{ln: ln, upstream: upstream, retraso: retraso, pasar: pasar, aterrizo: make(chan struct{})}
+	p := &proxyCommitTardio{ln: ln, upstream: upstream, pasar: pasar, aterrizo: make(chan struct{}), soltar: make(chan struct{})}
 	t.Cleanup(func() { _ = ln.Close() })
+	t.Cleanup(p.soltarCommit) // un COMMIT retenido nunca se queda colgado
 	go p.servir()
 	return p
+}
+
+// soltarCommit deja llegar a Firebird el COMMIT retenido. Idempotente.
+func (p *proxyCommitTardio) soltarCommit() { p.soltarUna.Do(func() { close(p.soltar) }) }
+
+// soltarCommitTras suelta el COMMIT pasado d, para las pruebas que solo
+// necesitan una ventana (T19r2), no un orden exacto.
+func (p *proxyCommitTardio) soltarCommitTras(d time.Duration) {
+	go func() {
+		time.Sleep(d)
+		p.soltarCommit()
+	}()
 }
 
 func (p *proxyCommitTardio) puerto() int {
@@ -139,7 +155,7 @@ func (p *proxyCommitTardio) atender(c net.Conn) {
 				p.retenido.Store(true)
 				_ = c.Close() // el cliente ve EOF ya
 				go func() {
-					time.Sleep(p.retraso)
+					<-p.soltar
 					tragar.Store(true)
 					_, _ = u.Write(trozo) // el COMMIT llega tarde
 				}()
@@ -263,8 +279,17 @@ func nuevoEscenarioCommitTardio(t *testing.T, pasar bool) escenarioCommitTardio 
 		t.Skip(motivo) // antes de abrir cualquier pool
 	}
 	cfg := fbtestutil.TestFirebirdConfig(t)
-	directo := fbtestutil.NewTestFirebirdPool(t)
-	proxy := nuevoProxyCommitTardio(t, fmt.Sprintf("%s:%d", cfg.Host, cfg.Port), 2*time.Second, pasar)
+	// Pool directo PROPIO: con el pool compartido de fbtestutil y el resto del
+	// paquete en paralelo, la relectura de control podía llegar después del
+	// COMMIT retenido y la prueba fallaba 2 de 10 (re-revisión de la
+	// compuerta después de T9 de P2). Su Cleanup corre después de las
+	// limpiezas de filas (LIFO).
+	cfgDirecto := cfg
+	cfgDirecto.PoolSize = 4
+	directo, err := firebird.New(cfgDirecto)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = directo.Close() })
+	proxy := nuevoProxyCommitTardio(t, fmt.Sprintf("%s:%d", cfg.Host, cfg.Port), pasar)
 	cfg.Host, cfg.Port = "127.0.0.1", proxy.puerto()
 	cfg.WireCrypt = false // el proxy lee el opcode del paquete
 	cfg.PoolSize = 4
@@ -338,6 +363,7 @@ func TestIntegracion_EVIS030_CommitTardioDosSegundosConservaElArchivo(t *testing
 	require.True(t, e.proxy.retenido.Load(), "control: el proxy retuvo un op_commit")
 	nv, ni := e.filas(t, vid, iid)
 	require.Equal(t, [2]int{0, 0}, [2]int{nv, ni}, "control: justo después del error la fila todavía no se ve")
+	e.proxy.soltarCommit() // barrera: el COMMIT aterriza solo después de la relectura de control
 
 	select {
 	case <-e.proxy.aterrizo:

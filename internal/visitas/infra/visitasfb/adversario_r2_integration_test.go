@@ -110,6 +110,7 @@ func TestIntegracion_T19R2_CommitTardioConReplayConMenosYDistintasFotos(t *testi
 			[]app.ImagenUploadInput{foto(vid, p1, "bbbbbbbbbbbbbbbb", "P1-de-B"), foto(vid, p3, "bbbbbbbbbbbbbbbb", "P3-de-B")}, uuid.New())
 		hecho <- res{v, err}
 	}()
+	e.proxy.soltarCommitTras(2 * time.Second) // la ventana de 2 s de antes
 	esperarAterrizaje(t, e)
 	r := <-hecho
 	t.Logf("T19r2 B: err=%v tardó=%s", r.err, time.Since(inicio).Round(time.Millisecond))
@@ -162,6 +163,7 @@ func TestIntegracion_T19R2_ReparacionTardiaConReparacionConcurrente(t *testing.T
 			[]app.ImagenUploadInput{foto(vid, p1, "bbbbbbbbbbbbbbbb", "P1-reparada-B")}, uuid.New())
 		hecho <- err
 	}()
+	e.proxy.soltarCommitTras(2 * time.Second) // la ventana de 2 s de antes
 	esperarAterrizaje(t, e)
 	errB := <-hecho
 	t.Logf("T19r2 reparación B: err=%v tardó=%s", errB, time.Since(inicio).Round(time.Millisecond))
