@@ -43,7 +43,7 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-070`.** (`E-VIS-069` es de la Tarea 11 de P2, 2026-10-19: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-068` es el hallazgo de autorización por zona de T10, 2026-10-19, verificado libre igual. `E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
+**Siguiente identificador libre: `E-VIS-071`.** (`E-VIS-070` es de la Tarea 12 de P2, 2026-10-19: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-069` es de la Tarea 11 de P2, 2026-10-19: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-068` es el hallazgo de autorización por zona de T10, 2026-10-19, verificado libre igual. `E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
 de la marca de bajada, Tarea 9 de P2, commit `3606e0f`, 2026-10-18: verificados libres con
 `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecían en la propia
 rama del adversario. `E-VIS-056`…`E-VIS-059` son de la
@@ -2937,6 +2937,163 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
     aplicable no producen nada; con visita, aparecen. Sin medir si existen.
 - **Lo usa:** P2 Tareas 13 (documento 1), 18 (conciliación diaria), 21
   (escritorio).
+
+### E-VIS-070 · Simulación de la escritura con compromiso y de la bajada por zona: nada confirmado queda bajo un cursor entregado fuera de los huecos declarados, y el inventario los encuentra (P2 Tarea 12)
+
+- **Nivel:** MEDIDO (simulación determinista, sin base; mutación con y sin
+  base desechable) · **Fecha:** 2026-10-19 · **Estado:** VIGENTE
+- **Dónde:** rama `feat/visitas-p2-t12` (desde `e41ad12` de T11),
+  `internal/visitas/sim/bajada_*_test.go` y
+  `internal/visitas/sim/testdata/semillas/bajada/*.json`.
+- **Qué modela (código real vs modelo, dicho en voz alta):**
+  - **Real:** `app.Service` (`RegistrarVisita` con la tabla 5.2.3 —rellena,
+    igual, ausente, distinto con relectura—, `SyncVisitasZona`,
+    `DigestVisitasZona`, `IDsVisitasZona`, `ByIDsVisitasZona`,
+    `ConciliarAgenda`), `domain.CompararReenvio`, `domain.DerivarCompromisos`,
+    `app.HashInventario`, y la marca y el cursor de producción
+    (`visitasfb.MarcaSeguraEn`, `visitasfb.CursorTrasPagina`, `N =
+    RetrasoBajadaPorOmision`, `IntentosEscrituraMax`).
+  - **Modelado:** las reglas de escritura de E-VIS-056 (estampa dentro del
+    intento, autocomprobación N/2 en reloj de pared, tope de 3 →
+    `ErrVisitaEscrituraReintentosAgotados`/503 capturado, bloqueo cortado a
+    N/4, reestampa tras un COMMIT que regresa viejo). El bucle real
+    (`Repo.RunInTx`) solo se maneja desde su paquete; lo guardan
+    `escritura_segura_test.go` y la integración de E-VIS-056. El teléfono
+    (`visita_zona`, cursor par, epoch, `Visit`) también es modelo: Room real es
+    la Tarea 19.
+  - Un salto de reloj espera a que no haya escrituras en vuelo: el salto
+    DURANTE una transacción no está en el modelo (lo fija
+    `TestEVIS056_UmbralUsaRelojDeParedNoMonotonico`).
+- **Acciones (fallas):** commit ambiguo (aterriza y el cliente recibe error),
+  commit lento (aterriza y/o regresa tarde), transacción inactiva antes de la
+  autocomprobación, bloqueo (candado ajeno y otra escritura del mismo id en
+  vuelo), salto de reloj (±N/2, ±2N, −3N), reenvío del APK viejo sin bloques,
+  reenvío con bloque distinto, relleno del APK nuevo (§5.2.5), reinyección de
+  la bandeja, bajada paginada (con proceso muerto entre página y cursor),
+  inventario, subida de epoch, cambio de zona, fila del binario P1 sin estampa
+  y relleno de T6 después del paso 7 (E-VIS-060), reestampa que falla.
+- **Verificador, después de CADA acción:** I-bajada (ninguna visita confirmada
+  y asentada en o bajo el cursor par guardado falta en `visita_zona` con esa
+  versión, salvo las declaradas), I-inventario (al correr el inventario, toda
+  declarada bajo la marca SÍ está), I4 (sync drenado = ids = by-ids y digest
+  igual, por zona), I6 (par, no retrocede salvo reinicio, la fila del cursor
+  está aplicada), I8 (bajada, inventario y cambio de zona no tocan `Visit`
+  con `GUARDADO = 0`), I10 (ninguna versión pierde un bloque), 5.2.3 (bloque
+  distinto → 422 y la fila no cambia). Al final, todo aterrizado: inventario y
+  sync hasta agotar, el teléfono tiene exactamente lo de los canales y la
+  conciliación del servidor sobre lo bajado da 0 diferencias (I5).
+- **Huecos declarados (versión marcada al escribirse, por causa):** commit
+  ambiguo; estampa escrita con el reloj ≥ N por debajo del máximo que ya leyó
+  un lector (salto atrás); y **uno que E-VIS-056 no listaba**: la reestampa
+  que FALLA (`visitas.escritura.reestampa_fallida`, no se reintenta; el
+  comentario de `reestamparSiTardo` la deja al inventario) tras una
+  autocomprobación limpia y un COMMIT lento. Las tres las rescata el
+  inventario en la simulación (`rescatada_declarada=…` en la cobertura).
+- **Hallazgos:**
+  1. **La regla 2 (autocomprobación) es redundante con la regla 3 mientras la
+     reestampa no falle:** sin la regla 2 y con la reestampa siempre bien, 200
+     guiones no pierden nada. La regla 2 es la que protege cuando la reestampa
+     falla. Por eso el control positivo de la regla 2 necesita la falla de la
+     reestampa.
+  2. **rapid encontró** (2026-10-19, `-rapid.checks=20000 -rapid.steps=200`,
+     a los 8,041 casos) que tras un salto atrás de −60 s un relleno 5.2.3 deja
+     la fila del cursor con `UPDATED_AT` POR DEBAJO del cursor una vez que el
+     inventario la rescata. No es pérdida (hueco declarado): era el verificador
+     de I6 el que exigía estampa ≥ cursor. Congelada como
+     `rapid-salto-atras-el-inventario-baja-la-estampa-de-la-fila-del-cursor`.
+     Para T16/T18: el teléfono no debe suponer que la fila del cursor tiene
+     la estampa del cursor.
+  3. **Para T18 (decisión de diseño):** un inventario que podara lo que el
+     servidor no devuelve en ese instante borraría por un momento filas
+     reestampadas que están sobre la marca. El modelo no poda.
+- **Controles positivos (cada uno ≤ 200 guiones deterministas y cada semilla
+  del catálogo con su defecto):** sin autocomprobación (+reestampa fallida),
+  sin reestampa, sin marca, cursor solo por tiempo (I4), sin AFTER_ID (I6),
+  bajada que escribe `Visit` (I8), repositorio que pisa la fila (I10/5.2.3),
+  relleno T6 sin subir epoch, teléfono que ignora el epoch, inventario sin
+  rescate (I-inventario), cambio de zona que conserva el cursor (I6), agenda
+  que lee otra zona (I5). `TestSim_EVIS070_ControlPositivo`,
+  `TestSim_EVIS070_SemillasRojasConSuDefecto`.
+- **Rojo al revertir el verificador** (cada pieza apagada y restaurada por
+  guion; huella md5 del paquete idéntica): sin I-bajada, sin exigir
+  inventario, sin I6 par, sin I6 fila aplicada, sin I8, sin I10, sin I4, sin
+  5.2.3, sin I5 → rojos; declarar saltos menores que N → rojo
+  (`SaltoMenorQueNNoSeDeclara` y controles); juzgar filas no asentadas → rojo
+  (`Cobertura`, falsos positivos). **Código de producción** mutado bajo la
+  simulación: 5.2.3 distinto como igual, nunca rellenar promesa, marca =
+  ahora, hash del digest sin `updated_at`, `Promesa.Igual` siempre verdadero
+  → los cinco rojos. `CursorTrasPagina` sin su cota sigue verde en la
+  simulación (las consultas ya filtran `≤ Upper`; la cota es defensa y la
+  mata `TestEVIS056_CursorTrasPagina`).
+- **Semillas congeladas** (`testdata/semillas/bajada`, 17): una por falla del
+  catálogo y la de rapid; cada una exige en el historial la falla que dice
+  ejercer.
+- **Mutación (gremlins, `scripts/gremlins-gate.sh`, sin base):**
+  - `internal/visitas/domain`: primera corrida 249 mutantes, 224 evaluados
+    (89 %), eficacia 97.77 %: **la compuerta fallaba por evaluados (89 % <
+    90 %)**, y el piso de cobertura de `domain` (99 %) también (98.5 %:
+    `Visita.Copia` de T9 en 0 % y la rama final de `ColumnaSugeridaDe`). Ya
+    fallaba en `e41ad12`; esta tarea no toca código de `domain`. Pruebas nuevas:
+    `TestVisitaCopia_ColeccionDeImagenesIndependiente_EVIS070` (roja con la
+    copia compartiendo el arreglo), el estado desconocido en
+    `TestColumnaSugeridaDe`, `TestReenvio_UnLadoNuloNoDecideNada_EVIS070` y
+    `TestReenvio_ToleranciaExactaEsIgual_EVIS070` (matan `reenvio.go:46`,
+    `:76`, `:77`). Segunda corrida: 226 evaluados (90 %), eficacia 99.12 %,
+    **pasa**; cobertura de `domain` 100 %. Quedan 2 vivos equivalentes
+    (`calendario.go:39`: con `time.Parse` exitoso el `Format` siempre es igual;
+    `derivar_compromisos.go:305`: `<` → `<=` entre ids únicos) y 22 NO
+    CUBIERTOS según gremlins en líneas que `go test -cover` sí cubre (sin
+    explicar; no se investigó).
+  - `internal/visitas/app`: 164 mutantes, 157 evaluados (95 %), eficacia
+    94.90 % (pasa). Vivos: 8; muertos con pruebas nuevas 2 (`reenvio.go:73`
+    `TestRegistrarVisita_RellenoDeCitaQueAfecta0FilasRelee_EVIS070`;
+    `sync.go:257` `TestBajada_ByIDsAceptaExactamenteElTope_EVIS070`, que sin
+    base solo mataba la e2e); equivalentes 6 (`agenda.go:163` y `sync.go:124`,
+    comparadores de orden sobre llaves únicas; `agenda.go:316`, `(enTel ||
+    enSrv) && tel == srv` solo difiere con los dos lados vacíos, imposible;
+    `reenvio.go:84`, `<=` relee de más y da lo mismo;
+    `registrar_visita_con_imagenes.go:402`, solo cambia un log;
+    `visitas_existentes_detalle.go:32`, `WithImagenes` pone los dos a la vez).
+    Cada muerto comprobado: mutante aplicado → su prueba roja → restaurado.
+  - `infra/visitasfb` y `infra/visitashttp`: gremlins no mide (sin base, 274
+    no cubiertos y 26 expirados en `visitasfb`; con `--diff` saltó todos).
+    En su lugar, 19 mutaciones dirigidas a mano sobre los expirados de
+    `escritura_segura.go` y `marca_segura.go` (las reglas de E-VIS-056):
+    **19 de 19 muertas** sin base. Lo que necesita base se mide abajo.
+  - DB (desechable abajo), mutaciones dirigidas a lo de T10/T11 que T10 y T11
+    no listaban: epoch con `&&` en vez de `||`, epoch asignado en vez de
+    sumado, tanda de la agenda que pierde el último id, dedupe invertido →
+    **4 de 4 muertas**.
+- **Exploración con rapid:** `-rapid.checks=20000 -rapid.steps=200` dos veces
+  (2026-10-19): la primera encontró la semilla de rapid de arriba; la segunda,
+  con el verificador corregido, **20,000 casos verdes** (1,614 s).
+- **Suite (2026-10-19, `623d908`, `go clean -testcache`):** `golangci-lint
+  run ./...` → 0 issues; `go test -race -short ./...` sin base → verde;
+  `go test -race -p 1 -count=1 -timeout 1800s ./internal/visitas/...
+  ./cmd/api/` contra una desechable propia (contenedor
+  `msp-vis-p2-t12-desechable`, Firebird 5.0.3, puerto 3093, base
+  `T12-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` + migraciones 47,
+  50, 52-65, 67, 68; `VISITAS_FB_DESECHABLE=1`; control positivo antes de cada
+  corrida: `MSP_VISITAS.UPDATED_AT` existe y `MON$DATABASE_NAME` es la
+  desechable), 3 veces → **1,087 PASS, 2 SKIP, 1 FAIL** en cada una; la roja es
+  la previa de siempre (`TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`,
+  exige > 200,000 filas). Residuo `ZONA_CLIENTE_ID >= 900000` → 0.
+  **Trampa medida:** la primera tanda dio 6 rojas porque la imagen
+  `firebirdsql/firebird:5.0.3` trae `WireCrypt = Required` y las pruebas con
+  intermediario TCP (`CommitLento…`, `EVIS030_…`, `T19R2_…`) apagan el cifrado
+  ("Incompatible wire encryption levels"); con `WireCrypt = Enabled` en el
+  `firebird.conf` de la desechable (como dice
+  `docs/base-de-datos-de-pruebas.md`) verdes las 3 corridas.
+- **Cobertura** (`scripts/go-cover-gate.sh` con la desechable): `domain`
+  100 %, `app` 97.0 %, `visitashttp` 84.3 %, `visitasfb` 82.3 %, el resto
+  100 %; todos sobre su piso. La compuerta sale 1 por la roja previa de
+  `visitasfb` (la prueba de las 200,000 filas), no por un piso.
+- **Lo que NO está verificado:** Room real y el worker del teléfono (T19);
+  dos procesos del API (E-VIS-062, sigue SUPUESTO uno solo); el salto de reloj
+  a mitad de una transacción dentro de la simulación; la reestampa cuyo
+  propio COMMIT tarda más de N (fuera del modelo; E-VIS-056 la deja al
+  inventario).
+- **Lo usa:** P2 Tareas 16, 18, 19, 22, 23 y 24.
 
 ---
 
