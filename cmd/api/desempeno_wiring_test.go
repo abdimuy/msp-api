@@ -39,8 +39,6 @@ func TestDesempenoWiring_TableroPorLote(t *testing.T) {
 	require.True(t, ok, "el universo del API debe leerse por lote")
 	_, ok = d.usuarios.(desempenooutbound.CobrosLote)
 	require.True(t, ok, "el cobro de rutas del API debe leerse por lote")
-	_, ok = d.actividades.(desempenooutbound.MovimientosRepo)
-	require.True(t, ok, "las actividades del API deben leer el último movimiento (E-INF-020, E-INF-023)")
 	require.NotNil(t, d.zonas, "las zonas excluidas (D20) deben venir de Configuración")
 }
 

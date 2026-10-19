@@ -149,17 +149,6 @@ type actividadesMedidas struct {
 	c *cronometro
 }
 
-func (r actividadesMedidas) MovimientosRecientes(ctx context.Context, c outbound.ConsultaMovimientos) ([]domain.Actividad, error) {
-	var out []domain.Actividad
-	err := r.c.medir(fmt.Sprintf("movimientos (%d cobradores, %d uids)", len(c.Usuarios), len(c.Usuarios)),
-		func() int { return len(out) }, func() error {
-			var err error
-			out, err = r.ActividadesRepo.MovimientosRecientes(ctx, c)
-			return err
-		})
-	return out, err
-}
-
 func (r actividadesMedidas) ActividadesZonas(ctx context.Context, cs []outbound.ConsultaActividades) ([][]domain.Actividad, error) {
 	var out [][]domain.Actividad
 	err := r.c.medir(fmt.Sprintf("actividades (%d ventanas)", len(cs)), func() int { return contarFilas(out) }, func() error {
@@ -269,6 +258,11 @@ func armarEscenarioMed(t *testing.T) escenarioMed {
 	c := &cronometro{}
 	inicio := medAhora.Add(-6 * 24 * time.Hour)
 	zonas := zonasConPagos(t, pool, inicio, medAhora)
+	if os.Getenv("MEDIR_ZONA_GRANDE") != "" {
+		// E-INF-023: los usuarios en la zona con más pagos de la semana, el peor
+		// caso de la lectura de último movimiento (una ventana de 92 días de ella).
+		zonas = zonas[:1]
+	}
 	n := 55
 	if v := os.Getenv("MEDIR_USUARIOS"); v != "" {
 		_, _ = fmt.Sscanf(v, "%d", &n)
@@ -502,58 +496,3 @@ func pctTexto(p *decimal.Decimal) string {
 	}
 	return p.StringFixed(2)
 }
-
-// TestMedirUltimoMovimiento (E-INF-023, spec §3.2): costo de MovimientosRecientes
-// para los cobradores de la medición (todos, y cinco), en frío y en tibio, con
-// las filas leídas. El PLAN de las dos sentencias se obtiene aparte con isql
-// (SET PLANONLY ON) sobre el texto exacto: ver docs/evidencia/infra.md E-INF-023.
-func TestMedirUltimoMovimiento(t *testing.T) {
-	e := armarEscenarioMed(t)
-	ctx := context.Background()
-	pool := poolContador(t)
-	repo := NewActividadesRepo(pool)
-	// Los COBRADOR_ID sintéticos (900000+) no existen: darían 0 filas y la
-	// medición no probaría nada (control positivo). Se usan los 55 cobradores
-	// REALES con más visitas en el rango, y los UID sintéticos de la flota.
-	desde := medAhora.Add(-RangoMaximoMed)
-	reales := cobradoresConVisitas(t, pool, desde, medAhora)
-	require.NotEmpty(t, reales, "control positivo: la base de dev debe tener visitas en el rango")
-	for _, n := range []int{len(reales), 5} {
-		c := outbound.ConsultaMovimientos{Desde: desde, Hasta: medAhora}
-		for i := range n {
-			c.Usuarios = append(c.Usuarios, outbound.UsuarioMovimientos{
-				UID: e.us[i].UID, CobradorID: reales[i][0], ZonaID: reales[i][1],
-			})
-		}
-		for _, corrida := range []string{"fría", "tibia"} {
-			s0, t0 := sentencias.Load(), time.Now()
-			acts, err := repo.MovimientosRecientes(ctx, c)
-			require.NoError(t, err)
-			t.Logf("movimientos usuarios=%d %s: %v, %d sentencias, %d filas",
-				n, corrida, time.Since(t0).Round(time.Millisecond), sentencias.Load()-s0, len(acts))
-		}
-	}
-}
-
-func cobradoresConVisitas(t *testing.T, pool *firebird.Pool, desde, hasta time.Time) [][2]int {
-	t.Helper()
-	rows, err := pool.QueryContext(context.Background(), `
-SELECT FIRST 55 v.COBRADOR_ID, v.ZONA_CLIENTE_ID FROM MSP_VISITAS v
-WHERE v.FECHA >= ? AND v.FECHA <= ? AND v.COBRADOR_ID > 0
-GROUP BY v.COBRADOR_ID, v.ZONA_CLIENTE_ID ORDER BY COUNT(*) DESC, v.COBRADOR_ID`,
-		firebird.ToWallClock(desde), firebird.ToWallClock(hasta))
-	require.NoError(t, err)
-	defer func() { _ = rows.Close() }()
-	var ids [][2]int
-	for rows.Next() {
-		var id, zona int
-		require.NoError(t, rows.Scan(&id, &zona))
-		ids = append(ids, [2]int{id, zona})
-	}
-	require.NoError(t, rows.Err())
-	return ids
-}
-
-// RangoMaximoMed es desempenoapp.RangoMaximo (92 días), repetido para no
-// depender del símbolo desde una medición.
-const RangoMaximoMed = 92 * 24 * time.Hour

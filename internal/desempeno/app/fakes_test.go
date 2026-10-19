@@ -59,32 +59,9 @@ type fakeActividades struct {
 	espera    chan struct{}
 	empezadas chan struct{}
 
-	movimientos               []domain.Actividad
-	movimientosAscendente     bool // devuelve de la más antigua a la más reciente (el puerto no lo promete)
-	llamadasMovimientos       int
-	ultimaConsultaMovimientos outbound.ConsultaMovimientos
-}
-
-// MovimientosRecientes respeta el contrato del puerto: [Desde, Hasta]
-// inclusivo, de más reciente a más antigua.
-func (f *fakeActividades) MovimientosRecientes(_ context.Context, c outbound.ConsultaMovimientos) ([]domain.Actividad, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.llamadasMovimientos++
-	f.ultimaConsultaMovimientos = c
-	var out []domain.Actividad
-	for _, a := range f.movimientos {
-		if !a.Hora.Before(c.Desde) && !a.Hora.After(c.Hasta) {
-			out = append(out, a)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if f.movimientosAscendente {
-			return out[i].Hora.Before(out[j].Hora)
-		}
-		return out[i].Hora.After(out[j].Hora)
-	})
-	return out, nil
+	// descendente devuelve cada ventana de la más reciente a la más antigua,
+	// como el repositorio real (que ordena por hora desc dentro de cada tipo).
+	descendente bool
 }
 
 // ActividadesZona respeta el contrato del puerto: [desde, hasta] inclusivo.
@@ -112,6 +89,9 @@ func (f *fakeActividades) ActividadesZona(_ context.Context, zona int, desde, ha
 		if !a.Hora.Before(desde) && !a.Hora.After(hasta) {
 			out = append(out, a)
 		}
+	}
+	if f.descendente {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Hora.After(out[j].Hora) })
 	}
 	return out, nil
 }
@@ -281,11 +261,4 @@ func cuenta(ventaID, clienteID int, parcialidad, saldo string) domain.CuentaUniv
 func nuevoServicio(t *testing.T, u *fakeUsuarios, a *fakeActividades, c *fakeCuentas, ahora time.Time) *desempenoapp.Service {
 	t.Helper()
 	return desempenoapp.NewService(u, a, c, relojFijo{ahora}, cdmx(t))
-}
-
-// soloZona expone únicamente ActividadesRepo (sin MovimientosRepo ni lotes).
-type soloZona struct{ f *fakeActividades }
-
-func (s soloZona) ActividadesZona(ctx context.Context, z int, d, h time.Time) ([]domain.Actividad, error) {
-	return s.f.ActividadesZona(ctx, z, d, h)
 }

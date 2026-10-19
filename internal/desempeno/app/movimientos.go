@@ -22,51 +22,42 @@ func ultimoDe(c Contrato, propias []domain.Actividad) *UltimoMovimiento {
 
 // llenarUltimoMovimiento (D19, E-INF-020, E-INF-023): la actividad más
 // reciente que registró cada usuario configurado en los últimos 92 días
-// (RangoMaximo). A quien ya la trae de su ventana no se le consulta; para el
-// resto (vencidos y quien no hizo nada en su periodo) hay UNA llamada al
-// repositorio por tablero (no una sola sentencia: ver desempenofb), con la misma atribución del tablero (IndiceUsuarios.Completar +
-// RegistradaPor).
+// (RangoMaximo). A quien ya la trae de su ventana no se le consulta. Para el
+// resto (vencidos y quien no hizo nada en su periodo) se lee, UNA vez por zona
+// distinta y en un solo lote, la MISMA consulta que usa Actividad
+// (ActividadesZona sobre [ahora − 92 d, ahora]) y de ahí se toma el primer
+// item que se le atribuye (Completar + RegistradaPor, como el tablero). La
+// igualdad con Actividad es estructural: no hay una segunda implementación de
+// la visibilidad, la hora, el id ni la zona.
 func (s *Service) llenarUltimoMovimiento(
 	ctx context.Context, filas []FilaTablero, ix domain.IndiceUsuarios, ahora time.Time,
 ) error {
 	var faltan []int
+	zonaIdx := map[int]int{}
+	var consultas []outbound.ConsultaActividades
+	desde := ahora.Add(-RangoMaximo)
 	for i := range filas {
-		if filas[i].Configurado && filas[i].UltimoMovimiento == nil {
-			faltan = append(faltan, i)
+		if !filas[i].Configurado || filas[i].UltimoMovimiento != nil {
+			continue
+		}
+		faltan = append(faltan, i)
+		z := filas[i].Usuario.ZonaID // Configurado implica zona > 0 (Configuracion)
+		if _, ok := zonaIdx[z]; !ok {
+			zonaIdx[z] = len(consultas)
+			consultas = append(consultas, outbound.ConsultaActividades{ZonaID: z, Desde: desde, Hasta: ahora})
 		}
 	}
 	if len(faltan) == 0 {
 		return nil
 	}
-	repo, ok := s.actividades.(outbound.MovimientosRepo)
-	if !ok {
-		return domain.ErrLoteIncompleto
-	}
-	c := outbound.ConsultaMovimientos{Desde: ahora.Add(-RangoMaximo), Hasta: ahora}
-	for _, i := range faltan {
-		u := filas[i].Usuario
-		// Configurado implica zona > 0 (Configuracion), como exige Actividad.
-		c.Usuarios = append(c.Usuarios, outbound.UsuarioMovimientos{UID: u.UID, CobradorID: u.CobradorID, ZonaID: u.ZonaID})
-	}
-	acts, err := repo.MovimientosRecientes(ctx, c)
+	acts, err := s.actividadesLote(ctx, ix, consultas)
 	if err != nil {
 		return err
 	}
-	for i := range acts {
-		acts[i] = ix.Completar(acts[i])
-	}
-	// Misma regla de orden que Actividad (hora desc, empate por id desc).
-	domain.OrdenarActividades(acts)
-	for l, r := 0, len(acts)-1; l < r; l, r = l+1, r-1 {
-		acts[l], acts[r] = acts[r], acts[l]
-	}
 	for _, i := range faltan {
-		for _, a := range acts { // de más reciente a más antigua
-			if domain.RegistradaPor(a, filas[i].Usuario) {
-				filas[i].UltimoMovimiento = &UltimoMovimiento{ID: a.ID, Tipo: a.Tipo, Hora: a.Hora}
-				break
-			}
-		}
+		propias := registradasPor(acts[zonaIdx[filas[i].Usuario.ZonaID]], filas[i].Usuario)
+		domain.OrdenarActividades(propias)
+		filas[i].UltimoMovimiento = ultimoDe(Contrato22, propias)
 	}
 	return nil
 }

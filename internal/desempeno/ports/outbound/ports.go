@@ -75,36 +75,6 @@ type CobrosLote interface {
 	CobrosSemana(ctx context.Context, us []domain.UsuarioCobranza) ([]domain.CobroSemana, error)
 }
 
-// UsuarioMovimientos es quien se consulta: su uid, su COBRADOR_ID y su zona.
-type UsuarioMovimientos struct {
-	UID        string
-	CobradorID int
-	ZonaID     int
-}
-
-// ConsultaMovimientos pide, para un lote de usuarios, lo que registraron en
-// [Desde, Hasta] (ambos incluidos) dentro de SU zona.
-type ConsultaMovimientos struct {
-	Usuarios []UsuarioMovimientos
-	Desde    time.Time
-	Hasta    time.Time
-}
-
-// MovimientosRepo lee el último movimiento de los usuarios que el lote por
-// zona no cubre (semanas vencidas, D19, E-INF-020, E-INF-023). Opcional como
-// los lotes: el servicio lo detecta por aserción de tipo y, si hace falta y no
-// está, falla con domain.ErrLoteIncompleto.
-type MovimientosRepo interface {
-	// MovimientosRecientes devuelve, de cada usuario consultado, la primera
-	// actividad que Actividad(uid) mostraría en [Desde, Hasta] de entre lo que
-	// él registró: misma visibilidad (abono vivo y concepto 87327/27969, o
-	// captura pendiente sin abono vivo), mismo id, hora, tipo y zona. Se
-	// atribuye como domain.RegistradaPor (uid de la captura; sin uid, su
-	// COBRADOR_ID; una visita, su COBRADOR_ID). Basta una por usuario; el
-	// servicio se queda con la más reciente que le corresponde a cada uno.
-	MovimientosRecientes(ctx context.Context, c ConsultaMovimientos) ([]domain.Actividad, error)
-}
-
 // Clock abstrae time.Now() para las pruebas.
 type Clock interface {
 	Now() time.Time

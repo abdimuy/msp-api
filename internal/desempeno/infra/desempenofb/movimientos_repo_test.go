@@ -3,7 +3,6 @@ package desempenofb_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	desempenoapp "github.com/abdimuy/msp-api/internal/desempeno/app"
 	"github.com/abdimuy/msp-api/internal/desempeno/domain"
 	"github.com/abdimuy/msp-api/internal/desempeno/infra/desempenofb"
-	"github.com/abdimuy/msp-api/internal/desempeno/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	"github.com/abdimuy/msp-api/internal/platform/microsipseed"
@@ -29,18 +27,24 @@ const (
 	cobMovD = 987004 // sin uid: la más reciente cancelada, una pendiente anterior
 	cobMovE = 987005 // sin uid: la más reciente es de OTRA zona; gana la anterior de la suya
 	cobMovF = 987006 // 260 capturas posteriores de otra zona no deben ocupar el lote
-	cobMovG = 987007 // 55 capturas invisibles con la MISMA fecha: el cursor (FECHA, ID) no salta empates
+	cobMovJ = 987010 // captura aplicada sin cargo + una invisible reciente
 	cobMovI = 987009 // la hora del abono (Actividad) contradice la de la captura
-	cobMovH = 987008 // 260 invisibles de su zona: se agota el tope y se cae a la lectura de la zona
 )
 
+type usuarioMov struct {
+	UID        string
+	CobradorID int
+	ZonaID     int
+}
+
 type mundoMov struct {
-	zona                                                    int
-	base                                                    time.Time
-	uidA, uidC                                              string
-	usuarios                                                []outbound.UsuarioMovimientos
-	capCancelada, visitaA                                   string // ids de actividad esperados
-	capB, capC, capD, capE, capF, capG, capH, capI, visitaB string
+	zona                                              int
+	base                                              time.Time
+	uidA, uidC                                        string
+	usuarios                                          []usuarioMov
+	esperado                                          map[string]string // uid → id de actividad que debe salir
+	capCancelada, visitaA                             string            // ids de actividad esperados
+	capB, capC, capD, capE, capF, capI, capJ, visitaB string
 }
 
 // sembrarMovimientos arma, dentro de la transacción de la prueba, un mundo con
@@ -147,26 +151,19 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	w.capF = domain.IDPagoPendiente(captura(nil, cobMovF, 0, 0, w.base.Add(10*time.Minute)).String())
 	cargoDe, clienteDe = venta2.CargoCCID, cliente2
 	for i := range 260 {
-		captura(nil, cobMovF, 0, 0, w.base.Add(time.Duration(60+i)*time.Second))
+		captura(nil, cobMovF, 0, 0, w.base.Add(11*time.Minute+time.Duration(i)*time.Second)) // MÁS recientes que la válida
 	}
 
-	// G: empates. 55 capturas invisibles (ESTADO 'A', sin abono) con la misma
-	// fecha y ids altos, y la válida con el id más bajo de esa misma fecha.
+	// J: la captura aplicada no tiene CARGO_DOCTO_CC_ID (así son las 87,938 de
+	// dev) y hay una invisible reciente; el filtro por cargo de una versión
+	// anterior la perdía.
 	cargoDe, clienteDe = venta.CargoCCID, cliente
-	capturaX(uuid.New(), "A", nil, cobMovG, 0, 0, w.base.Add(50*time.Minute)) // más reciente: obliga a retroceder
-	empate := w.base.Add(30 * time.Minute)
-	for i := range 55 {
-		capturaX(uuid.MustParse(fmt.Sprintf("ffffffff-ffff-ffff-ffff-%012x", 0xffff-i)), "A", nil, cobMovG, 0, 0, empate)
-	}
-	valida := uuid.MustParse("00000000-0000-0000-0000-000000000001")
-	capturaX(valida, "", nil, cobMovG, 0, 0, empate)
-	w.capG = domain.IDPagoPendiente(valida.String())
-
-	// H: 260 invisibles de SU zona (más recientes) y una pendiente válida antigua.
-	w.capH = domain.IDPagoPendiente(captura(nil, cobMovH, 0, 0, w.base.Add(5*time.Minute)).String())
-	for i := range 260 {
-		capturaX(uuid.New(), "A", nil, cobMovH, 0, 0, w.base.Add(time.Duration(600+i)*time.Second))
-	}
+	iJ, dJ := abono()
+	capJ := captura(nil, cobMovJ, iJ, dJ, w.base.Add(15*time.Minute))
+	_, err := q.ExecContext(ctx, `UPDATE MSP_PAGOS_RECIBIDOS SET CARGO_DOCTO_CC_ID = NULL WHERE ID = ?`, capJ.String())
+	require.NoError(t, err)
+	capturaX(uuid.New(), "A", nil, cobMovJ, 0, 0, w.base.Add(55*time.Minute))
+	w.capJ = domain.IDPagoAplicado(iJ)
 
 	// I: la fecha del abono contradice la de la captura. La captura más reciente
 	// (pr.FECHA) cuelga de un abono de un día ANTES; la anterior, de uno del día
@@ -178,51 +175,21 @@ func sembrarMovimientos(ctx context.Context, t *testing.T, q firebird.Querier) m
 	captura(nil, cobMovI, iNuevo, dNuevo, w.base.Add(20*time.Minute))
 	w.capI = domain.IDPagoAplicado(iViejo) // MEDIDO: Actividad sigue la fecha de la captura, no la del abono
 
-	w.usuarios = []outbound.UsuarioMovimientos{
+	w.usuarios = []usuarioMov{
 		{UID: uidA, CobradorID: cobMovA, ZonaID: w.zona},
 		{UID: "uid-b", CobradorID: cobMovB, ZonaID: w.zona},
 		{UID: uidC, CobradorID: cobMovC, ZonaID: w.zona},
 		{UID: "uid-d", CobradorID: cobMovD, ZonaID: w.zona},
 		{UID: "uid-e", CobradorID: cobMovE, ZonaID: w.zona},
 		{UID: "uid-f", CobradorID: cobMovF, ZonaID: w.zona},
-		{UID: "uid-g", CobradorID: cobMovG, ZonaID: w.zona},
-		{UID: "uid-h", CobradorID: cobMovH, ZonaID: w.zona},
 		{UID: "uid-i", CobradorID: cobMovI, ZonaID: w.zona},
+		{UID: "uid-j", CobradorID: cobMovJ, ZonaID: w.zona},
+	}
+	w.esperado = map[string]string{
+		uidA: w.visitaA, "uid-b": w.capB, uidC: w.capC, "uid-d": w.capD, "uid-e": w.capE,
+		"uid-f": w.capF, "uid-i": w.capI, "uid-j": w.capJ,
 	}
 	return w
-}
-
-// E-INF-020 / E-INF-023: el último movimiento es lo que Actividad mostraría
-// primero, con su visibilidad (abono vivo), no la captura cancelada.
-func TestMovimientosRecientes_VisibleComoActividad_E_INF_023(t *testing.T) {
-	requireFBEnv(t)
-	pool := fbtestutil.NewTestFirebirdPool(t)
-	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
-		w := sembrarMovimientos(ctx, t, firebird.GetQuerier(ctx, pool.DB))
-		acts, err := desempenofb.NewActividadesRepo(pool).MovimientosRecientes(ctx, outbound.ConsultaMovimientos{
-			Usuarios: w.usuarios, Desde: w.base.Add(-time.Hour), Hasta: w.base.Add(4 * time.Hour),
-		})
-		require.NoError(t, err)
-		ids := map[string]domain.RegistradoPor{}
-		for _, a := range acts {
-			ids[a.ID] = a.RegistradoPor
-		}
-		assert.Contains(t, ids, w.visitaA, "A: la visita válida, no la captura cancelada más reciente")
-		assert.NotContains(t, ids, w.capCancelada, "una captura con abono cancelado no es visible")
-		assert.Contains(t, ids, w.capB)
-		assert.Contains(t, ids, w.visitaB, "las visitas de B también son candidatas; el servicio elige la más reciente")
-		assert.Contains(t, ids, w.capC)
-		assert.Contains(t, ids, w.capD, "D: retrocede de la cancelada a la pendiente anterior")
-		assert.Contains(t, ids, w.capE, "E: la captura de otra zona no cuenta; gana la de su zona")
-		assert.Contains(t, ids, w.capF, "F: 260 capturas de otra zona no ocupan el lote")
-		assert.Contains(t, ids, w.capG, "G: el cursor (FECHA, ID) no salta empates")
-		assert.Contains(t, ids, w.capH, "H: pasado el tope se lee la zona; nunca vacío si Actividad tiene item")
-		assert.Contains(t, ids, w.capI, "I: gana la captura más reciente aunque su abono sea de un día antes")
-		assert.Equal(t, w.uidC, ids[w.capC].UsuarioUID, "CREATED_BY → FIREBASE_UID")
-		assert.Equal(t, cobMovB, ids[w.capB].CobradorID)
-		// Sin duplicados ni extras: una visita y un pago como máximo por usuario.
-		assert.LessOrEqual(t, len(acts), 2*len(w.usuarios))
-	})
 }
 
 type usuariosPropiedad struct{ us []domain.UsuarioCobranza }
@@ -252,7 +219,7 @@ func TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023(t *testing.T) {
 		var us []domain.UsuarioCobranza
 		for i, u := range w.usuarios {
 			us = append(us, domain.UsuarioCobranza{
-				UID: u.UID, Nombre: []string{"Ana Lilia Ortega", "Beto Ruiz Cano", "Carla Mena Soto", "Diego Paz Luna", "Elena Rios Paz", "Fabian Leal Mora", "Gloria Nava Cruz", "Hector Ibarra Gil", "Irma Soto Vega"}[i],
+				UID: u.UID, Nombre: []string{"Ana Lilia Ortega", "Beto Ruiz Cano", "Carla Mena Soto", "Diego Paz Luna", "Elena Rios Paz", "Fabian Leal Mora", "Irma Soto Vega", "Julia Pena Rey"}[i],
 				CobradorID: u.CobradorID, ZonaID: u.ZonaID, ZonaNombre: "ZONA", InicioSemana: &viejo,
 			})
 		}
@@ -276,7 +243,8 @@ func TestUltimoMovimientoIgualAPrimeraActividad_E_INF_023(t *testing.T) {
 			require.NotNil(t, f.UltimoMovimiento, f.Usuario.UID)
 			assert.Equal(t, pag.Items[0].ID, f.UltimoMovimiento.ID, f.Usuario.UID)
 			assert.Equal(t, pag.Items[0].Tipo, f.UltimoMovimiento.Tipo, f.Usuario.UID)
+			assert.Equal(t, w.esperado[f.Usuario.UID], f.UltimoMovimiento.ID, "el caso sembrado de "+f.Usuario.UID)
 		}
-		assert.Equal(t, len(w.usuarios), con, "control positivo: los nueve sembrados tienen actividad")
+		assert.Equal(t, len(w.usuarios), con, "control positivo: los ocho sembrados tienen actividad")
 	})
 }
