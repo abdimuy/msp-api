@@ -746,7 +746,16 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
 
 ### E-INF-016 · En el escritorio el abono parcial cuenta en "pagados", no en "volver" (divergencia deliberada con el teléfono)
 
-- **Nivel:** MEDIDO (dev) · **Estado:** VIGENTE
+- **Nivel:** MEDIDO (dev) · **Estado:** VIGENTE SÓLO EN v2.1 — caduca al retiro de v2.1 (spec §6.3)
+- **Por qué cambió de estado (2026-10-18):** se cumplió su "Caduca si: el
+  teléfono adopta la misma regla". En contrato v2.2 la regla es la de
+  **E-INF-018** (`ColumnaDe`, tres columnas, el parcial en `pagados`), igual en
+  el teléfono (E-APP-070) y en el escritorio, así que en v2.2 ya no hay
+  divergencia. Esta entrada sólo describe lo que sigue sirviendo `SegmentoDe`
+  a los escritorios 1.26.0 (contrato v2.1), que se congela sin cambios (spec
+  §3.1). Se vuelve histórica cuando se retire v2.1 (spec §6.3: 7 días seguidos
+  sin peticiones v2.1, MEDIDO sobre el log de producción) y se borre
+  `SegmentoDe`.
 - **Decisión del dueño, 2026-10-15:** en la pantalla "Desempeño de cobradores"
   del escritorio, una cuenta con trato `parcial` (`EstadoAbonoParcial`) cae en
   el segmento `pagados`. Su trato, etiqueta ("Abonó parcial") y detalle no
