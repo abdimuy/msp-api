@@ -43,7 +43,10 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-056`.** (Al integrar `feat/visitas-p1-e030`
+**Siguiente identificador libre: `E-VIS-060`.** (`E-VIS-056`…`E-VIS-059` son de la
+Tarea 9 de P2, 2026-10-18: verificado libre con `git grep` en todas las
+`refs/heads` de msp-api y msp-app-kt y en los worktrees; control positivo, el
+mismo grep encuentra `E-VIS-055`. Al integrar `feat/visitas-p1-e030`
 en la rama de la Tarea 9 de P2, 2026-10-18, el siguiente libre pasó al mayor de
 las dos ramas. `E-VIS-052`…`E-VIS-055` son de la tercera ronda del adversario
 sobre E-VIS-051; `E-VIS-030`…`E-VIS-033`, `E-VIS-042` y `E-VIS-051` son de la
@@ -585,6 +588,11 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 
 - **Nivel:** INFERIDO · **Estado:** VIGENTE
 - **Leído:** spec §5.4.4.
+- **Nota (2026-10-18, Tarea 9):** la marca ya no es `MIN(MON$TIMESTAMP)`
+  (REFUTADA, E-VIS-059) sino el retraso fijo `ahora − N` con autocomprobación
+  de la escritura; su prueba de dos conexiones contra la escritura está en
+  E-VIS-056. Esta entrada queda para la prueba de la Tarea 10 contra los tres
+  canales.
 - **Qué lo vuelve MEDIDO:** prueba de dos transacciones en dev.
 - **Lo usa:** P2.
 
@@ -2294,6 +2302,193 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Arreglo en P1:** una foto nunca cambia de visita.
 - **Prueba:** pendiente con el arreglo en msp-app-kt.
 
+### E-VIS-056 · La bajada entrega solo `UPDATED_AT ≤ ahora − N` y la escritura se autocomprueba: el commit tardío llega (P2 Tarea 9)
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 (hora
+  de México; 2026-10-19 UTC) · **Estado:** VIGENTE
+- **Diseño** (decidido por el coordinador tras tres compuertas ANTES; reemplaza
+  la marca por `MON$` del plan, que queda REFUTADA en E-VIS-059):
+  - **Bajada:** solo filas con `UPDATED_AT ≤ ahora − N`; el cursor par
+    `(UPDATED_AT, ID)` nunca pasa de `ahora − N`. `N = 30 s`,
+    `VISITAS_BAJADA_RETRASO`. "ahora" es el reloj de Go del repo, la misma
+    fuente que la estampa; nada de `MON$`. `MarcaSeguraEn`, `CursorTrasPagina`
+    (`internal/visitas/infra/visitasfb/marca_segura.go`).
+  - **Escritura** (`Repo.RunInTx`, `escritura_segura.go`): la estampa `t1` se
+    lee de Go dentro de la transacción, justo antes de escribir
+    (`enTxConEstampa`); al FINAL de la transacción exterior —después de
+    adjuntar las fotos— si `ahora − t1 ≥ N/2` (reloj de pared) se revierte y
+    se reintenta con estampa nueva; tope de 3 intentos y luego
+    `visita_escritura_reintentos_agotados` (503); cada sentencia con statement
+    timeout `N/4` (E-VIS-057). **Después** del COMMIT, si `ahora − t1 ≥ N/2`,
+    se reestampa `UPDATED_AT` en una transacción nueva (`UPDATE … WHERE ID = ?
+    AND UPDATED_AT < ?`, parámetro desde Go, CLAUDE.md §1).
+  - El repo es el `TxRunner` del servicio (`cmd/api/visitas_wiring.go`), así
+    que el camino con fotos pasa por las mismas reglas. Un intento revertido
+    corre el closure desde cero sobre copias del agregado (`Visita.Copia`),
+    sin duplicar fotos.
+  - **Fotos (E-VIS-030):** agotar los intentos es un rollback propio y cierto:
+    se borran solo las claves de esta petición. Con un error de COMMIT no se
+    borra nada (sin cambio).
+- **Lo que NO cubre, dicho en voz alta:** el COMMIT ambiguo (error de COMMIT
+  que aterriza; no corre la reestampa) y un salto del reloj de pared hacia
+  atrás mayor que N. Los cubre el inventario de T10/T18 (digest/ids/by-ids y
+  la conciliación directa diaria del teléfono), no la marca. Tampoco una
+  reestampa cuyo propio COMMIT tarde más de N (no se reestampa la reestampa):
+  mismo inventario.
+- **Medido por la 3ª compuerta ANTES (verificador independiente, arnés
+  `t9g3`, FB 4.0.2 y 5.0.3 desechables, 2026-10-19 UTC; registro no
+  versionado):** con autocomprobación y reestampa (corrida
+  `D_reparacion_postcommit`, 1,200 casos por versión) **0 pérdidas** fuera del
+  commit ambiguo (`ambiguo2`: 200/200 perdidas, el hueco declarado). Sin
+  reestampa (`A_principal_N2`) se pierden `lento06_borde` y `lento2` (commit
+  lento después de la autocomprobación). Control positivo: sin
+  autocomprobación (`B`) 605 pérdidas y con margen 0 (`C`) 499. Saltos de
+  reloj de −2N pierden filas (`F`/`G`), el otro hueco declarado.
+- **Medido por el autor (esta rama, contenedor desechable
+  `msp-vis-p2-t09-desechable`, Firebird 5.0.3, puerto 3069, base
+  `T09-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` + migraciones 47,
+  50, 52-65, 67, 68; borrado al terminar):** `go test -race -run
+  TestIntegracion_EVIS056 ./internal/visitas/infra/visitasfb/` → 3 PASS, con
+  `N = 4 s`:
+  - `TransaccionInactivaYCommitTardioSeEntrega` (dos conexiones, reestampa
+    APAGADA para aislar la regla 2): T1 estampa, inserta y queda inactiva; T2
+    inserta y confirma; el lector entrega T2 con el cursor ya pasado de `t1`;
+    al soltar T1 la autocomprobación revierte (`motivo=estampa_vieja`),
+    reintenta (`intentos = 2`) con estampa posterior a `t2` y el lector la
+    entrega.
+  - `CommitLentoTrasLaAutocomprobacionSeReestampa`: un intermediario TCP
+    retiene el `op_commit` de T1 1.5 N; T2 confirma y el lector pasa `t1`; el
+    COMMIT llega bien y tarde, se reestampa (`visitas.escritura.reestampada`)
+    y el lector la entrega.
+  - `BloqueoSeCortaEnNCuartosYSeReintenta`: E-VIS-057.
+  - Control positivo antes de cada corrida: la prueba lee
+    `RDB$RELATION_FIELDS` y exige `MSP_VISITAS.UPDATED_AT` en la base; se
+    salta sin `VISITAS_FB_DESECHABLE=1`, con el puerto 3050 o con
+    `MUEBLERA.FDB` (`motivoParaNoConfirmarFilas`). Residuo tras las corridas:
+    `COUNT(*)` de `MSP_VISITAS` con `ZONA_CLIENTE_ID >= 900000` → 0.
+- **Rojo al revertir (2026-10-18, cada mutación restaurada; `git status` sin
+  restos):**
+  | Revertido | Rojas |
+  |---|---|
+  | cota: `Upper = ahora` | `MarcaSeguraEsAhoraMenosN`, `LeerMarcaSeguraUsaElRelojDeLaEstampa`, la propiedad `NingunaConfirmadaSePierde`; integración `TransaccionInactiva…` |
+  | cursor sin cota en `CursorTrasPagina` | `CursorTrasPagina`, la propiedad `CursorNuncaPasaLaMarca` |
+  | autocomprobación antes | `AutocomprobacionAntesDelCommit…`, `…UsaLaEstampaMasVieja`, `TopeDeTresIntentos…`; integración `TransaccionInactiva…` |
+  | autocomprobación después (sin reestampa) | `AutocomprobacionDespuesDelCommitReestampa`, `ReestampaFallida…`; integración `CommitLento…` |
+  | `enTxConEstampa` no anota la estampa | integración `TransaccionInactiva…` y `CommitLento…` |
+  | umbral `N` en vez de `N/2` | `RetrasoConfigurable`, `AutocomprobacionAntes…`, `…Despues…`, `…EstampaMasVieja` |
+  | tope 4 | `TopeDeTresIntentosResponde503` |
+  | 503 → 500 | `TopeDeTresIntentosResponde503`; `cmd/api` `TestEVIS056_ReintentosAgotadosResponde503CapturadoConSuCodigo` |
+  | sin statement timeout | `BloqueoAcotadoANCuartosYReintentado`; integración `BloqueoSeCorta…` |
+  | sin `Copia` (visita nueva / existente) | `app` `ReintentoDeLaTransaccionNoDuplicaFotos…` / `ReintentoSobreVisitaExistente…` |
+  | agotados tratado como commit incierto | `app` `ReintentosAgotadosBorraSoloLasClavesDeEstaPeticion` |
+  | `TxManager` en vez del repo / sin `WithRetrasoBajada` en el cableado | `cmd/api` `ElRepoEsElDuenoDeLaTransaccion` / `RetrasoDeLaConfiguracion` |
+- **Propiedades (rapid):** `PropiedadCursorNuncaPasaLaMarca` y
+  `PropiedadNingunaConfirmadaSePierde` (modelo: escritores con las reglas 2 y
+  3, COMMIT que aterriza y regresa tarde, lector paginado con las funciones
+  de producción). Control positivo del modelo:
+  `ControlPositivoSinReglasSePierde` (sin reglas, y sin la regla 3, el
+  commit tardío se pierde).
+- **El 503 y el teléfono:** decisión (a) del coordinador (2026-10-18): al
+  agotar los intentos se responde 503 **capturado**, como hoy, sin tocar el
+  cableado de la captura. La fila de la bandeja lleva el código
+  `visita_escritura_reintentos_agotados` (mensaje "no se pudo guardar la
+  visita a tiempo, intente de nuevo"). El teléfono v3 la resguarda (E-VIS-058).
+  **Con la 2.20.0 de producción la protección depende de que la oficina la
+  reinyecte desde la bandeja:** ese APK reintenta un 5xx hasta 10 veces y
+  luego la da por hecha y la borra (E-VIS-058). Vigilancia en el runbook del
+  canario P1.
+- **`server_now`:** en `internal/visitas` no hay `CURRENT_TIMESTAMP` ni
+  `ScanUTCTime(CURRENT_TIMESTAMP)` fuera de pruebas (`grep -rn
+  'CURRENT_TIMESTAMP' internal/visitas --include='*.go' | grep -v _test` → 0
+  líneas; control positivo: el mismo grep sin el filtro de pruebas encuentra
+  `migracion_000067_test.go`). Nada que corregir en esta tarea.
+- **Sin verificar:** que la diferencia de pared y la monotónica difieran en
+  producción (ninguna prueba distingue las dos; el código usa `Round(0)`), el
+  desfase de reloj Go↔Firebird de producción (E-VIS-012; aquí "ahora" es de Go
+  en los dos lados, así que no entra), y el costo en producción del
+  `SET STATEMENT TIMEOUT` extra por conexión.
+- **Lo usa:** P2 Tareas 10 (canal de bajada), 11 (agenda), 18 (inventario).
+
+### E-VIS-057 · El statement timeout de Firebird corta una espera por bloqueo; el driver no tiene lock timeout
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Leído:** `nakagami/firebirdsql@v0.9.19` arma la TPB solo con
+  `isc_tpb_wait` o `isc_tpb_nowait` (`transaction.go:36-90`); la constante
+  `isc_tpb_lock_timeout` existe (`consts.go:178`) pero ningún camino la usa.
+  Por eso el "lock_timeout de N/4" se aplica como statement timeout del
+  servidor (`firebird.WithStatementTimeout`, segundos enteros redondeados
+  hacia arriba: `N/4 = 7.5 s → 8 s` con `N = 30 s`).
+- **Medido:** `TestIntegracion_EVIS056_BloqueoSeCortaEnNCuartosYSeReintenta`
+  con `N = 4 s` (límite 1 s): otra conexión tiene insertada sin confirmar la
+  misma visita y la revierte a los 1.5 s; el `Insert` esperó la llave, el
+  servidor lo cortó al segundo (`visitas.escritura.reintento intento=1
+  motivo=bloqueo_tiempo_agotado`), se reintentó y entró; terminó en 1.507 s.
+- **Control positivo:** sin el statement timeout la misma prueba no registra
+  ningún `bloqueo_tiempo_agotado` (espera el bloqueo entero): roja.
+- **Lo usa:** E-VIS-056.
+
+### E-VIS-058 · Qué hace el teléfono con el 503 de reintentos agotados: la 2.20.0 la suelta, la v3 la resguarda
+
+- **Nivel:** LEÍDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **APK de producción 2.20.0** (msp-app-kt `44fe4593`, "chore(release):
+  2.20.0 (67)"; flavor `prod` con `VISITAS_USE_V2 = true`,
+  `app/build.gradle.kts`): `VisitUploadClassifier.kt:92` clasifica todo
+  500..599 como `RETRY_THEN_DONE` y no mira `X-Intent-Captured`;
+  `PendingVisitsWorker.kt:133-146` reintenta y, con `runAttemptCount + 1 >=
+  10` (`:297`), llama `markDone` (`GUARDADO_EN_MICROSIP = 1`, `:289-291`) y
+  devuelve éxito. Después `SalesViewModel.kt:163` →
+  `VisitsLocalDataSource.kt:194-200` → `VisitDao.kt:294-305` borra las
+  visitas con `GUARDADO_EN_MICROSIP = 1`; una sin promesa ni cita
+  (`MAX('', '') = ''`) cae en la siguiente sincronización de ventas, salvo
+  comprobante pendiente de menos de 7 días. **Con un 503 sostenido la 2.20.0
+  la da por hecha y la borra.** Por eso, con ese APK, la protección es la
+  fila de la bandeja y que la oficina la reinyecte (E-VIS-056).
+- **Teléfono v3** (`feat/visitas-envio-blindado` @ `37db01f4`):
+  `UploadDecision.kt:36` deja el 503 fuera de `ALWAYS_RETRY`;
+  `UploadDecision.kt:75` suelta (`RELEASE`) un 4xx/5xx con custodia;
+  `DecisionDeEnvio.kt:59-73` lo traduce a `RESGUARDADA` (sin custodia,
+  `REINTENTA`); `PendingVisitsWorker.kt:192-193` lee la cabecera y
+  `:291-302` marca `RESGUARDADA_EN` (`VisitDao.resguardar`) y termina.
+  `PendingVisitsWorker.kt:155-158`: sin tope en v3. La poda de una resguardada
+  espera su ventana (`VisitDao.kt:443-448`). **La v3 la deja en custodia y no
+  la reintenta para siempre.**
+- **La captura del 503 cumple el cuerpo completo** (rama `feat/visitas-p2-t08`
+  @ `729b36b`): la instancia de visitas no filtra estados
+  (`cmd/api/failedintent_wiring.go:246-256`; `failedintent.go:405-407`,
+  `:586-605`); la cabecera sale solo de `confirmationFor`
+  (`failedintent.go:740-752`), que la niega si `Store.Save` falló o si
+  `BodyTruncated` (JSON pasado del tope, blob fallido o multipart sin EOF,
+  `:801-809`, `:1110-1127`); una respuesta que crece más allá del búfer se
+  suelta sin cabecera (`:1350-1366`). No hay camino del 503 que confirme con
+  cuerpo incompleto (E-VIS-020, E-VIS-024).
+- **Qué lo volvería MEDIDO:** el 503 de la cadena real con su fila completa
+  está MEDIDO sin base (`cmd/api`
+  `TestEVIS056_ReintentosAgotadosResponde503CapturadoConSuCodigo`, con y sin
+  fotos: `BodyTruncated = false`, `X-Intent-Captured` = id de la fila). Lo que
+  sigue LEÍDO es el lado de los teléfonos: un 503 servido a la 2.20.0 y a la
+  v3 en un emulador.
+- **Lo usa:** E-VIS-056, runbook del canario P1.
+
+### E-VIS-059 · La marca segura por `MIN(MON$TIMESTAMP)` con `MON$STATE = 1` del plan P2 (Tarea 9): REFUTADA
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** REFUTADA
+- **La afirmación:** el SQL de la Tarea 9 del plan P2 (y del spec
+  §5.4.4-1), `SELECT MIN(MON$TIMESTAMP) FROM MON$TRANSACTIONS WHERE
+  MON$STATE = 1 AND MON$TRANSACTION_ID <> CURRENT_TRANSACTION AND
+  MON$READ_ONLY = 0`, da el inicio de la transacción de lectura-escritura más
+  vieja que puede confirmar tarde.
+- **Por qué es falsa:** una transacción abierta e inactiva entre sentencias
+  se ve con `MON$STATE = 0`, no 1 (E-VIS-043, MEDIDO en FB 4.0.2 por la Tarea
+  7 y su revisor; la misma causa en el watermark de pagos, E-COB-033, MEDIDA
+  en FB 4.0.2 y 5.0.3). Ese filtro no ve justo las transacciones que confirman
+  tarde. Las tres compuertas ANTES de la Tarea 9 (2026-10-18) lo
+  confirmaron y eligieron el retraso fijo con autocomprobación (E-VIS-056).
+- **Qué la volvería cierta:** que Firebird reporte `MON$STATE = 1` para una
+  transacción abierta sin sentencia en curso. No pasa en 4.0.2 ni en 5.0.3.
+- **Consecuencia:** el plan y el spec quedan anotados; la Tarea 9 no usa
+  `MON$` (E-VIS-056).
+
 ---
 
 ## Compuerta antes P1 (2026-10-17)
@@ -2518,6 +2713,25 @@ telemetría de T14, aún sin integrar):
 3. visita pendiente más vieja > 2 h con el teléfono reportando red (DA-18);
 5. teléfono sin reporte > 24 h.
 Una alerta detiene el avance hasta explicarla con evidencia.
+
+**Vigilar además, desde que el binario lleve P2 Tarea 9 (E-VIS-056):**
+cualquier fila de visitas en la bandeja con el 503 de agotamiento. No debería
+haber ninguna: aparece solo si una escritura de `MSP_VISITAS` se revirtió tres
+veces por estampa vieja o por bloqueo. **Con la 2.20.0 esa visita depende de
+que la oficina la reinyecte desde la bandeja:** el APK viejo la da por hecha
+tras 10 reintentos y luego la borra (E-VIS-058); la v3 la resguarda. Consulta
+de solo lectura (patrón `.bat` de `scripts/medicion/`, la corre el dueño):
+```sql
+SELECT ID, RECEIVED_AT, IDEMPOTENCY_KEY, STATUS
+FROM MSP_FAILED_INTENTS
+WHERE PATH STARTING WITH '/v2/visitas'
+  AND ERROR_CODE = 'visita_escritura_reintentos_agotados'
+ORDER BY RECEIVED_AT DESC;
+```
+Control positivo: la misma consulta con `ERROR_CODE =
+'visita_compromiso_distinto'` (o cualquier código que ya tenga filas) tiene
+que devolver filas. Una fila con `STATUS = 'new'` es una alerta el mismo día.
+SIN MEDIR: la consulta no se ha corrido en ninguna base.
 
 **Reversa:** `config/visitas_envio` → `modo: "v2_actual"` (el envío de hoy
 sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.
