@@ -71,6 +71,10 @@ type mundo struct {
 	guion         Guion
 	forzadas      map[Falla]string
 	forzarActivas bool
+	// reflejarProximo: el próximo POST lo contesta un intermediario que
+	// devuelve 200 con el cuerpo de la PETICIÓN (que trae el id), sin llegar
+	// al servidor. Agente adversario, Tarea 19 (E-VIS-033): solo por guion.
+	reflejarProximo bool
 }
 
 var ahoraSim = time.Date(2026, 10, 16, 18, 0, 0, 0, time.UTC)
@@ -365,6 +369,9 @@ func (m *mundo) sortearServidor() FallasServidor {
 		if donde == "en_tx" || (!m.forzarActivas && m.red.entero(2) == 1) {
 			f.RetenerEn = puntoEnTx
 		}
+		if donde == "tras_commit" {
+			f.RetenerEn = puntoTrasCommit
+		}
 		switch destino {
 		case "cancela":
 			f.Destino = new(bool)
@@ -411,6 +418,11 @@ func (m *mundo) enviar(v *VisitaLocal, viajan []string) (Respuesta, bool) {
 	}
 	if m.srv.retenida != nil {
 		fs.RetenerEn = puntoNinguno
+	}
+	if m.reflejarProximo {
+		m.reflejarProximo = false
+		m.evento(evFalla, v.ID, "proxy_refleja_peticion")
+		return Respuesta{Status: http.StatusOK, Eco: pstr(v.ID)}, false
 	}
 	switch {
 	case perder:
@@ -761,6 +773,9 @@ func (m *mundo) aplicar(a Accion) {
 		m.reconciliarPendientes()
 	case "reconciliacion_inversa":
 		m.reconciliacionInversa()
+	case "proxy_refleja":
+		m.guion.Acciones = append(m.guion.Acciones, a)
+		m.reflejarProximo = true
 	}
 }
 

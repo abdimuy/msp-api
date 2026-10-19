@@ -158,6 +158,11 @@ func (b *baseFalsa) RunInTx(ctx context.Context, fn func(context.Context) error)
 	if p != nil && p.alConfirmar != nil {
 		p.alConfirmar()
 	}
+	if p != nil {
+		if err := p.punto(ctx, puntoTrasCommit); err != nil {
+			return err
+		}
+	}
 	if modo == commitAmbiguo {
 		return errCommitAmbiguo
 	}

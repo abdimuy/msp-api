@@ -1,0 +1,12 @@
+{
+  "nombre": "adversario-tras-commit-con-replay-sin-error",
+  "por": "control de E-VIS-030 (agente adversario, Tarea 19): la misma carrera que commit-ambiguo-con-replay-concurrente (A retenida después de su COMMIT, B hace replay y el teléfono confirma y borra su foto), pero el commit de A regresa sin error. Sin error no hay cleanupBlobs y la foto queda en el servidor: verde. Lo que rompe la semilla roja es el error después del commit, no la carrera.",
+  "semilla": 3032,
+  "acciones": [
+    {"accion": "capturar", "m": 1},
+    {"accion": "intentar", "fallas": ["retener:tras_commit:sigue"]},
+    {"accion": "reintentar_retenida"},
+    {"accion": "liberar", "si": true}
+  ],
+  "exige": ["falla retener:tras_commit", "marca_confirmada estampadas=", "retenida_resuelta sigue=1"]
+}

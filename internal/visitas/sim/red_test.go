@@ -34,6 +34,12 @@ const (
 	puntoNinguno punto = iota
 	puntoAntesDeTx
 	puntoEnTx
+	// puntoTrasCommit: el COMMIT ya quedó en la base (otras peticiones ven las
+	// filas) y la llamada de commit todavía no regresa. Es la ventana del
+	// commit ambiguo (E-VIS-027) en la que un reintento concurrente hace
+	// replay. Agente adversario, Tarea 19: solo se alcanza forzado
+	// ("retener:tras_commit"), para no cambiar el sorteo de las semillas.
+	puntoTrasCommit
 )
 
 func (p punto) String() string {
@@ -42,6 +48,8 @@ func (p punto) String() string {
 		return "antes_de_tx"
 	case puntoEnTx:
 		return "en_tx"
+	case puntoTrasCommit:
+		return "tras_commit"
 	case puntoNinguno:
 	}
 	return "ninguno"
