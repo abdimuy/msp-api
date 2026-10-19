@@ -425,12 +425,12 @@ VALUES (?, ?, ?, ?, ?, 42, 87327, 19.43, -99.13, 7, ?, ?, ?, ?, ?)`, id.String()
 // Sin COMMIT: el repo tiene que abrir SU transacción (dentro de
 // WithTestTransaction el reloj vería la de la prueba y pasaría siempre), así
 // que la escritura se hace fallar DESPUÉS de leer el reloj y RunInTx revierte.
-// La falla: COBRADOR_ID = MaxInt32+1 en una columna INTEGER, que el dominio
-// no acota y el servidor rechaza al ejecutar el INSERT (-303). Que eso sea un
-// 500 es el defecto E-VIS-045, cuyo arreglo va en P2 Tarea 8: cuando T8 acote
-// COBRADOR_ID, esta prueba fallará en NewVisita y la falla forzada tendrá que
-// buscarse por otro lado (otra sentencia que el servidor rechace después del
-// reloj) — nunca convertirla en COMMIT.
+// La falla: COBRADOR_ID = MaxInt32+1 en una columna INTEGER, que el servidor
+// rechaza al ejecutar el INSERT (-303). Desde P2 Tarea 8 NewVisita ya no deja
+// pasar ese valor (E-VIS-045, E-VIS-046), así que la visita se arma con
+// RehydrateVisita, que no valida: el repositorio recibe lo que el dominio ya
+// no produce y la sentencia que el servidor rechaza sigue siendo la misma, la
+// que corre DESPUÉS del reloj. Nunca un COMMIT.
 //
 //nolint:paralleltest // serial: observa MON$TRANSACTIONS.
 func TestE2E_Estampa_DentroDeLaTransaccion_EVIS043(t *testing.T) {
@@ -438,17 +438,26 @@ func TestE2E_Estampa_DentroDeLaTransaccion_EVIS043(t *testing.T) {
 	pool := fbtestutil.NewTestFirebirdPool(t)
 	ctx := context.Background()
 
-	v, err := domain.NewVisita(domain.CrearVisitaParams{
-		ID:           uuid.New(),
-		Cobrador:     markedCobrador("Gutiérrez Ortega, Rosa"),
-		CobradorID:   math.MaxInt32 + 1,
-		Fecha:        t1.Add(-time.Hour),
-		TipoVisita:   string(testTipoVisita),
-		ClienteID:    11486,
-		Now:          t1,
-		PromesaFecha: p("2026-10-20"),
-	})
+	promesa, err := domain.NuevaPromesa(nil, p("2026-10-20"), nil)
 	require.NoError(t, err)
+	// El dominio rechaza este COBRADOR_ID (control: la falla forzada no puede
+	// venir de NewVisita, tiene que venir del servidor).
+	_, errDominio := domain.NewVisita(domain.CrearVisitaParams{
+		ID: uuid.New(), Cobrador: "x", CobradorID: math.MaxInt32 + 1, Fecha: t1.Add(-time.Hour),
+		TipoVisita: string(testTipoVisita), ClienteID: 11486, Now: t1,
+	})
+	require.ErrorIs(t, errDominio, domain.ErrVisitaCobradorIDFueraDeRango)
+	quien := uuid.New()
+	v := domain.RehydrateVisita(domain.RehydrateVisitaParams{
+		ID:         uuid.New(),
+		Cobrador:   markedCobrador("Gutiérrez Ortega, Rosa"),
+		CobradorID: math.MaxInt32 + 1,
+		Fecha:      t1.Add(-time.Hour),
+		TipoVisita: string(testTipoVisita),
+		ClienteID:  11486,
+		Promesa:    promesa,
+		CreatedBy:  &quien,
+	})
 
 	antes := transaccionesRW(ctx, t, pool)
 	espia := &relojEspia{t: t, pool: pool, antes: antes}

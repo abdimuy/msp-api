@@ -121,6 +121,46 @@ var (
 		"imagen no encontrada",
 	)
 
+	// ─── Campos base INTEGER (E-VIS-045, E-VIS-046) ─────────────────────────.
+	//
+	// CLIENTE_ID, COBRADOR_ID, FORMA_COBRO_ID, ZONA_CLIENTE_ID e
+	// IMPTE_DOCTO_CC_ID son INTEGER (int32) en MSP_VISITAS. Un valor que no
+	// cabe llegaba al INSERT y el servidor lo rechazaba (-303): HTTP 500, que
+	// el teléfono reintenta para siempre. Un dato que nunca va a caber es un
+	// 422 con su código, resguardado en la bandeja. Un código por campo porque
+	// la respuesta HTTP solo lleva el código, no el campo.
+
+	// ErrVisitaClienteIDFueraDeRango: cliente_id > MaxInt32 (<= 0 sigue siendo
+	// ErrVisitaClienteRequerido).
+	ErrVisitaClienteIDFueraDeRango = apperror.NewValidation(
+		"visita_cliente_id_out_of_range",
+		"el id del cliente no es válido",
+	)
+
+	// ErrVisitaCobradorIDFueraDeRango: cobrador_id fuera de int32.
+	ErrVisitaCobradorIDFueraDeRango = apperror.NewValidation(
+		"visita_cobrador_id_out_of_range",
+		"el id del cobrador no es válido",
+	)
+
+	// ErrVisitaFormaCobroIDFueraDeRango: forma_cobro_id fuera de int32.
+	ErrVisitaFormaCobroIDFueraDeRango = apperror.NewValidation(
+		"visita_forma_cobro_id_out_of_range",
+		"la forma de cobro no es válida",
+	)
+
+	// ErrVisitaZonaClienteIDFueraDeRango: zona_cliente_id fuera de int32.
+	ErrVisitaZonaClienteIDFueraDeRango = apperror.NewValidation(
+		"visita_zona_cliente_id_out_of_range",
+		"la zona del cliente no es válida",
+	)
+
+	// ErrVisitaImpteDoctoCCIDFueraDeRango: impte_docto_cc_id fuera de int32.
+	ErrVisitaImpteDoctoCCIDFueraDeRango = apperror.NewValidation(
+		"visita_impte_docto_cc_id_out_of_range",
+		"el pago vinculado a la visita no es válido",
+	)
+
 	// ─── Compromiso (promesa y cita, spec §5.2.2) ──────────────────────────.
 
 	// ErrFechaCivilInvalida: la cadena no es exactamente "YYYY-MM-DD" con un

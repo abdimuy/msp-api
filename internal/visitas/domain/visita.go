@@ -2,6 +2,7 @@
 package domain
 
 import (
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -130,6 +131,9 @@ func NewVisita(p CrearVisitaParams) (*Visita, error) {
 	}
 	if p.ClienteID <= 0 {
 		return nil, ErrVisitaClienteRequerido
+	}
+	if err := validarCamposInt32(p); err != nil {
+		return nil, err
 	}
 	cobrador, err := requireBounded(p.Cobrador, maxCobradorLength, ErrVisitaCobradorRequerido, ErrVisitaCobradorDemasiadoLargo)
 	if err != nil {
@@ -335,3 +339,25 @@ func copiaUUID(p *uuid.UUID) *uuid.UUID {
 // entity — see the Visita doc comment. A Visita built via RehydrateVisita
 // always returns a zero-valued Auditable.
 func (v *Visita) Audit() audit.Auditable { return v.audit }
+
+// cabeEnInt32 dice si v cabe en una columna INTEGER de Firebird.
+func cabeEnInt32(v int) bool { return v >= math.MinInt32 && v <= math.MaxInt32 }
+
+// validarCamposInt32 rechaza los campos base INTEGER que no caben en int32
+// (E-VIS-045, E-VIS-046): sin esta regla llegaban al INSERT y salían como un
+// 500 del driver. ClienteID ya es > 0 aquí; solo falta su tope.
+func validarCamposInt32(p CrearVisitaParams) error {
+	switch {
+	case p.ClienteID > math.MaxInt32:
+		return ErrVisitaClienteIDFueraDeRango
+	case !cabeEnInt32(p.CobradorID):
+		return ErrVisitaCobradorIDFueraDeRango
+	case !cabeEnInt32(p.FormaCobroID):
+		return ErrVisitaFormaCobroIDFueraDeRango
+	case !cabeEnInt32(p.ZonaClienteID):
+		return ErrVisitaZonaClienteIDFueraDeRango
+	case p.ImpteDoctoCCID != nil && !cabeEnInt32(*p.ImpteDoctoCCID):
+		return ErrVisitaImpteDoctoCCIDFueraDeRango
+	}
+	return nil
+}
