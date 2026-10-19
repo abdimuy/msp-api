@@ -1475,7 +1475,7 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
 
 ### E-VIS-039 · Las migraciones 000067 y 000068 no ponen lógica en la base, y el relleno de `UPDATED_AT` va en tandas sin huecos (P2 Tarea 6)
 
-- **Nivel:** MEDIDO (copia desechable, no dev) · **Estado:** VIGENTE
+- **Nivel:** MEDIDO (copia desechable; dev en la adenda del 2026-10-18) · **Estado:** VIGENTE
 - **Leído:** spec §5.1, §5.1.2, §5.4.5 y §11; plan P2 Tarea 6. El plan las
   llamaba 000066/000067; 000066 lo tomó `feat/desempeno-pulido-2`
   (`git ls-tree` en todas las ramas, 2026-10-18), así que van en 000067
@@ -1627,6 +1627,42 @@ verificado con `grep` en todas las ramas y worktrees el 2026-10-17.)
   distintos); el volumen real por día; el PLAN con `FECHA >= ?` como
   parámetro, que depende de E-VIS-015; que `ATORADAS` llegue a contar una
   sentencia atorada (sin control positivo).
+- **Adenda 2026-10-18 · MEDIDO en dev (`mueblera-firebird`, Firebird
+  4.0.2.2816, `/firebird/data/MUEBLERA.FDB`), con autorización del dueño:**
+  aplicadas 000067 y 000068 con `scripts/visitas-p2-aplicar-dev.sh
+  --ya-detuve-api` desde `feat/visitas-p2-aplicar-dev` (`b4d861a`: t06 más el
+  merge de `main` `2fdc4b2`, Makefile con `isql -bail` y `fb-restore` que exige
+  `NAME`). Corrida 19:49:09–19:52:53 CST, `msp-api-dev` detenido durante ella.
+  - Antes, en solo lectura: `MON$ATTACHMENTS` solo con `Cache Writer`,
+    `Garbage Collector` y cinco conexiones `SYSDBA` de `msp-api-dev`
+    (172.19.0.3, `/app/tmp/api`); ningún `go test` contra dev (uno ajeno
+    apuntaba a 192.0.2.1 y terminó solo). Pendientes según `MSP_MIGRATIONS`:
+    solo 67 y 68.
+  - Guion, salida 0: snapshot único `antes-visitas-p2-000067-000068.fbk`
+    (2.4 GB, en `<checkout principal>/data/firebird-snapshots`, no existía
+    antes); `fb-migrate-up` aplicó 67 y 68, sin `SQLSTATE` en toda la salida;
+    conteo por día en la ventana 2026-07-18 a 2026-10-18: 1, 6, 1, 2, 1, 2
+    (13 filas, máximo 6 por tanda); 93 tandas de 24 h, todas `ATORADAS 0`;
+    catálogo con las siete columnas nullable `sin_default`, tipos 8, 12, 16,
+    12, 14 (CSET 2), 35, 14 (CSET 2), `IDX_MSP_VISITAS_ZONA_UPD` activo
+    (ZONA_CLIENTE_ID, UPDATED_AT, ID), `TRIGGERS_DE_USUARIO 0`, `CHECKS 0`.
+  - Después, en solo lectura (19:53:41): 7 columnas nuevas en
+    `RDB$RELATION_FIELDS`; el índice existe; `MSP_MIGRATIONS` tiene 67 y 68;
+    de 226,759 filas, 0 con valor en las seis columnas nuevas que no son
+    `UPDATED_AT`; dentro de la ventana 13 filas, 13 con `UPDATED_AT = FECHA`,
+    0 nulas, 0 distintas; fuera de ella 226,746 filas, todas con `UPDATED_AT`
+    nulo. `MSP_CFG_SYNC_EPOCH`: `visitas` y `tareas` con zona 0, epoch 0,
+    `2026-10-18 00:00:00`; `pagos` 0/3/2026-08-15, `ventas` 0/3/2026-08-15,
+    21550/1/2026-08-20 y 21563/2/2026-08-21 12:00, idénticas a la lectura de
+    antes.
+  - Controles: `SELECT COLUMNA_QUE_NO_EXISTE FROM MSP_VISITAS` da
+    `SQLSTATE 42S22`, código -206; el conteo de la ventana (13) coincide con la
+    suma del conteo previo al relleno.
+  - `msp-api-dev` levantado al final: `/readyz` 200
+    (`{"status":"ok","probes":{"firebird":"ok"}}`), `/healthz` 200.
+  - Sin medir: que el binario de `msp-api-dev` (sin el código de P2) siga
+    insertando visitas con `UPDATED_AT` nulo; hay que volver a correr el
+    relleno antes del paso 7, como dice la condición de uso.
 - **Lo usa:** P2 Tareas 7, 9, 10 y 11; paso 4 de §11.
 
 ---
