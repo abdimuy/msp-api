@@ -164,7 +164,7 @@ WHERE p.FECHA >= ?
 
 // pagosPendientesAgendaSQL: the app's captures not yet in Microsip (ESTADO
 // 'P'). Rejected = INTENTOS > 0, the server's side of DA-8 (the phone uses
-// DOCTO_CC_ID = -1; E-COB-031 still has to measure that both agree). A
+// DOCTO_CC_ID = -1; E-COB-032 still has to measure that both agree). A
 // pending capture whose abono is already applied also comes out above; the
 // derivation only asks whether SOME payment closes, so the duplicate changes
 // nothing and the NOT EXISTS of actividades_repo.go is not needed here.

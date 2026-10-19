@@ -2898,7 +2898,13 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   conciliación con el hoy del servidor; A5 diferencia solo por estado; A6 nil
   sin visitas; A7 error de cuentas tragado; A8 sin validar zona; A9 estado sin
   validar; H1 `hora` con `omitempty`; W1 sin `WithAgenda` en la composición.
-  Los 21 mueren.
+  Los 21 mueren. **Corrección (compuerta después de T11, 2026-10-19):** el
+  revisor encontró dos mutantes vivos — `INTENTOS > 1` (solo se sembraban 2 y
+  3 intentos) y `AND s.SALDO > 0` en las cuentas. Ahora los matan
+  `TestE2E_AgendaRepo_PagosDeVentas_EVIS069` (captura con `INTENTOS = 1` →
+  rechazada, `382760d`) y `TestE2E_Agenda_DerivaConPagosRealesDeMicrosip_EVIS069`
+  (venta saldada con promesa cumplida, control positivo saldo = 0, `4a797d8`),
+  medido en una desechable nueva igual a la de arriba.
 - **Suite completa:** 2026-10-19, en `451dc7c`, `go clean -testcache`;
   `golangci-lint run ./...` → 0 issues; `go test -race -short ./...` sin
   base → verde; `go test -race -p 1 -count=1 -timeout 1800s ./internal/visitas/...
@@ -2916,7 +2922,8 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   CARGO_CANCELADO = 'S'` para la venta cancelada. Ninguna ruta borra
   `MSP_VISITAS` (`TestNingunaRutaBorraVisitas_EVIS039`).
 - **Lo que NO está verificado, dicho en voz alta:**
-  - DA-8 sigue sin medir (E-COB-031): el servidor usa `INTENTOS > 0`, el
+  - DA-8 sigue sin medir (~~E-COB-031~~ **E-COB-032**; corrección de la
+    compuerta después de T11: el 031 es el cruce de E-VIS-017): el servidor usa `INTENTOS > 0`, el
     teléfono `DOCTO_CC_ID = -1`; si difieren, la conciliación lo contará como
     diferencia.
   - Que el instante de un pago aplicado sea el mismo en el teléfono: el
