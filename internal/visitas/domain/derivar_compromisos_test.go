@@ -298,6 +298,8 @@ func TestColumnaSugeridaDe(t *testing.T) {
 		{domain.TipoCita, domain.EstadoCitaCumplida, domain.ColumnaSinOpinion},
 		{domain.TipoPromesa, domain.EstadoCerradaSinCumplir, domain.ColumnaSinOpinion},
 		{domain.TipoCita, domain.EstadoCerradaSinCumplir, domain.ColumnaSinOpinion},
+		// Un estado que no existe no opina (E-VIS-070: rama sin cubrir).
+		{domain.TipoPromesa, domain.EstadoCompromiso("desconocido"), domain.ColumnaSinOpinion},
 	}
 	for _, tc := range casos {
 		got := domain.ColumnaSugeridaDe(domain.CompromisoVigente{Tipo: tc.tipo, Estado: tc.estado})
