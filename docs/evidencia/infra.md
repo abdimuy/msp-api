@@ -853,6 +853,28 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   arriba). El
   servidor NO cambia: sigue clasificando y entregando `no_paga` igual que hoy.
 
+- **Arnés de equivalencia, Tarea 14 (MEDIDO 2026-10-19, dev).** Arnés: `TestEquivalenciaDesempeno` / `TestEquivalenciaColumnasV22` (`internal/desempeno/infra/desempenofb/equivalencia_tablero_test.go`), reloj 18-feb-2026 20:00 CDMX, 48 zonas, 173 usuarios sintéticos, 791 casos; referencia grabada con `e1762f5` (la API en producción) en un worktree desechable y comparada con `06b78b7` (punta integrada de pulido 2) en la MISMA sesión contra la misma base dev, 2026-10-19 05:07–05:36 UTC; grabaciones fuera del repo (`~/Documents/msp-gestion/mediciones/2026-10-18-desempeno-t14/`, traen nombres de dev). Deriva de la base: la referencia regrabada al final (B) es idéntica a la primera (A), 0 de 791.
+  - v2.1 de `06b78b7` contra `e1762f5`: **0 de 791 casos distintos** tras quitar sólo los campos que
+    v2.1 no serializa (`camposV22`, contados: `Columna` 56,424 —una por venta—, `PorColumna`,
+    `PromedioDiario`, `SemanaVencida`, `UltimoMovimiento` 346 c/u, `Hoy`/`Eje` 320, `Contrato` 638,
+    `Columnas`/`Horario` 318) y `pct` con esperado 0 (E-INF-019). La referencia no trae ninguna de
+    esas claves (la prueba lo exige). Control positivo: sin la proyección, **638** casos distintos
+    (los 153 restantes son páginas de actividad y errores, que no tienen campos v2.2).
+  - v2.2 contra v2.1, con el código actual (`TestEquivalenciaColumnasV22`): 36,187 ventas con mismos
+    `Cuenta`, `Resultado`, `Trato`, `Etiqueta`, `Detalle`, `UltimaActividad`, `NumAtrasos` y `Nueva`;
+    `Columna` igual a la tabla del spec escrita en la prueba (`columnaDeLaTabla`, sin `ColumnaDe`).
+    Matriz segmento v2.1 → columna v2.2: `sin_visitar→por_visitar` 16,318, `pagados→pagados` 13,715,
+    `despues→por_visitar` 4,080, `volver→por_visitar` 2,074; ninguna otra (`no_paga` 0, como en el
+    hallazgo de arriba). Conteos por columna suman el total y `sin_nada` coincide con v2.1. Tablero
+    hoy y semana: 158 filas no vencidas iguales en todo lo común salvo `PorHora` fuera de 7–19
+    (semana: eje 7–21, 558 líneas con horas de más; hoy: eje 7–20, 0), `UltimoMovimiento` y
+    `PromedioDiario` (144 filas en semana); `PorColumna` cumple las dos sumas.
+  - Rojo al revertir (MEDIDO): `ColumnaDe` sin `TratoParcial` (regla v2.1) → roja (`equiv-a-12271
+    venta 14047559: trato parcial`, esperado `pagados`, obtuvo `por_visitar`); control del plan,
+    `TratoParcial` → `ColumnaPorVisitar` en la tabla de la prueba → roja en la misma venta. Restaurado,
+    `git diff` limpio en el código de producción.
+- **Compuerta después:** pendiente (la lanza el coordinador con un agente independiente).
+
 ### E-INF-019 · `pct` es null cuando no hay nada esperado
 
 - **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: es presentación, no mueve dinero) · **Estado:** VIGENTE
@@ -885,6 +907,14 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   `app/tablero_test.go:73` (esperado 300) sin cambio;
   `desempenofb/medicion_tablero_test.go:461` comparaba contra rutas y se
   ajusta: con esperado 0 espera `null`. Rutas y Cobranza semanal no cambian.
+
+- **Arnés de equivalencia, Tarea 14 (MEDIDO 2026-10-19, dev, mismo arnés que E-INF-018).**
+  Con `EQUIV_PCT_ESPERADO_CERO=1` v2.1 queda en 0 de 791 distintos; la normalización actuó en **6**
+  objetos de la referencia y en 0 de la de ahora. Control positivo: sin ella, **2** casos distintos
+  (`tablero/hoy` y `tablero/semana`), los dos sólo en `Pct` `"0"` → `null` de las 3 filas de la zona
+  23301 (`equiv-a/b/c-23301`, `CoberturaTotal` 174): coincide con E-INF-019 en dev (sólo 23301 tiene
+  esperado 0 con `pct` no nulo; las otras 22 filas con esperado 0 por periodo ya traían `null`).
+- **Compuerta después:** pendiente (la lanza el coordinador).
 
 ### E-INF-020 · Semana vencida (> 14 d) fuera del lote del tablero
 
@@ -943,6 +973,21 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   `testdata/usuario_v22_semana_vencida.json`) y `TestContratoV22_CuentasSemanaVencida409_E_INF_020`;
   al restaurar la versión anterior de `semana_vencida.go` las cinco se ponen rojas; restaurado,
   verdes. El caso de 14 d exactos (no vencida, 15 días) pasa con y sin el cambio: es el control.
+
+- **Arnés de equivalencia, Tarea 14 (MEDIDO 2026-10-19, dev, mismo arnés que E-INF-018).**
+  Diferencias v2.2 enumeradas por `TestEquivalenciaColumnasV22`: 15 usuarios vencidos configurados
+  (`equiv-d-*`, inicio hace 30 d): fila del tablero vacía y marcada sólo en v2.2 (hoy y semana) y
+  Cuentas v2.2 = 409 `desempeno_semana_vencida` (v2.1 sirve sus cuentas); el 16.º (`equiv-d--9003`,
+  zona −9003) es `sin_zona` en las dos. Ficha v2.2 de los 173: la fila es la del tablero v2.2 salvo
+  `UltimoMovimiento` y el eje; `dias_navegables` del inicio a hoy y **`[]` (no null) en los 16
+  vencidos**. Jornada 2.1 contra 2.2: 318 iguales salvo eje (2 con horas fuera de 7–19), 28 con el
+  mismo error. Rojo al revertir (MEDIDO): `vencidaFueraDelLote` siempre `false` → roja
+  (`hoy/equiv-d-71190` sin `SemanaVencida`); restaurado.
+  Zonas excluidas (D20) con `EQUIV_ZONAS_EXCLUIDAS=23301` (conjunto fijo en el arnés: la tabla de dev
+  está vacía y no se escribe): v2.1 queda en 0 de 791 tras quitar **6** filas del tablero (3 usuarios
+  × 2 periodos) y pasar **13** casos por usuario de 23301 al 409 `desempeno_zona_excluida`. Control:
+  la misma grabación sin esa normalización da **15** casos distintos (13 + 2 tableros).
+- **Compuerta después:** pendiente (la lanza el coordinador).
 
 ### E-INF-021 · Cobrado sobre ventanas de varios días
 
@@ -1348,3 +1393,31 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
     (`dtos.ts`) es de otra tarea.
   - **No medido:** producción; el lote por HTTP (sólo el servicio); cuántos vencidos sin nada en
     7 días hay en producción; el lote con más de 55 uids.
+- **Rendimiento final sobre la rama integrada (Tarea 14, MEDIDO 2026-10-19 05:16–05:33 UTC, dev,
+  `TestMedirTablero`, servicio, reloj 18-feb-2026 20:00 CDMX, 55 usuarios en 44 zonas; binarios
+  compilados una vez de `06b78b7` y de `e1762f5`; v2.1 y v2.2 intercalados (ABBA), 3 repeticiones ×
+  2 corridas (frío y tibio), n = 6 por celda; máquina con carga ajena, load average 6.6–19.2,
+  Android Studio activo):**
+
+  | Escenario | periodo | `e1762f5` v2.1 | `06b78b7` v2.1 | `06b78b7` v2.2 | v2.2 / v2.1 (misma rama) |
+  |---|---|---|---|---|---|
+  | E1 sintéticos sin actividad | hoy | 1.57 s (1.48–2.43) | 1.98 s (1.47–2.55) | 2.42 s (1.95–3.45) | +22 % |
+  | E1 | semana | 1.72 s (1.41–1.99) | 1.86 s (1.52–2.84) | 2.25 s (1.96–3.26) | +21 % |
+  | E2 cobradores reales | hoy | — | 1.69 s (1.43–2.10) | 1.96 s (1.51–2.40) | +16 % |
+  | E2 | semana | — | 1.75 s (1.39–1.87) | 1.78 s (1.69–2.94) | +2 % |
+  | Flota vencida 55 × 338 d | hoy | — | 69.26 s (52.79–77.54) | 0.88 s (0.76–0.98) | −99 % |
+  | Flota vencida | semana | — | 56.30 s (52.90–68.51) | 0.87 s (0.75–0.96) | −98 % |
+
+  Medianas (rango). Sentencias: v2.1 6 en las dos ramas; v2.2 9 (E1, E2) y 6 (vencida). Fase
+  "ultimo mov." de v2.2 (mediana): E1 0.65 s (7 d, 44 ventanas, 0 filas), E2 0.08 s, vencida 0.41 s
+  (1 d + 7 d); la etapa de 92 d no aparece en el tablero. Control positivo: v2.1 con la flota
+  vencida reproduce el orden de magnitud (spec 44 s / 16.7 MB; aquí 53–78 s). La columna `e1762f5`
+  (la API en producción, sólo E1: su arnés no tiene `MEDIR_COBRADORES_REALES` ni
+  `MEDIR_TODOS_VIEJOS`) es el control de que v2.1 de la rama no se encareció por sí sola: medianas
+  1.57/1.72 s contra 1.98/1.86 s, rangos solapados; con esta carga no se distingue +26 %/+8 % de
+  ruido (INFERIDO; lo volvería MEDIDO repetir con la máquina quieta). **Meta del coordinador
+  (mediana v2.2 ≤ +60 % de v2.1; pico contra pico ≤ 2×): se cumple** en las cuatro celdas E1/E2
+  (+2 % a +22 %; picos 1.35×, 1.15×, 1.14×, 1.57×). "v2.2 con vencidos ±20 % de v2.2 sin
+  vencidos": no en sentido literal, cuesta menos (0.88 s contra 2.42 s), como ya se explicó arriba.
+  Logs: scratchpad de la sesión (`p2t14/log-*.txt`), no versionados.
+- **Compuerta después:** pendiente (la lanza el coordinador).
