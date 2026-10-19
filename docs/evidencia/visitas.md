@@ -2779,6 +2779,10 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   2026-10-19), con control positivo (la fila sí tiene nota): verde en la
   rama; rojo al meter la nota (repo lee `NOTA` + DTO `observacion`: falla por
   clave y por texto; solo DTO con clave `nota`: falla) y verde al restaurar.
+  Guarda estructural en el origen (revisor, M3 con `LENGTH(nota)` en otra
+  columna pasaba): `TestBajadaNuncaLeeNota_EVIS066` falla si cualquier consulta
+  de la bajada referencia `NOTA` o `*` salvo `CAST(NULL ...) AS NOTA`; rojo
+  medido con `v.NOTA` y con `LENGTH(v.NOTA)`, restaurado.
 - **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
   y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
 
