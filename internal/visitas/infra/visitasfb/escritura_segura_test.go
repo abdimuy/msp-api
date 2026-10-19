@@ -214,6 +214,9 @@ func TestEVIS056_ReestampaFallidaSeAvisaYLaEscrituraNoFalla(t *testing.T) {
 		e.escribir(ctx, "v1")
 		return nil
 	}), "la visita está confirmada: no se responde error")
+	// Los reintentos de fondo (E-VIS-070) también escriben en el log: se
+	// esperan antes de leerlo (con -race, leer antes era una carrera).
+	e.repo.segundoPlano.Wait()
 	assert.Contains(t, e.log.String(), "visitas.escritura.reestampa_fallida")
 }
 
