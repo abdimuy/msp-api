@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	_ outbound.ActividadesRepo     = (*ActividadesRepo)(nil)
-	_ outbound.ActividadesLoteRepo = (*ActividadesRepo)(nil)
+	_ outbound.ActividadesRepo                = (*ActividadesRepo)(nil)
+	_ outbound.ActividadesLoteRepo            = (*ActividadesRepo)(nil)
+	_ outbound.ActividadesRegistradasLoteRepo = (*ActividadesRepo)(nil)
 )
 
 // ActividadesRepo lee pagos aplicados (MSP_PAGOS_VENTAS), pagos pendientes
@@ -229,12 +230,32 @@ type filaZona struct {
 func (r *ActividadesRepo) ActividadesZonas(
 	ctx context.Context, consultas []outbound.ConsultaActividades,
 ) ([][]domain.Actividad, error) {
+	return r.actividadesZonas(ctx, consultas, nil)
+}
+
+// ActividadesZonasDe implementa outbound.ActividadesRegistradasLoteRepo
+// (E-INF-023): las MISMAS sentencias, el mismo escaneo y el mismo reparto que
+// ActividadesZonas —la visibilidad, la hora, el id y la zona no se escriben
+// dos veces— con un AND más en cada rama: la captura (pr.COBRADOR_ID o el
+// FIREBASE_UID de su autor) o la visita (v.COBRADOR_ID) trae una clave de r.
+// Es condición necesaria de RegistradaPor tras Completar (un abono sin
+// captura es de oficina y nunca se atribuye), así que no quita nada que el
+// servicio fuera a atribuir a esos usuarios.
+func (r *ActividadesRepo) ActividadesZonasDe(
+	ctx context.Context, consultas []outbound.ConsultaActividades, reg outbound.Registradores,
+) ([][]domain.Actividad, error) {
+	return r.actividadesZonas(ctx, consultas, &reg)
+}
+
+func (r *ActividadesRepo) actividadesZonas(
+	ctx context.Context, consultas []outbound.ConsultaActividades, reg *outbound.Registradores,
+) ([][]domain.Actividad, error) {
 	out := make([][]domain.Actividad, len(consultas))
 	if len(consultas) == 0 {
 		return out, nil
 	}
 	grupos, hasta := cubrirConsultas(consultas)
-	porTipo, err := r.leerLote(ctx, lecturasActividades(grupos, hasta))
+	porTipo, err := r.leerLote(ctx, lecturasActividades(grupos, hasta, reg))
 	if err != nil {
 		return nil, err
 	}
@@ -340,21 +361,27 @@ const (
 // zona y la de fecha de SU tabla (las mismas del WHERE por zona), con una rama
 // UNION ALL por grupo de zonas y a lo más ramasPorSentencia ramas por
 // sentencia. Una zona está en un solo grupo: ninguna fila sale dos veces.
-func lecturasActividades(grupos []grupoDesde, hasta time.Time) [3][]lecturaActividades {
+func lecturasActividades(grupos []grupoDesde, hasta time.Time, reg *outbound.Registradores) [3][]lecturaActividades {
+	// colCobrador y colUID son las columnas de donde sale el RegistradoPor
+	// crudo de cada scan (las visitas no tienen uid).
 	tipos := [3]struct {
-		colZona, colFecha string
-		contextos         int
-		consulta          func(string) string
-		scan              func(*sql.Rows, *claveFila) (domain.Actividad, error)
+		colZona, colFecha, colCobrador, colUID string
+		contextos                              int
+		consulta                               func(string) string
+		scan                                   func(*sql.Rows, *claveFila) (domain.Actividad, error)
 	}{
-		{"p.ZONA_CLIENTE_ID", "p.FECHA", contextosAplicados, queryPagosAplicados, scanPagoAplicado},
-		{"s.ZONA_CLIENTE_ID", "pr.FECHA", contextosPendientes, queryPagosPendientes, scanPagoPendiente},
-		{"v.ZONA_CLIENTE_ID", "v.FECHA", contextosVisitas, queryVisitas, scanVisita},
+		{"p.ZONA_CLIENTE_ID", "p.FECHA", "pr.COBRADOR_ID", "u.FIREBASE_UID", contextosAplicados, queryPagosAplicados, scanPagoAplicado},
+		{"s.ZONA_CLIENTE_ID", "pr.FECHA", "pr.COBRADOR_ID", "u.FIREBASE_UID", contextosPendientes, queryPagosPendientes, scanPagoPendiente},
+		{"v.ZONA_CLIENTE_ID", "v.FECHA", "v.COBRADOR_ID", "", contextosVisitas, queryVisitas, scanVisita},
 	}
 	var out [3][]lecturaActividades
 	for i, tp := range tipos {
 		for _, tramo := range partir(grupos, ramasPorSentencia(tp.contextos)) {
-			q, args := unirRamas(ramasPorGrupo(tp.colZona, tp.colFecha, tramo, hasta), tp.consulta)
+			ramas := ramasPorGrupo(tp.colZona, tp.colFecha, tramo, hasta)
+			if reg != nil {
+				ramas = conRegistradores(ramas, tp.colCobrador, tp.colUID, *reg)
+			}
+			q, args := unirRamas(ramas, tp.consulta)
 			out[i] = append(out[i], lecturaActividades{sql: q, args: args, scan: tp.scan})
 		}
 	}

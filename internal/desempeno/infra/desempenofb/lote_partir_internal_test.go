@@ -30,7 +30,7 @@ func TestLote_SentenciasDentroDelLimiteDeContextos(t *testing.T) {
 	gs := gruposEscalonados(48)
 	hasta := time.Date(2026, 2, 19, 2, 0, 0, 0, time.UTC)
 	contextos := [3]int{contextosAplicados, contextosPendientes, contextosVisitas}
-	for i, ls := range lecturasActividades(gs, hasta) {
+	for i, ls := range lecturasActividades(gs, hasta, nil) {
 		require.Greater(t, len(ls), 1, "con 48 grupos el tipo %d se parte en varias sentencias", i)
 		total := 0
 		for _, l := range ls {
