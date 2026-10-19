@@ -1,0 +1,42 @@
+{
+  "nombre": "salto-de-reloj-atras-lo-encuentra-el-inventario",
+  "por": "Hueco declarado de E-VIS-056: el reloj del API salta 90 s atrás (más que N) después de que el teléfono pasó el cursor; la siguiente visita se estampa debajo. El inventario la rescata. Sin rescate: I-inventario.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "salto_reloj",
+      "d_ms": -90000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "inventario"
+    }
+  ],
+  "exige": [
+    "salto_reloj d=-1m30s",
+    "rescatada_declarada=salto_reloj"
+  ]
+}

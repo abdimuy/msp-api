@@ -1,0 +1,57 @@
+{
+  "nombre": "commit-tardio-transaccion-inactiva",
+  "por": "E-VIS-013/E-VIS-056 regla 2: la transacción propia queda inactiva 1.5 N antes de su autocomprobación; mientras, otra visita se estampa después, se confirma y el teléfono pasa el cursor. La autocomprobación revierte y reintenta con estampa nueva. Con la reestampa fallando, sin la regla 2 la fila aterriza con la estampa vieja bajo el cursor (I-bajada).",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar"
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        45000,
+        100,
+        100
+      ],
+      "falla_reestampa": true
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 10000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 31000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 10000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "motivo=estampa_vieja",
+    "intentos=2 commit=ok"
+  ]
+}
