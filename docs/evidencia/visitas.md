@@ -43,7 +43,11 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-052`.** (`E-VIS-030`…`E-VIS-033`,
+**Siguiente identificador libre: `E-VIS-056`.** (`E-VIS-052`…`E-VIS-055` son
+de la tercera ronda del adversario sobre E-VIS-051, 2026-10-18: verificado con
+`git grep` en todas las `refs/heads` de msp-api y msp-app-kt, sin
+coincidencias; control positivo, el mismo grep sí encuentra `E-VIS-051` en
+msp-api y `E-VIS-033` en msp-app-kt. `E-VIS-030`…`E-VIS-033`,
 `E-VIS-042` y `E-VIS-051` son de la Tarea 19 y del arreglo de E-VIS-030, 2026-10-18;
 `E-VIS-034`…`E-VIS-050` viven en las ramas de P2 —dominio, `t01`, `t06`, `t07`
 y `t08`, que usa hasta `E-VIS-050`— y entran con ellas. `E-VIS-029` es de la
@@ -1824,6 +1828,81 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   Reinyectarla tal cual vuelve a dar el mismo 422 mientras la oficina no
   cambie el id de la foto, y nada en la pantalla se lo dice. SIN VERIFICAR:
   cómo se ve esa fila en el escritorio y si la oficina puede cambiar el id.
+
+### E-VIS-052 · En un interbloqueo por orden cruzado, Firebird reporta violación de PK contra una fila SIN confirmar (adversario T19, tercera ronda)
+
+- **Nivel:** MEDIDO (Firebird 5.0.3 desechable) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Afirmación:** con V1 `{P, Q}` y V2 `{Q, P}` en dos transacciones READ
+  COMMITTED vivas, cada INSERT espera al de la otra; Firebird resuelve el
+  interbloqueo a los ~10 s (`DeadlockTimeout`) haciendo fallar el INSERT de la
+  víctima con **violación de PK** (`firebird_unique_violation` tras
+  `firebird.MapError`), no con "deadlock", contra una fila que la otra
+  transacción **no ha confirmado**. Control positivo de la misma prueba: la
+  transacción sobreviviente sigue y su INSERT vuelve sin error.
+- **REFUTA** el comentario original de `exigirImagenDeEstaVisita`
+  (`internal/visitas/app/registrar_visita_con_imagenes.go`): "READ
+  COMMITTED: the colliding row is committed, or the INSERT would have waited
+  for it". El comentario se corrigió para decir lo medido y citar E-VIS-052.
+- **Inocuo por la custodia:** la víctima relee, no encuentra la fila en su
+  visita y responde `ErrImagenIDDeOtraVisita` (422, la petición queda en la
+  bandeja); la ganadora confirma sus dos fotos y la perdedora se revierte
+  entera, sin blobs propios en disco. Nadie responde 2xx sin su foto; sin el
+  arreglo de E-VIS-051 las dos responden 2xx (MEDIDO al revertir, commit
+  `f53a7df`).
+- **Pruebas** (`internal/visitas/infra/visitasfb/adversario_r3_integration_test.go`,
+  rama `feat/visitas-p1-t19r3` @ `f53a7df`):
+  `TestIntegracion_T19R3_EVIS051_OrdenCruzadoLaVictimaRecibe422SinFilaConfirmada`
+  y `TestIntegracion_T19R3_EVIS051_InterbloqueoSeReportaComoViolacionDePK`
+  (SQL crudo, dos transacciones).
+
+### E-VIS-053 · Una foto ajena tumba toda la visita e impide reparar la foto legítima (adversario T19, tercera ronda)
+
+- **Nivel:** MEDIDO (prueba de app con el falso que modela la PK global) ·
+  **Fecha:** 2026-10-18 · **Estado:** ABIERTO
+- **Afirmación:** si el reintento de V2 trae su foto legítima Q y una P que ya
+  es de V1, la petición entera falla con `ErrImagenIDDeOtraVisita`: Q no
+  llega. Si además el archivo de Q se había perdido (E-VIS-004), la
+  reparación de Q se revierte con P y la fila de Q sigue nombrando una clave
+  **sin archivo** mientras P no cambie de id. Control positivo de la misma
+  prueba: la misma reparación sin P sí repara.
+- **Prueba invertida (verde mientras exista el defecto):**
+  `TestRegistrarVisitaConImagenes_T19R3_DefectoEVIS051_FotoAjenaImpideRepararLaLegitima`
+  (`internal/visitas/app/adversario_r3_test.go`).
+- **Cierre:** el arreglo en el servidor (opción B) quedó para después de P1,
+  por decisión del coordinador principal. En P1 se cierra al quitar al
+  productor (E-VIS-055).
+
+### E-VIS-054 · Reinyección con id nuevo más reenvío del teléfono duplica la foto (adversario T19, tercera ronda)
+
+- **Nivel:** INFERIDO (depende del escritorio) · **Fecha:** 2026-10-18 ·
+  **Estado:** ABIERTO
+- **Afirmación:** si la oficina reinyecta la petición de E-VIS-051 con un id
+  de foto nuevo y el teléfono vuelve a mandar V2 con el id original (recibe
+  otra vez 422 y deja otra fila en la bandeja), una segunda reinyección con
+  otro id deja **dos filas de la misma foto** en V2. Nada se pierde; la foto
+  se duplica. La secuencia en el servicio está medida por la prueba; que el
+  escritorio permita reinyectar cambiando el id, no (lo volvería MEDIDO
+  hacerlo en la pantalla del escritorio contra dev).
+- **Prueba invertida (verde mientras exista el defecto):**
+  `TestRegistrarVisitaConImagenes_T19R3_DefectoEVIS051_ReinyeccionConIDNuevoMasReintentoDuplica`
+  (`internal/visitas/app/adversario_r3_test.go`).
+- **Cierre:** el mismo que E-VIS-053, por E-VIS-055.
+
+### E-VIS-055 · El teléfono puede mover el id de una foto a otra visita: productor real de E-VIS-051
+
+- **Nivel:** LEÍDO · **Fecha:** 2026-10-18 · **Estado:** EN CURSO
+- **Leído** en msp-app-kt `feat/visitas-envio-blindado` @ `37db01f4`:
+  `VisitImageDao.kt:43` usa `insertAll` con `REPLACE`. Si en el reintento
+  posterior a un fallo parcial cambia el ancla (`RegistrarVisita.kt` ~250;
+  `IdsDeLaVisita.paraCuentas` toma la cuenta mínima), la fila de la foto se
+  reemplaza con el mismo id bajo otra visita: el id de la foto pasa a otra
+  visita. Es el productor real de E-VIS-051 (y por él, de E-VIS-053 y
+  E-VIS-054).
+- **INFERIDO:** que la pantalla permita cambiar las cuentas entre el fallo
+  parcial y el reintento. Lo mide una compuerta ANTES en curso.
+- **Arreglo en P1:** una foto nunca cambia de visita.
+- **Prueba:** pendiente con el arreglo en msp-app-kt.
 
 ---
 

@@ -520,8 +520,12 @@ func (s *Service) attachAllImagenes(
 // won may belong to THIS visita (a concurrent retry got there first: absorb,
 // as before) or to ANOTHER visita (a reused imagen id: absorbing it answered
 // 2xx without the photo and the phone let go of it). It re-reads inside the
-// transaction (READ COMMITTED: the colliding row is committed, or the INSERT
-// would have waited for it). Not found in this visita →
+// transaction (READ COMMITTED). The colliding row is NOT always committed:
+// in a deadlock over crossed order (V1{P,Q}, V2{Q,P}) Firebird reports to the
+// victim, after ~10 s, a PK violation against a row the other transaction has
+// not committed (E-VIS-052, measured on FB 5.0.3). That is harmless here: the
+// re-read does not see it in this visita and the victim gets 422 with the
+// request in custody. Not found in this visita →
 // domain.ErrImagenIDDeOtraVisita; any other read error is returned as is.
 // Both are errors of fn: the transaction rolls back for certain and this
 // attempt's blobs are cleaned as usual (E-VIS-030 only keeps them after a
