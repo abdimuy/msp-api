@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -67,6 +68,11 @@ const (
 	commitNormal  modoCommit = iota
 	commitFallido            // revierte y devuelve error
 	commitAmbiguo            // confirma y devuelve error (la red a Firebird se cae tras el COMMIT)
+	// commitTardio devuelve error SIN que las filas se vean todavía, y las
+	// confirma cuando el servidor termina la petición: el COMMIT que llega
+	// 2 s tarde que MIDIÓ la compuerta antes de E-VIS-030. Solo forzado
+	// ("commit_ambiguo:tardio"), para no cambiar el sorteo de las semillas.
+	commitTardio
 )
 
 // txFalsa son las escrituras sin confirmar de una transacción.
@@ -113,7 +119,10 @@ func nuevaBaseFalsa() *baseFalsa {
 
 var (
 	errCommitFallido = errors.New("sim: commit fallido")
-	errCommitAmbiguo = errors.New("sim: commit ambiguo (confirmó, pero el cliente recibió error)")
+	// errCommitAmbiguo tiene la forma que MIDIÓ la compuerta en Firebird real
+	// (`firebird: commit: EOF`, Is(io.EOF)=true): así la simulación también
+	// mata a quien trate un EOF del commit como error de fn (E-VIS-030).
+	errCommitAmbiguo = fmt.Errorf("sim: commit ambiguo (confirmó, pero el cliente recibió error): %w", io.EOF)
 	errFKVisita      = errors.New("sim: FK_MSP_VISITAS_IMG_VISITA, la visita no existe")
 )
 
@@ -147,6 +156,9 @@ func (b *baseFalsa) RunInTx(ctx context.Context, fn func(context.Context) error)
 	switch modo {
 	case commitFallido:
 		return errCommitFallido
+	case commitTardio:
+		p.tardia = tx // lo aplica aplicarTardia al terminar la petición
+		return errCommitAmbiguo
 	case commitNormal, commitAmbiguo:
 	}
 	b.mu.Lock()
@@ -158,10 +170,31 @@ func (b *baseFalsa) RunInTx(ctx context.Context, fn func(context.Context) error)
 	if p != nil && p.alConfirmar != nil {
 		p.alConfirmar()
 	}
+	if p != nil {
+		if err := p.punto(ctx, puntoTrasCommit); err != nil {
+			return err
+		}
+	}
 	if modo == commitAmbiguo {
 		return errCommitAmbiguo
 	}
 	return nil
+}
+
+// aplicarTardia confirma la transacción de p que devolvió error con
+// commitTardio: las filas aparecen DESPUÉS de que el servicio respondió (y de
+// que corrió su limpieza). E-VIS-030.
+func (b *baseFalsa) aplicarTardia(p *peticionSim) {
+	if p == nil || p.tardia == nil {
+		return
+	}
+	b.mu.Lock()
+	maps.Copy(b.visitas, p.tardia.visitas)
+	for _, f := range p.tardia.imagenes {
+		b.imagenes[f.id] = f
+	}
+	b.mu.Unlock()
+	p.tardia = nil
 }
 
 // candado toma la PK k para la petición dueña de ctx, esperando si otra

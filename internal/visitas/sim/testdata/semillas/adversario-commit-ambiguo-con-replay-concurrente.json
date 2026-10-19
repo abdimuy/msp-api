@@ -1,0 +1,31 @@
+{
+  "nombre": "adversario-commit-ambiguo-con-replay-concurrente",
+  "por": "E-VIS-030 (agente adversario, Tarea 19), ya verde. A sube la visita con su foto; Firebird confirma, pero la llamada de commit de A no regresa. El teléfono reintenta: B ve la fila y la foto con archivo, hace replay puro, el GET lista la foto y el teléfono confirma, estampa y borra su archivo local. Después el commit de A regresa con error. Antes de T4b su cleanupBlobs borraba la clave que la fila confirmada nombra (I3-foto, pérdida permanente). Con T4b (E-VIS-027) y la regla de E-VIS-030 (con error de commit no se borra ningún archivo) la foto se queda en el servidor.",
+  "semilla": 3030,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "retener:tras_commit:sigue",
+        "commit_ambiguo"
+      ]
+    },
+    {
+      "accion": "reintentar_retenida"
+    },
+    {
+      "accion": "liberar",
+      "si": true
+    }
+  ],
+  "exige": [
+    "falla retener:tras_commit",
+    "falla commit_ambiguo",
+    "marca_confirmada estampadas=",
+    "retenida_resuelta sigue=1"
+  ]
+}

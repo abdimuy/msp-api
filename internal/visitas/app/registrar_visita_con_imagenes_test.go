@@ -65,9 +65,13 @@ func (r *fakeImagenesRepo) InsertImagen(_ context.Context, visitaID uuid.UUID, i
 	if r.insertErr != nil {
 		return r.insertErr
 	}
-	for _, existing := range r.porVisita[visitaID] {
-		if existing.ID() == img.ID() {
-			return domain.ErrImagenYaExiste
+	// La PK de MSP_VISITAS_IMAGENES es ID sola (000063): el choque es contra
+	// la foto de CUALQUIER visita, no solo de esta (E-VIS-051).
+	for _, fotos := range r.porVisita {
+		for _, existing := range fotos {
+			if existing.ID() == img.ID() {
+				return domain.ErrImagenYaExiste
+			}
 		}
 	}
 	r.porVisita[visitaID] = append(r.porVisita[visitaID], img)
@@ -193,21 +197,69 @@ func (s *fakeStorage) keys() []string { return slices.Sorted(maps.Keys(s.blobs))
 
 var errNotFoundBlob = errors.New("fake storage: blob not found")
 
-// fakeTxRunner runs the closure in-process. commits/rollbacks counts let a
-// test prove the transaction was actually entered.
+// fakeTxRunner runs the closure in-process with a REAL rollback over the
+// in-memory repos: whatever the closure wrote is undone when the
+// transaction does not commit (the closure failed, or failAfterFn makes the
+// commit fail). calls lets a test prove the transaction was entered.
+//
+// ambiguo models the commit whose outcome the client never learned
+// (E-VIS-027): with failAfterFn set, the rows STAY — the COMMIT did land —
+// and the error still comes back.
 type fakeTxRunner struct {
 	calls int
 	// failAfterFn, when set, returns this error after fn succeeds — the shape
 	// of a commit that fails, which is the nastiest rollback case.
 	failAfterFn error
+	ambiguo     bool
+	// antesDeVolver, when set, runs right before RunInTx returns a commit
+	// error — the moment after which the service re-reads.
+	antesDeVolver func()
+	// tardio models the late COMMIT the gate MEASURED on Firebird (E-VIS-030):
+	// with failAfterFn set, the rows are NOT visible when the error comes back
+	// (a re-read sees them absent) and land afterwards, when the test calls
+	// aterrizar.
+	tardio    bool
+	aterrizar func()
+
+	repo    *fakeVisitasRepo
+	imgRepo *fakeImagenesRepo
 }
 
 func (r *fakeTxRunner) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	r.calls++
+	restaurar := r.instantanea()
 	if err := fn(ctx); err != nil {
+		restaurar()
 		return err
 	}
+	if r.failAfterFn != nil && r.tardio {
+		r.aterrizar = r.instantanea() // the committed state, re-applied later
+		restaurar()
+	}
+	if r.failAfterFn != nil && !r.ambiguo && !r.tardio {
+		restaurar()
+	}
+	if r.failAfterFn != nil && r.antesDeVolver != nil {
+		r.antesDeVolver()
+	}
 	return r.failAfterFn
+}
+
+// instantanea copies the repos' state and returns the function that puts it
+// back — the rollback of a transaction that did not commit.
+func (r *fakeTxRunner) instantanea() func() {
+	if r.repo == nil || r.imgRepo == nil {
+		return func() {}
+	}
+	visitas := maps.Clone(r.repo.byID)
+	imagenes := make(map[uuid.UUID][]*domain.Imagen, len(r.imgRepo.porVisita))
+	for k, v := range r.imgRepo.porVisita {
+		imagenes[k] = slices.Clone(v)
+	}
+	return func() {
+		r.repo.byID = visitas
+		r.imgRepo.porVisita = imagenes
+	}
 }
 
 // ─── Builders ──────────────────────────────────────────────────────────────
@@ -225,7 +277,7 @@ func newImagenesFixture(t *testing.T) imagenesFixture {
 	repo := newFakeVisitasRepo()
 	imgRepo := newFakeImagenesRepo()
 	store := newFakeStorage()
-	tx := &fakeTxRunner{}
+	tx := &fakeTxRunner{repo: repo, imgRepo: imgRepo}
 	svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx))
 	return imagenesFixture{svc: svc, repo: repo, imgRepo: imgRepo, store: store, tx: tx}
 }
@@ -685,19 +737,28 @@ func TestRegistrarVisitaConImagenes_FalloAlInsertarLaImagenLimpiaLosBlobs(t *tes
 	assert.Empty(t, f.store.keys())
 }
 
-func TestRegistrarVisitaConImagenes_FalloAlHacerCommitLimpiaLosBlobs(t *testing.T) {
+func TestRegistrarVisitaConImagenes_EVIS030_FalloAlHacerCommitConservaLosBlobs(t *testing.T) {
 	t.Parallel()
 
-	// The nastiest case: every step inside the closure succeeded and the
-	// COMMIT itself failed. The rows are gone; the blobs must go too.
+	// Every step inside the closure succeeded and the COMMIT itself failed —
+	// here it rolled back for real, but the service cannot know that: the
+	// gate MEASURED a COMMIT that landed and still returned an error, and one
+	// that landed 2 s later (E-VIS-030). So nothing is deleted: the blob stays
+	// as a possible orphan, logged, instead of risking a committed row without
+	// its file. Before E-VIS-030 (and before T4b) this test asserted the blob
+	// was gone.
 	f := newImagenesFixture(t)
 	f.tx.failAfterFn = errBoom
-	id := uuid.New()
+	id, imgID := uuid.New(), uuid.New()
+	clave := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
 
 	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
-		[]app.ImagenUploadInput{upload(id, uuid.New(), "A")}, uuid.New())
+		[]app.ImagenUploadInput{upload(id, imgID, "A", conClave(clave))}, uuid.New())
 	require.ErrorIs(t, err, errBoom)
-	assert.Empty(t, f.store.keys())
+	assert.Empty(t, f.repo.byID, "the rollback removed the visita")
+	assert.Equal(t, 0, f.imgRepo.count(id), "and the imagen row")
+	assert.Equal(t, []string{clave}, f.store.keys(), "E-VIS-030: con error de commit el blob se conserva")
+	assert.Equal(t, 0, f.store.deleteCalls)
 }
 
 func TestRegistrarVisitaConImagenes_FalloDeLaLecturaPreviaNoEscribeNada(t *testing.T) {
@@ -1047,7 +1108,12 @@ func TestRegistrarVisitaConImagenes_EVIS004_ReparacionConTxFallidaSoloBorraLoSuy
 	_, err = f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
 		[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(mia)), upload(id, otra, "OTRA", conClave(claveDeIntento(id, otra, "bbbbbbbbbbbbbbbb")))}, by)
 	require.ErrorIs(t, err, errBoom)
-	assert.Equal(t, []string{mia}, f.store.deletedKeys[borradasAntes:], "solo la clave que este intento escribió")
+	assert.Equal(t, vieja, f.imgRepo.porVisita[id][0].Storage().Key(), "la reversión deja la fila en su clave vieja")
+	// E-VIS-030: el error vino del COMMIT, así que no se borra ni siquiera la
+	// clave de este intento (antes: []string{mia}).
+	assert.Empty(t, f.store.deletedKeys[borradasAntes:], "E-VIS-030: con error de commit ningún Delete")
+	_, sigueMia := f.store.blobs[mia]
+	assert.True(t, sigueMia, "E-VIS-030: la clave de este intento se conserva")
 	_, sigue := f.store.blobs[deOtra]
 	assert.True(t, sigue, "el archivo de la otra foto no se toca")
 }
@@ -1147,4 +1213,193 @@ func (r *fakeImagenesRepo) ListImagenesDeVisitas(ctx context.Context, ids []uuid
 		}
 	}
 	return out, nil
+}
+
+// ─── E-VIS-027: commit ambiguo (medición, sin arreglo) ─────────────────────
+
+// evis027Tx runs the closure and then answers like a commit whose outcome
+// the client never learned:
+//   - ambiguo: the rows stay (the COMMIT did land) and an error comes back;
+//   - revertido: the rows written by the closure are removed (a real
+//     rollback) and an error comes back;
+//   - confirmado: the rows stay and no error.
+//
+// The in-memory repos have no transactions, so "revertido" undoes by hand
+// exactly what the closure added for visitaID.
+type evis027Tx struct {
+	modo     string
+	visitaID uuid.UUID
+	repo     *fakeVisitasRepo
+	imgRepo  *fakeImagenesRepo
+}
+
+var errCommitAmbiguo = errors.New("firebird: commit: conexión cortada antes de la respuesta")
+
+func (r *evis027Tx) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	_, visitaAntes := r.repo.byID[r.visitaID]
+	imgsAntes := len(r.imgRepo.porVisita[r.visitaID])
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	switch r.modo {
+	case "ambiguo":
+		return errCommitAmbiguo
+	case "revertido":
+		r.imgRepo.porVisita[r.visitaID] = r.imgRepo.porVisita[r.visitaID][:imgsAntes]
+		if !visitaAntes {
+			delete(r.repo.byID, r.visitaID)
+		}
+		return errCommitAmbiguo
+	default:
+		return nil
+	}
+}
+
+// TestRegistrarVisitaConImagenes_EVIS027_CommitAmbiguoNoBorraElArchivoDeLaFilaConfirmada
+// guarda el arreglo de E-VIS-027 en el servicio (medido antes del arreglo con
+// la fila "ambiguo" en false: el defecto). Un COMMIT que sí quedó en Firebird pero cuya
+// respuesta no llegó (conexión cortada, timeout del lado del cliente) vuelve
+// como error; la ruta de error (registrar_visita_con_imagenes.go:132-134)
+// llama a cleanupBlobs con todas las claves del intento, y una de ellas es la
+// que nombra la fila confirmada: la fila queda apuntando a un archivo que no
+// existe. Sin resguardo el reenvío lo repara (E-VIS-004); con resguardo el
+// teléfono suelta la visita y la foto se pierde.
+//
+// Con el arreglo (con error de COMMIT se relee antes de borrar y no se borra
+// una clave que una fila confirmada nombra) la fila "ambiguo" da true; revertir
+// el arreglo la pone roja. Controles en la misma prueba: "confirmado"
+// deja el archivo (la prueba sí lo ve cuando está). "revertido" lo borraba
+// sin dejar fila; desde E-VIS-030 un error de COMMIT nunca borra (no se
+// distingue un rollback real de un COMMIT tardío), así que también lo
+// conserva y queda como posible huérfano en el log.
+func TestRegistrarVisitaConImagenes_EVIS027_CommitAmbiguoNoBorraElArchivoDeLaFilaConfirmada(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		modo        string
+		wantErr     bool
+		wantFila    bool
+		wantArchivo bool // era false en "ambiguo" antes del arreglo: el defecto E-VIS-027
+	}{
+		{"confirmado", false, true, true},
+		{"revertido", true, false, true}, // E-VIS-030: con error de commit no se borra (antes false)
+		{"ambiguo", true, true, true},
+	} {
+		t.Run(tc.modo, func(t *testing.T) {
+			t.Parallel()
+
+			repo := newFakeVisitasRepo()
+			imgRepo := newFakeImagenesRepo()
+			store := newFakeStorage()
+			id, imgID := uuid.New(), uuid.New()
+			tx := &evis027Tx{modo: tc.modo, visitaID: id, repo: repo, imgRepo: imgRepo}
+			svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx))
+			clave := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
+
+			_, err := svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+				[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(clave))}, uuid.New())
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+
+			fila := imgRepo.count(id) == 1
+			_, archivo := store.blobs[clave]
+			t.Logf("E-VIS-027 modo=%s err=%v fila=%v archivo=%v borradas=%v", tc.modo, err, fila, archivo, store.deletedKeys)
+			require.Equal(t, tc.wantFila, fila)
+			if fila {
+				require.Equal(t, clave, imgRepo.porVisita[id][0].Storage().Key(), "la fila nombra la clave del intento")
+			}
+			assert.Equal(t, tc.wantArchivo, archivo, "E-VIS-027: ¿sigue el archivo de la fila?")
+		})
+	}
+}
+
+// E-VIS-027 (f): con error de fn —Firebird caído: falla el INSERT y también
+// cualquier lectura posterior— la transacción se revirtió con certeza y la
+// limpieza borra sin releer. Si releyera, la relectura fallaría, se
+// conservaría todo "por si acaso" y cada reintento durante la caída dejaría
+// un huérfano (no hay conserje de visitas).
+func TestRegistrarVisitaConImagenes_EVIS027_FalloDeFnConFirebirdCaidoNoDejaHuerfanos(t *testing.T) {
+	t.Parallel()
+
+	repo := newFakeVisitasRepo()
+	imgRepo := newFakeImagenesRepo()
+	store := newFakeStorage()
+	tx := &evis004Tx{}
+	svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx))
+	id := uuid.New()
+	tx.antes = func(context.Context) error {
+		// Firebird se cae después de la lectura previa y del Store.
+		repo.insertErr = errBoom
+		repo.findByIDErr = errBoom
+		imgRepo.findImagenErr = errBoom
+		imgRepo.listErr = errBoom
+		return nil
+	}
+
+	_, err := svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, uuid.New(), "A", conClave(claveDeIntento(id, uuid.New(), "aaaaaaaaaaaaaaaa")))}, uuid.New())
+	require.ErrorIs(t, err, errBoom)
+	assert.Equal(t, 1, store.storeCalls, "el blob sí llegó al disco")
+	assert.Empty(t, store.keys(), "E-VIS-027: con error de fn no queda huérfano")
+}
+
+// E-VIS-027: con error de COMMIT y la relectura también fallando no se sabe
+// si la fila quedó: no se borra nada (ante la duda, conservar).
+func TestRegistrarVisitaConImagenes_EVIS027_CommitInciertoConRelecturaFallidaNoBorra(t *testing.T) {
+	t.Parallel()
+
+	for _, nueva := range []bool{true, false} {
+		t.Run(map[bool]string{true: "visita nueva", false: "visita existente"}[nueva], func(t *testing.T) {
+			t.Parallel()
+			f := newImagenesFixture(t)
+			id, by := uuid.New(), uuid.New()
+			if !nueva {
+				_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+					[]app.ImagenUploadInput{upload(id, uuid.New(), "PREVIA", conClave(claveDeIntento(id, uuid.New(), "0000000000000000")))}, by)
+				require.NoError(t, err)
+			}
+			f.tx.failAfterFn = errCommitAmbiguo
+			f.tx.ambiguo = true
+			imgID := uuid.New()
+			mia := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
+			// La relectura (después de la tx) falla; la lectura previa no.
+			f.tx.antesDeVolver = func() {
+				f.repo.findByIDErr = errBoom
+				f.imgRepo.findImagenErr = errBoom
+			}
+			deletesAntes := f.store.deleteCalls
+
+			_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+				[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(mia))}, by)
+			require.ErrorIs(t, err, errCommitAmbiguo)
+			_, sigue := f.store.blobs[mia]
+			assert.True(t, sigue, "E-VIS-027: sin relectura no se borra")
+			assert.Equal(t, deletesAntes, f.store.deleteCalls)
+		})
+	}
+}
+
+// E-VIS-027: con error de COMMIT en una visita que ya existía, la relectura no
+// encuentra la fila de la foto nueva. Puede ser un rollback real o un COMMIT
+// todavía no visible: es "no sé" y no se borra (queda huérfano en el peor caso).
+func TestRegistrarVisitaConImagenes_EVIS027_CommitInciertoSinFilaVisibleNoBorra(t *testing.T) {
+	t.Parallel()
+
+	f := newImagenesFixture(t)
+	id, by := uuid.New(), uuid.New()
+	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, uuid.New(), "PREVIA", conClave(claveDeIntento(id, uuid.New(), "0000000000000000")))}, by)
+	require.NoError(t, err)
+	f.tx.failAfterFn = errCommitAmbiguo // revierte: la fila nueva no queda
+	imgID := uuid.New()
+	mia := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
+
+	_, err = f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(mia))}, by)
+	require.ErrorIs(t, err, errCommitAmbiguo)
+	_, sigue := f.store.blobs[mia]
+	assert.True(t, sigue, "E-VIS-027: relectura vacía en un intento que insertó es \"no sé\"")
 }

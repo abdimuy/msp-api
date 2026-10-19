@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,4 +150,81 @@ func TestVisitasStorageAdapter_EVIS004_SidecarFallidoBorraElBlobQueYaEstabaEnLaC
 				"E-VIS-004: ¿sigue el archivo al que apunta la fila confirmada?")
 		})
 	}
+}
+
+// lectorQueFalla entrega n bytes y luego falla: el disco que se llena (o la
+// red que se corta) a mitad de una foto.
+type lectorQueFalla struct{ n int }
+
+func (l *lectorQueFalla) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		return 0, errors.New("T19r2: no queda espacio en el dispositivo")
+	}
+	k := min(len(p), l.n)
+	for i := range k {
+		p[i] = 'x'
+	}
+	l.n -= k
+	return k, nil
+}
+
+// archivosBajo lista todo lo que hay bajo dir (archivos, no directorios).
+func archivosBajo(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	require.NoError(t, filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			out = append(out, p)
+		}
+		return nil
+	}))
+	return out
+}
+
+// TestVisitasStorageAdapter_T19R2_EscrituraCortadaNoDejaNadaEnLaClave: segunda
+// ronda del adversario sobre E-VIS-030. Si la copia del cuerpo falla a mitad
+// (disco lleno) o el rename final falla, el Store del proveedor de producción
+// devuelve error, no deja archivo en la clave ni temporal .upload-* a la
+// vista, y Exists responde false: el servicio nunca adjunta una foto
+// truncada. Control positivo: la misma clave con un cuerpo sano sí queda.
+func TestVisitasStorageAdapter_T19R2_EscrituraCortadaNoDejaNadaEnLaClave(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("control: cuerpo sano", func(t *testing.T) {
+		t.Parallel()
+		a, dir := visitasExistsAdapter(t)
+		require.NoError(t, a.Store(ctx, visitasExistsKey, "image/jpeg", 4, strings.NewReader("jpeg")))
+		ok, err := a.Exists(ctx, visitasExistsKey)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Len(t, archivosBajo(t, dir), 2, "blob y .meta")
+	})
+
+	t.Run("la copia falla a mitad", func(t *testing.T) {
+		t.Parallel()
+		a, dir := visitasExistsAdapter(t)
+		err := a.Store(ctx, visitasExistsKey, "image/jpeg", 1<<20, &lectorQueFalla{n: 70_000})
+		require.Error(t, err)
+		ok, err := a.Exists(ctx, visitasExistsKey)
+		require.NoError(t, err)
+		assert.False(t, ok, "ninguna foto truncada en la clave")
+		assert.Empty(t, archivosBajo(t, dir), "ni temporal .upload-* ni .meta")
+	})
+
+	t.Run("el rename falla", func(t *testing.T) {
+		t.Parallel()
+		a, dir := visitasExistsAdapter(t)
+		target := filepath.Join(dir, filepath.FromSlash(visitasExistsKey))
+		require.NoError(t, os.MkdirAll(filepath.Join(target, "ocupa"), 0o700)) // directorio no vacío en la ruta
+		err := a.Store(ctx, visitasExistsKey, "image/jpeg", 4, strings.NewReader("jpeg"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage_rename_failed")
+		for _, p := range archivosBajo(t, dir) {
+			assert.NotContains(t, filepath.Base(p), ".upload-", "el temporal se borra")
+		}
+	})
 }

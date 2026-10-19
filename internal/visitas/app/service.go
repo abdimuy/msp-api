@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 	"github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
@@ -38,6 +39,10 @@ type Service struct {
 	tx       TxRunner
 	bus      *eventbus.Bus
 	log      *slog.Logger
+
+	// conservados counts the blobs kept after an uncertain COMMIT
+	// (E-VIS-030); see BlobsConservadosPorCommitIncierto.
+	conservados atomic.Int64
 }
 
 // Option customizes a Service at construction time.
@@ -108,12 +113,42 @@ func NewService(repo outbound.VisitasRepo, clock outbound.Clock, opts ...Option)
 // runInTx executes fn inside a transaction when a TxRunner is wired, and
 // inline otherwise. The inline fallback exists for tests and for the
 // no-photos path, which needs no transaction at all.
+//
+// It tells apart the two ways a transaction can fail (E-VIS-027). When fn
+// itself fails, the transaction was rolled back for certain and the error is
+// returned as is. When fn succeeded but RunInTx still failed, the only step
+// left was the COMMIT, and its outcome is unknown to us — it may have landed
+// in Firebird with the answer lost on the way back — so the error comes
+// wrapped in *commitInciertoError. The wrapper is detected here, by the
+// service, instead of reading the "firebird: commit" text of the platform
+// error (internal/platform/firebird is fenced off by the isolation guard).
 func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) error {
 	if s.tx == nil {
 		return fn(ctx)
 	}
-	return s.tx.RunInTx(ctx, fn)
+	fnOK := false
+	err := s.tx.RunInTx(ctx, func(ctx context.Context) error {
+		fnOK = false
+		if err := fn(ctx); err != nil {
+			return err
+		}
+		fnOK = true
+		return nil
+	})
+	if err != nil && fnOK {
+		return &commitInciertoError{err: err}
+	}
+	return err
 }
+
+// commitInciertoError marks an error returned AFTER the transaction's closure
+// succeeded: the COMMIT failed or its answer was lost, so whether the rows
+// are in Firebird is unknown (E-VIS-027). It unwraps to the original error, so
+// errors.Is and apperror mapping are unchanged for every caller.
+type commitInciertoError struct{ err error }
+
+func (e *commitInciertoError) Error() string { return e.err.Error() }
+func (e *commitInciertoError) Unwrap() error { return e.err }
 
 // anunciarVisitaConfirmada publishes the payload-free wakeup that the visitas
 // SSE stream turns into an `event: visitas_confirmadas` for connected phones.
@@ -145,3 +180,13 @@ func (s *Service) anunciarVisitaConfirmada() {
 // on infra (depguard's app-no-infra rule); TestTopicoDePublicacionCoincideConElDelStream
 // in the infra package pins the two together so they cannot drift.
 const eventbusTopicVisitasConfirmadas = "visitas_confirmadas"
+
+// BlobsConservadosPorCommitIncierto reports how many blobs this process kept
+// on disk because their transaction's COMMIT returned an error (E-VIS-030).
+// Each one is a POSSIBLE orphan: its row may or may not have landed. The same
+// running count goes out as conservados_total on every
+// visitas.blob_conservado_commit_incierto WARN, which is where it can actually
+// be read — the server exports no metrics.
+func (s *Service) BlobsConservadosPorCommitIncierto() int {
+	return int(s.conservados.Load())
+}
