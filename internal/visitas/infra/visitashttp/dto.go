@@ -270,7 +270,7 @@ type VisitasExistentesPorIDsInput struct {
 // same []string as before — serialized byte for byte as before, pinned by
 // TestHTTP_ByIDs_SinDetalleIgualAHoy_EVIS048 — and with detalle=1 a
 // []VisitaExistenteDTO. Huma cannot infer a schema for `any`, so
-// describeByIDsResponse (routes.go) publishes the oneOf of the two shapes.
+// describeByIDsResponse (routes.go) publishes the anyOf of the two shapes.
 type VisitasExistentesPorIDsOutput struct {
 	Body any
 }

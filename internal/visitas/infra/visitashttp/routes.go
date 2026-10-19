@@ -172,9 +172,9 @@ func describeCrearVisitaBody(api huma.API) {
 
 // describeByIDsResponse publishes the two shapes of GET /visitas/by-ids
 // (spec §5.2.4). The output Body is `any` (see VisitasExistentesPorIDsOutput),
-// for which Huma infers an empty schema; this replaces it with the oneOf the
+// for which Huma infers an empty schema; this replaces it with the anyOf the
 // route actually answers: the bare array of ids without detalle, and the
-// array of VisitaExistenteDTO with detalle=1. The object schema is generated
+// array of VisitaExistenteDTO with detalle=1, as an anyOf. The object schema is generated
 // from the Go struct, so the contract follows the code.
 func describeByIDsResponse(api huma.API) {
 	spec := api.OpenAPI()
@@ -193,8 +193,11 @@ func describeByIDsResponse(api huma.API) {
 	conDetalle := registry.Schema(reflect.TypeOf([]VisitaExistenteDTO{}), true, "VisitaExistenteDTO")
 	ok.Description = "Sin detalle: arreglo de los ids que el servidor tiene (contrato de siempre). " +
 		"Con detalle=1: arreglo de objetos con los bloques de compromiso e imagen_ids."
+	// anyOf, not oneOf: an empty array `[]` is valid for BOTH shapes, and
+	// oneOf demands exactly one match, so it would declare the most common
+	// answer of this route invalid (TestOpenAPI_ByIDs_RespuestasRealesValidanContraElEsquema).
 	ok.Content[mediaTypeJSON].Schema = &huma.Schema{
-		OneOf: []*huma.Schema{
+		AnyOf: []*huma.Schema{
 			{Type: "array", Items: &huma.Schema{Type: "string", Format: "uuid"}},
 			conDetalle,
 		},

@@ -344,11 +344,11 @@ func TestOpenAPI_ContratoV3(t *testing.T) {
 	require.NotNil(t, ok)
 	s := ok.Content["application/json"].Schema
 	require.NotNil(t, s)
-	require.Len(t, s.OneOf, 2, "dos formas: arreglo de ids y arreglo de objetos")
-	assert.Equal(t, "array", s.OneOf[0].Type)
-	assert.Equal(t, "string", s.OneOf[0].Items.Type)
-	assert.Equal(t, "array", s.OneOf[1].Type)
-	assert.NotEmpty(t, s.OneOf[1].Items.Ref)
+	require.Len(t, s.AnyOf, 2, "dos formas: arreglo de ids y arreglo de objetos")
+	assert.Equal(t, "array", s.AnyOf[0].Type)
+	assert.Equal(t, "string", s.AnyOf[0].Items.Type)
+	assert.Equal(t, "array", s.AnyOf[1].Type)
+	assert.NotEmpty(t, s.AnyOf[1].Items.Ref)
 	assert.NotNil(t, spec.Components.Schemas.Map()["VisitaExistenteDTO"])
 
 	// Serializa sin error (lo que sirve /openapi.json).
