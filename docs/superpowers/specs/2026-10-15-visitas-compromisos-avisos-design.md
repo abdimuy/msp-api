@@ -616,6 +616,10 @@ Respuesta de sync: `{items, cursor, after_id, has_more, sync_epoch, server_now}`
 (string). Página vacía devuelve el **cursor recibido** y `after_id = null` = "sin posición nueva"
 (`COBRANZA-SYNC.md:61-73`).
 
+> **DECISIÓN DEL DUEÑO 2026-10-19 (opción A, definitiva):** la `NOTA` de la visita **no** viaja en la
+> bajada por zona (sync, ids, by-ids, digest) ni la agenda la usa. Ya no es provisional (E-VIS-066,
+> adenda). Revertirla exige subir el epoch `visitas`.
+
 #### 5.4.2 Predicado único
 
 ```sql

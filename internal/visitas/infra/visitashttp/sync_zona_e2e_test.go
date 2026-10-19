@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -640,6 +641,19 @@ func TestE2E_SyncVisitas_ByIDsAceptaCienIDs(t *testing.T) {
 	})
 }
 
+// cuerpoCrudo devuelve el cuerpo JSON serializado, tal como lo lee el teléfono.
+func (b *bajadaE2E) cuerpoCrudo(ruta string, params url.Values) string {
+	b.t.Helper()
+	u := "/v2/visitas/sync/zona/" + strconv.Itoa(b.zona) + ruta
+	if len(params) > 0 {
+		u += "?" + params.Encode()
+	}
+	rec := httptest.NewRecorder()
+	b.router.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, u, nil))
+	require.Equal(b.t, http.StatusOK, rec.Code, rec.Body.String())
+	return rec.Body.String()
+}
+
 // clavesDeItems devuelve, por item, las claves JSON crudas de la respuesta.
 func (b *bajadaE2E) clavesDeItems(ruta string, params url.Values) []map[string]json.RawMessage {
 	b.t.Helper()
@@ -697,5 +711,66 @@ func TestE2E_SyncVisitas_LaNotaNoViaja(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, filas, 1)
 		assert.Empty(t, filas[0].Visita.Nota(), "by-ids no lee NOTA")
+	})
+}
+
+// TestE2E_BajadaVisitas_NotaNuncaViaja_DecisionDuenio20261019 guarda la
+// DECISIÓN DEL DUEÑO 2026-10-19 (opción A, definitiva; E-VIS-066, adenda): la
+// nota libre de la visita no viaja en la bajada por zona. Más estricta que
+// LaNotaNoViaja: (1) el DTO por reflexión no tiene ningún campo cuya clave
+// JSON parezca una nota; (2) las claves de cada item son exactamente el
+// conjunto permitido (una clave nueva, sea "nota" o "observacion", falla);
+// (3) el texto sembrado de la nota no aparece en el cuerpo serializado de
+// ningún canal (sync, ids, by-ids, digest).
+//
+//nolint:paralleltest // serial: comparte el pool con las demás de solo-reversión.
+func TestE2E_BajadaVisitas_NotaNuncaViaja_DecisionDuenio20261019(t *testing.T) {
+	// (1) el DTO, sin base de datos.
+	tp := reflect.TypeOf(visitashttp.VisitaZonaDTO{})
+	for i := range tp.NumField() {
+		clave := strings.Split(tp.Field(i).Tag.Get("json"), ",")[0]
+		for _, sospechosa := range []string{"nota", "observ", "comentario", "texto"} {
+			assert.NotContains(t, strings.ToLower(clave), sospechosa, "VisitaZonaDTO.%s", tp.Field(i).Name)
+		}
+		assert.NotContains(t, strings.ToLower(tp.Field(i).Name), "nota", "campo %s", tp.Field(i).Name)
+	}
+
+	visitasE2ERequireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		b := nuevaBajadaE2E(ctx, t, pool, time.Now().UTC().Truncate(time.Second))
+		id := uuid.NewString()
+		b.sembrar(filaVisita{id: id, zona: b.zona, fecha: b.desde.Add(time.Hour), updatedAt: ptrTiempo(b.upper.Add(-time.Minute)), compromiso: true})
+		var nota string
+		require.NoError(t, b.q.QueryRowContext(ctx, `SELECT NOTA FROM MSP_VISITAS WHERE ID = ?`, id).Scan(&nota))
+		require.Equal(t, "pasar el lunes", strings.TrimSpace(nota), "control positivo: la fila sí tiene nota")
+
+		permitidas := map[string]bool{
+			"id": true, "cliente_id": true, "cobrador_id": true, "cobrador": true, "forma_cobro_id": true,
+			"lat": true, "lng": true, "tipo_visita": true, "zona_cliente_id": true, "impte_docto_cc_id": true,
+			"fecha": true, "promesa_venta_id": true, "promesa_fecha": true, "promesa_monto_centavos": true,
+			"cita_fecha": true, "cita_hora": true, "updated_at": true,
+		}
+		for _, canal := range []struct {
+			ruta   string
+			params url.Values
+		}{
+			{"", url.Values{}},
+			{"/by-ids", url.Values{"ids": {id}}},
+			{"/ids", url.Values{}},
+			{"/digest", url.Values{}},
+		} {
+			cuerpo := b.cuerpoCrudo(canal.ruta, canal.params)
+			assert.NotContains(t, strings.ToLower(cuerpo), "pasar el lunes", "canal %q: el texto de la nota no viaja", canal.ruta)
+			assert.NotContains(t, strings.ToLower(cuerpo), `"nota"`, "canal %q: sin clave nota", canal.ruta)
+			if canal.ruta != "" && canal.ruta != "/by-ids" {
+				continue
+			}
+			items := b.clavesDeItems(canal.ruta, canal.params)
+			require.Len(t, items, 1, "canal %q", canal.ruta)
+			for clave := range items[0] {
+				assert.True(t, permitidas[clave], "canal %q: clave no permitida %q (¿una nota con otro nombre?)", canal.ruta, clave)
+			}
+		}
 	})
 }

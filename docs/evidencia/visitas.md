@@ -2766,6 +2766,19 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   (la entidad trae la nota) y al volver a poner `nota` en el DTO (la clave
   aparece en sync y by-ids). Si el dueño decide que sí viaje, se revierte este
   cambio y **hay que subir el epoch `visitas`** (cambia la proyección).
+- **Adenda 2026-10-19: DECISIÓN DEL DUEÑO, DEFINITIVA (opción A).** La nota
+  libre de la visita **no** viaja en la bajada por zona (sync, ids, by-ids ni
+  digest); deja de ser provisional (commit `ea49a8f`, "nota fuera"). Si algún
+  día se revierte hay que subir el epoch `visitas`. Lo guarda
+  `TestE2E_BajadaVisitas_NotaNuncaViaja_DecisionDuenio20261019`
+  (`internal/visitas/infra/visitashttp/sync_zona_e2e_test.go`), más estricta
+  que `TestE2E_SyncVisitas_LaNotaNoViaja`: el DTO por reflexión sin campo de
+  nota; las claves de cada item son un conjunto permitido (una nota con otro
+  nombre también falla); el texto sembrado no aparece en el cuerpo
+  serializado de los cuatro canales. MEDIDO en dev (transacción revertida,
+  2026-10-19), con control positivo (la fila sí tiene nota): verde en la
+  rama; rojo al meter la nota (repo lee `NOTA` + DTO `observacion`: falla por
+  clave y por texto; solo DTO con clave `nota`: falla) y verde al restaurar.
 - **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
   y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
 
