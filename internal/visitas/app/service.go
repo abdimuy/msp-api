@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 	"github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
@@ -38,6 +39,10 @@ type Service struct {
 	tx       TxRunner
 	bus      *eventbus.Bus
 	log      *slog.Logger
+
+	// conservados counts the blobs kept after an uncertain COMMIT
+	// (E-VIS-030); see BlobsConservadosPorCommitIncierto.
+	conservados atomic.Int64
 }
 
 // Option customizes a Service at construction time.
@@ -175,3 +180,13 @@ func (s *Service) anunciarVisitaConfirmada() {
 // on infra (depguard's app-no-infra rule); TestTopicoDePublicacionCoincideConElDelStream
 // in the infra package pins the two together so they cannot drift.
 const eventbusTopicVisitasConfirmadas = "visitas_confirmadas"
+
+// BlobsConservadosPorCommitIncierto reports how many blobs this process kept
+// on disk because their transaction's COMMIT returned an error (E-VIS-030).
+// Each one is a POSSIBLE orphan: its row may or may not have landed. The same
+// running count goes out as conservados_total on every
+// visitas.blob_conservado_commit_incierto WARN, which is where it can actually
+// be read — the server exports no metrics.
+func (s *Service) BlobsConservadosPorCommitIncierto() int {
+	return int(s.conservados.Load())
+}

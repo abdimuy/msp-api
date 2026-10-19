@@ -385,6 +385,9 @@ func (m *mundo) sortearServidor() FallasServidor {
 		f.Commit = commitFallido
 	case m.pasaFalla(CommitAmbiguo):
 		f.Commit = commitAmbiguo
+		if m.forzadas[CommitAmbiguo] == "tardio" {
+			f.Commit = commitTardio
+		}
 	}
 	f.BorrarTrasCommit = m.pasaFalla(ArchivoTrasCommit)
 	if m.pasaFalla(StoreFalla) {
@@ -480,6 +483,8 @@ func nombresServidor(f FallasServidor) []string {
 		out = append(out, CommitFallido.String())
 	case commitAmbiguo:
 		out = append(out, CommitAmbiguo.String())
+	case commitTardio:
+		out = append(out, CommitAmbiguo.String()+":tardio")
 	case commitNormal:
 	}
 	if f.BorrarTrasCommit {

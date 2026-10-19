@@ -51,8 +51,11 @@ var errVisitasImagenesNoConfigurado = apperror.NewInternal(
 // # Why the blobs are written before the transaction
 //
 // A Firebird transaction cannot enclose a filesystem write. So blobs go to
-// disk first and the transaction follows; if the transaction fails, every
-// blob this call wrote is deleted again.
+// disk first and the transaction follows. If the closure fails, the
+// transaction rolled back for certain and every blob this call wrote is
+// deleted again. If the COMMIT itself returns an error, nothing is deleted:
+// the rows may have landed, or may still land (E-VIS-030, measured); the
+// blobs stay and are logged as possible orphans.
 //
 // # Keys are per attempt (E-VIS-004)
 //
@@ -132,8 +135,9 @@ func (s *Service) RegistrarVisitaConImagenes(
 	if err != nil {
 		var incierto *commitInciertoError
 		if errors.As(err, &incierto) {
-			// E-VIS-027: the COMMIT may have landed. Only keys no row names go.
-			s.limpiarTrasCommitIncierto(ctx, in.ID, existing == nil, stored)
+			// E-VIS-027 / E-VIS-030: the COMMIT may have landed, now or
+			// seconds from now. Nothing is deleted; every key is logged.
+			s.conservarTrasCommitIncierto(ctx, in.ID, stored, err)
 		} else {
 			// fn failed: the transaction rolled back for certain.
 			s.cleanupBlobs(ctx, storedKeys)
@@ -291,59 +295,53 @@ func (s *Service) cleanupBlobs(ctx context.Context, keys []string) {
 	}
 }
 
-// limpiarTrasCommitIncierto is the cleanup of a transaction whose COMMIT
-// failed or whose answer was lost (E-VIS-027): the rows may be in Firebird,
-// and then deleting this attempt's blobs would leave a committed row pointing
-// at nothing. It re-reads OUTSIDE the failed transaction (detached context;
-// the transaction is no longer in ctx past persistVisitaConImagenes) and
-// deletes only what the re-read proves unreferenced:
+// conservarTrasCommitIncierto is what happens to this attempt's blobs when
+// the transaction's COMMIT returned an error (E-VIS-030): NOTHING is deleted.
+// Each key is logged as a possible orphan and counted.
 //
-//   - a NEW visita confirmed absent (FindByID → ErrVisitaNoEncontrada): the
-//     COMMIT did not land and every key of this attempt goes;
-//   - otherwise, per photo, through filaDeLaClave: only a row that exists and
-//     names a different key proves this key orphaned.
+// # Why not re-read and delete what is unreferenced (T4b, E-VIS-027)
 //
-// Everything else — a failed re-read, a photo row not found in a visita that
-// exists — is "don't know" and the file is kept: a leftover file costs disk,
-// a wrong delete loses a photo. There is no visitas janitor, so those
-// leftovers stay until one exists.
+// The gate before E-VIS-030 MEASURED, on disposable Firebird 4 and 5.0.3
+// (2026-10-19), that:
 //
-// RESIDUE, said out loud: a COMMIT still in flight when the re-read runs is
-// not visible under READ COMMITTED. A new visita then reads as absent and its
-// files are deleted although the rows land a moment later. What covers that
-// window is the repair on the retry (E-VIS-004: a row without its file counts
-// as pending) and, when the phone holds a captured intent, the blob in the
-// failed-intents tray.
+//   - a COMMIT can land and still come back as `firebird: commit: EOF`;
+//   - "COMMIT lost" and "COMMIT done" cannot be told apart from here;
+//   - a COMMIT that lands 2 s late is invisible to a re-read that runs right
+//     away: the new visita reads as absent, T4b deleted its files, and the
+//     rows appeared afterwards pointing at nothing. The repair-in-flight
+//     variant is the same window: the re-read still sees the OLD key, the
+//     new key reads as orphaned and is deleted, then the repair lands on it.
 //
-// The same residue has a REPAIR-IN-FLIGHT variant: the re-read still sees the
-// photo's row naming the OLD key, so this attempt's new file reads as an
-// orphan and is deleted; then the COMMIT lands and the row points at the key
-// just deleted. GET /v2/visitas/{id} does not list that photo (E-VIS-022,
-// imagen_ids requires the file) and the retry repairs it again (E-VIS-004).
-// When the phone let go because the intent was captured in the tray, recovery
-// depends on the office re-injecting it.
-func (s *Service) limpiarTrasCommitIncierto(
-	ctx context.Context, visitaID uuid.UUID, visitaNueva bool, stored []storedImagen,
+// No re-read can close that window, because no re-read can know how late a
+// COMMIT may still land. A kept file costs disk; a wrong delete loses a photo
+// the phone may already have let go of. So, only on this path, keep all.
+//
+// # What it leaves behind
+//
+// When the COMMIT really did not land, the files stay with no row naming
+// them. There is no visitas janitor; the only record is the WARN
+// visitas.blob_conservado_commit_incierto (visita_id, imagen_id, storage_key,
+// conservados_total, error) — one line per key — and
+// [Service.BlobsConservadosPorCommitIncierto]. A janitor, when one exists,
+// takes keys from there and deletes those that MSP_VISITAS_IMAGENES does not
+// name after a safe delay. An error from fn (the closure) does not come here:
+// that transaction rolled back for certain and cleanupBlobs deletes as before.
+//
+// The old key of a repaired row is not touched here either: it is only
+// swept after a successful COMMIT (borrarClavesSinReferencia).
+func (s *Service) conservarTrasCommitIncierto(
+	ctx context.Context, visitaID uuid.UUID, stored []storedImagen, commitErr error,
 ) {
 	ctx = context.WithoutCancel(ctx)
-	if visitaNueva {
-		_, err := s.repo.FindByID(ctx, visitaID)
-		switch {
-		case errors.Is(err, domain.ErrVisitaNoEncontrada):
-			keys := make([]string, 0, len(stored))
-			for _, p := range stored {
-				keys = append(keys, p.Storage.Key())
-			}
-			s.cleanupBlobs(ctx, keys)
-			return
-		case err != nil:
-			s.logger().WarnContext(ctx, "visitas.cleanup_no_verificado",
-				"visita_id", visitaID.String(), "error", err)
-			return
-		}
-	}
 	for _, p := range stored {
-		s.borrarSiOtraFilaLaReemplaza(ctx, visitaID, claveCandidata{imagenID: p.ImagenID, key: p.Storage.Key()})
+		total := s.conservados.Add(1)
+		s.logger().WarnContext(ctx, "visitas.blob_conservado_commit_incierto",
+			"evidencia", "E-VIS-030",
+			"visita_id", visitaID.String(),
+			"imagen_id", p.ImagenID.String(),
+			"storage_key", p.Storage.Key(),
+			"conservados_total", total,
+			"error", commitErr)
 	}
 }
 
@@ -359,9 +357,9 @@ const (
 	claveHuerfana
 )
 
-// filaDeLaClave is the ONE criterion for "does a row name this key?", shared
-// by the post-commit sweep and the uncertain-commit cleanup (E-VIS-004,
-// E-VIS-027). A key is orphaned only when the photo's own row exists and
+// filaDeLaClave is the ONE criterion for "does a row name this key?" used by
+// the post-commit sweep (E-VIS-004). Since E-VIS-030 it is NOT used after an
+// uncertain COMMIT: there nothing is deleted at all. A key is orphaned only when the photo's own row exists and
 // names a different key; keys embed the imagen id, which is the primary key,
 // so no other row can name it.
 func (s *Service) filaDeLaClave(ctx context.Context, visitaID uuid.UUID, c claveCandidata) (veredictoClave, error) {

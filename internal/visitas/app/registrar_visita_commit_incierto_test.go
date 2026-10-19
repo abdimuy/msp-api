@@ -1,0 +1,138 @@
+//nolint:misspell // visitas vocabulary is Spanish (imagen, descripcion) per project convention.
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/abdimuy/msp-api/internal/visitas/app"
+)
+
+// ─── E-VIS-030: con error de COMMIT no se borra ningún archivo ─────────────
+//
+// La compuerta antes de E-VIS-030 MIDIÓ en Firebird 4 y 5.0.3 (2026-10-19)
+// que un COMMIT puede quedar en la base y aun así devolver
+// `firebird: commit: EOF`, y que un COMMIT que llega 2 s tarde no lo ve la
+// relectura de T4b: la visita se lee ausente, T4b borra el archivo y la fila
+// aparece después sin él. No hay forma de distinguir "commit perdido" de
+// "commit hecho", así que con error de commit no se borra nada.
+
+// TestRegistrarVisitaConImagenes_EVIS030_CommitTardioNoBorraElArchivo: el
+// COMMIT devuelve error, la relectura no ve las filas y el COMMIT aterriza
+// después. El archivo que la fila nombra tiene que seguir en el disco. Con T4b
+// sola (relee y borra si la visita nueva no aparece, o si la fila de la foto
+// nombra otra clave) las dos variantes se ponen rojas.
+func TestRegistrarVisitaConImagenes_EVIS030_CommitTardioNoBorraElArchivo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("visita nueva", func(t *testing.T) {
+		t.Parallel()
+		f := newImagenesFixture(t)
+		id, imgID, by := uuid.New(), uuid.New(), uuid.New()
+		mia := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
+		f.tx.failAfterFn = errCommitAmbiguo
+		f.tx.tardio = true
+
+		_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+			[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(mia))}, by)
+		require.ErrorIs(t, err, errCommitAmbiguo)
+		require.NotNil(t, f.tx.aterrizar)
+		f.tx.aterrizar() // el COMMIT llega tarde
+
+		require.Equal(t, 1, f.imgRepo.count(id), "la fila aterrizó")
+		require.Equal(t, mia, f.imgRepo.porVisita[id][0].Storage().Key())
+		_, sigue := f.store.blobs[mia]
+		assert.True(t, sigue, "E-VIS-030: la fila confirmada conserva su archivo")
+		assert.Equal(t, 0, f.store.deleteCalls, "E-VIS-030: con error de commit ningún Delete")
+	})
+
+	t.Run("reparación en vuelo", func(t *testing.T) {
+		t.Parallel()
+		f := newImagenesFixture(t)
+		id, imgID, by := uuid.New(), uuid.New(), uuid.New()
+		vieja := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
+		_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+			[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(vieja))}, by)
+		require.NoError(t, err)
+		delete(f.store.blobs, vieja) // el archivo se perdió: el reenvío repara
+		f.tx.failAfterFn = errCommitAmbiguo
+		f.tx.tardio = true
+		deletesAntes := f.store.deleteCalls
+
+		nueva := claveDeIntento(id, imgID, "bbbbbbbbbbbbbbbb")
+		_, err = f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+			[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(nueva))}, by)
+		require.ErrorIs(t, err, errCommitAmbiguo)
+		require.NotNil(t, f.tx.aterrizar)
+		f.tx.aterrizar()
+
+		require.Equal(t, nueva, f.imgRepo.porVisita[id][0].Storage().Key(), "la reparación aterrizó")
+		_, sigue := f.store.blobs[nueva]
+		assert.True(t, sigue, "E-VIS-030: la clave nueva no se toma por huérfana")
+		assert.Equal(t, deletesAntes, f.store.deleteCalls, "E-VIS-030: con error de commit ningún Delete")
+	})
+}
+
+// TestRegistrarVisitaConImagenes_EVIS030_CommitInciertoAvisaCadaClaveConservada:
+// cada clave que se queda por un error de commit sale en un WARN estructurado
+// con la visita, la imagen, la clave y un contador acumulado del proceso. Es
+// la única medida de huérfanos que hay: no hay conserje de blobs de visitas
+// ni métricas de servidor.
+func TestRegistrarVisitaConImagenes_EVIS030_CommitInciertoAvisaCadaClaveConservada(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	repo := newFakeVisitasRepo()
+	imgRepo := newFakeImagenesRepo()
+	store := newFakeStorage()
+	tx := &fakeTxRunner{repo: repo, imgRepo: imgRepo, failAfterFn: errCommitAmbiguo}
+	svc := app.NewService(repo, &fakeClock{t: fixedNow}, app.WithImagenes(imgRepo, store, tx), app.WithLogger(logger))
+
+	id, a, b := uuid.New(), uuid.New(), uuid.New()
+	ka, kb := claveDeIntento(id, a, "aaaaaaaaaaaaaaaa"), claveDeIntento(id, b, "aaaaaaaaaaaaaaaa")
+	_, err := svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
+		[]app.ImagenUploadInput{upload(id, a, "A", conClave(ka)), upload(id, b, "B", conClave(kb))}, uuid.New())
+	require.ErrorIs(t, err, errCommitAmbiguo)
+
+	id2, c := uuid.New(), uuid.New()
+	kc := claveDeIntento(id2, c, "cccccccccccccccc")
+	_, err = svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id2),
+		[]app.ImagenUploadInput{upload(id2, c, "C", conClave(kc))}, uuid.New())
+	require.ErrorIs(t, err, errCommitAmbiguo)
+
+	type linea struct {
+		Msg       string  `json:"msg"`
+		VisitaID  string  `json:"visita_id"`
+		ImagenID  string  `json:"imagen_id"`
+		Clave     string  `json:"storage_key"`
+		Total     float64 `json:"conservados_total"`
+		Error     string  `json:"error"`
+		EvidenceI string  `json:"evidencia"`
+	}
+	var got []linea
+	for _, l := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var x linea
+		require.NoError(t, json.Unmarshal([]byte(l), &x), l)
+		if x.Msg == "visitas.blob_conservado_commit_incierto" {
+			got = append(got, x)
+		}
+	}
+	require.Len(t, got, 3, "E-VIS-030: un WARN por clave conservada\n%s", buf.String())
+	assert.Equal(t, []string{ka, kb, kc}, []string{got[0].Clave, got[1].Clave, got[2].Clave})
+	assert.Equal(t, []float64{1, 2, 3}, []float64{got[0].Total, got[1].Total, got[2].Total}, "contador acumulado")
+	assert.Equal(t, id.String(), got[0].VisitaID)
+	assert.Equal(t, a.String(), got[0].ImagenID)
+	assert.Equal(t, errCommitAmbiguo.Error(), got[0].Error)
+	assert.Equal(t, "E-VIS-030", got[0].EvidenceI)
+	assert.Equal(t, 3, svc.BlobsConservadosPorCommitIncierto(), "el contador también se lee del servicio")
+	assert.Equal(t, 0, store.deleteCalls)
+}

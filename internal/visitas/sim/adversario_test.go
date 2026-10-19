@@ -142,3 +142,27 @@ func TestSim_EVIS030_CommitAmbiguoConReplayConservaLaFoto(t *testing.T) {
 		t.Fatalf("E-VIS-030: el verificador final debía quedar verde: %v", err)
 	}
 }
+
+// TestSim_EVIS030_CommitTardioConservaElArchivo: el COMMIT devuelve error y
+// las filas aterrizan después de que el servicio respondió (ventana MEDIDA
+// por la compuerta antes de E-VIS-030). La fila tiene que quedar con su
+// archivo y el teléfono confirmar por el GET. Con T4b sola la relectura ve la
+// visita ausente y borra: fila sin archivo y la visita resguardada.
+func TestSim_EVIS030_CommitTardioConservaElArchivo(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundo(3034, [numFallas]float64{})
+	id := m.capturar(false, pesoNormal, 1, 0)
+	m.intentarUna(0, []string{CommitAmbiguo.String() + ":tardio"})
+	if err := m.verificar(); err != nil {
+		t.Fatal(err)
+	}
+	fila, fotos := m.srv.estadoDe(id)
+	v := m.tel.salida[id]
+	t.Logf("E-VIS-030 commit tardío: fila=%v fotosEnDisco=%d estado=%s", fila, len(fotos), v.estado())
+	if !fila || len(fotos) != 1 {
+		t.Fatalf("E-VIS-030: se esperaba la fila tardía CON su archivo; fila=%v fotos=%v", fila, fotos)
+	}
+	if v.estado() != "confirmada" {
+		t.Fatalf("E-VIS-030: se esperaba confirmada por el GET; estado=%s", v.estado())
+	}
+}

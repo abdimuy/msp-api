@@ -70,6 +70,9 @@ type peticionSim struct {
 	soltar   chan bool // true = sigue, false = se cancela (el cliente se fue)
 	hecha    chan struct{}
 
+	// tardia es la transacción de un commitTardio, pendiente de aplicar.
+	tardia *txFalsa
+
 	mu          sync.Mutex
 	stores      int
 	claves      []string
@@ -347,6 +350,9 @@ func (s *Servidor) servir(p *peticionSim, req Peticion, f FallasServidor) result
 	r.Header.Set("Idempotency-Key", req.VisitaID)
 	rec := httptest.NewRecorder()
 	s.h.ServeHTTP(rec, r)
+	if s.base != nil {
+		s.base.aplicarTardia(p) // E-VIS-030: el COMMIT tardío aterriza ahora
+	}
 	if rec.Code >= http.StatusBadRequest {
 		return s.capturar(req, f, rec.Code, rec.Body.Bytes())
 	}

@@ -67,6 +67,11 @@ const (
 	commitNormal  modoCommit = iota
 	commitFallido            // revierte y devuelve error
 	commitAmbiguo            // confirma y devuelve error (la red a Firebird se cae tras el COMMIT)
+	// commitTardio devuelve error SIN que las filas se vean todavía, y las
+	// confirma cuando el servidor termina la petición: el COMMIT que llega
+	// 2 s tarde que MIDIÓ la compuerta antes de E-VIS-030. Solo forzado
+	// ("commit_ambiguo:tardio"), para no cambiar el sorteo de las semillas.
+	commitTardio
 )
 
 // txFalsa son las escrituras sin confirmar de una transacción.
@@ -147,6 +152,9 @@ func (b *baseFalsa) RunInTx(ctx context.Context, fn func(context.Context) error)
 	switch modo {
 	case commitFallido:
 		return errCommitFallido
+	case commitTardio:
+		p.tardia = tx // lo aplica aplicarTardia al terminar la petición
+		return errCommitAmbiguo
 	case commitNormal, commitAmbiguo:
 	}
 	b.mu.Lock()
@@ -167,6 +175,22 @@ func (b *baseFalsa) RunInTx(ctx context.Context, fn func(context.Context) error)
 		return errCommitAmbiguo
 	}
 	return nil
+}
+
+// aplicarTardia confirma la transacción de p que devolvió error con
+// commitTardio: las filas aparecen DESPUÉS de que el servicio respondió (y de
+// que corrió su limpieza). E-VIS-030.
+func (b *baseFalsa) aplicarTardia(p *peticionSim) {
+	if p == nil || p.tardia == nil {
+		return
+	}
+	b.mu.Lock()
+	maps.Copy(b.visitas, p.tardia.visitas)
+	for _, f := range p.tardia.imagenes {
+		b.imagenes[f.id] = f
+	}
+	b.mu.Unlock()
+	p.tardia = nil
 }
 
 // candado toma la PK k para la petición dueña de ctx, esperando si otra

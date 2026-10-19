@@ -1,0 +1,10 @@
+{
+  "nombre": "commit-tardio-con-fotos",
+  "por": "E-VIS-030: el COMMIT devuelve error y las filas aparecen después de que el servicio respondió (la ventana de 2 s que MIDIÓ la compuerta en Firebird 4 y 5.0.3). Con T4b sola la relectura no ve la visita, borra el archivo y la fila aterriza sin él: el GET no lista la foto y la visita se resguarda. Con la regla de E-VIS-030 (con error de commit no se borra nada) el archivo se queda, el GET lo lista y el teléfono confirma.",
+  "semilla": 3034,
+  "acciones": [
+    {"accion": "capturar", "m": 1},
+    {"accion": "intentar", "fallas": ["commit_ambiguo:tardio"]}
+  ],
+  "exige": ["falla commit_ambiguo:tardio", "marca_confirmada estampadas="]
+}

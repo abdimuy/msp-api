@@ -210,6 +210,12 @@ type fakeTxRunner struct {
 	// antesDeVolver, when set, runs right before RunInTx returns a commit
 	// error — the moment after which the service re-reads.
 	antesDeVolver func()
+	// tardio models the late COMMIT the gate MEASURED on Firebird (E-VIS-030):
+	// with failAfterFn set, the rows are NOT visible when the error comes back
+	// (a re-read sees them absent) and land afterwards, when the test calls
+	// aterrizar.
+	tardio    bool
+	aterrizar func()
 
 	repo    *fakeVisitasRepo
 	imgRepo *fakeImagenesRepo
@@ -222,7 +228,11 @@ func (r *fakeTxRunner) RunInTx(ctx context.Context, fn func(context.Context) err
 		restaurar()
 		return err
 	}
-	if r.failAfterFn != nil && !r.ambiguo {
+	if r.failAfterFn != nil && r.tardio {
+		r.aterrizar = r.instantanea() // the committed state, re-applied later
+		restaurar()
+	}
+	if r.failAfterFn != nil && !r.ambiguo && !r.tardio {
 		restaurar()
 	}
 	if r.failAfterFn != nil && r.antesDeVolver != nil {
@@ -723,24 +733,28 @@ func TestRegistrarVisitaConImagenes_FalloAlInsertarLaImagenLimpiaLosBlobs(t *tes
 	assert.Empty(t, f.store.keys())
 }
 
-func TestRegistrarVisitaConImagenes_FalloAlHacerCommitLimpiaLosBlobs(t *testing.T) {
+func TestRegistrarVisitaConImagenes_EVIS030_FalloAlHacerCommitConservaLosBlobs(t *testing.T) {
 	t.Parallel()
 
-	// The nastiest case: every step inside the closure succeeded and the
-	// COMMIT itself failed and rolled back for real. The rows are gone; the
-	// blobs must go too. Since E-VIS-027 a commit error re-reads before
-	// deleting: the visita was new and is confirmed absent, so all of this
-	// attempt's keys go.
+	// Every step inside the closure succeeded and the COMMIT itself failed —
+	// here it rolled back for real, but the service cannot know that: the
+	// gate MEASURED a COMMIT that landed and still returned an error, and one
+	// that landed 2 s later (E-VIS-030). So nothing is deleted: the blob stays
+	// as a possible orphan, logged, instead of risking a committed row without
+	// its file. Before E-VIS-030 (and before T4b) this test asserted the blob
+	// was gone.
 	f := newImagenesFixture(t)
 	f.tx.failAfterFn = errBoom
-	id := uuid.New()
+	id, imgID := uuid.New(), uuid.New()
+	clave := claveDeIntento(id, imgID, "aaaaaaaaaaaaaaaa")
 
 	_, err := f.svc.RegistrarVisitaConImagenes(context.Background(), imagenesInput(id),
-		[]app.ImagenUploadInput{upload(id, uuid.New(), "A")}, uuid.New())
+		[]app.ImagenUploadInput{upload(id, imgID, "A", conClave(clave))}, uuid.New())
 	require.ErrorIs(t, err, errBoom)
 	assert.Empty(t, f.repo.byID, "the rollback removed the visita")
 	assert.Equal(t, 0, f.imgRepo.count(id), "and the imagen row")
-	assert.Empty(t, f.store.keys())
+	assert.Equal(t, []string{clave}, f.store.keys(), "E-VIS-030: con error de commit el blob se conserva")
+	assert.Equal(t, 0, f.store.deleteCalls)
 }
 
 func TestRegistrarVisitaConImagenes_FalloDeLaLecturaPreviaNoEscribeNada(t *testing.T) {
@@ -1091,7 +1105,11 @@ func TestRegistrarVisitaConImagenes_EVIS004_ReparacionConTxFallidaSoloBorraLoSuy
 		[]app.ImagenUploadInput{upload(id, imgID, "FOTO", conClave(mia)), upload(id, otra, "OTRA", conClave(claveDeIntento(id, otra, "bbbbbbbbbbbbbbbb")))}, by)
 	require.ErrorIs(t, err, errBoom)
 	assert.Equal(t, vieja, f.imgRepo.porVisita[id][0].Storage().Key(), "la reversión deja la fila en su clave vieja")
-	assert.Equal(t, []string{mia}, f.store.deletedKeys[borradasAntes:], "solo la clave que este intento escribió")
+	// E-VIS-030: el error vino del COMMIT, así que no se borra ni siquiera la
+	// clave de este intento (antes: []string{mia}).
+	assert.Empty(t, f.store.deletedKeys[borradasAntes:], "E-VIS-030: con error de commit ningún Delete")
+	_, sigueMia := f.store.blobs[mia]
+	assert.True(t, sigueMia, "E-VIS-030: la clave de este intento se conserva")
 	_, sigue := f.store.blobs[deOtra]
 	assert.True(t, sigue, "el archivo de la otra foto no se toca")
 }
@@ -1230,8 +1248,10 @@ func (r *evis027Tx) RunInTx(ctx context.Context, fn func(context.Context) error)
 // Con el arreglo (con error de COMMIT se relee antes de borrar y no se borra
 // una clave que una fila confirmada nombra) la fila "ambiguo" da true; revertir
 // el arreglo la pone roja. Controles en la misma prueba: "confirmado"
-// deja el archivo (la prueba sí lo ve cuando está) y "revertido" lo borra sin
-// dejar fila (la limpieza que hay que conservar).
+// deja el archivo (la prueba sí lo ve cuando está). "revertido" lo borraba
+// sin dejar fila; desde E-VIS-030 un error de COMMIT nunca borra (no se
+// distingue un rollback real de un COMMIT tardío), así que también lo
+// conserva y queda como posible huérfano en el log.
 func TestRegistrarVisitaConImagenes_EVIS027_CommitAmbiguoNoBorraElArchivoDeLaFilaConfirmada(t *testing.T) {
 	t.Parallel()
 
@@ -1242,7 +1262,7 @@ func TestRegistrarVisitaConImagenes_EVIS027_CommitAmbiguoNoBorraElArchivoDeLaFil
 		wantArchivo bool // era false en "ambiguo" antes del arreglo: el defecto E-VIS-027
 	}{
 		{"confirmado", false, true, true},
-		{"revertido", true, false, false},
+		{"revertido", true, false, true}, // E-VIS-030: con error de commit no se borra (antes false)
 		{"ambiguo", true, true, true},
 	} {
 		t.Run(tc.modo, func(t *testing.T) {
