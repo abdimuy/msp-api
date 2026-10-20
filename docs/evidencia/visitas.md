@@ -3841,6 +3841,32 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `ErrTareaYaExiste` es un `errors.New` y no un `apperror`.
 - **Sin verificar:** producción; la carrera con la latencia real de la red de
   la oficina (la barrera la fuerza, no la mide).
+- **Re-medido por un agente independiente (2026-10-20, 07:10–07:20 UTC):**
+  base desechable `msp-vis-p3-e103-desechable` (jacobalberty/firebird:v4.0,
+  `127.0.0.1:3097`, `/firebird/data/CATVERIF2.FDB`), restaurada de un
+  artefacto generado ese día por `scripts/make-test-db.sh` contra dev (solo
+  `gbak -b`/lectura) y con `db-test-pii-scan.py` en 0 más revisión manual;
+  migraciones 1–69 presentes (`fb-migrate-up` sin pendientes). Commit
+  probado: `37ab8f3`. Comando:
+  `FB_HOST=localhost FB_PORT=3097 FB_DATABASE=/firebird/data/CATVERIF2.FDB VISITAS_FB_DESECHABLE=1 go test -race -count=5 -timeout 1800s -run EVIS103 -v ./internal/visitas/infra/visitashttp/`
+  → `ok` 5.0 s: 5/5 la carrera, 5/5 el reemplazo (10/10 subpruebas), 5/5 la
+  guarda; 0 SKIP. Tras restaurar los mutantes, `-count=3` otra vez verde.
+  Residuo `COUNT(*)` de `MSP_TAREAS_VISITA` = 0. **Control positivo
+  (mutantes, restaurados, `git diff` limpio):** (1) en `CrearTarea`, devolver
+  el error ante `ErrTareaYaExiste` → la carrera ROJA en la ronda 0 (petición 1
+  responde 500 `"visitas: la tarea ya existe"`); (2) cancelar la reemplazada
+  antes y fuera de `RunInTx` → las dos subpruebas del reemplazo ROJAS
+  (versión distinta; la vieja queda cancelada, `UPDATED_AT` y versión
+  movidos). Sostiene lo medido por el autor.
+  - **Hallazgo de paso (no se cambió, fuera de alcance):** el generador, tal
+    como está versionado, ya no produce el artefacto contra la dev de hoy:
+    (a) el paso 2 falla con `FK_MSP_PAGOS_IMG_PAGO` (`MSP_PAGOS_IMAGENES`
+    trae datos y su padre `MSP_PAGOS_RECIBIDOS` está omitido); (b) agregando
+    solo eso, el escaneo sale con 1: `MSP_FLOTA_ASIGNACION_ACTUAL.NOMBRE/EMAIL`
+    (migración 000062) lleva nombres y correos reales. Para esta medición se
+    usó una copia local de la lista de omisión con `MSP_PAGOS_IMAGENES` y
+    `MSP_FLOTA_%` añadidos; con eso el escaneo dio 0. El artefacto no salió de
+    la máquina y los intermedios con datos reales se borraron.
 - **Pruebas que lo guardan:** `TestE2E_TareasCarrera_DosPostMismoIDUnaFila_EVIS103`,
   `TestE2E_TareasReemplazo_MismaTransaccion_EVIS103`,
   `TestMotivoNoConfirmarTareas_EVIS103`
