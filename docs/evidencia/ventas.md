@@ -73,7 +73,8 @@ lo que este registro existe para impedir.
   y de escribir blobs; si `Save` falla porque la otra petición ganó la carrera,
   vuelve a consultar y devuelve la existente. La limpieza pasa por
   `cleanupBlobsSinFila` (no borra llaves con fila persistida).
-- **Guardada por:** `TestCrearVentaConImagenes_E_VEN_011_*` (3) ·
+- **Guardada por:** `TestCrearVentaConImagenes_E_VEN_011_*` (4; la de
+  `LecturaDeFilasFalla` mata el mutante V6 de la compuerta DESPUÉS) ·
   `TestCaptura_E_VEN_011_Venta_ReenvioConLaMismaEvidencia_ConservaElBlob` ·
   `TestMedicionCaptura_Venta_ReenvioMultipartNuevo` y `..._MismoIDCuerpoDistinto`
   (ajustadas: 201 en vez de 409).
@@ -91,5 +92,20 @@ lo que este registro existe para impedir.
   así que el teléfono ve el mismo estado y hace su GET + comparación de cliente.
 - **Guardada por:** `TestCrearVentaConImagenes_E_VEN_012_MismoIDOtroCliente_ConflictoSinTocarBlobs`
   · `TestCaptura_E_VEN_012_Venta_MismoIDOtroCliente_409SinTocarLaEvidencia`.
-- **Riesgo leído:** si la oficina asigna cliente a una venta nacida sin
-  `cliente_id`, un reenvío posterior recibe 409 (como hoy) y no 201.
+- **Riesgo que existía en `5db17ff`:** si la oficina asigna cliente a una
+  venta nacida sin `cliente_id`, el reenvío recibía 409 falso. Corregido en
+  `E-VEN-013`.
+
+### E-VEN-013 · Una captura sin cliente que la oficina aplicó se reenvía como llegada
+
+- **Nivel:** MEDIDO (el defecto, compuerta DESPUÉS 2026-10-20, dev: venta con
+  `cliente_id` nulo + `CLIENTE_ID` asignado → reenvío 409 `venta_id_en_uso`)
+  · **Estado:** IMPLEMENTADO, PENDIENTE DE MEDICIÓN EN EMULADOR Y COMPUERTA ANTES
+- **Arreglo:** `mismoCliente`: una captura sin cliente coincide con cualquier
+  valor guardado (la oficina lo asigna con `AsignarClienteMicrosip` al
+  aplicar); con cliente capturado se exige igualdad. Misma regla que el
+  teléfono (`PendingLocalSalesWorker`, no compara si el local es nulo — LEÍDO
+  por la compuerta).
+- **Guardada por:** `TestCrearVentaConImagenes_E_VEN_013_*` ·
+  `TestCaptura_E_VEN_013_Venta_SinClienteQueLaOficinaAplico_ReenvioEsLlegada`
+  (asignación simulada con UPDATE dentro de la tx, no con `AplicarVenta`).

@@ -135,3 +135,63 @@ func TestCrearVentaConImagenes_E_VEN_011_ReenvioEnCarrera_NoBorraLaClaveQueTiene
 	assert.True(t, h.storage.has(key), "la clave que nombra una fila confirmada no se borra")
 	assert.False(t, h.storage.has(otraKey), "control positivo: la clave sin fila sí se limpia")
 }
+
+// fallaTrasPrimeraVentaRepo answers the pre-check with "not found" and fails
+// every later FindByID: the cleanup cannot read the rows.
+type fallaTrasPrimeraVentaRepo struct {
+	*fakeVentaRepo
+
+	llamadas int
+}
+
+func (r *fallaTrasPrimeraVentaRepo) FindByID(ctx context.Context, id uuid.UUID) (*domain.Venta, error) {
+	r.llamadas++
+	if r.llamadas == 1 {
+		return nil, domain.ErrVentaNotFound
+	}
+	return nil, errors.New("pool envenenado")
+}
+
+// Guarda el mutante V6 de la compuerta DESPUÉS (2026-10-20).
+func TestCrearVentaConImagenes_E_VEN_011_LecturaDeFilasFalla_NoBorraNingunBlob(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	repo := &fallaTrasPrimeraVentaRepo{fakeVentaRepo: h.ventas}
+	svc := app.NewService(repo, nil, nil, h.storage, h.clock, h.outbox, h.imageProc, nil, nil, nil, nil)
+	in := validContadoInput()
+	malo := evidenciaEstable(in.ID, uuid.New(), []byte("x"))
+	malo.StorageKey = "../fuera"
+	_, err := svc.CrearVentaConImagenes(t.Context(), in, []app.ImagenUploadInput{
+		evidenciaEstable(in.ID, uuid.New(), []byte("a")), malo,
+	}, uuid.New())
+	require.Error(t, err)
+	require.Equal(t, 1, h.storage.StoreCalls, "control: sí se escribió un blob antes del fallo")
+	assert.Zero(t, h.storage.DeleteCalls, "sin poder leer las filas no se borra ningún blob")
+}
+
+// E-VEN-013: el teléfono capturó la venta SIN cliente (cliente nuevo) y la
+// oficina le asignó CLIENTE_ID al aplicarla. El reenvío del mismo cuerpo es
+// llegada, no "otro cliente" (antes: 409 venta_id_en_uso falso, compuerta
+// DESPUÉS 2026-10-20 punto 4).
+func TestCrearVentaConImagenes_E_VEN_013_CapturaSinCliente_OficinaAsigno_EsLlegada(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	in := validContadoInput()
+	first, err := h.svc.CrearVentaConImagenes(t.Context(), in,
+		[]app.ImagenUploadInput{evidenciaEstable(in.ID, uuid.New(), []byte("a"))}, uuid.New())
+	require.NoError(t, err)
+	require.NoError(t, first.AsignarClienteMicrosip(9, uuid.New()), "la oficina aplica y asigna cliente")
+
+	got, err := h.svc.CrearVentaConImagenes(t.Context(), in,
+		[]app.ImagenUploadInput{evidenciaEstable(in.ID, uuid.New(), []byte("b"))}, uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, in.ID, got.ID())
+
+	// Control positivo: si el teléfono SÍ mandó cliente y es otro, sigue 409.
+	otro := in
+	siete := 7
+	otro.ClienteID = &siete
+	_, err = h.svc.CrearVentaConImagenes(t.Context(), otro,
+		[]app.ImagenUploadInput{evidenciaEstable(in.ID, uuid.New(), []byte("c"))}, uuid.New())
+	require.ErrorIs(t, err, domain.ErrVentaIDEnUso)
+}

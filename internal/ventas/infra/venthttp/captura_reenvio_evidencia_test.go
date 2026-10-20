@@ -20,6 +20,7 @@ import (
 
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
+	"github.com/abdimuy/msp-api/internal/platform/microsipseed"
 	"github.com/abdimuy/msp-api/internal/ventas/infra/venthttp"
 )
 
@@ -117,5 +118,39 @@ func TestCaptura_E_VEN_012_Venta_MismoIDOtroCliente_409SinTocarLaEvidencia(t *te
 		assert.Equal(t, http.StatusConflict, rec2.Code)
 		assert.Equal(t, "venta_id_en_uso", medVentaCodigo(rec2))
 		assert.True(t, store.has(key), "la evidencia original sigue")
+	})
+}
+
+// TestCaptura_E_VEN_013_Venta_SinClienteQueLaOficinaAplico_ReenvioEsLlegada:
+// el teléfono capturó la venta sin cliente_id; al aplicarla la oficina le
+// asigna CLIENTE_ID (aplicar_venta.go, simulado aquí con UPDATE dentro de la
+// tx, como la compuerta DESPUÉS). El reenvío del mismo cuerpo es 201, no el
+// 409 venta_id_en_uso falso.
+//
+//nolint:paralleltest // serial: comparte la tx que revierte.
+func TestCaptura_E_VEN_013_Venta_SinClienteQueLaOficinaAplico_ReenvioEsLlegada(t *testing.T) {
+	pool := e2eTestPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		usuarioID := seedE2EUsuario(ctx, t, pool)
+		router, _ := medVentaRouter(ctx, pool, usuarioID)
+
+		body := medVentaBody(usuarioID)
+		require.Nil(t, body.Cliente.ClienteID, "control: la captura no trae cliente")
+		raw1, ct1 := capVentaMultipartConID(t, body, uuid.New(), crearVentaStubJPEG(t))
+		require.Equal(t, http.StatusCreated, medVentaPost(router, raw1, ct1, body.ID).Code)
+
+		clienteID := microsipseed.Cliente(t, q, "Captura Oficina Asigno")
+		res, err := q.ExecContext(ctx, `UPDATE MSP_VENTAS SET CLIENTE_ID = ? WHERE ID = ?`, clienteID, body.ID)
+		require.NoError(t, err)
+		n, _ := res.RowsAffected()
+		require.Equal(t, int64(1), n)
+
+		medExpirarLlave(ctx, t, q, body.ID)
+		raw2, ct2 := capVentaMultipartConID(t, body, uuid.New(), crearVentaStubJPEG(t))
+		rec2 := medVentaPost(router, raw2, ct2, body.ID)
+		t.Logf("reenvío tras asignar cliente: status=%d code=%q", rec2.Code, medVentaCodigo(rec2))
+		assert.Equal(t, http.StatusCreated, rec2.Code)
+		assert.Equal(t, body.ID, medVentaIDDeRespuesta(t, rec2))
 	})
 }

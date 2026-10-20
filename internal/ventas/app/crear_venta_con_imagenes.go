@@ -226,7 +226,7 @@ func (s *Service) persistVentaConImagenesTx(
 }
 
 // ventaReenviada returns the stored venta when in is a replay of it (same
-// id, same cliente), ErrVentaIDEnUso when the id exists with another
+// id, same cliente or a capture without cliente — E-VEN-013), ErrVentaIDEnUso when the id exists with another
 // cliente, and (nil, nil) when there is no venta with that id. A lookup error
 // is propagated, never read as a miss (see ventaExistente).
 func (s *Service) ventaReenviada(ctx context.Context, in CrearVentaInput) (*domain.Venta, error) {
@@ -240,12 +240,17 @@ func (s *Service) ventaReenviada(ctx context.Context, in CrearVentaInput) (*doma
 	return existing, nil
 }
 
-// mismoCliente compares two optional cliente ids by value; nil equals nil.
-func mismoCliente(a, b *int) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
+// mismoCliente reports whether the request's cliente matches the stored
+// venta's. A capture WITHOUT cliente (cliente nuevo) matches any stored
+// value: the office assigns CLIENTE_ID when it applies the venta
+// (AsignarClienteMicrosip), so a resend of the same body must count as
+// arrived, not as "otro cliente" (E-VEN-013). Same rule as the phone, which
+// does not compare when its local cliente is null.
+func mismoCliente(guardado, capturado *int) bool {
+	if capturado == nil {
+		return true
 	}
-	return *a == *b
+	return guardado != nil && *guardado == *capturado
 }
 
 // cleanupBlobsSinFila deletes the blobs this request wrote EXCEPT those whose
