@@ -2836,7 +2836,11 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
     visita_id, tipo, estado, dia, hora, monto_centavos, columna}]}`;
     `POST /v2/visitas/agenda/conciliacion` `{zona_id, hoy, items: [{venta_id,
     visita_id, estado}]}` → `{diferencias: [{venta_id, telefono|null,
-    servidor|null}]}`. Las dos con `cobranza:ver_pagos`; la zona **no** se
+    servidor|null}]}`. Las dos solo leen y aceptan `desempeno:ver` **o**
+    `cobranza:ver_pagos` (decisión del coordinador, 2026-10-19;
+    `requireAnyPerm`; pruebas `TestHTTP_Agenda_PermisoDesempenoVer_EVIS069`,
+    `…PermisoCobranzaVerPagos…`, `…SinNingunoDeLosDosEs403…`, rojas al quitar
+    cada permiso y al dejar pasar a todos); la zona **no** se
     valida contra el usuario (E-VIS-068, pendiente del dueño). Errores con
     código propio (422): `visitas_agenda_zona_invalida`,
     `visitas_agenda_hoy_invalido`, `visitas_conciliacion_hoy_requerido`,

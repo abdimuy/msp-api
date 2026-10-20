@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abdimuy/msp-api/internal/auth"
 	"github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitashttp"
@@ -154,7 +155,7 @@ func TestHTTP_Agenda_Errores_EVIS069(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "code=visitas_agenda_no_configurada")
 }
 
-// TestHTTP_Agenda_Permisos_EVIS069: cobranza:ver_pagos, como la bajada. La
+// TestHTTP_Agenda_Permisos_EVIS069: sin desempeno:ver ni cobranza:ver_pagos, 403; sin sesión, 401. La
 // zona NO se valida contra el usuario: no hay de dónde (E-VIS-068).
 func TestHTTP_Agenda_Permisos_EVIS069(t *testing.T) {
 	t.Parallel()
@@ -254,4 +255,43 @@ func llavesDe(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// usuarioCon arma un principal con exactamente esos permisos.
+func usuarioCon(perms ...auth.Permission) auth.CurrentUser {
+	cu := noPermUser()
+	for _, p := range perms {
+		cu.Permisos = append(cu.Permisos, string(p))
+	}
+	return cu
+}
+
+// La agenda y la conciliación solo leen: las abre desempeno:ver (escritorio,
+// tablero de desempeño) O cobranza:ver_pagos (teléfono). Decisión del
+// coordinador, 2026-10-19. Ninguna otra ruta de visitas cambia.
+func TestHTTP_Agenda_PermisoDesempenoVer_EVIS069(t *testing.T) {
+	t.Parallel()
+	h := mountWithUser(usuarioCon(auth.PermDesempenoVer), servicioAgendaHTTP(t, agendaHTTP(t)))
+	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodGet, "/visitas/agenda?zona_id=7&hoy=2026-10-18", "").Code)
+	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`).Code)
+}
+
+func TestHTTP_Agenda_PermisoCobranzaVerPagos_EVIS069(t *testing.T) {
+	t.Parallel()
+	h := mountWithUser(usuarioCon(auth.PermCobranzaVerPagos), servicioAgendaHTTP(t, agendaHTTP(t)))
+	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodGet, "/visitas/agenda?zona_id=7&hoy=2026-10-18", "").Code)
+	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`).Code)
+}
+
+// TestHTTP_Agenda_SinNingunoDeLosDosEs403_EVIS069: con otro permiso cualquiera
+// (control: el principal sí tiene permisos) sigue siendo 403.
+func TestHTTP_Agenda_SinNingunoDeLosDosEs403_EVIS069(t *testing.T) {
+	t.Parallel()
+	cu := usuarioCon(auth.Permission("ventas:ver"))
+	require.NotEmpty(t, cu.Permisos)
+	h := mountWithUser(cu, servicioAgendaHTTP(t, agendaHTTP(t)))
+	rec := pedir(t, h, http.MethodGet, "/visitas/agenda?zona_id=7&hoy=2026-10-18", "")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	rec = pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
