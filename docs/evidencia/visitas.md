@@ -3421,6 +3421,22 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 
 ---
 
+### E-VIS-090 · La migración 000069 crea `MSP_TAREAS_VISITA` sin lógica en la base y sin columna de estado (P3 Tarea 2)
+
+- **Nivel:** MEDIDO solo la forma del archivo (2026-10-19, prueba sin base); la aplicación en dev **no** se midió · **Estado:** VIGENTE
+- **Leído:** spec §6.1 y §6.3; plan P3 Tarea 2. El plan la llamaba 000068;
+  P2 tomó 000067 y 000068, así que va en 000069 (decisión del coordinador).
+  `FECHA` es `DATE` por E-VIS-014, igual que `PROMESA_FECHA`/`CITA_FECHA`.
+- **Medido (2026-10-19, Mac del autor, sin base):** la prueba de forma acepta
+  el up y el down; cuatro mutaciones del up la ponen roja: `FECHA TIMESTAMP`,
+  columna `ESTADO`, `DEFAULT CURRENT_TIMESTAMP` en `CREATED_AT` y quitar
+  `IDX_MSP_TAREAS_VENTA`.
+- **Sin verificar:** up → down → up en Firebird (falta el OK del dueño para
+  `make fb-snapshot NAME=antes-000069 && make fb-migrate-up` en dev) y que la
+  FK a la misma tabla no estorbe al `DROP TABLE` del down.
+- **Pruebas que lo guardan:** `TestMigracion000069_EVIS090_*` y
+  `TestMigracionesDeVisitas_EVIS039_EVIS090_SinLogicaEnLaBase`.
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
