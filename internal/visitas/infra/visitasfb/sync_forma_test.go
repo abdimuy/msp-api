@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -265,4 +266,169 @@ func TestBajadaNuncaLeeNota_EVIS066(t *testing.T) {
 func nombraMSPVisitas(src string) bool {
 	sinComentarios := regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(src, "")
 	return regexp.MustCompile(`(?i)\bMSP_VISITAS\b`).MatchString(sinComentarios)
+}
+
+// archivosQuePuedenLeerNotaDeVisita son los únicos que pueden usar una
+// constante que lee MSP_VISITAS.NOTA: repo.go (escritura y lectura de UNA
+// visita) y lote.go (FindByIDs: las visitas que el teléfono mismo subió, por
+// id; no es la bajada por zona).
+var archivosQuePuedenLeerNotaDeVisita = map[string]bool{"repo.go": true, "lote.go": true}
+
+// identificadoresConNota devuelve las constantes y variables de paquete
+// definidas en repo.go cuyo valor menciona NOTA, más —en cualquier archivo—
+// las que se arman a partir de ellas (cierre transitivo): `const x =
+// selectVisitaCols` también lee la nota.
+func identificadoresConNota(t *testing.T, fuentes map[string][]byte) map[string]bool {
+	t.Helper()
+	type decl struct {
+		archivo, texto string
+		usa            []string
+	}
+	decls := map[string]decl{}
+	for nombre, src := range fuentes {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, nombre, src, 0)
+		require.NoError(t, err)
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || (g.Tok != token.CONST && g.Tok != token.VAR) {
+				continue
+			}
+			for _, sp := range g.Specs {
+				vs, ok := sp.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, n := range vs.Names {
+					if i >= len(vs.Values) {
+						continue
+					}
+					ini, fin := fset.Position(vs.Values[i].Pos()).Offset, fset.Position(vs.Values[i].End()).Offset
+					var usa []string
+					ast.Inspect(vs.Values[i], func(x ast.Node) bool {
+						if id, ok := x.(*ast.Ident); ok {
+							usa = append(usa, id.Name)
+						}
+						return true
+					})
+					decls[n.Name] = decl{archivo: nombre, texto: string(src[ini:fin]), usa: usa}
+				}
+			}
+		}
+	}
+	con := map[string]bool{}
+	for n, d := range decls {
+		if d.archivo == "repo.go" && regexp.MustCompile(`(?i)\bNOTA\b`).MatchString(d.texto) {
+			con[n] = true
+		}
+	}
+	for cambio := true; cambio; {
+		cambio = false
+		for n, d := range decls {
+			if con[n] {
+				continue
+			}
+			for _, u := range d.usa {
+				if con[u] {
+					con[n], cambio = true, true
+					break
+				}
+			}
+		}
+	}
+	return con
+}
+
+// usosDeNotaDeVisita devuelve "archivo:declaración → identificador" por cada
+// declaración de paquete (función, o constante/variable con su valor, incluida
+// una función literal) que usa un identificador con nota fuera de los archivos
+// permitidos, o que lo combina con el WHERE de la bajada por zona en
+// cualquier archivo.
+func usosDeNotaDeVisita(t *testing.T, fuentes map[string][]byte) []string {
+	t.Helper()
+	con := identificadoresConNota(t, fuentes)
+	var hallados []string
+	revisar := func(archivo, nombre string, nodo ast.Node) {
+		var usados []string
+		bajada := false
+		ast.Inspect(nodo, func(x ast.Node) bool {
+			if id, ok := x.(*ast.Ident); ok {
+				if con[id.Name] && id.Name != nombre {
+					usados = append(usados, id.Name)
+				}
+				if id.Name == "whereBajada" || id.Name == "predicadoZona" {
+					bajada = true
+				}
+			}
+			return true
+		})
+		for _, u := range usados {
+			if !archivosQuePuedenLeerNotaDeVisita[archivo] || bajada {
+				hallados = append(hallados, archivo+":"+nombre+" → "+u)
+			}
+		}
+	}
+	for archivo, src := range fuentes {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, archivo, src, 0)
+		require.NoError(t, err)
+		for _, d := range f.Decls {
+			switch g := d.(type) {
+			case *ast.FuncDecl:
+				if g.Body != nil {
+					revisar(archivo, g.Name.Name, g.Body)
+				}
+			case *ast.GenDecl:
+				for _, sp := range g.Specs {
+					vs, ok := sp.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, n := range vs.Names {
+						if i < len(vs.Values) {
+							revisar(archivo, n.Name, vs.Values[i])
+						}
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(hallados)
+	return hallados
+}
+
+// TestBajadaNuncaLeeNota_PorIdentificador_EVIS096 cierra el límite de
+// TestBajadaNuncaLeeNota_EVIS066 que encontró la revisión de P3 T4: un
+// archivo nuevo que arma la bajada con selectVisitaCols + whereBajada no
+// escribe "NOTA" y el escaneo de texto no lo veía. Aquí se sigue el
+// IDENTIFICADOR: ninguna función fuera de repo.go y lote.go usa una constante
+// que lee MSP_VISITAS.NOTA (ni una armada a partir de ella), y ninguna función
+// la combina con whereBajada o predicadoZona. Sigue sin cubrir una cadena
+// partida ("NO"+"TA") ni SQL que se arme en otro paquete.
+func TestBajadaNuncaLeeNota_PorIdentificador_EVIS096(t *testing.T) {
+	t.Parallel()
+	fuentes := fuentesDelPaquete(t)
+	con := identificadoresConNota(t, fuentes)
+	require.True(t, con["selectVisitaCols"], "control: selectVisitaCols lee NOTA")
+	require.True(t, con["insertVisitaSQL"], "control: insertVisitaSQL escribe NOTA")
+	require.False(t, con["selectVisitaZonaCols"], "control: la columna de la bajada es CAST(NULL) AS NOTA, fuera de repo.go")
+	assert.Empty(t, usosDeNotaDeVisita(t, fuentes), "la nota de visita no sale de repo.go/lote.go ni entra a la bajada")
+
+	// Control positivo: el mutante de la revisión (archivo nuevo con
+	// selectVisitaCols + whereBajada) y su variante con alias se detectan.
+	mutante := map[string][]byte{}
+	for k, v := range fuentes {
+		mutante[k] = v
+	}
+	mutante["zona_detalle.go"] = []byte("package visitasfb\n" +
+		"const aliasCols = selectVisitaCols\n" +
+		"func detalleZona() string { return \"SELECT \" + selectVisitaCols + \" FROM MSP_VISITAS v WHERE \" + whereBajada(\"v\") }\n" +
+		"func otraZona() string { return aliasCols }\n" +
+		"var literal = func() string { return selectVisitaCols + whereBajada(\"v\") }\n")
+	assert.Equal(t, []string{
+		"zona_detalle.go:aliasCols → selectVisitaCols",
+		"zona_detalle.go:detalleZona → selectVisitaCols",
+		"zona_detalle.go:literal → selectVisitaCols",
+		"zona_detalle.go:otraZona → aliasCols",
+	}, usosDeNotaDeVisita(t, mutante))
 }
