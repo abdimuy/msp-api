@@ -71,6 +71,21 @@ func TestDerivarEstadoTarea_LaVentaEsLaDeLaTarea(t *testing.T) {
 	assert.Equal(t, domain.EstadoTareaAtendida, got.Estado)
 }
 
+// Por sale del cobrador de lo que atiende, y es una copia.
+func TestDerivarEstadoTarea_PorEsElCobradorDeLoQueAtiende_EVIS091(t *testing.T) {
+	t.Parallel()
+	loc := cdmx(t)
+	despues := creadaTarea.Add(time.Hour)
+	venta, cobrador := 100, 42
+	visitas := []domain.VisitaCompromiso{{ID: "v1", ClienteID: 10, VentaID: &venta, TipoVisita: string(domain.TipoVisitaPideTiempo), Instante: despues, CobradorID: &cobrador}}
+	got := domain.DerivarEstadoTarea(tareaBase(t), visitas, nil, domain.CuentaCompromiso{VentaID: 100, ClienteID: 10}, fc(t, "2026-10-19"), loc)
+	require.NotNil(t, got.Atendida)
+	require.NotNil(t, got.Atendida.Por)
+	assert.Equal(t, 42, *got.Atendida.Por)
+	*got.Atendida.Por = 0
+	assert.Equal(t, 42, cobrador, "Por es una copia")
+}
+
 func TestDerivarEstadoTarea_NoMutaLaEntradaNiDevuelveAlias(t *testing.T) {
 	t.Parallel()
 	loc := cdmx(t)
@@ -102,6 +117,10 @@ func genHistorialTarea(loc *time.Location) *rapid.Generator[historialTarea] {
 		h := historialTarea{historial: genHistorial(loc).Draw(rt, "h")}
 		for i := range h.pagos {
 			h.pagos[i].ID = fmt.Sprintf("00000000-0000-5000-8000-%012d", rapid.IntRange(0, 9).Draw(rt, "pid")*100+i)
+			h.pagos[i].CobradorID = genCobrador(rt)
+		}
+		for i := range h.visitas {
+			h.visitas[i].CobradorID = genCobrador(rt)
 		}
 		h.cuenta = rapid.SampledFrom(h.cuentas).Draw(rt, "cuenta")
 		h.tarea = domain.TareaCompromiso{
@@ -116,6 +135,22 @@ func genHistorialTarea(loc *time.Location) *rapid.Generator[historialTarea] {
 		}
 		return h
 	})
+}
+
+func genCobrador(rt *rapid.T) *int {
+	if rapid.Bool().Draw(rt, "conCobrador") {
+		return nil
+	}
+	c := rapid.IntRange(1, 50).Draw(rt, "cobrador")
+	return &c
+}
+
+func copiaCobrador(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func derivarTarea(h historialTarea) domain.EstadoDeTarea {
@@ -139,9 +174,9 @@ func oraculoAtencion(h historialTarea) *domain.AtendidaPor {
 		switch {
 		case p.Instante != nil && p.Instante.After(h.tarea.CreatedAt):
 			i := *p.Instante
-			cs = append(cs, cand{i, domain.AtendidaPor{Tipo: domain.AtencionPago, ID: p.ID, Instante: &i, Fecha: p.Fecha}})
+			cs = append(cs, cand{i, domain.AtendidaPor{Tipo: domain.AtencionPago, ID: p.ID, Por: copiaCobrador(p.CobradorID), Instante: &i, Fecha: p.Fecha}})
 		case p.Instante == nil && p.Fecha.Compare(diaCreada) >= 0:
-			cs = append(cs, cand{p.Fecha.InicioEn(h.loc), domain.AtendidaPor{Tipo: domain.AtencionPago, ID: p.ID, Fecha: p.Fecha}})
+			cs = append(cs, cand{p.Fecha.InicioEn(h.loc), domain.AtendidaPor{Tipo: domain.AtencionPago, ID: p.ID, Por: copiaCobrador(p.CobradorID), Fecha: p.Fecha}})
 		}
 	}
 	for _, v := range h.visitas {
@@ -150,7 +185,7 @@ func oraculoAtencion(h historialTarea) *domain.AtendidaPor {
 			(!cliente && v.VentaID != nil && *v.VentaID == h.tarea.VentaID)
 		if aplica && v.Instante.After(h.tarea.CreatedAt) {
 			i := v.Instante
-			cs = append(cs, cand{i, domain.AtendidaPor{Tipo: domain.AtencionVisita, ID: v.ID, Instante: &i, Fecha: domain.FechaCivilDe(i, h.loc)}})
+			cs = append(cs, cand{i, domain.AtendidaPor{Tipo: domain.AtencionVisita, ID: v.ID, Por: copiaCobrador(v.CobradorID), Instante: &i, Fecha: domain.FechaCivilDe(i, h.loc)}})
 		}
 	}
 	if len(cs) == 0 {

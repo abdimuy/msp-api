@@ -21,7 +21,8 @@
       "tipo_visita": "Pidió que regrese otro día",
       "instante": "2026-10-16T17:00:00Z",
       "promesa": null,
-      "cita": null
+      "cita": null,
+      "cobrador_id": 5
     }
   ],
   "pagos": [],

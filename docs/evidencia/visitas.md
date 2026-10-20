@@ -3437,7 +3437,7 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Pruebas que lo guardan:** `TestMigracion000069_EVIS090_*` y
   `TestMigracionesDeVisitas_EVIS039_EVIS090_SinLogicaEnLaBase`.
 
-### E-VIS-091 · El estado de la tarea de oficina se deriva con una sola regla y 18 casos compartidos (P3 Tarea 3)
+### E-VIS-091 · El estado de la tarea de oficina se deriva con una sola regla y 20 casos compartidos (P3 Tarea 3)
 
 - **Nivel:** MEDIDO (2026-10-19, pruebas en la Mac del autor, sin base) · **Estado:** VIGENTE
 - **Leído:** spec §6.3, §5.3.1 (alcance, DA-6), DA-7, DA-11; plan P3 Tarea 3.
@@ -3446,7 +3446,8 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **La regla** (`internal/visitas/domain/derivar_tareas.go`): cancelada →
   atendida (pago no rechazado a la venta o visita aplicable con instante >
   `CreatedAt`; pago sin hora si su fecha civil ≥ la de `CreatedAt`; se informa
-  el primero, pago sin hora ordenado al inicio de su día, empate → menor id)
+  el primero con su cobrador en `Por`, pago sin hora ordenado al inicio de
+  su día, empate → menor id)
   → no_atendida (hoy − fecha > 14) → pendiente. El alcance es la misma función
   de P2 (`indexarVisitasCompromiso(...).aplicables`), no una copia.
 - **Medido:** casos `057`–`074` de `testdata/compromisos/` (los 031–045 del
@@ -3456,11 +3457,23 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   informar la última (067); empate por mayor id (071); contar rechazados (066);
   ignorar el alcance (061); ignorar el cliente de la cuenta (060). Las dos
   últimas también ponen roja la propiedad contra el oráculo.
+- **Corrección tras la revisión (2026-10-19):** `AtendidaPor.Por` (cobrador_id)
+  sale de `CobradorID *int`, campo opcional nuevo de `VisitaCompromiso` y
+  `PagoCompromiso` que `DerivarCompromisos` no usa (casos 001–056 sin cambio).
+  Regla decidida para el orden: un pago sin hora se ordena al **inicio** de su
+  día civil (la convención «sin hora» de la cita, §5.3.2; DA-7 lo cuenta para
+  todo el día), así que gana a una visita del mismo día (caso 076). El día de
+  la asignación es el civil en la zona del negocio (caso 075, asignación a las
+  23:30 locales). Reversiones medidas, rojas 3 de 3 corridas cada una: día de
+  la asignación en UTC (075), pago sin hora al final del día (076), `Por` de la
+  visita vacío (060, 067, 070, 071).
 - **Formato nuevo de los casos (para Kotlin, plan P3 Tarea 11):** dos claves
   opcionales que van juntas, `tareas: [{id, venta_id, fecha, hora,
   created_at, cancelada_at}]` y `esperado_tareas: [{id, estado, atendida_por:
-  {tipo, id, instante, fecha} | null}]`; los pagos admiten `id` opcional,
-  obligatorio en un caso con tareas. `atendida_por` va solo y siempre con
+  {tipo, id, por, instante, fecha} | null}]`. En un caso con tareas, cada
+  visita lleva `cobrador_id` y cada pago `id` y `cobrador_id` (el valor puede
+  ser null); en los demás, `cobrador_id` no va y el `id` del pago es
+  opcional. `atendida_por` va solo y siempre con
   `atendida`; `instante` es null para un pago sin hora. El `VERSION` cambió:
   la copia de msp-app-kt queda desfasada hasta la Tarea 11.
 - **Sin verificar:** la paridad con Kotlin (no existe `Tareas.kt` todavía).
