@@ -2,25 +2,39 @@
 package main
 
 import (
+	"context"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
-	visitasfb "github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
+	"github.com/abdimuy/msp-api/internal/platform/config"
+	"github.com/abdimuy/msp-api/internal/platform/eventbus"
+	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
+	"github.com/abdimuy/msp-api/internal/visitas/domain"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
-// TestWiring_TareasCableadas fija el estado PROVISIONAL de opcionTareasVisitas
-// (E-VIS-100): mientras el repositorio de la Tarea 4 no esté fusionado,
-// *visitasfb.Repo no implementa TareasRepo y las tareas quedan sin cablear.
-// Se pone ROJA al fusionar la Tarea 4: es la señal para quitar la aserción en
-// tiempo de ejecución, hacer la llamada directa y cambiar esta prueba por la
-// aserción estática `var _ visitasoutbound.TareasRepo = (*visitasfb.Repo)(nil)`.
+// TestWiring_TareasCableadas (E-VIS-100): el servicio que arma fx con el
+// *visitasfb.Repo real tiene las tareas cableadas. Un POST con id nulo llega a
+// la validación del dominio (ErrTareaIDRequerido) en vez de quedarse en
+// ErrTareasNoConfiguradas, que es lo que respondería un servicio sin
+// WithTareas (las rutas darían 500 visitas_tareas_no_configuradas). No toca la
+// base: la guarda de configuración y la del id corren antes de cualquier
+// lectura. Que *visitasfb.Repo implemente los dos puertos lo fija además la
+// aserción estática de visitas_wiring.go.
 func TestWiring_TareasCableadas(t *testing.T) {
 	t.Parallel()
-	_, implementa := any(&visitasfb.Repo{}).(visitasoutbound.TareasRepo)
-	assert.False(t, implementa,
-		"el repositorio de tareas ya existe: cablea WithTareas directo en opcionTareasVisitas")
-	assert.Nil(t, opcionTareasVisitas(&visitasfb.Repo{}, visitasoutbound.AvisadorNulo{}),
-		"sin repositorio de tareas no se cablea nada")
+	cfg := &config.Config{}
+	clock := provideVisitasClock()
+	repo := provideVisitasRepoConcrete(nil, clock, cfg)
+	svc := provideVisitasService(
+		provideVisitasRepo(repo), provideVisitasImagenesRepo(repo), nil, repo, clock,
+		eventbus.New(), nil, cfg, visitasoutbound.AvisadorNulo{},
+	)
+
+	_, err := svc.CrearTarea(context.Background(), visitasapp.CrearTareaInput{ID: uuid.Nil}, uuid.New())
+	require.ErrorIs(t, err, domain.ErrTareaIDRequerido,
+		"las tareas deben quedar cableadas en el servicio que arma fx")
+	require.NotErrorIs(t, err, visitasapp.ErrTareasNoConfiguradas)
 }

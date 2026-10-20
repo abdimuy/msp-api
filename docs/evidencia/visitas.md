@@ -3647,15 +3647,35 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `TestAllPermissions_NonEmpty`; no usar el nombre del catálogo →
   `TestListarTareas_EstadoDerivadoConQuienAtendio_EVIS100` y
   `TestHTTP_ListarTareas_AtendidaPorContrato_EVIS100`.
-- **Sin verificar:** el cableado real. Los métodos de `TareasRepo` y
+- **Sin verificar (al escribirse; ver la adenda):** el cableado real. Los métodos de `TareasRepo` y
   `TareasBajadaRepo` sobre `*visitasfb.Repo` son de la Tarea 4 (otra rama);
   hasta fusionarla `opcionTareasVisitas` no cablea nada y las rutas contestan
   500 `visitas_tareas_no_configuradas` (`TestWiring_TareasCableadas` se pone
   roja al fusionar, para cambiarlo por la llamada directa). Ninguna prueba
   E2E contra Firebird de las rutas de tareas. Que el escritorio pinte el
   contrato (Tarea 8/9).
+- **Adenda — cableado real y E2E (MEDIDO, 2026-10-20, dev con la 000069,
+  solo transacción revertida; integración de T4+T5 en
+  `feat/visitas-p3-servidor`):** `opcionTareasVisitas` llama `WithTareas`
+  directo sobre el `*visitasfb.Repo`, con la aserción estática de
+  `TareasRepo` y `TareasBajadaRepo`. `TestWiring_TareasCableadas` estaba roja
+  al fusionar la Tarea 4 (fijaba el estado provisional) y ahora arma el
+  servicio con `provideVisitasService` y comprueba que un POST con id nulo
+  llega al dominio (`ErrTareaIDRequerido`) y no a
+  `visitas_tareas_no_configuradas`; quitar `opcionTareasVisitas` de las
+  opciones → roja. `TestE2E_TareasHTTP_CrearRepetirCancelarListarYBajar_EVIS100`
+  por HTTP contra dev: crear → 201 con cliente y zona de la venta; mismo id →
+  201 con el mismo cuerpo y sin otro aviso; otra nota → 422; lista →
+  `pendiente`; cancelar → 200 con `cancelada_at` y un aviso; otra vez → 200
+  igual y sin aviso; filtro `cancelada`/`pendiente`; la página de sync,
+  pasada la marca, trae la tarea cancelada con su nota; inexistente → 404.
+  Después, `COUNT(*)` de `MSP_TAREAS_VISITA` = 0 y la zona sembrada no
+  existe (control: la misma consulta ve 43 zonas reales). Sigue sin
+  verificar contra Firebird: el reemplazo (`reemplaza_a`) y la carrera de dos
+  POST con el mismo id (solo con fakes).
 - **Pruebas que lo guardan:** `internal/visitas/app/tareas_test.go`,
   `internal/visitas/infra/visitashttp/handlers_tareas_test.go`,
+  `internal/visitas/infra/visitashttp/tareas_e2e_test.go`,
   `cmd/api/visitas_tareas_wiring_test.go`, `permission_codes_test.go`.
 
 ### E-VIS-101 · El cargador de pagos de la agenda dice el id del pago y su cobrador, y el catálogo da el nombre (P3 Tarea 5)
