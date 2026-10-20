@@ -48,9 +48,21 @@ func enviarCrudo(t *testing.T, addr string, declarado int, cuerpo []byte, mandar
 		"Content-Length: %d\r\nIdempotency-Key: %s\r\nAuthorization: %s\r\nConnection: close\r\n\r\n",
 		boundaryFijo, declarado, uuid.NewString(), tokenDePrueba)
 	require.NoError(t, err)
-	go func() { _, _ = c.Write(cuerpo[:mandar]) }()
+	escrito := make(chan struct{})
+	go func() {
+		defer close(escrito)
+		_, _ = c.Write(cuerpo[:mandar])
+	}()
 	if modo == "medio-cierre" {
-		time.Sleep(time.Second)
+		// Sincronización determinista, no un Sleep: el FIN sólo sale cuando
+		// Write devolvió, o sea cuando todos los bytes ya están en el socket.
+		// Con un Sleep fijo, bajo carga el cierre podía adelantarse a la
+		// escritura y el servidor veía menos bytes que los mandados.
+		select {
+		case <-escrito:
+		case <-time.After(30 * time.Second):
+			t.Fatal("la escritura del cuerpo no terminó en 30 s")
+		}
 		tcp, ok := c.(*net.TCPConn)
 		require.True(t, ok)
 		require.NoError(t, tcp.CloseWrite())
