@@ -183,3 +183,53 @@ func TestE2E_E_COB_042_VentaSaldada_MismoCodigoYMotivo(t *testing.T) {
 
 	a2AssertCountsUnchanged(t, before, a2SnapshotCounts(t, pool.DB))
 }
+
+// TestE2E_E_COB_043_MismoUUIDOtroCliente_409YLaFilaNoLaCierraElExito: abono y
+// condonación comparten POST /v2/cobranza/pagos. Mismo UUID con otro
+// cliente → 409 pago_id_en_uso capturado (antes 200 con el original, compuerta
+// DESPUÉS 2026-10-20 punto 3). Si después llega con éxito el cuerpo original
+// con la misma clave, cerrarPorExito NO cierra esa fila (E-COB-044).
+//
+//nolint:paralleltest // serial: comparte la tx que revierte.
+func TestE2E_E_COB_043_MismoUUIDOtroCliente_409YLaFilaNoLaCierraElExito(t *testing.T) {
+	e2eRequireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	before := a2SnapshotCounts(t, pool.DB)
+
+	for _, f := range medFormas {
+		t.Run(f.nombre, func(t *testing.T) {
+			fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+				q := firebird.GetQuerier(ctx, pool.DB)
+				e2eRequireMigration000010(t, q)
+				cu := a2FullUser()
+				h := a2AssembleRouter(ctx, t, pool, cu)
+
+				v := cap041Venta(ctx, t, q, "Captura Otro Cliente "+f.nombre)
+				pago := uuid.New()
+				original := medDatos(pago, v.CargoCCID, v.ClienteID, "200.00", f.forma, "Ramírez García, Jorge")
+				rec1 := cap041Post(t, h.root, original, pago.String())
+				require.Equal(t, http.StatusOK, rec1.Code, rec1.Body.String())
+
+				otro := medDatos(pago, v.CargoCCID, v.ClienteID+1, "200.00", f.forma, "Ramírez García, Jorge")
+				rec2 := cap041Post(t, h.root, otro, pago.String())
+				require.Equal(t, http.StatusConflict, rec2.Code, rec2.Body.String())
+				assert.Equal(t, []string{"code=pago_id_en_uso"}, cap041Detalles(t, rec2))
+				assert.NotEmpty(t, rec2.Header().Get(failedintent.HeaderIntentCaptured))
+				assert.Equal(t, 1, h.writer.calls(), "Microsip no se toca")
+
+				// El cuerpo original vuelve (respuesta perdida): réplica 200.
+				rec3 := cap041Post(t, h.root, original, pago.String())
+				require.Equal(t, http.StatusOK, rec3.Code, rec3.Body.String())
+
+				l, err := h.intents.List(ctx, failedintent.ListParams{UsuarioID: &cu.ID})
+				require.NoError(t, err)
+				require.Len(t, l.Items, 1)
+				assert.Equal(t, "pago_id_en_uso", l.Items[0].ErrorCode)
+				assert.Equal(t, failedintent.StatusNew, l.Items[0].Status,
+					"el éxito del cuerpo original no cierra el envío que no coincide")
+			})
+		})
+	}
+
+	a2AssertCountsUnchanged(t, before, a2SnapshotCounts(t, pool.DB))
+}

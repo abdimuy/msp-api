@@ -251,3 +251,98 @@ func TestCrearPagoConImagenes_E_COB_042_VentaSaldada_MismoCodigoConMotivo(t *tes
 	require.ErrorIs(t, err, domain.ErrPagoSaldoInsuficiente)
 	assert.Empty(t, motivo(err))
 }
+
+// Guarda el mutante C8 de la compuerta DESPUÉS (2026-10-20): si las filas no
+// se pueden leer, la limpieza no borra NADA — ni la llave con fila ni la otra.
+func TestCrearPagoConImagenes_E_COB_040_LecturaDeFilasFalla_NoBorraNingunBlob(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
+	saldos := seedCargoSaldo(t)
+	base := newFakePagosRecibidosRepo()
+	imagenes := newFakePagosImagenesRepo()
+	store := newFakeStorageProvider()
+	svc := newCrearConImagenesSvc(t, now, saldos, base, imagenes, store, nil, nil)
+
+	in := baseCrearInput(now)
+	imgID := uuid.New()
+	_, err := svc.CrearPagoConImagenes(context.Background(), in,
+		[]app.ImagenUploadInput{comprobanteEstable(in.ID, imgID, []byte("%PDF-1.4 a"))}, uuid.New())
+	require.NoError(t, err)
+
+	imagenes.listErr = errors.New("pool envenenado")
+	carrera := &carreraPagosRepo{fakePagosRecibidosRepo: base, ocultas: 1}
+	svc2 := app.NewService(saldos, newFakePagosRepo(), nil, fixedClock{T: now}, carrera, imagenes,
+		&fakeMicrosipPagoWriter{result: validWriterResult()}, store, nil, fakeTxRunner{})
+	malo := comprobanteEstable(in.ID, uuid.New(), []byte("x"))
+	malo.StorageKey = "../fuera"
+	_, err = svc2.CrearPagoConImagenes(context.Background(), in, []app.ImagenUploadInput{
+		comprobanteEstable(in.ID, imgID, []byte("%PDF-1.4 b")), malo,
+	}, uuid.New())
+	require.Error(t, err)
+	assert.Equal(t, 0, store.deleteCalls, "sin poder leer las filas no se borra ningún blob")
+}
+
+// E-COB-043: mismo UUID con OTRO cliente no es la misma captura. Decisión 4
+// del dueño (2026-10-20): sólo se compara el cliente. 409 pago_id_en_uso
+// (no 422 de validación, no 200 con el original), sin tocar blobs ni Microsip.
+func TestCrearPagoConImagenes_E_COB_043_MismoUUIDOtroCliente_PagoIDEnUso(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
+	saldos := seedCargoSaldo(t)
+	pagos := newFakePagosRecibidosRepo()
+	store := newFakeStorageProvider()
+	writer := &fakeMicrosipPagoWriter{result: validWriterResult()}
+	svc := newCrearConImagenesSvc(t, now, saldos, pagos, newFakePagosImagenesRepo(), store, nil, writer)
+
+	in := baseCrearInput(now)
+	_, err := svc.CrearPagoConImagenes(context.Background(), in, nil, uuid.New())
+	require.NoError(t, err)
+
+	otro := in
+	otro.ClienteID = in.ClienteID + 1
+	_, err = svc.CrearPagoConImagenes(context.Background(), otro,
+		[]app.ImagenUploadInput{comprobanteEstable(in.ID, uuid.New(), []byte("%PDF"))}, uuid.New())
+	require.ErrorIs(t, err, domain.ErrPagoIDEnUso)
+	var ae *apperror.Error
+	require.ErrorAs(t, err, &ae)
+	assert.Equal(t, apperror.KindConflict, ae.Kind, "no es un 422 de validación")
+	assert.Equal(t, 0, store.storeCalls)
+	assert.Len(t, pagos.rows, 1)
+	assert.Equal(t, 1, writer.callCount, "Microsip no se toca")
+
+	// Control positivo: mismo cliente con otro importe sigue siendo réplica.
+	mismo := in
+	mismo.Importe = decimal.NewFromInt(999999)
+	got, err := svc.CrearPagoConImagenes(context.Background(), mismo, nil, uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, in.ID, got.ID())
+}
+
+// E-COB-043 en carrera: el pre-check no ve el pago y el duplicado lo descubre
+// el INSERT; con otro cliente tampoco se devuelve el original.
+func TestCrearPagoConImagenes_E_COB_043_EnCarreraOtroCliente_PagoIDEnUso(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
+	saldos := seedCargoSaldo(t)
+	base := newFakePagosRecibidosRepo()
+	imagenes := newFakePagosImagenesRepo()
+	store := newFakeStorageProvider()
+	svc := newCrearConImagenesSvc(t, now, saldos, base, imagenes, store, nil, nil)
+	in := baseCrearInput(now)
+	_, err := svc.CrearPagoConImagenes(context.Background(), in, nil, uuid.New())
+	require.NoError(t, err)
+
+	carrera := &carreraPagosRepo{fakePagosRecibidosRepo: base, ocultas: 1}
+	svc2 := app.NewService(saldos, newFakePagosRepo(), nil, fixedClock{T: now}, carrera, imagenes,
+		&fakeMicrosipPagoWriter{result: validWriterResult()}, store, nil, fakeTxRunner{})
+	otro := in
+	otro.ClienteID = in.ClienteID + 1
+	_, err = svc2.CrearPagoConImagenes(context.Background(), otro, nil, uuid.New())
+	require.ErrorIs(t, err, domain.ErrPagoIDEnUso)
+
+	// Control positivo: en la misma carrera, el mismo cliente es réplica.
+	carrera.ocultas = 1
+	got, err := svc2.CrearPagoConImagenes(context.Background(), in, nil, uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, in.ID, got.ID())
+}

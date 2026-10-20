@@ -623,7 +623,9 @@ entre 25 y 40 m.
   error pasa por `cleanupBlobsSinFila`, que no borra una llave que nombre una
   fila persistida de ese pago (cubre la carrera en que los dos envíos fallan el
   pre-chequeo). Si las filas no se pueden leer, no borra nada.
-- **Guardada por:** `TestCrearPagoConImagenes_E_COB_040_*` (3, unitarias) y
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_040_*` (4, unitarias; la
+  de `LecturaDeFilasFalla` mata el mutante C8 de la compuerta DESPUÉS
+  2026-10-20, que quitaba el `return` tras el error de lectura) y
   `TestCaptura_E_COB_040_Pago_ReenvioConElMismoComprobante_ConservaElBlob`
   (Firebird dev, rollback; antes `..._HoyBorraElBlob`).
 - **Sin verificar:** producción (el `.bat` de `E-COB-037` mide filas sin
@@ -645,9 +647,10 @@ entre 25 y 40 m.
   (`crear_pago_con_imagenes.go:93` vs `:189` antes del arreglo). Lo mismo con
   `validateFechaHoraPago`: un reintento de más de 30 días habría recibido
   `pago_fecha_muy_antigua` (LEÍDO; la prueba unitaria lo fija).
-- **Arreglo:** la réplica (`pagoExistente`) va primero. Devuelve el pago
-  original tal cual (mismo comportamiento que la rama en tx, que ya devolvía el
-  original sin comparar cuerpo — Q6, riesgo aceptado por el dueño 2026-10-20).
+- **Arreglo:** la réplica (`pagoReenviado`) va primero. Devuelve el pago
+  original si el cliente coincide; con otro cliente es `E-COB-043`. Un cuerpo
+  distinto con el MISMO cliente sigue recibiendo el original (Q6, riesgo
+  aceptado por el dueño 2026-10-20: sólo se compara el cliente).
 - **Guardada por:** `TestCrearPagoConImagenes_E_COB_041_*` (3) ·
   `TestE2E_E_COB_041_ReintentoDelPagoQueSaldo_EsReplicaYNoDejaFilaEnLaBandeja`
   · `TestCaptura_E_COB_041_Pago_ReenvioTrasSaldar_EsReplica` (antes
@@ -670,7 +673,40 @@ entre 25 y 40 m.
 - **Por qué no un código nuevo `venta_saldada`:** cambiaría el contrato con el
   teléfono en producción (LEÍDO, arriba); se deja al dueño si se quiere.
 - **Guardada por:** `TestCrearPagoConImagenes_E_COB_042_VentaSaldada_MismoCodigoConMotivo`
-  · `TestE2E_E_COB_042_VentaSaldada_MismoCodigoYMotivo` (incluye la fila de
+  · `TestMapAppError_E_COB_042_*` (sin Firebird: revertir `auth.go` o invertir
+  el orden la pone roja, MEDIDO 2026-10-20) ·
+  `TestE2E_E_COB_042_VentaSaldada_MismoCodigoYMotivo` (incluye la fila de
   la bandeja con `ERROR_CODE=pago_saldo_insuficiente`).
 - **Dependencia:** `X-Intent-Captured` sólo con cuerpo completo es
   `E-VIS-024` (`c13ce47`, en `feat/visitas-p1-envio`); no se duplica aquí.
+
+### E-COB-043 · Mismo UUID con otro cliente recibía 200 con el pago original
+
+- **Nivel:** MEDIDO (el defecto, por la compuerta DESPUÉS 2026-10-20, dev, con
+  control positivo: mismo UUID con otro `cliente_id` → 200 con el original
+  tras `6ba3051`) · **Estado:** IMPLEMENTADO, PENDIENTE DE MEDICIÓN EN
+  EMULADOR (Q5/Q8) Y COMPUERTA ANTES
+- **Por qué importa (LEÍDO):** ante un 200 el teléfono hace `markDone` sin
+  comparar; el seguro de la decisión 4 del dueño ("sólo se compara el
+  cliente") nunca se activaba para pagos.
+- **Arreglo:** `pagoReenviado` (pre-chequeo) y la rama `errIdempotentReplay`
+  (carrera) comparan `cliente_id`; si difiere → `409 pago_id_en_uso`
+  (`ErrPagoIDEnUso`, conflicto, no 422 de validación), sin blobs ni Microsip.
+  Abono y condonación comparten el camino (sólo cambia `forma_cobro_id`).
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_043_*` (2) ·
+  `TestE2E_E_COB_043_MismoUUIDOtroCliente_409YLaFilaNoLaCierraElExito`
+  (abono y condonación).
+- **Pendiente en el teléfono:** que el 409 `pago_id_en_uso` lleve a "Un envío
+  no coincide con la oficina" (T4); hoy el worker hace GET ante HttpException.
+
+### E-COB-044 · El éxito de una clave no cierra un conflicto de identidad en la bandeja
+
+- **Nivel:** MEDIDO (dev, 2026-10-20) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  COMPUERTA ANTES
+- **Qué:** `MarkResolvedByKeys` (usado por `cerrarPorExito` y por el janitor)
+  cerraba cualquier fila `new` con la misma ruta y clave. Tras `E-COB-043`, el
+  reenvío del cuerpo ORIGINAL (200) habría cerrado la fila del envío que no
+  coincide. Ahora excluye `ERROR_CODE LIKE '%_id_en_uso'` (pago y venta).
+- **Guardada por:** `TestMarkResolvedByKeys_E_COB_044_NoCierraUnConflictoDeIdentidad`
+  (control positivo: un `pago_saldo_insuficiente` con la misma ruta sí se
+  cierra) y la e2e de `E-COB-043`. Rojo al quitar la condición: MEDIDO.

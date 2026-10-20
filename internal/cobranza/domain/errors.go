@@ -230,6 +230,17 @@ var (
 		"el importe excede el saldo del cargo",
 	)
 
+	// ErrPagoIDEnUso is returned when a pago arrives with the UUID of an
+	// existing pago whose cliente differs: it is not a replay of the same
+	// capture, so the original is NOT returned as if it were. 409, not a 422
+	// validation error, so the phone can tell "this send does not match the
+	// office" (decisión 4 del dueño, 2026-10-20: sólo se compara el cliente).
+	// E-COB-043.
+	ErrPagoIDEnUso = apperror.NewConflict(
+		"pago_id_en_uso",
+		"ya existe un pago con este identificador para otro cliente",
+	)
+
 	// ErrPagoVentaSaldada is the same rejection when the saldo is already
 	// zero. It keeps the code pago_saldo_insuficiente on purpose — the phone
 	// (PendingPaymentsWorker condonación branch) and MSP_FAILED_INTENTS key

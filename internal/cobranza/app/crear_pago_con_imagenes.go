@@ -59,7 +59,8 @@ var errIdempotentReplay = errors.New("cobranza: idempotent replay")
 //
 // Pago idempotency: same UUID twice → second call returns the existing pago
 // without writing, overwriting or deleting any blob, and without re-running
-// the saldo/fecha validations (E-COB-040, E-COB-041). A pago rolled back by a Microsip rejection never
+// the saldo/fecha validations (E-COB-040, E-COB-041) — as long as the cliente
+// matches; same UUID with another cliente is ErrPagoIDEnUso (E-COB-043). A pago rolled back by a Microsip rejection never
 // reached the table, so its UUID is NOT burned and the phone's retry works.
 func (s *Service) CrearPagoConImagenes(
 	ctx context.Context,
@@ -80,7 +81,7 @@ func (s *Service) CrearPagoConImagenes(
 	// because the storage key pagos/<pago>/<imagen> is deterministic
 	// (E-COB-040, MEDIDO fb633b5). The in-tx ErrPagoYaExiste branch below
 	// stays for the race where both requests miss this lookup.
-	if existing, err := s.pagoExistente(ctx, in.ID); err != nil || existing != nil {
+	if existing, err := s.pagoReenviado(ctx, in); err != nil || existing != nil {
 		return existing, err
 	}
 
@@ -128,6 +129,9 @@ func (s *Service) CrearPagoConImagenes(
 	switch {
 	case errors.Is(txErr, errIdempotentReplay):
 		s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
+		if existing.ClienteID() != in.ClienteID {
+			return nil, domain.ErrPagoIDEnUso
+		}
 		return existing, nil
 	case txErr != nil:
 		s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
@@ -158,6 +162,22 @@ func (s *Service) requireCrearPagoDeps(conImagenes bool) error {
 		}
 	}
 	return nil
+}
+
+// pagoReenviado returns the stored pago when in is a replay of it (same UUID,
+// same cliente), ErrPagoIDEnUso when the UUID exists with another cliente
+// (E-COB-043: decisión 4 del dueño, sólo se compara el cliente; antes se
+// devolvía 200 con el original y el teléfono nunca podía marcar "un envío no
+// coincide con la oficina"), and (nil, nil) when there is no such pago.
+func (s *Service) pagoReenviado(ctx context.Context, in CrearPagoInput) (*domain.PagoRecibido, error) {
+	existing, err := s.pagoExistente(ctx, in.ID)
+	if err != nil || existing == nil {
+		return existing, err
+	}
+	if existing.ClienteID() != in.ClienteID {
+		return nil, domain.ErrPagoIDEnUso
+	}
+	return existing, nil
 }
 
 // pagoExistente resolves the idempotent replay: the stored pago for id, or
