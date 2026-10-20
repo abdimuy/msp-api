@@ -383,3 +383,38 @@ func TestHTTP_ListarTareas_SinCobradorEsNull_EVIS106(t *testing.T) {
 	assert.JSONEq(t, `{"tipo":"pago","id":"88125","cobrador_id":4410,"cobrador_nombre":null,
 		"instante":"2026-10-19T18:00:00Z","fecha":"2026-10-19"}`, string(body.Items[0]["atendida_por"]))
 }
+
+// httpChoqueInvisible: Buscar nunca ve la tarea y el Insertar choca con la
+// PK, como si otra petición con el mismo id la tuviera sin poder leerse.
+type httpChoqueInvisible struct{ *httpFakeTareas }
+
+func (r httpChoqueInvisible) Buscar(context.Context, uuid.UUID) (*domain.Tarea, error) {
+	return nil, domain.ErrTareaNoEncontrada
+}
+
+func (r httpChoqueInvisible) Insertar(context.Context, *domain.Tarea) error {
+	return outbound.ErrTareaYaExiste
+}
+
+// TestHTTP_CrearTarea_ChoqueSinFilaLegibleEs409_EVIS107: el choque con la PK
+// que no se puede comparar responde 409 tarea_already_exists; antes era 500
+// con el texto interno "visitas: la tarea ya existe" en el cuerpo.
+func TestHTTP_CrearTarea_ChoqueSinFilaLegibleEs409_EVIS107(t *testing.T) {
+	t.Parallel()
+	base := &httpFakeTareas{filas: map[uuid.UUID]*domain.Tarea{}, ahora: ahoraTareasHTTP}
+	repo := httpChoqueInvisible{base}
+	av := &httpAvisador{}
+	svc := app.NewService(newFakeVisitasRepo(), &fakeClock{t: ahoraTareasHTTP},
+		app.WithBajada(nil, nil, 92, cdmxHTTP(t)),
+		app.WithAgenda(&httpFakeAgenda{}),
+		app.WithTareas(repo, repo, httpTxDirecta{}, av,
+			func() (time.Time, time.Time) { return ahoraTareasHTTP, ahoraTareasHTTP.Add(-90 * time.Second) },
+			httpCobradores{}),
+	)
+	h := mountWithUser(oficinaUser(), svc)
+	rec := pedir(t, h, http.MethodPost, "/visitas/tareas", cuerpoTareaHTTP)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "code=tarea_already_exists")
+	assert.NotContains(t, rec.Body.String(), "visitas: la tarea ya existe", "sin texto interno")
+	assert.Empty(t, av.zonas)
+}

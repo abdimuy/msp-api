@@ -19,7 +19,7 @@ func accionAleatoriaT(r *rand.Rand) AccionT {
 	a := AccionT{Cual: r.IntN(1000)}
 	switch k := r.IntN(100); {
 	case k < 25:
-		a.Nombre, a.Modo, a.Dias, a.Hora = "asignar", r.IntN(4), r.IntN(4), r.IntN(2) == 0
+		a.Nombre, a.Modo, a.Dias, a.Hora = "asignar", r.IntN(5), r.IntN(4), r.IntN(2) == 0
 	case k < 35:
 		a.Nombre, a.Modo = "cancelar", r.IntN(2)
 	case k < 45:
@@ -113,6 +113,24 @@ var clavesCoberturaT = []string{
 	"push_perdido", "push_en_camino", "otro_tema", "llegada=periodico", "llegada=manual",
 	"has_more=1", "estado=pendiente", "estado=cancelada", "estado=atendida", "estado=no_atendida",
 	"sin_hora", "con_hora",
+	"doble=concurrente_distinto", "otra resultado=ok", // E-VIS-107
+}
+
+// TestSim_Tareas_CarreraOtroContenidoEs422_EVIS107: dos asignaciones
+// concurrentes con el mismo id y distinto contenido; la que confirma primero
+// gana (201) y la otra choca con la llave y responde 422
+// tarea_contenido_distinto, nunca 201 con la tarea ajena (mutante M10).
+func TestSim_Tareas_CarreraOtroContenidoEs422_EVIS107(t *testing.T) {
+	t.Parallel()
+	m, err := correrGuionT(1, []AccionT{{Nombre: "asignar", Modo: 4}, {Nombre: "asignar", Modo: 4, Cual: 1, Hora: true}}, opcionesTareas{})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, volcar(m.h))
+	}
+	for _, clave := range []string{"doble=concurrente_distinto", "choque_llave", "resultado=tarea_contenido_distinto", "otra resultado=ok"} {
+		if contar(m.h, clave) != 2 {
+			t.Fatalf("se esperaban 2 eventos %q\n%s", clave, volcar(m.h))
+		}
+	}
 }
 
 // TestSim_Tareas_Cobertura_EVIS102 corre 400 guiones deterministas, sin

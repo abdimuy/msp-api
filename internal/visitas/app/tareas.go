@@ -140,13 +140,18 @@ func (s *Service) CrearTarea(ctx context.Context, in CrearTareaInput, por uuid.U
 			return nil, err
 		}
 		// Two requests with the same id crossed: the other one committed
-		// first. Ours rolled back (its cancellation too); answer as a retry.
+		// first. Ours rolled back (its cancellation too); answer as a retry,
+		// under the same rule: same content → the stored tarea, other content
+		// → 422 (E-VIS-107).
 		previa, ok, errB := s.tareaGuardada(ctx, in.ID)
 		if errB != nil {
 			return nil, errB
 		}
 		if !ok {
-			return nil, err
+			// The key collided but the row cannot be read to compare. The
+			// internal sentinel never leaves the service (it became a 500
+			// with its text in the body): 409, the client retries (E-VIS-107).
+			return nil, domain.ErrTareaYaExisteSinComparar.WithField("id", nueva.ID().String())
 		}
 		return s.repeticion(ctx, previa, nueva)
 	}

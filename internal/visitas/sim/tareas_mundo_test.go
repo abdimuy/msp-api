@@ -85,7 +85,8 @@ type AccionT struct {
 	Nombre string `json:"nombre"`
 	Cual   int    `json:"cual,omitempty"`
 	// Modo de asignar: 0 una vez, 1 doble seguido, 2 doble concurrente, 3
-	// doble con otro contenido. De cancelar: 0 una vez, 1 dos veces.
+	// doble con otro contenido, 4 doble concurrente con otro contenido
+	// (E-VIS-107). De cancelar: 0 una vez, 1 dos veces.
 	Modo   int   `json:"modo,omitempty"`
 	Dias   int   `json:"dias,omitempty"`
 	Hora   bool  `json:"hora,omitempty"`
@@ -518,15 +519,31 @@ func mismaRespuesta(a, b *domain.Tarea) bool {
 func (m *mundoT) asignar(ctx context.Context, a AccionT) {
 	id := m.nuevoUUID()
 	in := m.entradaT(id, a, "toca el timbre azul")
-	modo := []string{"una", "seguido", "concurrente", "distinto"}[a.Modo%4]
+	modo := []string{"una", "seguido", "concurrente", "distinto", "concurrente_distinto"}[a.Modo%5]
 	var r2 *domain.Tarea
 	var e2 error
-	if modo == "concurrente" {
+	switch modo {
+	case "concurrente":
 		m.hook = func() { r2, e2 = m.svc.CrearTarea(ctx, in, m.por) }
+	case "concurrente_distinto":
+		// E-VIS-107: la otra petición, con el mismo id y OTRO contenido,
+		// confirma primero; la nuestra choca con la llave y debe compararse.
+		otra := m.entradaT(id, a, "otra nota de la otra petición")
+		m.hook = func() { r2, e2 = m.svc.CrearTarea(ctx, otra, m.por) }
 	}
 	r1, e1 := m.svc.CrearTarea(ctx, in, m.por)
 	m.hook = nil
 	m.evento("asignar", id.String(), fmt.Sprintf("doble=%s venta=%d resultado=%s", modo, in.VentaID, codigoT(e1)))
+	if modo == "concurrente_distinto" {
+		m.evento("asignar", id.String(), "otra resultado="+codigoT(e2))
+		switch {
+		case e2 != nil || r2 == nil:
+			m.errAccion = &InvarianteError{"I2", m.paso, id.String(), "la petición que confirmó primero falló: " + codigoT(e2)}
+		case !errors.Is(e1, domain.ErrTareaContenidoDistinto):
+			m.errAccion = &InvarianteError{"I2", m.paso, id.String(), "carrera con otro contenido debía dar 422; dio " + codigoT(e1)}
+		}
+		return
+	}
 	if e1 != nil {
 		m.errAccion = &InvarianteError{"I2", m.paso, id.String(), "la primera petición falló: " + e1.Error()}
 		return
