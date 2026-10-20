@@ -183,8 +183,10 @@ func visitasDeCompromiso(filas []outbound.VisitaBajada) ([]domain.VisitaCompromi
 	ventas := map[int]struct{}{}
 	for _, f := range filas {
 		v := f.Visita
+		cobrador := v.CobradorID()
 		vcs = append(vcs, domain.VisitaCompromiso{
 			ID:         f.IDCrudo,
+			CobradorID: &cobrador, // quién atendió una tarea (E-VIS-101)
 			ClienteID:  v.ClienteID(),
 			VentaID:    v.ImpteDoctoCCID(),
 			TipoVisita: v.TipoVisita().String(),

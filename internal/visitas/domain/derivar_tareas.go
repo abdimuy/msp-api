@@ -21,9 +21,13 @@ import "time"
 //     pago anteriores a la asignación, o en el mismo instante, no la atienden
 //     (decisión del dueño). Pago sin hora (DA-7): atiende si su fecha civil ≥
 //     la fecha civil de CreatedAt en loc.
-//     Se informa el PRIMERO: menor instante; un pago sin hora se ordena al
-//     inicio de su día civil en loc; empate → menor id en orden de bytes (sin
-//     importar si es pago o visita).
+//     Se informa el PRIMERO: menor instante; empate → menor id en orden de
+//     bytes (sin importar si es pago o visita). Un pago sin hora se ordena al
+//     INICIO de su día civil en loc, la misma convención de "sin hora" que la
+//     cita (§5.3.2): DA-7 lo cuenta para todo su día, así que no se le supone
+//     una hora más tardía; con una visita del mismo día, se informa el pago
+//     (caso 076). El día de la asignación es el civil en loc, no el UTC
+//     (caso 075, asignación a las 23:30 locales).
 //  3. no_atendida: hoy − Fecha > 14 días (DA-11: se cuenta desde la fecha de
 //     la tarea, no desde la asignación). Se cierra.
 //  4. pendiente.
@@ -59,12 +63,12 @@ const (
 	AtencionVisita TipoAtencion = "visita"
 )
 
-// AtendidaPor es el primer pago o visita que atendió la tarea. "Quién" (el
-// cobrador) lo resuelve el llamador por ID: ni VisitaCompromiso ni
-// PagoCompromiso lo traen.
+// AtendidaPor es el primer pago o visita que atendió la tarea, con su
+// cobrador (Por) para pintar "Atendida por <cobrador>".
 type AtendidaPor struct {
 	Tipo     TipoAtencion
 	ID       string
+	Por      *int       // cobrador_id de la visita o del pago; nil si no lo trae
 	Instante *time.Time // UTC; nil = pago de oficina sin hora (DA-7)
 	Fecha    FechaCivil // día civil en la zona del negocio
 }
@@ -127,18 +131,18 @@ func primeraAtencion(t TareaCompromiso, aplicables []VisitaCompromiso, pagos []P
 		}
 		if p.Instante != nil {
 			if p.Instante.After(t.CreatedAt) {
-				considerar(*p.Instante, AtendidaPor{Tipo: AtencionPago, ID: p.ID, Instante: copiaTime(p.Instante), Fecha: p.Fecha})
+				considerar(*p.Instante, AtendidaPor{Tipo: AtencionPago, ID: p.ID, Por: copiaInt(p.CobradorID), Instante: copiaTime(p.Instante), Fecha: p.Fecha})
 			}
 			continue
 		}
 		if p.Fecha.Compare(diaAsignacion) >= 0 {
-			considerar(p.Fecha.InicioEn(loc), AtendidaPor{Tipo: AtencionPago, ID: p.ID, Fecha: p.Fecha})
+			considerar(p.Fecha.InicioEn(loc), AtendidaPor{Tipo: AtencionPago, ID: p.ID, Por: copiaInt(p.CobradorID), Fecha: p.Fecha})
 		}
 	}
 	for _, v := range aplicables {
 		if v.Instante.After(t.CreatedAt) {
 			i := v.Instante
-			considerar(i, AtendidaPor{Tipo: AtencionVisita, ID: v.ID, Instante: &i, Fecha: FechaCivilDe(i, loc)})
+			considerar(i, AtendidaPor{Tipo: AtencionVisita, ID: v.ID, Por: copiaInt(v.CobradorID), Instante: &i, Fecha: FechaCivilDe(i, loc)})
 		}
 	}
 	return mejor

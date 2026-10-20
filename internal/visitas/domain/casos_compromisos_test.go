@@ -162,6 +162,7 @@ type tareaEsperadaJSON struct {
 type atendidaPorJSON struct {
 	Tipo     *string `json:"tipo"`
 	ID       *string `json:"id"`
+	Por      *int    `json:"por"`
 	Instante *string `json:"instante"`
 	Fecha    *string `json:"fecha"`
 }
@@ -179,6 +180,9 @@ type visitaJSON struct {
 	Instante   *string      `json:"instante"`
 	Promesa    *promesaJSON `json:"promesa"`
 	Cita       *citaJSON    `json:"cita"`
+	// CobradorID: obligatorio (puede ser null) en los casos con tareas, que
+	// lo informan en atendida_por.por; ausente en los demás.
+	CobradorID *int `json:"cobrador_id,omitempty"`
 }
 
 type promesaJSON struct {
@@ -196,6 +200,7 @@ type pagoJSON struct {
 	// ID es opcional en el formato; obligatorio en los casos con tareas, que
 	// lo citan en atendida_por.
 	ID             *string `json:"id,omitempty"`
+	CobradorID     *int    `json:"cobrador_id,omitempty"`
 	VentaID        *int    `json:"venta_id"`
 	Instante       *string `json:"instante"`
 	Fecha          *string `json:"fecha"`
@@ -293,8 +298,13 @@ func verificarClaves(b []byte) error {
 	}); err != nil {
 		return err
 	}
+	_, conTareas := top["tareas"]
+	clavesVisita := []string{"id", "cliente_id", "venta_id", "tipo_visita", "instante", "promesa", "cita"}
+	if conTareas {
+		clavesVisita = append(clavesVisita, "cobrador_id")
+	}
 	if err := revisar("visitas", func(e json.RawMessage, d string) error {
-		if err := clavesExactas(e, d, "id", "cliente_id", "venta_id", "tipo_visita", "instante", "promesa", "cita"); err != nil {
+		if err := clavesExactas(e, d, clavesVisita...); err != nil {
 			return err
 		}
 		var v map[string]json.RawMessage
@@ -314,6 +324,9 @@ func verificarClaves(b []byte) error {
 		return err
 	}
 	if err := revisar("pagos", func(e json.RawMessage, d string) error {
+		if conTareas {
+			return clavesExactas(e, d, "id", "cobrador_id", "venta_id", "instante", "fecha", "rechazado", "local_pendiente")
+		}
 		return clavesConOpcionales(e, d, []string{"id"}, "venta_id", "instante", "fecha", "rechazado", "local_pendiente")
 	}); err != nil {
 		return err
@@ -323,7 +336,7 @@ func verificarClaves(b []byte) error {
 	}); err != nil {
 		return err
 	}
-	if _, ok := top["tareas"]; !ok {
+	if !conTareas {
 		return nil
 	}
 	if err := revisar("tareas", func(e json.RawMessage, d string) error {
@@ -340,7 +353,7 @@ func verificarClaves(b []byte) error {
 		if esNull(v["atendida_por"]) {
 			return nil
 		}
-		return clavesExactas(v["atendida_por"], d+".atendida_por", "tipo", "id", "instante", "fecha")
+		return clavesExactas(v["atendida_por"], d+".atendida_por", "tipo", "id", "por", "instante", "fecha")
 	})
 }
 
@@ -454,6 +467,7 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 			return c, err
 		}
 		vc.VentaID = v.VentaID
+		vc.CobradorID = v.CobradorID
 		if vc.TipoVisita, err = requerido(v.TipoVisita, d+".tipo_visita"); err != nil {
 			return c, err
 		}
@@ -495,6 +509,7 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 			}
 			idsPago[*p.ID] = true
 			pc.ID = *p.ID
+			pc.CobradorID = p.CobradorID
 		} else if len(j.Tareas) > 0 {
 			return c, fmt.Errorf("%s: un caso con tareas lleva id en cada pago", d)
 		}
@@ -723,6 +738,7 @@ func parsearAtendidaPor(a *atendidaPorJSON, d string, visitasIDs, pagosIDs map[s
 		return nil, fmt.Errorf("%s.tipo: %q", d, tipo)
 	}
 	ap.Tipo = domain.TipoAtencion(tipo)
+	ap.Por = a.Por
 	if a.Instante != nil {
 		t, err := instanteUTC(*a.Instante, d+".instante")
 		if err != nil {
@@ -914,6 +930,8 @@ func TestCasosCompromisos_CoberturaMinimaDeTareas_EVIS091(t *testing.T) {
 	for _, canonico := range []string{
 		"062-tarea-cancelada-gana-a-atendida.json",
 		"072-tarea-visita-anterior-o-en-el-instante-no-atiende.json",
+		"075-tarea-pago-sin-hora-asignada-2330-local.json",
+		"076-tarea-pago-sin-hora-y-visita-del-mismo-dia.json",
 	} {
 		assert.Contains(t, casos, canonico)
 	}
@@ -947,9 +965,11 @@ func TestCasosCompromisos_ParserEstrictoDeTareas_EVIS091(t *testing.T) {
 		},
 		"atendida_por a un pago que no existe": func(s string) string {
 			return strings.Replace(s, `"id": "00000000-0000-5000-8000-000000000001",
-        "instante"`, `"id": "00000000-0000-5000-8000-000000000009",
-        "instante"`, 1)
+        "por"`, `"id": "00000000-0000-5000-8000-000000000009",
+        "por"`, 1)
 		},
+		"pago sin cobrador_id":       func(s string) string { return strings.Replace(s, `"cobrador_id": 7,`, ``, 1) },
+		"atendida_por sin por":       func(s string) string { return strings.Replace(s, `"por": 7,`, ``, 1) },
 		"tipo de atención inventado": func(s string) string { return strings.Replace(s, `"tipo": "pago"`, `"tipo": "llamada"`, 1) },
 		"venta de la tarea fuera de cuentas": func(s string) string {
 			return strings.Replace(s, `"venta_id": 100,

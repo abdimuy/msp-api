@@ -13,6 +13,7 @@
   "pagos": [
     {
       "id": "00000000-0000-5000-8000-000000000001",
+      "cobrador_id": null,
       "venta_id": 100,
       "instante": null,
       "fecha": "2026-10-14",
@@ -38,6 +39,7 @@
       "atendida_por": {
         "tipo": "pago",
         "id": "00000000-0000-5000-8000-000000000001",
+        "por": null,
         "instante": null,
         "fecha": "2026-10-14"
       }

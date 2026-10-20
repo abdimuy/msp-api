@@ -4,6 +4,8 @@ package main
 import (
 	"context"
 	"io"
+	"log/slog"
+	"time"
 
 	"github.com/abdimuy/msp-api/internal/platform/config"
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
@@ -11,6 +13,7 @@ import (
 	ventasoutbound "github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	visitasfb "github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfcm"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasstorage"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
@@ -18,6 +21,37 @@ import (
 // provideVisitasClock returns the production UTC clock for the visitas module.
 func provideVisitasClock() visitasoutbound.Clock {
 	return visitasoutbound.ProductionClock{}
+}
+
+// provideVisitasAvisador builds the FCM v1 alarm clock of the tareas channel
+// (spec §6.4, P3 Tarea 6). It NEVER stops the boot: with TAREAS_FCM_ENABLED
+// off, with FCM_CREDENTIALS_FILE empty, or with a credential that does not
+// load, it returns visitasoutbound.AvisadorNulo — the phones still get every
+// tarea through the 15-minute periodic sync, only later. The credential is
+// installed on the server by the owner; nothing here reads its content
+// beyond handing the path to the Firebase SDK.
+func provideVisitasAvisador(cfg *config.Config) visitasoutbound.AvisadorDeZona {
+	return construirAvisadorDeZona(cfg, slog.Default())
+}
+
+// construirAvisadorDeZona is provideVisitasAvisador with the logger injected,
+// so the tests can see the credencial_invalida line on a handler of their own.
+func construirAvisadorDeZona(cfg *config.Config, log *slog.Logger) visitasoutbound.AvisadorDeZona {
+	if !cfg.Visitas.TareasFCMEnabled {
+		log.Info("tareas.fcm apagado", "motivo", "bandera_apagada")
+		return visitasoutbound.AvisadorNulo{}
+	}
+	if cfg.Visitas.FCMCredentialsFile == "" {
+		log.Warn("tareas.fcm apagado", "motivo", "sin_ruta_de_credencial")
+		return visitasoutbound.AvisadorNulo{}
+	}
+	a, err := visitasfcm.NuevoDesdeCredencial(context.Background(), cfg.Visitas.FCMCredentialsFile, log)
+	if err != nil {
+		log.Error("tareas.fcm credencial_invalida", "error", err)
+		return visitasoutbound.AvisadorNulo{}
+	}
+	log.Info("tareas.fcm encendido")
+	return a
 }
 
 // provideVisitasRepoConcrete builds the Firebird-backed repo. It is exposed
@@ -71,14 +105,44 @@ func provideVisitasService(
 	bus *eventbus.Bus,
 	pool *firebird.Pool,
 	cfg *config.Config,
+	avisador visitasoutbound.AvisadorDeZona,
 ) *visitasapp.Service {
-	return visitasapp.NewService(
-		repo, clock,
+	opts := []visitasapp.Option{
 		visitasapp.WithImagenes(imagenes, storage, tx),
 		visitasapp.WithEventBus(bus),
 		opcionBajadaVisitas(tx, visitasfb.NewSyncEpochRepo(pool), cfg),
 		visitasapp.WithAgenda(tx),
-	)
+	}
+	if o := opcionTareasVisitas(tx, avisador); o != nil {
+		opts = append(opts, o)
+	}
+	return visitasapp.NewService(repo, clock, opts...)
+}
+
+// opcionTareasVisitas wires the office tareas (P3 Tarea 5, E-VIS-100) on the
+// SAME *visitasfb.Repo: it is the TareasRepo, the TxRunner of the replacement
+// (cancel + insert in one transaction), the safe mark of the download
+// (LeerMarcaSegura, read before each channel), the TareasBajadaRepo and the cobradores catalog. The
+// avisador is the FCM alarm clock (AvisadorNulo when off).
+//
+// PROVISIONAL until the repository of P3 Tarea 4 is merged: the TareasRepo
+// methods live on that branch, so the assertion is made at run time and,
+// without them, the tareas stay unwired — their endpoints answer 500
+// visitas_tareas_no_configuradas, never an empty list — and the boot logs it.
+// Once Tarea 4 is merged this becomes a plain call
+// (TestWiring_TareasCableadas pins which of the two holds).
+func opcionTareasVisitas(repo *visitasfb.Repo, avisador visitasoutbound.AvisadorDeZona) visitasapp.Option {
+	tareas, ok := any(repo).(visitasoutbound.TareasRepo)
+	bajada, okB := any(repo).(visitasoutbound.TareasBajadaRepo)
+	if !ok || !okB {
+		slog.Warn("visitas.tareas sin_cablear", "motivo", "repositorio_de_tareas_ausente")
+		return nil
+	}
+	marca := func() (time.Time, time.Time) {
+		m := repo.LeerMarcaSegura()
+		return m.Ahora, m.Upper
+	}
+	return visitasapp.WithTareas(tareas, bajada, repo, avisador, marca, repo)
 }
 
 // opcionBajadaVisitas wires the visitas download: V is
