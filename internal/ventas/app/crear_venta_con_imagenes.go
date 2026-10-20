@@ -34,14 +34,17 @@ type ImagenUploadInput struct {
 //
 // Flujo:
 //
+//  0. Si ya existe una venta con in.ID: réplica (misma venta, sin tocar
+//     blobs) o ErrVentaIDEnUso si el cliente difiere (E-VEN-011/012).
 //  1. Validar cliente, vendedores, imgs (count, MIME, dedup).
 //  2. Construir agregado venta (sin persistir).
 //  3. Process + store cada blob (filesystem) acumulando storedKeys.
 //  4. Para cada upload: venta.AdjuntarImagen → muta el agregado en memoria.
 //  5. runInTx → ventas.Save persiste header + combos + productos +
 //     vendedores + imagenes en orden FK en una sola tx Firebird.
-//  6. Cualquier fallo en pasos 3-5: best-effort delete cada storedKey
-//     antes de propagar el error original. Tx rollback se encarga del resto.
+//  6. Cualquier fallo en pasos 3-5: best-effort delete cada storedKey que
+//     NO nombre una fila ya persistida (E-VEN-011) antes de propagar el
+//     error original. Tx rollback se encarga del resto.
 //  7. Post-tx: drainEvents al outbox (no bloqueante).
 //
 // Cuando imgs está vacío devuelve [domain.ErrVentaEvidenciaRequerida] sin
@@ -50,6 +53,17 @@ type ImagenUploadInput struct {
 func (s *Service) CrearVentaConImagenes(
 	ctx context.Context, in CrearVentaInput, imgs []ImagenUploadInput, by uuid.UUID,
 ) (*domain.Venta, error) {
+	// Idempotent replay FIRST, before validation and before any blob is
+	// written: a resend of a venta already in MSP_VENTAS returns the original
+	// untouched. Without it the retry that outlived the 24 h idempotency key
+	// reached Save, tripped the primary key (409 firebird_unique_violation,
+	// MEDIDO fb633b5) and cleanupBlobs deleted keys that, with a stable
+	// id_<n>, are the original's evidence (E-VEN-011). Same id with another
+	// cliente is not the same capture: 409 venta_id_en_uso, still without
+	// touching blobs (E-VEN-012). Mirrors CrearVenta and crear_pago.
+	if existing, err := s.ventaReenviada(ctx, in); err != nil || existing != nil {
+		return existing, err
+	}
 	if len(imgs) == 0 {
 		return nil, domain.ErrVentaEvidenciaRequerida
 	}
@@ -83,23 +97,17 @@ func (s *Service) CrearVentaConImagenes(
 
 	processed, storedKeys, perr := s.storeAllImagenBlobs(ctx, imgs)
 	if perr != nil {
-		s.cleanupBlobs(ctx, storedKeys)
+		s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
 		return nil, perr
 	}
 
 	if err := attachAllImagenesToVenta(venta, processed, by, now); err != nil {
-		s.cleanupBlobs(ctx, storedKeys)
+		s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
 		return nil, err
 	}
 
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if saveErr := s.ventas.Save(ctx, venta); saveErr != nil {
-			return saveErr
-		}
-		return s.crearTraspasoParaVenta(ctx, venta, by, now)
-	}); err != nil {
-		s.cleanupBlobs(ctx, storedKeys)
-		return nil, err
+	if existing, err := s.persistVentaConImagenesTx(ctx, in, venta, storedKeys, by, now); err != nil || existing != nil {
+		return existing, err
 	}
 
 	s.drainEvents(ctx, venta)
@@ -194,8 +202,87 @@ func attachAllImagenesToVenta(
 	return nil
 }
 
-// cleanupBlobs best-effort deletes each blob whose key is in keys. Used on
-// any error path after [Service.storeAllImagenBlobs] has run.
+// persistVentaConImagenesTx saves the venta (+ traspaso) in one transaction.
+// On failure it cleans up the blobs without a persisted row and, if the
+// failure was losing a replay race (the other request committed the same
+// venta), returns that venta as the replay. (nil, nil) means "saved".
+func (s *Service) persistVentaConImagenesTx(
+	ctx context.Context, in CrearVentaInput, venta *domain.Venta, storedKeys []string, by uuid.UUID, now time.Time,
+) (*domain.Venta, error) {
+	err := s.runInTx(ctx, func(ctx context.Context) error {
+		if saveErr := s.ventas.Save(ctx, venta); saveErr != nil {
+			return saveErr
+		}
+		return s.crearTraspasoParaVenta(ctx, venta, by, now)
+	})
+	if err == nil {
+		return nil, nil //nolint:nilnil // (nil, nil) is the documented "saved" case
+	}
+	s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
+	if existing, rerr := s.ventaReenviada(ctx, in); rerr == nil && existing != nil {
+		return existing, nil
+	}
+	return nil, err
+}
+
+// ventaReenviada returns the stored venta when in is a replay of it (same
+// id, same cliente), ErrVentaIDEnUso when the id exists with another
+// cliente, and (nil, nil) when there is no venta with that id. A lookup error
+// is propagated, never read as a miss (see ventaExistente).
+func (s *Service) ventaReenviada(ctx context.Context, in CrearVentaInput) (*domain.Venta, error) {
+	existing, err := s.ventaExistente(ctx, in.ID)
+	if err != nil || existing == nil {
+		return existing, err
+	}
+	if !mismoCliente(existing.ClienteID(), in.ClienteID) {
+		return nil, domain.ErrVentaIDEnUso
+	}
+	return existing, nil
+}
+
+// mismoCliente compares two optional cliente ids by value; nil equals nil.
+func mismoCliente(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// cleanupBlobsSinFila deletes the blobs this request wrote EXCEPT those whose
+// key a persisted MSP_VENTAS_IMAGENES row of ventaID names (in a replay race
+// the deterministic key is the original's file, E-VEN-011). If the venta
+// cannot be read for a reason other than "not found", nothing is deleted:
+// an orphan file is the lesser evil.
+func (s *Service) cleanupBlobsSinFila(ctx context.Context, ventaID uuid.UUID, keys []string) {
+	if len(keys) == 0 {
+		return
+	}
+	existing, err := s.ventaExistente(ctx, ventaID)
+	if err != nil {
+		slog.WarnContext(ctx, "ventas.storage_rollback_skipped",
+			"venta_id", ventaID.String(),
+			"error", err,
+		)
+		return
+	}
+	conFila := map[string]struct{}{}
+	if existing != nil {
+		for img := range existing.Imagenes() {
+			conFila[img.Storage().Key()] = struct{}{}
+		}
+	}
+	sinFila := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if _, ok := conFila[k]; !ok {
+			sinFila = append(sinFila, k)
+		}
+	}
+	s.cleanupBlobs(ctx, sinFila)
+}
+
+// cleanupBlobs best-effort deletes each blob whose key is in keys. Callers
+// go through [Service.cleanupBlobsSinFila] so a key with a persisted row is
+// never deleted.
 func (s *Service) cleanupBlobs(ctx context.Context, keys []string) {
 	for _, k := range keys {
 		if err := s.storage.Delete(ctx, k); err != nil {

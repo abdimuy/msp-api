@@ -114,6 +114,16 @@ func medVentaCodigo(rec *httptest.ResponseRecorder) string {
 	return ""
 }
 
+// medVentaIDDeRespuesta lee el id de la venta del cuerpo de un 201.
+func medVentaIDDeRespuesta(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var v struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &v), rec.Body.String())
+	return v.ID
+}
+
 // medExpirarLlave simula "la llave caducó" (24 h) o "el Save del caché falló"
 // (idempotency.go:198-200 sólo lo registra en el log): en ambos casos el
 // siguiente reenvío NO encuentra registro y llega al handler. Escribe sólo en
@@ -192,22 +202,22 @@ func TestMedicionCaptura_Venta_ReenvioMultipartNuevo(t *testing.T) {
 		assert.Equal(t, 1, img)
 
 		// (b) Llave caducada / Save perdido: el reenvío llega al handler.
-		// CrearVentaConImagenes no consulta FindByID antes de insertar (a
-		// diferencia de CrearVenta, crear_venta.go:132), así que el
-		// duplicado lo para la PK de MSP_VENTAS.
+		// Medido en fb633b5 (antes del arreglo): CrearVentaConImagenes no
+		// consultaba FindByID y el duplicado lo paraba la PK de MSP_VENTAS
+		// (409 firebird_unique_violation). E-VEN-011: ahora es réplica.
 		medExpirarLlave(ctx, t, q, body.ID)
 		raw3, ct3 := medVentaMultipart(t, body)
 		rec3 := medVentaPost(router, raw3, ct3, body.ID)
 		t.Logf("multipart nuevo, sin llave viva: status=%d code=%q body=%s",
 			rec3.Code, medVentaCodigo(rec3), rec3.Body.String())
-		assert.Equal(t, http.StatusConflict, rec3.Code)
-		assert.Equal(t, "firebird_unique_violation", medVentaCodigo(rec3))
+		assert.Equal(t, http.StatusCreated, rec3.Code, "E-VEN-011: réplica de la venta original")
+		assert.Equal(t, body.ID, medVentaIDDeRespuesta(t, rec3))
 		v, img = medFilasVenta(ctx, t, q, body.ID)
 		assert.Equal(t, 1, v, "sigue una venta")
 		assert.Equal(t, 1, img, "sigue una imagen")
 		t.Logf("blobs: tras_primero=%d tras_reenvio=%d", blobsTrasPrimero, len(store.blobs))
 		assert.Len(t, store.blobs, blobsTrasPrimero,
-			"el blob del reenvío se limpió y el original sigue (el teléfono no manda id_<n>)")
+			"el reenvío no escribió blobs y el original sigue")
 
 		// Lo que hace el teléfono ante 409/422: GET de existencia.
 		get := httptest.NewRequest(http.MethodGet, "/ventas/"+body.ID, nil)
@@ -245,7 +255,9 @@ func TestMedicionCaptura_Venta_MismoIDCuerpoDistinto(t *testing.T) {
 		raw3, ct3 := medVentaMultipart(t, cambiado)
 		rec3 := medVentaPost(router, raw3, ct3, body.ID)
 		t.Logf("cuerpo distinto, sin llave viva: status=%d code=%q", rec3.Code, medVentaCodigo(rec3))
-		assert.Equal(t, http.StatusConflict, rec3.Code)
+		// Medido en fb633b5: 409 por la PK. E-VEN-011: mismo id y mismo
+		// cliente_id (aquí ninguno) es la misma captura → la original.
+		assert.Equal(t, http.StatusCreated, rec3.Code)
 
 		v, _ := medFilasVenta(ctx, t, q, body.ID)
 		assert.Equal(t, 1, v)
