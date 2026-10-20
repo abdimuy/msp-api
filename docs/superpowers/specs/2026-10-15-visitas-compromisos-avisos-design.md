@@ -805,6 +805,13 @@ entonces. La poda `VisitDao.kt:298` (conserva filas con compromiso
 
 Índices: `(ZONA_CLIENTE_ID, UPDATED_AT, ID)`, `(VENTA_ID)`. El estado **no** tiene columna.
 
+> **DECISIÓN DEL DUEÑO 2026-10-20 (opción a):** la `NOTA` de la **tarea** **sí** viaja a los
+> teléfonos de la zona, completa, hasta 500 caracteres (codepoints), por los tres canales de la
+> bajada de tareas (§6.2). La escribe la oficina a propósito como instrucción para el cobrador. No
+> cambia la decisión del 2026-10-19 sobre la `NOTA` de la **visita**, que sigue sin viajar (§5.4,
+> E-VIS-066). La guardan las pruebas del tope de 500 de las Tareas 4 y 5 del plan P3 (citadas en
+> `docs/evidencia/visitas.md`).
+
 ### 6.2 Contratos HTTP
 
 | Método y ruta | Quién | Efecto | Errores |
