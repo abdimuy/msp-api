@@ -3799,6 +3799,18 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   es del teléfono, Tareas 11 y 14); la latencia de FCM (0.5–10 s) es SUPUESTO;
   la sim no genera visitas: la atención por visita la cubren los casos 057–076
   y el golden de la lista (E-VIS-104).
+- **Corridas de la Tarea 7 Step 2 que no constaban** (2026-10-20, rama
+  `feat/visitas-p3-t5dup`, con E-VIS-107): `make test-mutation-visitas-domain`
+  verde — 319 mutantes, 293 evaluados (91 %), eficacia 98.63 %, 4 vivos
+  (`calendario.go:39`, `derivar_compromisos.go:314`, `derivar_tareas.go:123`,
+  `tarea.go:115`), 1 expirado. `make coverage-visitas` **rojo** (exit 2), por
+  pisos de paquetes que este arreglo no toca: `visitasfb` 68.9 % < 80,
+  `visitasfcm` 61.5 % < 70, `ports/outbound` 50 % < 100, y `sim` sin
+  sentencias con piso 70 (solo tiene `_test.go`: falta declararlo NOSTMT). Los
+  demás en verde (`app` 91.8, `domain` 99.8, `visitashttp` 84.8). Queda para
+  el dueño de la Tarea 7. El mutante M10 de la revisión vivía en esta
+  simulación (solo reusaba el mismo contenido en el modo concurrente): ahora
+  lo mata el modo 4 (E-VIS-107).
 - **Pruebas que lo guardan:** `TestSim_Tareas_EVIS102`,
   `TestSim_Tareas_TodosLosPushPerdidos_EVIS102`,
   `TestSim_Tareas_Cobertura_EVIS102`, `TestSim_Tareas_ControlPositivo_EVIS102`,
@@ -3911,6 +3923,48 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   que compara contra el literal "tareas" (la fila de la migración 000067), no
   contra la constante.
 - **Sin verificar:** otros mutantes fuera de estos cuatro.
+
+### E-VIS-107 · El choque con la llave de una tarea nunca es 500: misma regla que el reenvío, y 409 si la fila no se puede comparar (2026-10-20)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; fakes y Firebird dev con transacción que se revierte) · **Estado:** VIGENTE
+- **Defecto (MEDIDO, rojo antes del arreglo):** `POST /v2/visitas/tareas` cuyo
+  INSERT choca con `PK_MSP_TAREAS_VISITA` y cuya tarea guardada no se puede
+  leer respondía **500** con `{"detail":"ocurrió un error interno","errors":[{"message":"visitas: la tarea ya existe"}]}`:
+  `app/tareas.go` devolvía el sentinel interno `outbound.ErrTareaYaExiste` tal
+  cual y `mapAppError` vuelve 500 todo lo que no es `apperror`, con su texto.
+- **Regla (plan P3 Tarea 5, manda sobre el pedido del coordinador):** mismo id
+  y mismo contenido → 201 con la tarea guardada, sin escribir ni avisar; mismo
+  id y otro contenido → **422** `tarea_contenido_distinto` ("esta tarea ya
+  existe con otros datos"), no 409. La carrera (el INSERT choca porque la otra
+  petición confirmó primero) cae en la misma regla. Hueco que el plan no fija:
+  choque sin fila legible → **409** `tarea_already_exists` ("la tarea ya
+  existe", `domain.ErrTareaYaExisteSinComparar`); el escritorio reintenta con
+  el mismo id y cae en la regla de reenvío.
+- **Medido contra Firebird dev** (`TestE2E_TareasHTTP_ChoqueDePKMismaRegla_EVIS107`,
+  todo en `WithTestTransaction`): con el `Buscar` del servicio cegado y el
+  INSERT real de `*visitasfb.Repo`, mismo contenido → 201 con el mismo cuerpo;
+  otro contenido → 422; sin fila legible → 409 sin el texto interno; un solo
+  aviso y una sola fila. Control positivo: los tres INSERT chocaron de verdad
+  con la PK (contador = 3).
+- **Rojo al revertir** (`go clean -testcache`, restaurado con `git diff`
+  limpio): sin el arreglo (`return nil, err`) → rojos
+  `TestCrearTarea_ChoqueSinFilaLegibleEs409_EVIS107`,
+  `TestHTTP_CrearTarea_ChoqueSinFilaLegibleEs409_EVIS107` (500 en vez de 409)
+  y la E2E. Mutante **M10** de la revisión de T7 (en la carrera, `return
+  previa, nil` sin comparar) → rojos
+  `TestCrearTarea_CarreraMismoIDOtroContenido_EVIS107`,
+  `TestSim_Tareas_CarreraOtroContenidoEs422_EVIS107` (modo 4 nuevo de la
+  simulación: doble envío concurrente con otro contenido), las cuatro
+  propiedades de E-VIS-102 y la E2E. Control: con la simulación original de T7
+  M10 seguía verde.
+- **Sin verificar:** la carrera real de dos transacciones con contenido
+  distinto contra Firebird (confirma filas: solo en base desechable, ninguna
+  levantada); cómo se llega en Firebird a un choque de PK con la fila
+  invisible para una lectura nueva (con `WAIT` no se encontró camino; INFERIDO);
+  `mapAppError` sigue poniendo el texto de cualquier error no `apperror` en el
+  500 de las demás rutas de visitas (fuera de alcance).
+- **Pruebas que lo guardan:** las cinco `*_EVIS107` citadas y
+  `TestErroresDeTarea_CodigosYMensajes`.
 
 ## Compuerta antes P1 (2026-10-17)
 
