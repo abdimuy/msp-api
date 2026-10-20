@@ -2453,6 +2453,81 @@ solo aparece como este mismo apuntador).
 
 ---
 
+### E-APP-104 · La derivación de compromisos del teléfono da lo mismo que `DerivarCompromisos` de Go: 52 casos compartidos y 1000 historiales generados, 0 discrepancias; la agenda local une `Visit` ∪ `visita_zona` (gana `Visit`) y cuenta la captura pendiente salvo la rechazada (P2 Tarea 17, I5)
+
+- **Nivel:** MEDIDO (pruebas JVM en la Mac de desarrollo, 2026-10-20; sin aparato ni base) · **Estado:** VIGENTE
+- **Qué** (msp-app-kt `feat/visitas-p2-t17` `a5e45d1e`, sobre `feat/visitas-p2-t15` `620e69ae`; msp-api `feat/visitas-p2-t17-api` `f6d6636`):
+  - `core/common/.../visitas/domain/Compromisos.kt` copia los siete puntos de
+    `internal/visitas/domain/derivar_compromisos.go`. Los 52 `.json` de
+    `testdata/compromisos/` se copian byte a byte a
+    `core/common/src/test/resources/compromisos/` con
+    `scripts/casos-compromisos.sh copiar|verificar`; las dos copias tienen el
+    mismo `VERSION` (`c87a07c6…`) y `diff -r` entre ellas sale vacío.
+  - `app/.../core/visitas/agenda/AgendaLocal.kt` arma la entrada solo con
+    lecturas ya existentes (`SaleDao.getAll`, `VisitDao.getVisitsByDate`,
+    `VisitaZonaDao.deZona`, `PaymentDao.getAllPayments`). No escribe ninguna
+    tabla.
+  - Los ids de venta pasan por `SaleIdSpaces`: la cuenta usa
+    `forSaleRow(SaleWithProductsEntity)`, una sobrecarga nueva que es la PK con
+    la que `VisitFactory` llena `IMPTE_DOCTO_CC_ID`; el pago usa
+    `forSalePayments(PaymentEntity)`. El hook encontró las lecturas crudas con
+    `SaleIdSpacesCallSitesTest`, que se puso rojo con dos sitios de
+    `AgendaLocal.kt`.
+- **Medición de paridad:** `COMPROMISOS_GENERADOS=1 go test -race ./internal/visitas/domain/`
+  escribe 1000 historiales con el resultado de Go en
+  `testdata/compromisos-generados/` (sin versionar). Después,
+  `MSP_API_DIR=<worktree api> ./gradlew :core:common:testDebugUnitTest --tests 'com.example.msp_app.core.common.visitas.domain.*'`
+  da `generadosCoincidenConGo: 1000 historiales, 0 discrepancias`, con 124
+  testcase, 0 fallas y 0 saltadas. Go con los mismos 52 casos:
+  `TestCasosCompromisos_CadaCasoContraLaDerivacion_EVIS036` PASS.
+- **Control positivo:** con un stub (derivación vacía) salen 101 fallas de
+  124 en `:core:common` y 7 de 9 en `AgendaLocalTest`. Al quitar el desempate
+  por id, también se pone roja `generadosCoincidenConGo`, así que la paridad
+  sí detecta una divergencia.
+- **Rojo al revertir (agenda):** si se invierte el orden de la unión, falla
+  `unionGanaVisitAnteElMismoId`. Si se descartan los pagos
+  `GUARDADO_EN_MICROSIP = false`, fallan `capturaLocalPendienteCierraLaPromesa`
+  y otras 2. Si se ignora `DOCTO_CC_ID = -1`, falla `capturaRechazadaNoCierra`.
+  En todos los casos se restauró la fuente y `git diff` quedó igual.
+- **PIT** (`:core:common:pitestDebug -PpitCompromisos`, alcance
+  `visitas.domain.*`): 105 mutantes, 95 muertos, 6 vivos y 4 sin cobertura.
+  - Los 6 vivos son equivalentes: 3 son `Intrinsics.checkNotNull*` y 3 son
+    ramas de nulo de `compareValues`, inlinado desde `compareByDescending`
+    (líneas 350–356, fuera del archivo; `instante` no es nulable).
+  - Los 4 sin cobertura son getters generados de la clase privada
+    `CompromisoSinEstado` que nadie lee.
+  - PIT se midió antes de un cambio que pidió detekt (`TooManyFunctions`):
+    `esDe` e `inicioDeCita` pasaron a ser miembros de `PromesaCompromiso` y
+    `CitaCompromiso`. La regla no cambió, y después del cambio los 52 casos y
+    los 1000 generados se volvieron a correr.
+- **Sin verificar:** no se probó en un aparato ni con Room real. La agenda
+  todavía no tiene consumidor en la UI (Tarea 20).
+
+### E-APP-105 · Empate de instante: gana el menor id en orden de BYTES UTF-8, como Go; `String.compareTo` de Kotlin (UTF-16) difiere
+
+- **Nivel:** MEDIDO (JVM, 2026-10-20) · **Estado:** VIGENTE
+- `compararIdsPorBytes` (`Compromisos.kt`) compara bytes UTF-8 sin signo, como
+  `a.ID < b.ID` en Go. Cuando un id trae un carácter fuera del plano básico
+  frente a uno de U+E000..U+FFFF, UTF-16 los ordena al revés.
+- **Rojo al revertir:**
+  - Sin `.thenComparator { compararIdsPorBytes }` fallan 4: el caso 021, las
+    dos pruebas `… - E-APP-105` y `generadosCoincidenConGo`.
+  - Con `a.compareTo(b)` en lugar de bytes falla
+    `ids fuera del plano basico se ordenan por bytes como Go - E-APP-105`.
+  - Los ids reales son UUID ASCII, donde los dos órdenes coinciden. La
+    diferencia es defensiva, y la prueba la fija.
+
+### E-APP-106 · El "hoy" de la agenda y el día civil de la visita se calculan en la zona del negocio, no en UTC (caso 022, visita a las 23:30 locales)
+
+- **Nivel:** MEDIDO (JVM, 2026-10-20) · **Estado:** VIGENTE
+- `hayPagoQueCierra` toma `x.instante.atZone(zona)`. `AgendaLocal.hoyDe` toma
+  `ahora.atZone(zonaNegocio)` con `BUSINESS_ZONE`.
+- **Rojo al revertir:**
+  - Con `ZoneOffset.UTC` en `hayPagoQueCierra` fallan 4: el caso 022 en sus dos
+    variantes, `visita a las 2330 locales … - E-APP-106` y
+    `generadosCoincidenConGo`.
+  - Con `ZoneOffset.UTC` en `hoyDe` falla `hoyALas2330LocalEsElDiaDelNegocio`.
+
 ## Compuerta previa del 2026-09-23
 
 Primera corrida de la compuerta previa de `CLAUDE.md` §8, sobre un cambio
