@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
+	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
 // predicadoZona builds THE fragment of spec §5.4.2 that decides which rows of
@@ -46,4 +47,37 @@ func argsBajada(zonaID int, desde time.Time, m MarcaSegura) []any {
 // channel binds the same value (DATETIME_HANDLING.md).
 func argsPredicado(zonaID int, desde time.Time) []any {
 	return []any{zonaID, firebird.ToWallClock(desde)}
+}
+
+// predicadoTareasZona is THE fragment that decides which rows of
+// MSP_TAREAS_VISITA belong to a zona's download of tareas (plan P3 Tarea 4,
+// spec §6.2). Sync, digest, ids and by-ids take it through whereBajadaTareas;
+// the desktop list (ListarPorZona) takes it without the mark. The window is
+// the same V as visitas (desde = hoy − 92 días by default): the spec does not
+// fix one for tareas, so symmetry was chosen and reported (gap of §6.2).
+// Cancelled tareas DO belong: a cancellation is a change with a new
+// UPDATED_AT, so there are no tombstones. UPDATED_AT is NOT NULL in this
+// table, so there is no "IS NOT NULL" clause as for visitas.
+func predicadoTareasZona(alias string) string {
+	return alias + ".ZONA_CLIENTE_ID = ? AND " + alias + ".FECHA >= ?"
+}
+
+// whereBajadaTareas is THE WHERE of every channel of the tareas download:
+// predicadoTareasZona plus the safe mark (UPDATED_AT <= upper). Its arguments,
+// in order, come from argsBajadaTareas (E-VIS-093).
+func whereBajadaTareas(alias string) string { //nolint:unparam // el alias es del llamador, como en whereBajada
+	return predicadoTareasZona(alias) + " AND " + alias + ".UPDATED_AT <= ?"
+}
+
+// argsPredicadoTareas returns the bound arguments of predicadoTareasZona.
+// FECHA is a DATE holding a CIVIL date, so desde (an instant) is bound as the
+// business's civil day "YYYY-MM-DD" it falls on — never through ToWallClock
+// as a TIMESTAMP (E-VIS-014): every channel binds the same text.
+func argsPredicadoTareas(zonaID int, desde time.Time) []any {
+	return []any{zonaID, domain.FechaCivilDe(desde, firebird.BusinessTZ()).String()}
+}
+
+// argsBajadaTareas returns the bound arguments of whereBajadaTareas.
+func argsBajadaTareas(zonaID int, desde, upper time.Time) []any {
+	return append(argsPredicadoTareas(zonaID, desde), firebird.ToWallClock(upper))
 }

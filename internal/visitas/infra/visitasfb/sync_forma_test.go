@@ -109,6 +109,39 @@ func TestPredicado_LoUsanLosTresCanales(t *testing.T) {
 	assert.Equal(t, []string{"X"}, faltaElPredicado(map[string]string{"X": `q := "SELECT ID FROM MSP_VISITAS v WHERE v.ZONA_CLIENTE_ID = ?"`}, []string{"X"}))
 }
 
+// canalesDeTareas son las cuatro funciones que entregan la bajada de tareas
+// (plan P3 Tarea 4, I4).
+var canalesDeTareas = []string{"SyncTareasPorZona", "DigestTareasZona", "IDsTareasZona", "ByIDsTareasZona"}
+
+// TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093 (I4 para tareas): los
+// cuatro canales arman su WHERE con whereBajadaTareas; whereBajadaTareas usa
+// predicadoTareasZona y agrega la marca; fuera de él, solo ListarPorZona (el
+// listado del escritorio, sin marca) llama al predicado. Que
+// `ZONA_CLIENTE_ID = ?` solo esté en predicado.go ya lo exige
+// TestPredicado_LoUsanLosTresCanales para todo el paquete.
+func TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093(t *testing.T) {
+	t.Parallel()
+	cuerpos := cuerposDeFunciones(t, fuentesDelPaquete(t))
+	var faltan []string
+	for _, c := range canalesDeTareas {
+		require.Contains(t, cuerpos, c, "el canal %s existe", c)
+		if !strings.Contains(cuerpos[c], "whereBajadaTareas(") {
+			faltan = append(faltan, c)
+		}
+	}
+	assert.Empty(t, faltan, "todo canal de tareas arma su WHERE con whereBajadaTareas")
+
+	w := cuerpos["whereBajadaTareas"]
+	assert.Contains(t, w, "predicadoTareasZona(", "whereBajadaTareas usa el predicado de tareas")
+	assert.Contains(t, w, ".UPDATED_AT <= ?", "whereBajadaTareas agrega la marca segura")
+	for nombre, cuerpo := range cuerpos {
+		if nombre == "whereBajadaTareas" || nombre == "ListarPorZona" {
+			continue
+		}
+		assert.NotContains(t, cuerpo, "predicadoTareasZona(", "%s no arma el predicado de tareas por su cuenta", nombre)
+	}
+}
+
 // reJoinNoLeft encuentra un JOIN que no es LEFT JOIN (INNER, CROSS, a secas…).
 var reJoinNoLeft = regexp.MustCompile(`(?i)(^|[^A-Z_])((INNER|CROSS|RIGHT|FULL|NATURAL)\s+(OUTER\s+)?JOIN|JOIN)\b`)
 
@@ -130,13 +163,14 @@ func joinsQueNoSonLeft(sql string) []string {
 func TestPredicado_SinInnerJoin(t *testing.T) {
 	t.Parallel()
 	fuentes := fuentesDelPaquete(t)
-	for _, archivo := range []string{"sync_repo.go", "agenda_repo.go"} {
+	for _, archivo := range []string{"sync_repo.go", "agenda_repo.go", "tareas_repo.go"} {
 		src, ok := fuentes[archivo]
 		require.True(t, ok, "%s existe", archivo)
 		assert.Empty(t, joinsQueNoSonLeft(string(src)), archivo)
 	}
 	assert.Empty(t, joinsQueNoSonLeft(selectVisitaZonaCols), "selectVisitaZonaCols")
 	assert.Empty(t, joinsQueNoSonLeft(whereBajada("v")), "whereBajada")
+	assert.Empty(t, joinsQueNoSonLeft(whereBajadaTareas("t")), "whereBajadaTareas")
 
 	// Control positivo de la búsqueda.
 	assert.NotEmpty(t, joinsQueNoSonLeft("FROM MSP_VISITAS v INNER JOIN CLIENTES c ON c.CLIENTE_ID = v.CLIENTE_ID"))
@@ -190,15 +224,29 @@ func TestBajadaNuncaLeeNota_EVIS066(t *testing.T) {
 	// Todos los .go no-test del paquete, salvo repo.go: ahí vive la escritura
 	// y la lectura de UNA visita (INSERT/SELECT por id), que sí usan NOTA y no
 	// son la bajada. Un archivo nuevo entra al escaneo solo.
+	//
+	// Alcance (P3 Tarea 4, E-VIS-093): la guarda es de la nota de VISITA.
+	// tareas_repo.go queda fuera porque la nota de la TAREA sí viaja
+	// (decisión del dueño, 2026-10-20) y ese archivo lee MSP_TAREAS_VISITA.NOTA;
+	// a cambio, tareas_repo.go no puede nombrar MSP_VISITAS, así que ninguna
+	// consulta de visitas se esconde en la excepción.
 	fuentes := fuentesDelPaquete(t)
 	require.Contains(t, fuentes, "sync_repo.go")
 	require.Contains(t, fuentes, "repo.go", "la excepción apunta a un archivo que existe")
+	require.Contains(t, fuentes, "tareas_repo.go", "la excepción apunta a un archivo que existe")
 	for archivo, src := range fuentes {
-		if archivo == "repo.go" {
+		switch archivo {
+		case "repo.go":
+			continue
+		case "tareas_repo.go":
+			assert.False(t, nombraMSPVisitas(string(src)), "tareas_repo.go no lee MSP_VISITAS")
 			continue
 		}
 		assert.False(t, mencionaNota(string(src)), "%s referencia NOTA o * fuera de CAST(NULL) AS NOTA", archivo)
 	}
+	assert.True(t, nombraMSPVisitas("SELECT v.NOTA FROM MSP_VISITAS v"), "control positivo: encuentra MSP_VISITAS")
+	assert.False(t, nombraMSPVisitas("SELECT t.NOTA FROM MSP_TAREAS_VISITA t; MSP_VISITAS_IMAGENES"), "no confunde MSP_TAREAS_VISITA ni MSP_VISITAS_IMAGENES")
+	assert.False(t, nombraMSPVisitas("// nunca lee MSP_VISITAS\nconst q = 1"), "un comentario no cuenta")
 
 	// Control positivo: la búsqueda sí encuentra cada forma prohibida y deja
 	// pasar la permitida; y la constante real sí contiene la forma permitida.
@@ -210,4 +258,11 @@ func TestBajadaNuncaLeeNota_EVIS066(t *testing.T) {
 	assert.True(t, mencionaNota("SELECT * FROM MSP_VISITAS"))
 	assert.False(t, mencionaNota("SELECT CAST(NULL AS VARCHAR(1)) AS NOTA FROM MSP_VISITAS v"))
 	assert.Contains(t, selectVisitaZonaCols, "AS NOTA", "la forma permitida existe en la constante real")
+}
+
+// nombraMSPVisitas dice si el código (sin comentarios //) nombra la tabla
+// MSP_VISITAS (no MSP_VISITAS_IMAGENES ni MSP_TAREAS_VISITA).
+func nombraMSPVisitas(src string) bool {
+	sinComentarios := regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(src, "")
+	return regexp.MustCompile(`(?i)\bMSP_VISITAS\b`).MatchString(sinComentarios)
 }
