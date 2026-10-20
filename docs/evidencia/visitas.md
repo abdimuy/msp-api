@@ -3614,6 +3614,65 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `TestE2E_SyncTareas_ControlPositivo_SinMarcaSePierde_EVIS094`,
   `TestE2E_SyncTareas_InactivaMasDeNSeReintentaYSeEntrega_EVIS094`.
 
+### E-VIS-095 · La estampa de una tarea se lee tras la lectura trivial, se reestampa tras un COMMIT tardío y nunca retrocede (revisión de la Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; base desechable FB 5.0.4
+  `msp-vis-p3-t4fix-desechable:3095` del artefacto anonimizado + migraciones
+  57–69; las dos pruebas que se revierten también en dev) · **Estado:** VIGENTE
+- **Origen:** la revisión de la Tarea 4 dejó vivos tres mutantes de la
+  escritura de tareas: (1) la reestampa sin `UPDATED_AT <` en su condición;
+  (2) el reloj leído ANTES de la lectura trivial; (3) sin reestampa tras un
+  COMMIT tardío.
+- **Hallazgo medido:** el driver abre la transacción en el servidor ya en el
+  BEGIN (al leer el reloj, con el mutante 2, la transacción ya aparece en
+  `MON$TRANSACTIONS`). Mirar solo si existe —como hace
+  `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` para visitas— NO distingue
+  el orden. Lo que sí: `MON$RECORD_STATS` de la transacción nueva tiene 1
+  lectura de registro (la de `RDB$DATABASE`) cuando el reloj se lee después,
+  y 0 con el mutante. La prueba de visitas tiene el mismo punto ciego (LEÍDO,
+  no se midió con su mutante; queda fuera del alcance de esta tarea).
+- **Medido, rojo con el mutante y verde sin él:**
+  (1) `TestE2E_TareasReestampa_NuncaRetrocede_EVIS095` — una tarea estampada en
+  t0 + 2N conserva su estampa ante una reestampa en t0 + N; control: la de t0
+  sí pasa a t0 + N. (2) `TestE2E_TareasEstampa_DentroDeLaTransaccion_EVIS095`
+  — lecturas de la transacción al leer el reloj = 1 (mutante: 0). (3)
+  `TestE2E_TareasReestampa_TrasCommitTardio_EVIS095` — con un reloj guionado
+  (estampa y autocomprobación ven t0, la comprobación tras el COMMIT ve t0 +
+  N) `UPDATED_AT` termina en t0 + N y `CREATED_AT` en t0; control con la
+  regla 3 apagada: t0. Cinco corridas seguidas verdes en la desechable.
+- **Sin verificar:** el reloj guionado depende del número de lecturas del
+  reloj (2 antes del COMMIT); si cambia el orden de la escritura guardada,
+  la prueba lo dice en rojo, no en silencio.
+- **Pruebas que lo guardan:** `TestE2E_TareasEstampa_DentroDeLaTransaccion_EVIS095`,
+  `TestE2E_TareasReestampa_TrasCommitTardio_EVIS095`,
+  `TestE2E_TareasReestampa_NuncaRetrocede_EVIS095`
+  (`tareas_estampa_e2e_test.go`).
+
+### E-VIS-096 · La guarda de la nota de visita sigue al identificador, no solo al texto (revisión de la Tarea 4; límite de E-VIS-066)
+
+- **Nivel:** MEDIDO (2026-10-20, prueba sin base) · **Estado:** VIGENTE
+- **Límite encontrado (MEDIDO):** un archivo nuevo de `visitasfb` con
+  ``"SELECT " + selectVisitaCols + " FROM MSP_VISITAS v WHERE " + whereBajada("v")``
+  no escribe "NOTA" y `TestBajadaNuncaLeeNota_EVIS066` sigue verde con él (el
+  escaneo es de texto). Es un límite de P2, no de la Tarea 4.
+- **Cierre, sin cambiar el alcance de E-VIS-066:** prueba nueva
+  `TestBajadaNuncaLeeNota_PorIdentificador_EVIS096`. Toma las constantes y
+  variables de `repo.go` cuyo valor menciona NOTA (`selectVisitaCols`,
+  `insertVisitaSQL`, …) y su cierre transitivo en cualquier archivo; ninguna
+  declaración de paquete (función, constante, variable o función literal)
+  fuera de `repo.go` y `lote.go` puede usarlas, y ninguna, en ningún archivo,
+  puede combinarlas con `whereBajada` o `predicadoZona`. `lote.go` queda
+  permitido porque `FindByIDs` devuelve las visitas que el teléfono mismo
+  subió, por id: no es la bajada por zona.
+- **Rojo con el mutante:** el archivo de la revisión, puesto de verdad en el
+  paquete, la pone roja (`zz_mutante4.go:mutante4SQL → selectVisitaCols`);
+  el control positivo sintético además detecta un alias
+  (`const aliasCols = selectVisitaCols`) y una función literal.
+- **Sigue sin cubrir (dicho en voz alta):** una cadena partida ("NO"+"TA")
+  y SQL armado en otro paquete.
+- **Pruebas que lo guardan:** `TestBajadaNuncaLeeNota_PorIdentificador_EVIS096`,
+  `TestBajadaNuncaLeeNota_EVIS066`.
+
 ### E-VIS-100 · Asignar, cancelar y listar tareas: idempotente por id, reemplazo en una transacción, aviso FCM tras el commit, permiso propio (P3 Tarea 5)
 
 - **Nivel:** MEDIDO con fakes (2026-10-19, Mac del autor, sin base) · **Estado:** VIGENTE

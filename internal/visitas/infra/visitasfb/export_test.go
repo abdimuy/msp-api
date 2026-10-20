@@ -1,5 +1,7 @@
 package visitasfb
 
+import "context"
+
 // Ganchos solo para las pruebas del paquete externo visitasfb_test.
 
 // PredicadoZonaParaPruebas expone el predicado único a las pruebas de
@@ -19,4 +21,10 @@ func WithSinReestampaParaPruebas() Opcion {
 // ahora): el control positivo de E-VIS-013, que debe perder el commit tardío.
 func WithMarcaApagadaParaPruebas() Opcion {
 	return func(r *Repo) { r.sinMarca = true }
+}
+
+// ReestamparTareasParaPruebas corre la reestampa de tareas (regla 3) sobre
+// ids, para medir que nunca mueve UPDATED_AT hacia atrás (E-VIS-095).
+func ReestamparTareasParaPruebas(ctx context.Context, r *Repo, ids []string) error {
+	return r.reestamparTareas(ctx, ids)
 }
