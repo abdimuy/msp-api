@@ -3423,7 +3423,7 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 
 ### E-VIS-090 · La migración 000069 crea `MSP_TAREAS_VISITA` sin lógica en la base y sin columna de estado (P3 Tarea 2)
 
-- **Nivel:** MEDIDO solo la forma del archivo (2026-10-19, prueba sin base); la aplicación en dev **no** se midió · **Estado:** VIGENTE
+- **Nivel:** MEDIDO la forma del archivo (2026-10-19, prueba sin base) y el up aplicado en dev (2026-10-20, adenda abajo); el down en Firebird **no** se midió · **Estado:** VIGENTE
 - **Leído:** spec §6.1 y §6.3; plan P3 Tarea 2. El plan la llamaba 000068;
   P2 tomó 000067 y 000068, así que va en 000069 (decisión del coordinador).
   `FECHA` es `DATE` por E-VIS-014, igual que `PROMESA_FECHA`/`CITA_FECHA`.
@@ -3431,11 +3431,50 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   el up y el down; cuatro mutaciones del up la ponen roja: `FECHA TIMESTAMP`,
   columna `ESTADO`, `DEFAULT CURRENT_TIMESTAMP` en `CREATED_AT` y quitar
   `IDX_MSP_TAREAS_VENTA`.
-- **Sin verificar:** up → down → up en Firebird (falta el OK del dueño para
-  `make fb-snapshot NAME=antes-000069 && make fb-migrate-up` en dev) y que la
-  FK a la misma tabla no estorbe al `DROP TABLE` del down.
+- **Sin verificar:** down → up en Firebird y que la FK a la misma tabla no
+  estorbe al `DROP TABLE` del down (el up ya se aplicó en dev, ver adenda).
 - **Pruebas que lo guardan:** `TestMigracion000069_EVIS090_*` y
   `TestMigracionesDeVisitas_EVIS039_EVIS090_SinLogicaEnLaBase`.
+- **Adenda — aplicada en dev 2026-10-20 (MEDIDO, dev, autorizada por el dueño
+  sólo para la 000069; producción no se tocó):** reloj del Mac 2026-10-19
+  23:46:15 CST = 2026-10-20 05:46 UTC (el `APPLIED_AT` de la base es UTC).
+  - Respaldo previo: `make fb-snapshot NAME=antes-visitas-p3-000069` (Makefile
+    de main `2fdc4b2`, con `-bail`) →
+    `data/firebird-snapshots/antes-visitas-p3-000069.fbk`, 2.4G
+    (2,622,756,864 bytes escritos por gbak).
+  - Antes (sólo lectura): `MAX(ID)` de `MSP_MIGRATIONS` = 68; IDs ≥ 60:
+    60…68 sin huecos; `MSP_TAREAS_VISITA` no existía (0 en `RDB$RELATIONS`);
+    `RDB$RELATIONS` 645, `RDB$TRIGGERS` 1917, `RDB$INDICES` 1953; en
+    `MON$ATTACHMENTS` 5 conexiones ociosas de `/app/tmp/api` (msp-api-dev).
+    No se detuvo msp-api-dev: crear una tabla nueva no bloquea objetos
+    existentes, y el DDL entró sin error.
+  - Aplicada SÓLO la 000069 con isql directo (no `make fb-migrate-up`):
+    `docker exec -i mueblera-firebird /usr/local/firebird/bin/isql -bail -u SYSDBA -p masterkey -ch UTF8 /firebird/data/MUEBLERA.FDB < migrations-firebird/000069_create_msp_tareas_visita.up.sql`
+    → exit 0. `curl localhost:3001/readyz` → 200 después.
+  - Después (sólo lectura), cada ausencia con su control positivo:
+    - `COUNT(*)` de `MSP_TAREAS_VISITA` = 0.
+    - 14 columnas en el orden del archivo: `ID`, `REEMPLAZA_A`, `CREATED_BY`,
+      `UPDATED_BY`, `CANCELADA_BY` tipo 14 (CHAR) largo 36 charset 2 (ASCII);
+      `HORA` CHAR(5) ASCII; `NOTA` tipo 37 (VARCHAR) 500 caracteres charset 4
+      (UTF8); `VENTA_ID`, `CLIENTE_ID`, `ZONA_CLIENTE_ID` tipo 8 (INTEGER);
+      `FECHA` tipo 12 (DATE); `CREATED_AT`, `UPDATED_AT`, `CANCELADA_AT`
+      tipo 35 (TIMESTAMP). NOT NULL en `ID`, `VENTA_ID`, `CLIENTE_ID`,
+      `ZONA_CLIENTE_ID`, `FECHA`, `CREATED_AT`, `CREATED_BY`, `UPDATED_AT`,
+      `UPDATED_BY`; el resto anulable.
+    - DEFAULT (`RDB$DEFAULT_SOURCE/VALUE` en `RDB$RELATION_FIELDS` y en
+      `RDB$FIELDS`): 0 en la tabla; control, la misma condición en toda la
+      base da 1913 (p. ej. `ATRIBUTOS.VALOR_MINIMO`).
+    - Triggers sobre la tabla: 0; control, la misma consulta halla 11 en
+      `DOCTOS_CC`.
+    - CHECK en `RDB$RELATION_CONSTRAINTS`: 0 en la tabla; control, 287 en la
+      base (p. ej. `ATRIBUTOS`). Restricciones de la tabla: la PK, la FK
+      `FK_MSP_TAREAS_VISITA_REEMPLAZA` y 9 NOT NULL.
+    - `MSP_MIGRATIONS`: fila 69 `000069_create_msp_tareas_visita`,
+      `APPLIED_AT` 2026-10-20 05:46:16.
+    - Conteos: `RDB$RELATIONS` 645→646 (+1), `RDB$TRIGGERS` 1917→1917 (+0),
+      `RDB$INDICES` 1953→1957 (+4: PK, FK, `IDX_MSP_TAREAS_ZONA_UPD`,
+      `IDX_MSP_TAREAS_VENTA`).
+  - Sigue sin verificar: el down en Firebird (no estaba autorizado).
 
 ### E-VIS-091 · El estado de la tarea de oficina se deriva con una sola regla y 18 casos compartidos (P3 Tarea 3)
 
