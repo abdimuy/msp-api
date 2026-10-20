@@ -345,3 +345,68 @@ func TestE2E_TareasReemplazo_MismaTransaccion_EVIS103(t *testing.T) {
 		assert.Equal(t, 0, e.fila(nueva).n, "la nueva no existe")
 	})
 }
+
+// TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107: la carrera real de dos
+// transacciones con el MISMO id y OTRO contenido (la nota), contra Firebird y
+// confirmando, que E-VIS-107 dejó sin verificar. La barrera mete a las dos
+// peticiones en su transacción antes de que cualquiera inserte; la segunda
+// choca con la llave primaria y cae en la regla de reenvío: 201 para la que
+// confirmó primero y 422 tarea_contenido_distinto para la otra, nunca 500 ni
+// el texto interno, una sola fila y es la de la ganadora. 100 rondas; control
+// positivo: el choque de la llave ocurrió en cada una.
+//
+//nolint:paralleltest // confirma filas: serial.
+func TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107(t *testing.T) {
+	e := nuevoEscenarioCarrera(t)
+	const rondas = 100
+	for ronda := range rondas {
+		var barrera sync.WaitGroup
+		var llegadas atomic.Int32
+		barrera.Add(2)
+		e.repo.antesDeInsertar = func(_ context.Context, t *domain.Tarea) (*domain.Tarea, error) {
+			if llegadas.Add(1) <= 2 { // un reintento de la escritura segura no vuelve a la barrera
+				barrera.Done()
+				barrera.Wait()
+			}
+			return t, nil
+		}
+		id := uuid.NewString()
+		cuerpos := []map[string]any{
+			{"id": id, "venta_id": 4401, "fecha": hoyCarrera(), "hora": "11:15", "nota": "tocar en el portón verde " + id[:8]},
+			{"id": id, "venta_id": 4401, "fecha": hoyCarrera(), "hora": "11:15", "nota": "preguntar por la señora Marisol " + id[:8]},
+		}
+		var wg sync.WaitGroup
+		recs := make([]*httptest.ResponseRecorder, 2)
+		for i := range recs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				recs[i] = e.post("/visitas/tareas", cuerpos[i])
+			}()
+		}
+		wg.Wait()
+		e.repo.antesDeInsertar = nil
+
+		gana := -1
+		for i, rec := range recs {
+			switch rec.Code {
+			case http.StatusCreated:
+				gana = i
+			case http.StatusUnprocessableEntity:
+				assert.Contains(t, rec.Body.String(), "code=tarea_contenido_distinto", "ronda %d", ronda)
+			default:
+				t.Errorf("ronda %d petición %d: %d %s", ronda, i, rec.Code, rec.Body.String())
+			}
+			assert.NotContains(t, rec.Body.String(), "visitas: la tarea ya existe", "ronda %d: sin el texto interno", ronda)
+		}
+		require.ElementsMatch(t, []int{http.StatusCreated, http.StatusUnprocessableEntity}, []int{recs[0].Code, recs[1].Code},
+			"ronda %d: %s | %s", ronda, recs[0].Body.String(), recs[1].Body.String())
+		require.Equal(t, 1, e.fila(id).n, "ronda %d: una sola fila", ronda)
+		var nota string
+		require.NoError(t, e.pool.QueryRowContext(context.Background(),
+			`SELECT NOTA FROM MSP_TAREAS_VISITA WHERE ID = ?`, id).Scan(&nota))
+		assert.Equal(t, cuerpos[gana]["nota"], strings.TrimSpace(nota), "ronda %d: la fila es la de la que respondió 201", ronda)
+	}
+	assert.Equal(t, int32(rondas), e.repo.choques.Load(),
+		"control positivo: en cada ronda el segundo INSERT chocó con la llave primaria")
+}

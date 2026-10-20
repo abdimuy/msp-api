@@ -2787,6 +2787,18 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   medido con un `zz_mut.go` temporal con `v.NOTA` (borrado). **Límite NO
   cubierto:** una cadena partida (`"v.NO"+"TA"`) no se detecta; tampoco otro
   paquete que arme la respuesta (el DTO lo guarda la prueba E2E).
+- **Los canales en el paquete `visitasfb`, en dev (2026-10-20, rama
+  `feat/visitas-p3-cov`):** `TestE2E_BajadaVisitas_CuatroCanalesEnDev_EVIS066`
+  (sync paginado con empate, página vacía con el cursor recibido y `after_id`
+  nulo, página exacta sin has_more, digest/ids/by-ids iguales, by-ids en dos
+  lotes, la nota no viaja, errores de entrada) y
+  `TestE2E_SyncEpochRepo_SumaGlobalYZonaYCachea_EVIS066` (global + zona sin
+  otro recurso, caché dentro del TTL, relectura con TTL 0, último valor ante
+  falla). Todo en `WithTestTransaction`. Existen porque la cobertura se mide
+  por paquete y las pruebas de `visitashttp` que ya pasaban por estos canales
+  no contaban para `visitasfb` (68.9% en dev contra un piso de 80). Rojo
+  medido: has_more con `>=`, epoch sin el global, sin el valor viejo ante
+  falla, by-ids sin la marca.
 - **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
   y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
 
@@ -3583,6 +3595,13 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `TestPredicadoTareasZona_Fragmento_EVIS093`,
   `TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093`,
   `TestBajadaNuncaLeeNota_EVIS066`, `TestPredicado_SinInnerJoin`.
+- **En dev, sin confirmar (2026-10-20, rama `feat/visitas-p3-cov`):**
+  `TestE2E_BajadaTareas_CuatroCanalesEnDev_EVIS093` repite la paridad dentro
+  de `WithTestTransaction` (los canales leen con la transacción del ctx): 7
+  esperadas con empate, 2 canceladas que viajan, 6 fuera; by-ids con 150
+  desconocidas cruza dos lotes; has_more exacto. Rojo medido con by-ids en un
+  solo lote y con `len(out) >= limit` en `IDsTareasZona`. No reemplaza a la
+  de la desechable: el commit tardío solo lo mide aquella.
 
 ### E-VIS-094 · El commit tardío de una tarea se entrega por el sync, y sin la marca se pierde (P3 Tarea 4)
 
@@ -3963,7 +3982,22 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   invisible para una lectura nueva (con `WAIT` no se encontró camino; INFERIDO);
   `mapAppError` sigue poniendo el texto de cualquier error no `apperror` en el
   500 de las demás rutas de visitas (fuera de alcance).
-- **Pruebas que lo guardan:** las cinco `*_EVIS107` citadas y
+- **Medido contra Firebird desechable (2026-10-20, rama `feat/visitas-p3-cov`
+  sobre `17ec249`):** `TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107`
+  (prueba del revisor, versionada con 100 rondas) cierra el primer punto de
+  "Sin verificar": dos transacciones reales con el mismo id y otra nota, una
+  barrera que mete a las dos antes del INSERT. Base
+  `msp-vis-p3-e103-desechable` (`127.0.0.1:3097`, `CATVERIF2.FDB`, restaurada
+  del artefacto anonimizado de `make-test-db.sh` usado en E-VIS-103). Comando:
+  `FB_HOST=localhost FB_PORT=3097 FB_DATABASE=/firebird/data/CATVERIF2.FDB VISITAS_FB_DESECHABLE=1 go test -race -count=3 -run 'EVIS107|EVIS103' ./internal/visitas/infra/visitashttp/`
+  → `ok`, 3 × 100 rondas: cada una 201 + 422 `tarea_contenido_distinto`, una
+  sola fila, la nota de la que respondió 201, 100/100 choques de la llave;
+  0 SKIP; residuo `COUNT(*)` de `MSP_TAREAS_VISITA` = 0. **Control
+  positivo:** mutante M10 (en la rama de la carrera, `return previa, nil` sin
+  comparar) → ROJA en la ronda 0 (201 + 201); restaurado, `git diff` limpio.
+  En dev la prueba se salta sola (misma guarda que E-VIS-103).
+- **Pruebas que lo guardan:** las cinco `*_EVIS107` citadas,
+  `TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107` y
   `TestErroresDeTarea_CodigosYMensajes`.
 
 ## Compuerta antes P1 (2026-10-17)
