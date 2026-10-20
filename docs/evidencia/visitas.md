@@ -3699,6 +3699,26 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   documento sale con `cobrador_id` y `cobrador_nombre` null (no medido en
   producción cuántos son).
 
+### E-VIS-106 · Cuatro mutantes de la Tarea 5 que sobrevivían quedan muertos (revisión, 2026-10-20)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; M7 contra dev local con transacción que se revierte) · **Estado:** VIGENTE
+- **Leído:** revisión independiente de E-VIS-100/101 (APTO CON CAMBIOS), cuatro
+  mutantes vivos. Ningún cambio de código de producción: solo pruebas.
+- **Medido (cada mutante, `go clean -testcache`, rojo):**
+  M4 — la bajada de tareas acepta `visitas:asignar_tareas` →
+  `TestHTTP_BajadaTareas_ExigeVerPagos_EVIS106` (las cuatro vías, 403 solo con
+  asignar; 200 con `cobranza:ver_pagos` como control positivo).
+  M6 — `cobrador_nombre` "" en vez de null →
+  `TestHTTP_ListarTareas_SinCobradorEsNull_EVIS106` (pago sin cobrador; nombre
+  en blanco en el catálogo).
+  M7 — cobrador del documento antes que el de la captura →
+  `TestE2E_AgendaRepo_PagosTraenIDYCobrador_EVIS101`, ahora con documento y
+  captura de cobradores distintos (control positivo: difieren).
+  M8 — recurso de epoch "visitas" → `TestSyncTareas_MarcaCursorYEpoch_EVIS100`,
+  que compara contra el literal "tareas" (la fila de la migración 000067), no
+  contra la constante.
+- **Sin verificar:** otros mutantes fuera de estos cuatro.
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
