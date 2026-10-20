@@ -137,3 +137,56 @@ func TestAvisador_ContextoSinCancelarConTopeDeCincoSegundos(t *testing.T) {
 	require.False(t, f.limites[0].IsZero(), "el envío lleva tope")
 	assert.WithinDuration(t, antes.Add(5*time.Second), f.limites[0], time.Second)
 }
+
+// registrosCapturados is a slog.Handler that keeps every record, so a test
+// can see the log line the server's only "metric" lives on.
+type registrosCapturados struct {
+	mu        sync.Mutex
+	registros []slog.Record
+}
+
+func (h *registrosCapturados) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *registrosCapturados) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.registros = append(h.registros, r.Clone())
+	return nil
+}
+
+func (h *registrosCapturados) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *registrosCapturados) WithGroup(string) slog.Handler      { return h }
+
+func atributos(r slog.Record) map[string]string {
+	m := map[string]string{}
+	r.Attrs(func(a slog.Attr) bool {
+		m[a.Key] = a.Value.String()
+		return true
+	})
+	return m
+}
+
+// Spec §6.4: el fallo se ve en el log (ERROR tareas.fcm con zona y conteo):
+// es la única métrica que exporta el servidor.
+func TestAvisador_ErrorDejaLogConConteo(t *testing.T) {
+	t.Parallel()
+
+	h := &registrosCapturados{}
+	a := visitasfcm.New(&enviadorFalso{err: errors.New("fcm caído")}, slog.New(h))
+
+	require.Error(t, a.AvisarSync(context.Background(), 7))
+
+	var errores []slog.Record
+	for _, r := range h.registros {
+		if r.Level == slog.LevelError {
+			errores = append(errores, r)
+		}
+	}
+	require.Len(t, errores, 1, "un ERROR por envío fallido")
+	assert.Equal(t, "tareas.fcm", errores[0].Message)
+	attrs := atributos(errores[0])
+	assert.Equal(t, "error", attrs["resultado"])
+	assert.Equal(t, "7", attrs["zona_id"])
+	assert.Equal(t, "1", attrs["errores_total"])
+	assert.Contains(t, attrs["error"], "fcm caído")
+}

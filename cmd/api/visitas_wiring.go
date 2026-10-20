@@ -30,20 +30,26 @@ func provideVisitasClock() visitasoutbound.Clock {
 // installed on the server by the owner; nothing here reads its content
 // beyond handing the path to the Firebase SDK.
 func provideVisitasAvisador(cfg *config.Config) visitasoutbound.AvisadorDeZona {
+	return construirAvisadorDeZona(cfg, slog.Default())
+}
+
+// construirAvisadorDeZona is provideVisitasAvisador with the logger injected,
+// so the tests can see the credencial_invalida line on a handler of their own.
+func construirAvisadorDeZona(cfg *config.Config, log *slog.Logger) visitasoutbound.AvisadorDeZona {
 	if !cfg.Visitas.TareasFCMEnabled {
-		slog.Info("tareas.fcm apagado", "motivo", "bandera_apagada")
+		log.Info("tareas.fcm apagado", "motivo", "bandera_apagada")
 		return visitasoutbound.AvisadorNulo{}
 	}
 	if cfg.Visitas.FCMCredentialsFile == "" {
-		slog.Warn("tareas.fcm apagado", "motivo", "sin_ruta_de_credencial")
+		log.Warn("tareas.fcm apagado", "motivo", "sin_ruta_de_credencial")
 		return visitasoutbound.AvisadorNulo{}
 	}
-	a, err := visitasfcm.NuevoDesdeCredencial(context.Background(), cfg.Visitas.FCMCredentialsFile, slog.Default())
+	a, err := visitasfcm.NuevoDesdeCredencial(context.Background(), cfg.Visitas.FCMCredentialsFile, log)
 	if err != nil {
-		slog.Error("tareas.fcm credencial_invalida", "error", err)
+		log.Error("tareas.fcm credencial_invalida", "error", err)
 		return visitasoutbound.AvisadorNulo{}
 	}
-	slog.Info("tareas.fcm encendido")
+	log.Info("tareas.fcm encendido")
 	return a
 }
 
