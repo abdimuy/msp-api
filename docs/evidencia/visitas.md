@@ -3787,6 +3787,32 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `TestMotivoNoConfirmarTareas_EVIS103`
   (`internal/visitas/infra/visitashttp/tareas_carrera_e2e_test.go`).
 
+### E-VIS-104 · Goldens del contrato de tareas, compartidos con el escritorio y el teléfono (P3 Tarea 8)
+
+- **Nivel:** MEDIDO (2026-10-20, con fakes, sin base) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 8; contrato de E-VIS-100 (`dto_tareas.go`).
+- **Archivos** (`internal/visitas/infra/visitashttp/testdata/`):
+  `tareas-crear`, `tareas-cancelar` (`TareaDTO`), `tareas-listar`
+  (`TareaConEstadoDTO` con los cuatro estados; `atendida_por` por pago con hora
+  y nombre del catálogo, por pago **sin hora** —`instante: null`— y sin
+  cobrador —`cobrador_id` y `cobrador_nombre` null—, por pago de un cobrador
+  fuera del catálogo —`cobrador_nombre: null`—, y por visita con el nombre del
+  texto de la visita; una que reemplaza a otra), `tareas-sync-pagina` (con
+  nota, `has_more`, cursor par), `tareas-sync-pagina-vacia` (conserva el
+  cursor, `after_id: null`), `tareas-digest`, `tareas-ids`, `tareas-by-ids`.
+  Forma: la respuesta real sin `$schema`, llaves ordenadas, sangría de dos.
+- **Medido:** `TestHTTP_GoldenTareas_EVIS104` arma cada respuesta con handlers y
+  `app.Service` reales sobre fakes deterministas y la compara byte a byte;
+  3 corridas iguales. `TestHTTP_GoldenTareas_CubreLosCasosDelContrato_EVIS104`
+  es el control positivo de los archivos (si se regraban con menos casos,
+  roja). **Rojo al revertir:** renombrar `cobrador_nombre` → `listar` roja;
+  dejar la nota fuera de `TareaDTO` → roja.
+- **Para los otros lados:** los instantes son RFC3339Nano y recortan ceros
+  (`"2026-10-19T15:10:00.5Z"`, `"…30.123456789Z"`): el parser del escritorio y
+  del teléfono debe aceptar fracción variable.
+- **Sin verificar:** la copia a `sistema-cobro-web` (Tarea 9) y a `msp-app-kt`
+  (Tarea 11) — otros repos, no se tocaron.
+
 ### E-VIS-105 · Hallazgo: el push llega antes de que la marca segura suelte la tarea (P3 Tarea 7)
 
 - **Nivel:** MEDIDO en la simulación (2026-10-20) · LEÍDO en el código ·
