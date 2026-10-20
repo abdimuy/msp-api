@@ -38,8 +38,12 @@ func TestE2E_AgendaRepo_PagosTraenIDYCobrador_EVIS101(t *testing.T) {
 		})
 		require.Positive(t, sinCaptura.CobradorID, "control positivo: el documento trae cobrador")
 		conCaptura := microsipseed.AbonoAplicado(t, q, m.vb, microsipseed.OpcionesAbono{
-			ConceptoCCID: conceptoCobranzaEnRutaAgenda, Importe: decimal.NewFromInt(150), Fecha: dia,
+			ConceptoCCID: conceptoCobranzaEnRutaAgenda, Importe: decimal.NewFromInt(150), Fecha: dia, ConCobrador: true,
 		})
+		// E-VIS-106: el documento y la captura traen cobradores DISTINTOS, para
+		// que la prueba distinga COALESCE(captura, documento) de su inverso.
+		require.Positive(t, conCaptura.CobradorID, "control positivo: el documento con captura trae cobrador")
+		require.NotEqual(t, 11502, conCaptura.CobradorID, "control positivo: captura y documento difieren")
 		capturado := time.Date(2026, 10, 12, 22, 15, 0, 0, time.UTC)
 		capturaAplicada := sembrarCapturaConCobrador(ctx, t, q, m.usuario, impteAgenda(ctx, t, q, conCaptura.DoctoCCID),
 			conCaptura.DoctoCCID, m.vb.CargoCCID, m.clienteB, capturado, "A", 11502)

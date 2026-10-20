@@ -313,3 +313,73 @@ func TestHTTP_ListarTareas_AtendidaPorContrato_EVIS100(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"items":[]}`, sinSchema(t, rec.Body.Bytes()))
 }
+
+// TestHTTP_BajadaTareas_ExigeVerPagos_EVIS106: las cuatro vías de la bajada
+// de tareas exigen cobranza:ver_pagos (la del teléfono); visitas:asignar_tareas
+// sola no basta → 403. Con ver_pagos, 200 (control positivo).
+func TestHTTP_BajadaTareas_ExigeVerPagos_EVIS106(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := servicioTareasHTTP(t, nil)
+	soloAsignar := mountWithUser(oficinaUser(), svc)
+	cobrador := mountWithUser(visitaUser(), svc)
+	rutas := []string{
+		"/visitas/sync/tareas/zona/7",
+		"/visitas/sync/tareas/zona/7/digest",
+		"/visitas/sync/tareas/zona/7/ids",
+		"/visitas/sync/tareas/zona/7/by-ids?ids=" + idTareaHTTP,
+	}
+	for _, ruta := range rutas {
+		rec := pedir(t, soloAsignar, http.MethodGet, ruta, "")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "%s: %s", ruta, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), string(auth.PermCobranzaVerPagos), ruta)
+		rec = pedir(t, cobrador, http.MethodGet, ruta, "")
+		assert.Equal(t, http.StatusOK, rec.Code, "%s: %s", ruta, rec.Body.String())
+	}
+}
+
+// TestHTTP_ListarTareas_SinCobradorEsNull_EVIS106: un pago sin cobrador (ni en
+// la captura ni en el documento) sale con cobrador_id y cobrador_nombre null
+// —nunca "" ni 0—; y un nombre en blanco del catálogo con una visita sin texto
+// también es null.
+func TestHTTP_ListarTareas_SinCobradorEsNull_EVIS106(t *testing.T) {
+	t.Parallel()
+	instante := ahoraTareasHTTP.Add(2 * time.Hour)
+	agenda := &httpFakeAgenda{pagos: []domain.PagoCompromiso{{
+		ID: "88124", VentaID: 501, Instante: &instante, Fecha: domain.FechaCivilDe(instante, cdmxHTTP(t)),
+	}}}
+	svc, _, _ := servicioTareasHTTP(t, agenda)
+	h := mountWithUser(oficinaUser(), svc)
+	require.Equal(t, http.StatusCreated, pedir(t, h, http.MethodPost, "/visitas/tareas", cuerpoTareaHTTP).Code)
+	rec := pedir(t, h, http.MethodGet, "/visitas/tareas?zona_id=7", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Items, 1)
+	assert.JSONEq(t, `{"tipo":"pago","id":"88124","cobrador_id":null,"cobrador_nombre":null,
+		"instante":"2026-10-19T18:00:00Z","fecha":"2026-10-19"}`, string(body.Items[0]["atendida_por"]))
+
+	// Cobrador 4410 con nombre en blanco en el catálogo y visita sin texto.
+	cobrador := 4410
+	agenda2 := &httpFakeAgenda{pagos: []domain.PagoCompromiso{{
+		ID: "88125", VentaID: 501, Instante: &instante, Fecha: domain.FechaCivilDe(instante, cdmxHTTP(t)), CobradorID: &cobrador,
+	}}}
+	repo := &httpFakeTareas{filas: map[uuid.UUID]*domain.Tarea{}, ahora: ahoraTareasHTTP}
+	repoVisitas := newFakeVisitasRepo()
+	svc2 := app.NewService(repoVisitas, &fakeClock{t: ahoraTareasHTTP},
+		app.WithBajada(nil, nil, 92, cdmxHTTP(t)),
+		app.WithAgenda(agenda2),
+		app.WithTareas(repo, repo, httpTxDirecta{}, &httpAvisador{},
+			func() (time.Time, time.Time) { return ahoraTareasHTTP, ahoraTareasHTTP },
+			httpCobradores{4410: "   "}),
+	)
+	h2 := mountWithUser(oficinaUser(), svc2)
+	require.Equal(t, http.StatusCreated, pedir(t, h2, http.MethodPost, "/visitas/tareas", cuerpoTareaHTTP).Code)
+	rec = pedir(t, h2, http.MethodGet, "/visitas/tareas?zona_id=7", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Items, 1)
+	assert.JSONEq(t, `{"tipo":"pago","id":"88125","cobrador_id":4410,"cobrador_nombre":null,
+		"instante":"2026-10-19T18:00:00Z","fecha":"2026-10-19"}`, string(body.Items[0]["atendida_por"]))
+}

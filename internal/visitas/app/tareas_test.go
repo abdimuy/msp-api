@@ -589,7 +589,7 @@ func TestSyncTareas_MarcaCursorYEpoch_EVIS100(t *testing.T) {
 	assert.Equal(t, t1.UpdatedAt(), *p.Cursor.UpdatedAt)
 	assert.Equal(t, idTareaA.String(), *p.Cursor.AfterID)
 	assert.Equal(t, 3, p.SyncEpoch)
-	assert.Equal(t, app.RecursoEpochTareas, m.epoch.recurso)
+	assert.Equal(t, "tareas", m.epoch.recurso, "la fila de MSP_CFG_SYNC_EPOCH es 'tareas' (migración 000067), literal y no la constante (E-VIS-106)")
 	assert.Equal(t, ahoraTareas, p.ServerNow)
 
 	m.repo.sync = nil
