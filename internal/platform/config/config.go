@@ -330,6 +330,16 @@ type Visitas struct {
 	// oblige a sync_epoch bump by itself. Reader and writer read it from the
 	// same process.
 	RetrasoBajada time.Duration `env:"VISITAS_BAJADA_RETRASO" envDefault:"30s"`
+	// TareasFCMEnabled turns on the FCM v1 alarm clock for the tareas channel
+	// (spec §6.4, P3 Tarea 6): after the COMMIT of crear/cancelar a tarea,
+	// one data message {"tipo":"sync"} goes to topic zona-<id>. Default
+	// false. It is only an alarm clock — the phone always pulls — so off
+	// costs latency (the 15-minute periodic brings the tarea), never data.
+	TareasFCMEnabled bool `env:"TAREAS_FCM_ENABLED" envDefault:"false"`
+	// FCMCredentialsFile is the path of the service-account JSON the owner
+	// installs on the server. Empty, or a file that does not load, falls back
+	// to the null avisador and the API boots anyway.
+	FCMCredentialsFile string `env:"FCM_CREDENTIALS_FILE"`
 }
 
 // Reactivacion holds runtime knobs for the reactivación (R7) module's canal

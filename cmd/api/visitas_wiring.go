@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"io"
+	"log/slog"
 
 	"github.com/abdimuy/msp-api/internal/platform/config"
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
@@ -11,6 +12,7 @@ import (
 	ventasoutbound "github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 	visitasfb "github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfcm"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasstorage"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
@@ -18,6 +20,31 @@ import (
 // provideVisitasClock returns the production UTC clock for the visitas module.
 func provideVisitasClock() visitasoutbound.Clock {
 	return visitasoutbound.ProductionClock{}
+}
+
+// provideVisitasAvisador builds the FCM v1 alarm clock of the tareas channel
+// (spec §6.4, P3 Tarea 6). It NEVER stops the boot: with TAREAS_FCM_ENABLED
+// off, with FCM_CREDENTIALS_FILE empty, or with a credential that does not
+// load, it returns visitasoutbound.AvisadorNulo — the phones still get every
+// tarea through the 15-minute periodic sync, only later. The credential is
+// installed on the server by the owner; nothing here reads its content
+// beyond handing the path to the Firebase SDK.
+func provideVisitasAvisador(cfg *config.Config) visitasoutbound.AvisadorDeZona {
+	if !cfg.Visitas.TareasFCMEnabled {
+		slog.Info("tareas.fcm apagado", "motivo", "bandera_apagada")
+		return visitasoutbound.AvisadorNulo{}
+	}
+	if cfg.Visitas.FCMCredentialsFile == "" {
+		slog.Warn("tareas.fcm apagado", "motivo", "sin_ruta_de_credencial")
+		return visitasoutbound.AvisadorNulo{}
+	}
+	a, err := visitasfcm.NuevoDesdeCredencial(context.Background(), cfg.Visitas.FCMCredentialsFile, slog.Default())
+	if err != nil {
+		slog.Error("tareas.fcm credencial_invalida", "error", err)
+		return visitasoutbound.AvisadorNulo{}
+	}
+	slog.Info("tareas.fcm encendido")
+	return a
 }
 
 // provideVisitasRepoConcrete builds the Firebird-backed repo. It is exposed
