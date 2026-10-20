@@ -3482,6 +3482,71 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `TestCasosCompromisos_ParserEstrictoDeTareas_EVIS091`,
   `TestDerivarEstadoTarea_Propiedad_*_EVIS091`, `tarea_test.go`.
 
+### E-VIS-100 · Asignar, cancelar y listar tareas: idempotente por id, reemplazo en una transacción, aviso FCM tras el commit, permiso propio (P3 Tarea 5)
+
+- **Nivel:** MEDIDO con fakes (2026-10-19, Mac del autor, sin base) · **Estado:** VIGENTE
+- **Leído:** spec §6.2–§6.5, DA-9, DA-13; plan P3 Tareas 5 y 6. Decisión del
+  dueño 2026-10-20 (por el coordinador): la nota de la tarea **viaja** a los
+  teléfonos de la zona, hasta 500 caracteres; va completa en el DTO del
+  escritorio y en las cuatro vías de la bajada.
+- **La regla** (`internal/visitas/app/tareas.go`): mismo id y mismo contenido →
+  la tarea guardada, sin escribir ni avisar; otro contenido → 422
+  `tarea_contenido_distinto`; carrera con el mismo id (`ErrTareaYaExiste`) se
+  contesta como repetición. Con `reemplaza_a`, cancelar la vieja e insertar la
+  nueva van en **una** transacción. `AvisarSync` va **después** del commit y
+  solo si algo cambió; su error no cambia la respuesta. GET `/visitas/tareas`
+  deriva con `domain.DerivarEstadoTarea` sobre el cargador de la agenda (mismas
+  visitas desde hoy − V y mismos pagos) y filtra el estado después de derivar.
+  Permiso `visitas:asignar_tareas` (categoría cobranza) para POST; la lista
+  acepta también `cobranza:ver_pagos`. Concederlo a roles es del dueño.
+- **Contrato de `atendida_por`:** `{tipo, id, cobrador_id, cobrador_nombre,
+  instante, fecha}`. `cobrador_id` = `AtendidaPor.Por`; `cobrador_nombre` =
+  `COBRADORES.NOMBRE` de ese id, si no el texto `MSP_VISITAS.COBRADOR` de la
+  visita, si no null. `instante` null = pago sin hora (DA-7).
+- **Medido (rojo al revertir, una corrida cada una, `go clean -testcache`):**
+  aviso dentro de la transacción → `TestCrearTarea_AvisoDespuesDelCommit_EVIS100`;
+  sin chequeo de repetición → `TestCrearTarea_DobleClicMismaRespuesta_EVIS100` y
+  `TestHTTP_CrearTarea_DobleClicMismaRespuesta_EVIS100`; cancelar la reemplazada
+  en otra transacción → `TestCrearTarea_ReemplazoEnLaMismaTransaccion_EVIS100`;
+  POST con `cobranza:ver_pagos` → `TestHTTP_Tareas_SinPermisoEs403_EVIS100`;
+  quitar la nota de la página de sync y aceptar 501 → 
+  `TestHTTP_Tareas_Nota500ViajaCompleta_EVIS100`; devolver el error de FCM →
+  `TestCrearTarea_FCMFallaNoAfectaLaRespuesta`; sacar el permiso del catálogo →
+  `TestAllPermissions_NonEmpty`; no usar el nombre del catálogo →
+  `TestListarTareas_EstadoDerivadoConQuienAtendio_EVIS100` y
+  `TestHTTP_ListarTareas_AtendidaPorContrato_EVIS100`.
+- **Sin verificar:** el cableado real. Los métodos de `TareasRepo` y
+  `TareasBajadaRepo` sobre `*visitasfb.Repo` son de la Tarea 4 (otra rama);
+  hasta fusionarla `opcionTareasVisitas` no cablea nada y las rutas contestan
+  500 `visitas_tareas_no_configuradas` (`TestWiring_TareasCableadas` se pone
+  roja al fusionar, para cambiarlo por la llamada directa). Ninguna prueba
+  E2E contra Firebird de las rutas de tareas. Que el escritorio pinte el
+  contrato (Tarea 8/9).
+- **Pruebas que lo guardan:** `internal/visitas/app/tareas_test.go`,
+  `internal/visitas/infra/visitashttp/handlers_tareas_test.go`,
+  `cmd/api/visitas_tareas_wiring_test.go`, `permission_codes_test.go`.
+
+### E-VIS-101 · El cargador de pagos de la agenda dice el id del pago y su cobrador, y el catálogo da el nombre (P3 Tarea 5)
+
+- **Nivel:** MEDIDO (2026-10-19, dev local `mueblera-firebird`, transacción que se revierte) · **Estado:** VIGENTE
+- **Leído:** `agenda_repo.go` no llenaba `PagoCompromiso.ID`: `atendida_por.id`
+  de un pago salía vacío. Se **agregaron columnas** sin tocar FROM ni WHERE
+  (condición del coordinador): aplicado → `p.IMPTE_DOCTO_CC_ID` (el id del
+  sync de pagos), `pr.COBRADOR_ID`, `dc.COBRADOR_ID`; pendiente → `pr.ID`,
+  `pr.COBRADOR_ID`. Cobrador = el de la captura, si no el del documento de
+  Microsip. Nombres: `SELECT COBRADOR_ID, NOMBRE FROM COBRADORES WHERE
+  COBRADOR_ID IN (...)` (ISO8859_1 en plano; `visitasfb` registrado en
+  `fbcharset`). Solo SELECT.
+- **Medido:** `TestE2E_AgendaRepo_PagosTraenIDYCobrador_EVIS101` (control
+  positivo: el documento sembrado trae cobrador) y
+  `TestE2E_NombresDeCobradores_EVIS101` (nombre con acentos y eñe intacto; id
+  inexistente ausente). Vaciar el id del pago → rojo. Las pruebas P2 del
+  cargador (`TestE2E_AgendaRepo_*_EVIS069`, `TestSinEscriturasDeDinero_EVIS056`)
+  siguen verdes.
+- **Sin verificar:** un pago de oficina sin captura y sin `COBRADOR_ID` en el
+  documento sale con `cobrador_id` y `cobrador_nombre` null (no medido en
+  producción cuántos son).
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que

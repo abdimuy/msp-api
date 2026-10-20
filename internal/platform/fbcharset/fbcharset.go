@@ -241,7 +241,7 @@ var registro = []Columna{
 	},
 	{
 		"COBRADORES", "NOMBRE", FamiliaTransliterada,
-		[]string{"clientes/infra/clientesfb", "microsip/infra/microsipfb", "config/infra/configfb", "rutas/infra/rutasfb"},
+		[]string{"clientes/infra/clientesfb", "microsip/infra/microsipfb", "config/infra/configfb", "rutas/infra/rutasfb", "visitas/infra/visitasfb"},
 		"",
 	},
 	{

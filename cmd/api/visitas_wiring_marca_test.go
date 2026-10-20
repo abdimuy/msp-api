@@ -115,7 +115,7 @@ func TestVisitasWiring_AgendaCableadaConElRepo_EVIS069(t *testing.T) {
 	cfg.Visitas.VentanaBajadaDias = 92
 	reloj := relojFijoWiring{t: time.Date(2026, 10, 19, 18, 0, 0, 0, time.UTC)}
 	repo := visitasfb.New(pool, reloj)
-	svc := provideVisitasService(repo, repo, nil, repo, reloj, nil, pool, cfg)
+	svc := provideVisitasService(repo, repo, nil, repo, reloj, nil, pool, cfg, visitasoutbound.AvisadorNulo{})
 	got, err := svc.AgendaDeZona(context.Background(), 989898, "")
 	require.NoError(t, err, "la agenda está cableada")
 	assert.NotNil(t, got)

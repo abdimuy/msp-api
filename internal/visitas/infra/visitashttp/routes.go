@@ -302,6 +302,7 @@ func registerOperations(api huma.API, h *Handlers) {
 
 	registerBajadaOperations(api, h, security, tags)
 	registerAgendaOperations(api, h, security, tags)
+	registerTareasOperations(api, h, security, tags)
 }
 
 // registerAgendaOperations declares the server agenda and the direct
@@ -374,4 +375,84 @@ func registerBajadaOperations(api huma.API, h *Handlers, security []map[string][
 		Tags:     tags,
 		Security: security,
 	}, h.ByIDsVisitasZona)
+}
+
+// registerTareasOperations declares the office tareas and their download by
+// zona (plan P3 Tarea 5, spec §6.2–§6.5, E-VIS-100). "tareas" is a static
+// segment: chi matches it before the {id} of GET /visitas/{id}.
+func registerTareasOperations(api huma.API, h *Handlers, security []map[string][]string, tags []string) {
+	huma.Register(api, huma.Operation{
+		OperationID: "crear-tarea-visita",
+		Method:      http.MethodPost,
+		Path:        "/visitas/tareas",
+		Summary:     "Asignar visita a la zona",
+		Description: "La oficina asigna \"visitar esta venta\". Idempotente por id (lo genera el escritorio al abrir el formulario): mismo id y mismo contenido → 201 igual; " +
+			"otro contenido → 422 tarea_contenido_distinto. Con reemplaza_a, la vieja se cancela en la misma transacción. Tras el commit se despierta a los teléfonos de la zona (FCM); " +
+			"si FCM falla la respuesta no cambia. Permiso: visitas:asignar_tareas.",
+		Tags:          tags,
+		Security:      security,
+		DefaultStatus: http.StatusCreated,
+	}, h.CrearTarea)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "cancelar-tarea-visita",
+		Method:      http.MethodPost,
+		Path:        "/visitas/tareas/{id}/cancelar",
+		Summary:     "Cancelar visita asignada",
+		Description: "Idempotente: repetida responde 200 con la misma tarea y no vuelve a avisar. Inexistente → 404 tarea_no_encontrada. Permiso: visitas:asignar_tareas.",
+		Tags:        tags,
+		Security:    security,
+	}, h.CancelarTarea)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "listar-tareas-visita",
+		Method:      http.MethodGet,
+		Path:        "/visitas/tareas",
+		Summary:     "Visitas asignadas de la zona con su estado",
+		Description: "Estado derivado en el servidor (cancelada, atendida, no_atendida, pendiente) con la misma regla que el teléfono, sobre las visitas y pagos que lee la agenda; " +
+			"atendida_por dice quién (tipo, id, cobrador_id, cobrador_nombre, instante, fecha). estado filtra después de derivar. Permiso: visitas:asignar_tareas o cobranza:ver_pagos.",
+		Tags:     tags,
+		Security: security,
+	}, h.ListarTareas)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-tareas-zona",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/tareas/zona/{zona_id}",
+		Summary:     "Bajada de visitas asignadas de la zona",
+		Description: "Cursor par (updated_at, id), marca segura y desde como la bajada de visitas. Las canceladas también viajan; la nota viaja completa.",
+		Tags:        tags,
+		Security:    security,
+	}, h.SyncTareasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-tareas-zona-digest",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/tareas/zona/{zona_id}/digest",
+		Summary:     "Inventario de la bajada de tareas: resumen",
+		Description: "count, hash y max_updated_at del MISMO conjunto que entrega el sync de tareas.",
+		Tags:        tags,
+		Security:    security,
+	}, h.DigestTareasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-tareas-zona-ids",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/tareas/zona/{zona_id}/ids",
+		Summary:     "Inventario de la bajada de tareas: ids",
+		Description: "Ids del MISMO conjunto que entrega el sync de tareas, ordenados por id, paginados por after.",
+		Tags:        tags,
+		Security:    security,
+	}, h.IDsTareasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-tareas-zona-by-ids",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/tareas/zona/{zona_id}/by-ids",
+		Summary:     "Rescate de tareas de la zona por ids",
+		Description: "Las tareas pedidas que cumplen el MISMO filtro del sync de tareas. Máximo " +
+			strconv.Itoa(visitasapp.MaxIDsByIDsBajada) + " ids.",
+		Tags:     tags,
+		Security: security,
+	}, h.ByIDsTareasZona)
 }

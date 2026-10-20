@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,10 +147,18 @@ func (r *Repo) CuentasDeAgenda(ctx context.Context, zonaID int, clientes, ventas
 // IMPTE_DOCTO_CC_ID, else by DOCTO_CC_ID with IMPTE_DOCTO_CC_ID null; MIN(ID)
 // so there is no fan-out). Without a capture there is no hour: the civil day
 // of DOCTOS_CC.FECHA (DA-7). Filtered by cargo on IDX_MSP_PAGOS_CARGO.
+//
+// The last three columns only say WHO attended a tarea (P3 Tarea 5,
+// E-VIS-101) and were added without touching the FROM or the WHERE: the id
+// is IMPTE_DOCTO_CC_ID, the same id the pagos sync gives the phone, and the
+// cobrador is the capture's, else the Microsip document's.
 const pagosAplicadosAgendaSQL = `SELECT
   COALESCE(i.DOCTO_CC_ACR_ID, p.DOCTO_CC_ACR_ID),
   COALESCE(dc.FECHA, CAST(p.FECHA AS DATE)),
-  pr.FECHA
+  pr.FECHA,
+  p.IMPTE_DOCTO_CC_ID,
+  pr.COBRADOR_ID,
+  dc.COBRADOR_ID
 FROM MSP_PAGOS_VENTAS p
 LEFT JOIN IMPORTES_DOCTOS_CC i ON i.IMPTE_DOCTO_CC_ID = p.IMPTE_DOCTO_CC_ID
 LEFT JOIN DOCTOS_CC dc ON dc.DOCTO_CC_ID = p.DOCTO_CC_ID
@@ -168,7 +177,11 @@ WHERE p.FECHA >= ?
 // pending capture whose abono is already applied also comes out above; the
 // derivation only asks whether SOME payment closes, so the duplicate changes
 // nothing and the NOT EXISTS of actividades_repo.go is not needed here.
-const pagosPendientesAgendaSQL = `SELECT pr.CARGO_DOCTO_CC_ID, pr.FECHA, COALESCE(pr.INTENTOS, 0)
+// pr.ID (CHARACTER SET NONE, ASCII UUID; scanned plain as
+// actividades_repo.go does) and pr.COBRADOR_ID say who attended a tarea
+// (E-VIS-101); added as columns only.
+const pagosPendientesAgendaSQL = `SELECT pr.CARGO_DOCTO_CC_ID, pr.FECHA, COALESCE(pr.INTENTOS, 0),
+  pr.ID, pr.COBRADOR_ID
 FROM MSP_PAGOS_RECIBIDOS pr
 WHERE pr.ESTADO = 'P'
   AND pr.FECHA >= ?
@@ -209,12 +222,17 @@ func (r *Repo) leerPagosAplicados(ctx context.Context, q string, args []any, loc
 	defer func() { _ = rows.Close() }()
 	var out []domain.PagoCompromiso
 	for rows.Next() {
-		var venta int
+		var venta, impte int
 		var dia, capturado any
-		if err := rows.Scan(&venta, &dia, &capturado); err != nil {
+		var cobradorPR, cobradorDC sql.NullInt64
+		if err := rows.Scan(&venta, &dia, &capturado, &impte, &cobradorPR, &cobradorDC); err != nil {
 			return nil, firebird.MapError(err)
 		}
-		p := domain.PagoCompromiso{VentaID: venta}
+		p := domain.PagoCompromiso{
+			ID:         strconv.Itoa(impte),
+			VentaID:    venta,
+			CobradorID: primerCobrador(cobradorPR, cobradorDC),
+		}
 		if capturado != nil {
 			instante, err := firebird.ScanUTCTime(capturado)
 			if err != nil {
@@ -244,7 +262,9 @@ func (r *Repo) leerPagosPendientes(ctx context.Context, q string, args []any, lo
 	for rows.Next() {
 		var venta, intentos int
 		var fecha any
-		if err := rows.Scan(&venta, &fecha, &intentos); err != nil {
+		var id sql.NullString
+		var cobrador sql.NullInt64
+		if err := rows.Scan(&venta, &fecha, &intentos, &id, &cobrador); err != nil {
 			return nil, firebird.MapError(err)
 		}
 		instante, err := firebird.ScanUTCTime(fecha)
@@ -252,11 +272,24 @@ func (r *Repo) leerPagosPendientes(ctx context.Context, q string, args []any, lo
 			return nil, err
 		}
 		out = append(out, domain.PagoCompromiso{
-			VentaID:   venta,
-			Instante:  &instante,
-			Fecha:     domain.FechaCivilDe(instante, loc),
-			Rechazado: intentos > 0,
+			ID:         strings.TrimSpace(id.String),
+			CobradorID: primerCobrador(cobrador),
+			VentaID:    venta,
+			Instante:   &instante,
+			Fecha:      domain.FechaCivilDe(instante, loc),
+			Rechazado:  intentos > 0,
 		})
 	}
 	return out, firebird.MapError(rows.Err())
+}
+
+// primerCobrador is the first valid, positive cobrador id, or nil.
+func primerCobrador(ids ...sql.NullInt64) *int {
+	for _, c := range ids {
+		if c.Valid && c.Int64 > 0 {
+			v := int(c.Int64)
+			return &v
+		}
+	}
+	return nil
 }

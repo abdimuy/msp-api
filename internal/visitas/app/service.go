@@ -46,6 +46,8 @@ type Service struct {
 	// agenda is the server agenda's read repository (WithAgenda, P2 Tarea
 	// 11); nil until wired. It takes V and the zone from bajada.
 	agenda outbound.AgendaRepo
+	// tareas are the office tareas (WithTareas, P3 Tarea 5); nil until wired.
+	tareas *configTareas
 
 	// conservados counts the blobs kept after an uncertain COMMIT
 	// (E-VIS-030); see BlobsConservadosPorCommitIncierto.
