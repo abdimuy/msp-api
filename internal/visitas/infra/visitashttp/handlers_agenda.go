@@ -8,8 +8,10 @@ import (
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
 )
 
-// Handlers of the server agenda (P2 Tarea 11, spec §5.5). Both require
-// cobranza:ver_pagos, like the download. The zona is NOT checked against the
+// Handlers of the server agenda (P2 Tarea 11, spec §5.5). Both only read, and
+// both accept desempeno:ver (the desktop's performance board) OR
+// cobranza:ver_pagos (the phone, like the download) — decided by the
+// coordinator on 2026-10-19; no other visitas route changes. The zona is NOT checked against the
 // user: the server does not know a cobrador's zona, and pagos does not check
 // it either (E-VIS-068, pending the owner). They only parse and map; the
 // derivation, the defaults and the validation live in visitasapp/agenda.go.
@@ -19,7 +21,7 @@ func autorizarAgenda(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return requirePerm(cu, auth.PermCobranzaVerPagos)
+	return requireAnyPerm(cu, auth.PermDesempenoVer, auth.PermCobranzaVerPagos)
 }
 
 // AgendaVisitas handles GET /visitas/agenda.

@@ -313,7 +313,7 @@ func registerAgendaOperations(api huma.API, h *Handlers, security []map[string][
 		Path:        "/visitas/agenda",
 		Summary:     "Agenda de compromisos de la zona",
 		Description: "Por venta, el compromiso vigente (promesa o cita), su estado derivado en el servidor con la misma regla que el teléfono y la columna que pide. " +
-			"Deriva sobre las visitas de la bajada de la zona (fecha >= hoy − V) y los pagos de esas ventas; nada se guarda.",
+			"Deriva sobre las visitas de la bajada de la zona (fecha >= hoy − V) y los pagos de esas ventas; nada se guarda. Permiso: desempeno:ver o cobranza:ver_pagos.",
 		Tags:     tags,
 		Security: security,
 	}, h.AgendaVisitas)
@@ -323,7 +323,7 @@ func registerAgendaOperations(api huma.API, h *Handlers, security []map[string][
 		Method:      http.MethodPost,
 		Path:        "/visitas/agenda/conciliacion",
 		Summary:     "Conciliación de la agenda del teléfono con la del servidor",
-		Description: "El teléfono manda su derivación (venta, visita, estado) para su hoy; el servidor deriva la suya con el mismo hoy y responde las ventas que difieren. Solo lee.",
+		Description: "El teléfono manda su derivación (venta, visita, estado) para su hoy; el servidor deriva la suya con el mismo hoy y responde las ventas que difieren. Solo lee. Permiso: desempeno:ver o cobranza:ver_pagos.",
 		Tags:        tags,
 		Security:    security,
 	}, h.ConciliarAgendaVisitas)
