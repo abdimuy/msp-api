@@ -254,6 +254,11 @@ type snapshottingTxRunner struct {
 	imagenes *fakePagosImagenesRepo
 	txCount  int
 	beforeTx func(txN int)
+	// guards are the mutexes of concurrency-safe wrappers around pagos /
+	// imagenes. Snapshot and restore take them, because since E-COB-040 the
+	// replay pre-check (FindByID) and the blob cleanup (ListImagenes) read
+	// the maps OUTSIDE any transaction, concurrently with a rollback here.
+	guards []sync.Locker
 }
 
 func newSnapshottingTxRunner(p *fakePagosRecibidosRepo, i *fakePagosImagenesRepo) *snapshottingTxRunner {
@@ -272,6 +277,7 @@ func (r *snapshottingTxRunner) RunInTx(ctx context.Context, fn func(context.Cont
 	if r.beforeTx != nil {
 		r.beforeTx(r.txCount)
 	}
+	r.lockGuards()
 	pagoSnap := make(map[uuid.UUID]*domain.PagoRecibido, len(r.pagos.rows))
 	for k, v := range r.pagos.rows {
 		pagoSnap[k] = clonePagoRecibido(v)
@@ -286,14 +292,55 @@ func (r *snapshottingTxRunner) RunInTx(ctx context.Context, fn func(context.Cont
 		copy(cp, v)
 		byPagoSnap[k] = cp
 	}
+	r.unlockGuards()
 
-	err := fn(ctx)
+	err := fn(context.WithValue(ctx, snapshotTxKey{}, true))
 	if err != nil {
+		r.lockGuards()
 		r.pagos.rows = pagoSnap
 		r.imagenes.images = imgSnap
 		r.imagenes.byPago = byPagoSnap
+		r.unlockGuards()
 	}
 	return err
+}
+
+// snapshotTxKey marks a context as running inside snapshottingTxRunner.
+type snapshotTxKey struct{}
+
+// enSnapshotTx reports whether ctx is inside one of this runner's
+// transactions.
+func enSnapshotTx(ctx context.Context) bool {
+	v, _ := ctx.Value(snapshotTxKey{}).(bool)
+	return v
+}
+
+// leerComprometido makes a read issued OUTSIDE any transaction wait for the
+// transaction in flight, so it never sees a row that may still roll back.
+// The fake writes straight into its maps, so without this a reader would
+// get a dirty read that Firebird never gives (it has no READ UNCOMMITTED):
+// the E-COB-040 pre-check would then answer 2xx for a pago that a
+// concurrent, later rolled-back transaction had only tentatively inserted.
+// Returns the unlock. Inside a transaction it is a no-op (the runner lock is
+// already held by that same goroutine).
+func (r *snapshottingTxRunner) leerComprometido(ctx context.Context) func() {
+	if enSnapshotTx(ctx) {
+		return func() {}
+	}
+	r.mu.Lock()
+	return r.mu.Unlock
+}
+
+func (r *snapshottingTxRunner) lockGuards() {
+	for _, g := range r.guards {
+		g.Lock()
+	}
+}
+
+func (r *snapshottingTxRunner) unlockGuards() {
+	for i := len(r.guards) - 1; i >= 0; i-- {
+		r.guards[i].Unlock()
+	}
 }
 
 // clonePagoRecibido deep-copies a pago through the hydration constructor.
@@ -502,9 +549,10 @@ func TestCrearPagoConImagenes_Idempotent_FastPath(t *testing.T) {
 	assert.Equal(t, 0, store.deleteCalls)
 
 	// Second call: same pago UUID, different (fresh) imagen UUID. Idempotency
-	// kicks in at the pago level — existing pago is returned, and the new
-	// imagen blob must be cleaned up (we cannot attach to an existing pago via
-	// this endpoint; the caller must use AdjuntarImagenPago).
+	// kicks in at the pago level BEFORE any blob is written — the existing
+	// pago is returned and the new imagen never reaches storage (we cannot
+	// attach to an existing pago via this endpoint; the caller must use
+	// AdjuntarImagenPago). E-COB-040: it used to store, then clean up.
 	img2 := baseImagenUpload(in.ID, domain.MimePDF, bytes.Repeat([]byte("B"), 100))
 	img2.StorageKey = "pagos/" + in.ID.String() + "/" + img2.ImagenID.String() + ".pdf"
 
@@ -516,9 +564,9 @@ func TestCrearPagoConImagenes_Idempotent_FastPath(t *testing.T) {
 	// Still exactly 1 pago, 1 imagen in the repo.
 	assert.Len(t, pagosRepo.rows, 1)
 	assert.Len(t, imagenes.images, 1)
-	// The 2nd Store happened, then was cleaned up.
-	assert.Equal(t, 2, store.storeCalls)
-	assert.Equal(t, 1, store.deleteCalls)
+	// The replay touched no blob at all.
+	assert.Equal(t, 1, store.storeCalls)
+	assert.Equal(t, 0, store.deleteCalls)
 }
 
 // ─── PDF + image processor paths ────────────────────────────────────────────

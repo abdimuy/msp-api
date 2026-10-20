@@ -265,13 +265,14 @@ func TestMedicionCaptura_Pago_ReenvioIdentico_UnSoloRegistro(t *testing.T) {
 	}
 }
 
-// TestMedicionCaptura_Pago_ReenvioTrasSaldar: el pago (o la condonación) que
-// SALDA la venta se reenvía. validateCargo corre ANTES del INSERT
-// (crear_pago_con_imagenes.go:93 vs :189), así que el reenvío ya no ve saldo.
-// Mide qué contesta el servidor y que, aun así, no se duplica nada.
+// TestCaptura_E_COB_041_Pago_ReenvioTrasSaldar_EsReplica: el pago (o la
+// condonación) que SALDA la venta se reenvía. Medido en fb633b5 (antes del
+// arreglo): validateCargo corría ANTES del atajo idempotente, así que el
+// reenvío ya no veía saldo y recibía 422 pago_saldo_insuficiente. Con
+// E-COB-041 la réplica va primero: 200 con el pago original, sin duplicar.
 //
 //nolint:paralleltest // serial: shares rollback-only tx.
-func TestMedicionCaptura_Pago_ReenvioTrasSaldar(t *testing.T) {
+func TestCaptura_E_COB_041_Pago_ReenvioTrasSaldar_EsReplica(t *testing.T) {
 	e2eRequireFBEnv(t)
 	pool := fbtestutil.NewTestFirebirdPool(t)
 	for _, f := range medFormas {
@@ -308,9 +309,9 @@ func TestMedicionCaptura_Pago_ReenvioTrasSaldar(t *testing.T) {
 				t.Logf("GET /pagos/{id} tras el rechazo: status=%d", getRec.Code)
 				assert.Equal(t, http.StatusOK, getRec.Code, "el GET de existencia ve el pago")
 
-				// Lo medido: el reenvío idéntico NO recibe 200.
-				assert.Equal(t, http.StatusUnprocessableEntity, rec2.Code)
-				assert.Equal(t, "pago_saldo_insuficiente", medCodigo(t, rec2))
+				// E-COB-041: el reenvío idéntico es réplica (antes: 422).
+				assert.Equal(t, http.StatusOK, rec2.Code, rec2.Body.String())
+				assert.JSONEq(t, rec1.Body.String(), rec2.Body.String(), "el pago original")
 			})
 		})
 	}
@@ -368,17 +369,17 @@ func TestMedicionCaptura_Pago_MismoUUIDCuerpoDistinto(t *testing.T) {
 	})
 }
 
-// TestMedicionCaptura_Pago_ReenvioConElMismoComprobante_HoyBorraElBlob: el
+// TestCaptura_E_COB_040_Pago_ReenvioConElMismoComprobante_ConservaElBlob: el
 // reenvío trae el mismo id_<n> de comprobante (el teléfono los manda
 // estables). La llave de almacenamiento es determinista
-// (pagos/<pago>/<imagen>.<ext>), storeAllBlobs la sobrescribe ANTES de que el
-// INSERT descubra el duplicado, y la rama errIdempotentReplay llama
-// cleanupBlobs sobre esa misma llave (crear_pago_con_imagenes.go:123-133).
-// Mide lo que HAY: la fila del comprobante queda y el archivo desaparece.
-// Es un hueco, no un comportamiento deseado; esta prueba fija la medición.
+// (pagos/<pago>/<imagen>.<ext>). Medido en fb633b5 (antes del arreglo, bajo
+// el nombre ..._HoyBorraElBlob): storeAllBlobs la sobrescribía ANTES de que
+// el INSERT descubriera el duplicado y la rama errIdempotentReplay llamaba
+// cleanupBlobs sobre esa misma llave: la fila quedaba y el archivo
+// desaparecía. Con E-COB-040 el reenvío se resuelve antes de escribir blobs.
 //
 //nolint:paralleltest // serial: shares rollback-only tx.
-func TestMedicionCaptura_Pago_ReenvioConElMismoComprobante_HoyBorraElBlob(t *testing.T) {
+func TestCaptura_E_COB_040_Pago_ReenvioConElMismoComprobante_ConservaElBlob(t *testing.T) {
 	e2eRequireFBEnv(t)
 	pool := fbtestutil.NewTestFirebirdPool(t)
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
@@ -403,7 +404,10 @@ func TestMedicionCaptura_Pago_ReenvioConElMismoComprobante_HoyBorraElBlob(t *tes
 		_, err := os.Stat(blob)
 		require.NoError(t, err, "control: el primer envío dejó el comprobante en disco")
 
-		rec2 := medPost(t, router, datos, id.String(), imgs)
+		original, err := os.ReadFile(blob)
+		require.NoError(t, err)
+		reenvio := []crearPagoImagen{{Filename: "c.pdf", Mime: "application/pdf", Body: []byte("%PDF-1.4 otro contenido"), ID: imgID.String()}}
+		rec2 := medPost(t, router, datos, id.String(), reenvio)
 		require.Equal(t, http.StatusOK, rec2.Code, rec2.Body.String())
 		var nImg int
 		require.NoError(t, q.QueryRowContext(ctx,
@@ -412,8 +416,10 @@ func TestMedicionCaptura_Pago_ReenvioConElMismoComprobante_HoyBorraElBlob(t *tes
 		t.Logf("reenvío con el mismo id_0: filas_imagen=%d blob_existe=%v (stat=%v)", nImg, statErr == nil, statErr)
 		assert.Equal(t, 1, nImg, "una fila de comprobante")
 		assert.Equal(t, 1, w.n())
-		assert.True(t, os.IsNotExist(statErr),
-			"MEDIDO: el reenvío borra el archivo del comprobante original (fila huérfana de su blob)")
+		require.NoError(t, statErr, "E-COB-040: el comprobante original sigue en disco")
+		despues, err := os.ReadFile(blob)
+		require.NoError(t, err)
+		assert.Equal(t, original, despues, "y sin sobrescribir con los bytes del reenvío")
 	})
 }
 

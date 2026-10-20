@@ -596,3 +596,81 @@ entre 25 y 40 m.
   constante y por eso no podía fallar.
 - **Caduca si:** cambia la generación de teléfonos de la flota, o el GPS pasa a
   guardarse con otra precisión
+
+---
+
+> Identificadores `E-COB-040…044` reservados para «Captura nunca se pierde»
+> (verificado con `git grep` en todas las `refs/heads` el 2026-10-20:
+> `E-COB-039` es el último usado, en `docs/cobranza-watermark-mon-state`).
+
+### E-COB-040 · El reenvío de un pago con el mismo comprobante borraba el archivo del original
+
+- **Nivel:** MEDIDO (el defecto) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  MEDICIÓN EN EMULADOR (Q5/Q8) Y COMPUERTA ANTES — rama `feat/captura-servidor`,
+  sin integrar
+- **Medido el defecto:** 2026-10-18, dev, `WithTestTransaction`, commit
+  `fb633b5` (`TestMedicionCaptura_Pago_ReenvioConElMismoComprobante_HoyBorraElBlob`):
+  reenvío con el mismo `id_0` → 200, una fila en `MSP_PAGOS_IMAGENES` y el
+  archivo **ya no existe**. Control positivo: tras el primer envío el archivo sí
+  estaba. Re-derivado por la compuerta ANTES `ae84f8d` (Q1 SOSTIENE).
+- **Causa (LEÍDO, `crear_pago_con_imagenes.go` antes del arreglo :123-135):**
+  la llave es determinista (`pagos/<pago>/<imagen><ext>`,
+  `cobranzahttp/multipart_helpers.go:41`); `storeAllBlobs` la sobrescribía
+  antes del `INSERT` y la rama `errIdempotentReplay` (y cualquier error
+  posterior) llamaba `cleanupBlobs` sobre esa misma llave.
+- **Arreglo:** `CrearPagoConImagenes` resuelve la réplica con `FindByID`
+  **antes** de validar y de escribir blobs (`pagoExistente`); la limpieza de
+  error pasa por `cleanupBlobsSinFila`, que no borra una llave que nombre una
+  fila persistida de ese pago (cubre la carrera en que los dos envíos fallan el
+  pre-chequeo). Si las filas no se pueden leer, no borra nada.
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_040_*` (3, unitarias) y
+  `TestCaptura_E_COB_040_Pago_ReenvioConElMismoComprobante_ConservaElBlob`
+  (Firebird dev, rollback; antes `..._HoyBorraElBlob`).
+- **Sin verificar:** producción (el `.bat` de `E-COB-037` mide filas sin
+  archivo, no la causa); el `Commit` que falla en el cliente pero confirmó en el
+  servidor sigue borrando (es `E-COB-037`, línea t01-blobs, no se toca aquí).
+- **Caduca si:** la llave del comprobante deja de ser determinista o el
+  teléfono deja de mandar `id_<n>` estable.
+
+### E-COB-041 · El reintento del pago que saldó la venta recibía 422 y dejaba una fila falsa en la bandeja
+
+- **Nivel:** MEDIDO (el defecto) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  MEDICIÓN EN EMULADOR (Q5/Q8) Y COMPUERTA ANTES
+- **Medido el defecto:** 2026-10-19, dev (`e-app-083/medicion.md` S1, hallazgo
+  colateral, con el escritor de Microsip simulado): reintento del mismo UUID
+  tras saldar → `422 pago_saldo_insuficiente` + `X-Intent-Captured`, fila
+  `new` en `MSP_FAILED_INTENTS` que sólo cierra una persona. Control: un pago
+  parcial reintentado sí recibía 200. Compuerta ANTES ante083 condición C2.
+- **Causa (LEÍDO):** `validateCargo` corría antes del atajo idempotente
+  (`crear_pago_con_imagenes.go:93` vs `:189` antes del arreglo). Lo mismo con
+  `validateFechaHoraPago`: un reintento de más de 30 días habría recibido
+  `pago_fecha_muy_antigua` (LEÍDO; la prueba unitaria lo fija).
+- **Arreglo:** la réplica (`pagoExistente`) va primero. Devuelve el pago
+  original tal cual (mismo comportamiento que la rama en tx, que ya devolvía el
+  original sin comparar cuerpo — Q6, riesgo aceptado por el dueño 2026-10-20).
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_041_*` (3) ·
+  `TestE2E_E_COB_041_ReintentoDelPagoQueSaldo_EsReplicaYNoDejaFilaEnLaBandeja`
+  · `TestCaptura_E_COB_041_Pago_ReenvioTrasSaldar_EsReplica` (antes
+  `TestMedicionCaptura_Pago_ReenvioTrasSaldar`, que fijaba el 422).
+- **Sin verificar:** producción con el escritor real (el saldo en cero se
+  simuló con un abono sembrado, INFERIDO para prod).
+
+### E-COB-042 · El 422 sobre una venta saldada no se distinguía del abono de más
+
+- **Nivel:** MEDIDO (el defecto) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  MEDICIÓN EN EMULADOR (Q5/Q8) Y COMPUERTA ANTES
+- **Medido:** `e-app-083/medicion.md` S1: mismo cuerpo
+  `code=pago_saldo_insuficiente` para saldada y para abono de más.
+- **Arreglo, aditivo:** con saldo ≤ 0 se devuelve `ErrPagoVentaSaldada`, que
+  **conserva el código** `pago_saldo_insuficiente` (el teléfono —rama de
+  condonación rechazada `PendingPaymentsWorker.kt:450`— y
+  `failedintent.codeFromHumaDetails`, que toma el PRIMER `code=`, dependen de
+  él) y añade una **segunda** entrada `errors[]`: `motivo=venta_saldada`
+  (`cobranzahttp/auth.go` `mapAppError`). Mensaje: "la venta ya está saldada".
+- **Por qué no un código nuevo `venta_saldada`:** cambiaría el contrato con el
+  teléfono en producción (LEÍDO, arriba); se deja al dueño si se quiere.
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_042_VentaSaldada_MismoCodigoConMotivo`
+  · `TestE2E_E_COB_042_VentaSaldada_MismoCodigoYMotivo` (incluye la fila de
+  la bandeja con `ERROR_CODE=pago_saldo_insuficiente`).
+- **Dependencia:** `X-Intent-Captured` sólo con cuerpo completo es
+  `E-VIS-024` (`c13ce47`, en `feat/visitas-p1-envio`); no se duplica aquí.

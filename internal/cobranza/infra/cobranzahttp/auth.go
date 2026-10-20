@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/abdimuy/msp-api/internal/auth"
+	"github.com/abdimuy/msp-api/internal/cobranza/domain"
 	"github.com/abdimuy/msp-api/internal/platform/apperror"
 )
 
@@ -67,6 +68,12 @@ func mapAppError(err error) error {
 	status := ae.Kind.HTTPStatus()
 	detail := &huma.ErrorDetail{
 		Message: "code=" + ae.Code,
+	}
+	// A refined reason travels as a SECOND entry so "code=" stays first:
+	// failedintent.codeFromHumaDetails and the phone read the first code=,
+	// and must keep reading pago_saldo_insuficiente (E-COB-042).
+	if m, ok := ae.Fields[domain.CampoMotivo].(string); ok && m != "" {
+		return huma.NewError(status, ae.Message, detail, &huma.ErrorDetail{Message: domain.CampoMotivo + "=" + m})
 	}
 	return huma.NewError(status, ae.Message, detail)
 }

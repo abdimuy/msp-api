@@ -7,6 +7,14 @@ package domain
 
 import "github.com/abdimuy/msp-api/internal/platform/apperror"
 
+// CampoMotivo is the apperror.Fields key that refines a rejection without
+// changing its code; MotivoVentaSaldada is its value when the cargo's saldo
+// is already zero. E-COB-042.
+const (
+	CampoMotivo        = "motivo"
+	MotivoVentaSaldada = "venta_saldada"
+)
+
 // Sentinel errors for the cobranza domain. All are produced via apperror.New*
 // constructors so they participate in the typed error model and so the err113
 // linter does not flag them.
@@ -221,6 +229,18 @@ var (
 		"pago_saldo_insuficiente",
 		"el importe excede el saldo del cargo",
 	)
+
+	// ErrPagoVentaSaldada is the same rejection when the saldo is already
+	// zero. It keeps the code pago_saldo_insuficiente on purpose — the phone
+	// (PendingPaymentsWorker condonación branch) and MSP_FAILED_INTENTS key
+	// on that code — and adds the reason in Fields[CampoMotivo], which the
+	// HTTP layer surfaces as a second errors[] entry "motivo=venta_saldada".
+	// errors.Is(err, ErrPagoSaldoInsuficiente) stays true (match by code).
+	// E-COB-042.
+	ErrPagoVentaSaldada = apperror.NewValidation(
+		"pago_saldo_insuficiente",
+		"la venta ya está saldada",
+	).WithField(CampoMotivo, MotivoVentaSaldada)
 
 	// ErrPagoFechaFutura is returned when FechaHoraPago is more than 5 minutes
 	// ahead of the server clock.
