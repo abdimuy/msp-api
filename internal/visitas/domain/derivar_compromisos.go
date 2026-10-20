@@ -96,6 +96,9 @@ type VisitaCompromiso struct {
 // PagoCompromiso es lo que la derivación necesita de un pago (o condonación, o
 // captura local pendiente en el teléfono).
 type PagoCompromiso struct {
+	// ID identifica el pago al informar quién atendió una tarea
+	// (DerivarEstadoTarea, E-VIS-091). DerivarCompromisos no lo usa.
+	ID        string
 	VentaID   int
 	Instante  *time.Time // nil = pago de oficina sin hora (DA-7)
 	Fecha     FechaCivil // fecha civil del pago (siempre)

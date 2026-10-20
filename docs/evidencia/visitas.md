@@ -3437,6 +3437,38 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Pruebas que lo guardan:** `TestMigracion000069_EVIS090_*` y
   `TestMigracionesDeVisitas_EVIS039_EVIS090_SinLogicaEnLaBase`.
 
+### E-VIS-091 · El estado de la tarea de oficina se deriva con una sola regla y 18 casos compartidos (P3 Tarea 3)
+
+- **Nivel:** MEDIDO (2026-10-19, pruebas en la Mac del autor, sin base) · **Estado:** VIGENTE
+- **Leído:** spec §6.3, §5.3.1 (alcance, DA-6), DA-7, DA-11; plan P3 Tarea 3.
+  Decisión del dueño (coordinador, 2026-10-19): una visita anterior a la
+  asignación no la atiende (instante **>** `CreatedAt`).
+- **La regla** (`internal/visitas/domain/derivar_tareas.go`): cancelada →
+  atendida (pago no rechazado a la venta o visita aplicable con instante >
+  `CreatedAt`; pago sin hora si su fecha civil ≥ la de `CreatedAt`; se informa
+  el primero, pago sin hora ordenado al inicio de su día, empate → menor id)
+  → no_atendida (hoy − fecha > 14) → pendiente. El alcance es la misma función
+  de P2 (`indexarVisitasCompromiso(...).aplicables`), no una copia.
+- **Medido:** casos `057`–`074` de `testdata/compromisos/` (los 031–045 del
+  plan ya estaban ocupados por P2). Nueve reversiones, cada una roja en el caso
+  que la guarda: quitar «cancelada gana» (062, 068); visita `>=` en vez de `>`
+  (072); pago sin hora `>` en vez de `>=` (065); no_atendida `>= 14` (064);
+  informar la última (067); empate por mayor id (071); contar rechazados (066);
+  ignorar el alcance (061); ignorar el cliente de la cuenta (060). Las dos
+  últimas también ponen roja la propiedad contra el oráculo.
+- **Formato nuevo de los casos (para Kotlin, plan P3 Tarea 11):** dos claves
+  opcionales que van juntas, `tareas: [{id, venta_id, fecha, hora,
+  created_at, cancelada_at}]` y `esperado_tareas: [{id, estado, atendida_por:
+  {tipo, id, instante, fecha} | null}]`; los pagos admiten `id` opcional,
+  obligatorio en un caso con tareas. `atendida_por` va solo y siempre con
+  `atendida`; `instante` es null para un pago sin hora. El `VERSION` cambió:
+  la copia de msp-app-kt queda desfasada hasta la Tarea 11.
+- **Sin verificar:** la paridad con Kotlin (no existe `Tareas.kt` todavía).
+- **Pruebas que lo guardan:** `TestCasosCompromisos_CadaTareaContraLaDerivacion_EVIS091`,
+  `TestCasosCompromisos_CoberturaMinimaDeTareas_EVIS091`,
+  `TestCasosCompromisos_ParserEstrictoDeTareas_EVIS091`,
+  `TestDerivarEstadoTarea_Propiedad_*_EVIS091`, `tarea_test.go`.
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
