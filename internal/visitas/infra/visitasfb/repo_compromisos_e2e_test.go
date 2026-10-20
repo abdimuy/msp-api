@@ -422,6 +422,14 @@ VALUES (?, ?, ?, ?, ?, 42, 87327, 19.43, -99.13, 7, ?, ?, ?, ?, ?)`, id.String()
 // tomada justo antes) con MON$TIMESTAMP ≤ el now que devuelve. MON$TIMESTAMP
 // se lee crudo con .UTC() (E-VIS-019).
 //
+// Adenda E-VIS-043 (2026-10-20): que la transacción exista NO distingue el
+// orden. El driver la abre en el servidor ya en el BEGIN, así que el mutante
+// que lee el reloj ANTES de la lectura trivial quedaba verde (MEDIDO, 3 de 3).
+// Lo que sí lo distingue es MON$RECORD_STATS: cuando se lee el reloj, alguna
+// transacción nueva tiene que llevar ya al menos una lectura de registro (la
+// de RDB$DATABASE de iniciarTxSQL); con el mutante todas tienen 0. Mismo
+// método que E-VIS-095 para tareas.
+//
 // Sin COMMIT: el repo tiene que abrir SU transacción (dentro de
 // WithTestTransaction el reloj vería la de la prueba y pasaría siempre), así
 // que la escritura se hace fallar DESPUÉS de leer el reloj y RunInTx revierte.
@@ -469,6 +477,13 @@ func TestE2E_Estampa_DentroDeLaTransaccion_EVIS043(t *testing.T) {
 
 	require.Equal(t, 1, espia.llamadas, "el reloj se leyó una vez, antes de la sentencia que falla")
 	require.NotEmpty(t, espia.nuevas, "cuando se leyó el reloj NO había transacción nueva: el now se tomó antes de abrirla")
+	maxLecturas := int64(0)
+	for _, n := range espia.lecturas {
+		maxLecturas = max(maxLecturas, n)
+	}
+	t.Logf("MEDICION E-VIS-043 adenda: lecturas de registro de las transacciones nuevas al leer el reloj = %v", espia.lecturas)
+	assert.Positive(t, maxLecturas,
+		"E-VIS-043 adenda: al leer el reloj la transacción todavía no hizo la lectura trivial")
 	for id, inicio := range espia.nuevas {
 		assert.False(t, inicio.After(espia.devuelto.Add(time.Second)),
 			"tx %d empezó %s, después del now %s", id, inicio, espia.devuelto)
@@ -484,6 +499,7 @@ type relojEspia struct {
 	antes    map[int64]time.Time
 	llamadas int
 	nuevas   map[int64]time.Time
+	lecturas map[int64]int64
 	devuelto time.Time
 }
 
@@ -496,8 +512,41 @@ func (r *relojEspia) Now() time.Time {
 			r.nuevas[id] = inicio
 		}
 	}
+	r.lecturas = map[int64]int64{}
+	for id, n := range lecturasDeRegistroRW(context.Background(), r.t, r.pool) {
+		if _, ya := r.antes[id]; !ya {
+			r.lecturas[id] = n
+		}
+	}
 	r.devuelto = time.Now().UTC()
 	return r.devuelto
+}
+
+// lecturasDeRegistroRW cuenta, por transacción de lectura-escritura abierta
+// distinta de la propia, sus lecturas de registro (secuenciales + por índice)
+// en MON$RECORD_STATS (adenda E-VIS-043, mismo método que E-VIS-095).
+func lecturasDeRegistroRW(ctx context.Context, t *testing.T, pool *firebird.Pool) map[int64]int64 {
+	t.Helper()
+	out := map[int64]int64{}
+	require.NoError(t, firebird.RunInReadTx(ctx, pool.DB, func(ctx context.Context) error {
+		rows, err := firebird.GetQuerier(ctx, pool.DB).QueryContext(ctx, `
+SELECT t.MON$TRANSACTION_ID, COALESCE(s.MON$RECORD_SEQ_READS, 0) + COALESCE(s.MON$RECORD_IDX_READS, 0)
+FROM MON$TRANSACTIONS t LEFT JOIN MON$RECORD_STATS s ON s.MON$STAT_ID = t.MON$STAT_ID
+WHERE t.MON$STATE IN (0, 1) AND t.MON$READ_ONLY = 0 AND t.MON$TRANSACTION_ID <> CURRENT_TRANSACTION`)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id, n int64
+			if err := rows.Scan(&id, &n); err != nil {
+				return err
+			}
+			out[id] = n
+		}
+		return rows.Err()
+	}))
+	return out
 }
 
 // transaccionesRW lee, desde una transacción propia, las transacciones de

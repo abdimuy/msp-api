@@ -1599,6 +1599,27 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   lectura-escritura en estado 0 y 1 (distintas de la propia), con
   `MON$TIMESTAMP` crudo y `.UTC()` (E-VIS-019).
 - **Lo usa:** P2 Tarea 7 (prueba de la estampa), P2 Tarea 9 (marca segura).
+- **Adenda 2026-10-20 · punto ciego de la prueba, MEDIDO en dev
+  (`mueblera-firebird`, solo pruebas que revierten).** Avisado por el
+  coordinador de P3 (E-VIS-095, `bcdff52`, rama `feat/visitas-p3-t4fix`).
+  `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` decía garantizar que el
+  reloj se lee "después de la lectura trivial", pero solo comprobaba que la
+  transacción existiera, y el driver la abre en el BEGIN (ver arriba).
+  Mutante: en `enTxConEstampa` (`repo.go`), `ahora := r.clock.Now()` movido
+  ANTES de `iniciarTxSQL`. Resultado con la prueba como estaba: **VERDE 3 de
+  3** (el hueco existía; lo mismo que la mutación R4 de la Tarea 7). Arreglo de
+  la prueba: el reloj espía cuenta además, por transacción nueva, las lecturas
+  de registro en `MON$RECORD_STATS` (`MON$RECORD_SEQ_READS +
+  MON$RECORD_IDX_READS`) y exige que alguna sea > 0. Con el mutante: **ROJA 3
+  de 3**, `lecturas = map[14042070:0 14042071:0]` → `"0" is not positive`.
+  Con el código real: **VERDE 3 de 3**, `lecturas = map[14042099:1
+  14042100:0]` (la del repo lleva la lectura de `RDB$DATABASE`; la otra
+  transacción nueva, con 0, es ajena a la estampa). `enTxConEstampa` es el
+  único punto de estampa (`Insert`, el relleno y `reestampar`), así que la
+  prueba guarda los tres por la misma función; solo `Insert` se ejerce.
+  **Sin verificar:** qué es la segunda transacción nueva con 0 lecturas (no se
+  midió; INFERIDO que es la transacción automática de la conexión nueva del
+  driver).
 
 ### E-VIS-044 · En el artefacto de pruebas, `COBRADOR_ID`, `FORMA_COBRO_ID`, `LAT`, `LNG` y `ZONA_CLIENTE_ID` de `MSP_VISITAS` son NOT NULL
 
