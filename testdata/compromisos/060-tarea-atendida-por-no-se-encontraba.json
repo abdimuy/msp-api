@@ -21,7 +21,8 @@
       "tipo_visita": "No se encontraba",
       "instante": "2026-10-16T17:00:00Z",
       "promesa": null,
-      "cita": null
+      "cita": null,
+      "cobrador_id": 5
     }
   ],
   "pagos": [],
@@ -43,6 +44,7 @@
       "atendida_por": {
         "tipo": "visita",
         "id": "00000000-0000-3000-8000-000000000001",
+        "por": 5,
         "instante": "2026-10-16T17:00:00Z",
         "fecha": "2026-10-16"
       }
