@@ -25,3 +25,11 @@ internal/visitas/infra/visitashttp   70
 # le puso su test (`clock_test.go`) y el piso es 100 porque es UNA sentencia:
 # cualquier cosa por debajo significa que volvió a quedar sin cubrir.
 internal/visitas/ports/outbound      100
+
+# La simulación (P2 Tarea 12, P3 Tarea 7) es un paquete SOLO de pruebas: todos
+# sus archivos son `_test.go`, así que el perfil no trae ni una sentencia suya
+# y un piso en % no mediría nada. Lo que mide es el código de app, domain y
+# visitasfb, que tienen su propio piso. Si algún día gana un archivo que no sea
+# de prueba, la compuerta lo marca ("declarado NOSTMT pero tiene N
+# sentencias") y hay que ponerle piso de verdad.
+internal/visitas/sim                 NOSTMT

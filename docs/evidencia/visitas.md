@@ -2787,6 +2787,18 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   medido con un `zz_mut.go` temporal con `v.NOTA` (borrado). **Límite NO
   cubierto:** una cadena partida (`"v.NO"+"TA"`) no se detecta; tampoco otro
   paquete que arme la respuesta (el DTO lo guarda la prueba E2E).
+- **Los canales en el paquete `visitasfb`, en dev (2026-10-20, rama
+  `feat/visitas-p3-cov`):** `TestE2E_BajadaVisitas_CuatroCanalesEnDev_EVIS066`
+  (sync paginado con empate, página vacía con el cursor recibido y `after_id`
+  nulo, página exacta sin has_more, digest/ids/by-ids iguales, by-ids en dos
+  lotes, la nota no viaja, errores de entrada) y
+  `TestE2E_SyncEpochRepo_SumaGlobalYZonaYCachea_EVIS066` (global + zona sin
+  otro recurso, caché dentro del TTL, relectura con TTL 0, último valor ante
+  falla). Todo en `WithTestTransaction`. Existen porque la cobertura se mide
+  por paquete y las pruebas de `visitashttp` que ya pasaban por estos canales
+  no contaban para `visitasfb` (68.9% en dev contra un piso de 80). Rojo
+  medido: has_more con `>=`, epoch sin el global, sin el valor viejo ante
+  falla, by-ids sin la marca.
 - **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
   y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
 
@@ -3583,6 +3595,13 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `TestPredicadoTareasZona_Fragmento_EVIS093`,
   `TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093`,
   `TestBajadaNuncaLeeNota_EVIS066`, `TestPredicado_SinInnerJoin`.
+- **En dev, sin confirmar (2026-10-20, rama `feat/visitas-p3-cov`):**
+  `TestE2E_BajadaTareas_CuatroCanalesEnDev_EVIS093` repite la paridad dentro
+  de `WithTestTransaction` (los canales leen con la transacción del ctx): 7
+  esperadas con empate, 2 canceladas que viajan, 6 fuera; by-ids con 150
+  desconocidas cruza dos lotes; has_more exacto. Rojo medido con by-ids en un
+  solo lote y con `len(out) >= limit` en `IDsTareasZona`. No reemplaza a la
+  de la desechable: el commit tardío solo lo mide aquella.
 
 ### E-VIS-094 · El commit tardío de una tarea se entrega por el sync, y sin la marca se pierde (P3 Tarea 4)
 
@@ -3758,6 +3777,152 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   documento sale con `cobrador_id` y `cobrador_nombre` null (no medido en
   producción cuántos son).
 
+### E-VIS-102 · Simulación de tareas: un id una fila, cuatro canales iguales, estado recalculado y toda tarea llega en ≤ N + 15 min aunque se pierdan todos los push (P3 Tarea 7)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor, sin base: `app.Service` real sobre un repositorio modelado) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 7; spec §2.3 (I2, I4, I9), §6.2–§6.4, §8.1.
+- **El mundo** (`internal/visitas/sim/tareas_mundo_test.go`): asignar por
+  `CrearTarea` con doble envío seguido, doble envío **concurrente** (la segunda
+  petición corre entera dentro del INSERT de la primera y confirma antes: la
+  primera choca con la llave) y mismo id con otro contenido; cancelar (una y dos
+  veces); reemplazar con y sin INSERT fallido; pagos con y sin hora; el push
+  FCM tras el COMMIT, que se puede perder; un teléfono con cursor par que baja al
+  recibir el push y en el periódico de 15 min; la bajada por `SyncTareasZona`,
+  digest, ids y by-ids reales con la marca `upper = ahora − N`.
+- **Invariantes, después de cada acción:** I2 (una fila por id; el doble envío
+  responde lo mismo; otro contenido → 422); I4 (sync drenado, ids, by-ids y
+  digest —count y hash— dan el mismo conjunto `(id, updated_at)`); I9 (el estado
+  mostrado = recalcular desde cero en un `app.Service` nuevo, y el teléfono
+  deriva lo mismo con `DerivarEstadoTarea` sobre lo que bajó); I-llegada (toda
+  versión escrita en `u` está en el teléfono si `ahora ≥ u + N + 15 min`);
+  I-reemplazo (INSERT fallido → la vieja intacta y la nueva inexistente).
+- **Medido:** rapid `-rapid.checks=2000` verde dos veces: normal y con **todos**
+  los push perdidos (`TestSim_Tareas_TodosLosPushPerdidos_EVIS102`). Cobertura
+  en 400 guiones deterministas (200 normales + 200 sin push): doble envío
+  concurrente 2,014 con choque de llave 2,014; reemplazo con INSERT fallido 936;
+  push perdido 10,003; versiones llegadas por el periódico 9,327; los cuatro
+  estados alcanzados.
+- **Controles positivos (un defecto del modelo por invariante, ≤ 200 guiones):**
+  tabla sin llave → I2; cursor sin desempate por id → I4; ids sin marca → I4;
+  estado guardado la primera vez → I9; sin periódico (con y sin push) →
+  I-llegada; transacción sin rollback → I-reemplazo. Catálogo de 6 guiones
+  fijos, verdes sin defecto y rojos con el suyo (`TestSim_Tareas_Catalogo_EVIS102`).
+- **Rojo al revertir en el código real** (`app/tareas.go`, una corrida cada uno,
+  restaurado con `git diff` limpio): sin tratar `ErrTareaYaExiste` → I2;
+  cancelar la reemplazada fuera de la transacción → I-reemplazo; cursor de la
+  página tomado de la primera fila → I4; marca ignorada (`upper = ahora`) → I4;
+  derivación sin `CanceladaAt` → I9.
+- **Lo que el modelo NO es:** el repositorio y su transacción están modelados
+  (Firebird: E-VIS-103); el COMMIT es instantáneo (el tardío lo cubre
+  E-VIS-094); el periódico es exacto cada 15 min (WorkManager no lo garantiza:
+  es del teléfono, Tareas 11 y 14); la latencia de FCM (0.5–10 s) es SUPUESTO;
+  la sim no genera visitas: la atención por visita la cubren los casos 057–076
+  y el golden de la lista (E-VIS-104).
+- **Corridas de la Tarea 7 Step 2 que no constaban** (2026-10-20, rama
+  `feat/visitas-p3-t5dup`, con E-VIS-107): `make test-mutation-visitas-domain`
+  verde — 319 mutantes, 293 evaluados (91 %), eficacia 98.63 %, 4 vivos
+  (`calendario.go:39`, `derivar_compromisos.go:314`, `derivar_tareas.go:123`,
+  `tarea.go:115`), 1 expirado. `make coverage-visitas` **rojo** (exit 2), por
+  pisos de paquetes que este arreglo no toca: `visitasfb` 68.9 % < 80,
+  `visitasfcm` 61.5 % < 70, `ports/outbound` 50 % < 100, y `sim` sin
+  sentencias con piso 70 (solo tiene `_test.go`: falta declararlo NOSTMT). Los
+  demás en verde (`app` 91.8, `domain` 99.8, `visitashttp` 84.8). Queda para
+  el dueño de la Tarea 7. El mutante M10 de la revisión vivía en esta
+  simulación (solo reusaba el mismo contenido en el modo concurrente): ahora
+  lo mata el modo 4 (E-VIS-107).
+- **Pruebas que lo guardan:** `TestSim_Tareas_EVIS102`,
+  `TestSim_Tareas_TodosLosPushPerdidos_EVIS102`,
+  `TestSim_Tareas_Cobertura_EVIS102`, `TestSim_Tareas_ControlPositivo_EVIS102`,
+  `TestSim_Tareas_Catalogo_EVIS102`.
+
+### E-VIS-103 · Contra Firebird: dos POST con el mismo id dejan una fila y responden igual; el reemplazo cancela e inserta en la misma transacción (P3 Tarea 7)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; base desechable FB 5.0.4
+  `msp-vis-p3-t7-desechable:3096`, `prueba-t7.fdb`, restaurada del artefacto
+  anonimizado de `scripts/make-test-db.sh` —el mismo de E-VIS-092— + migraciones
+  57–65 y 67–69; `VISITAS_FB_DESECHABLE=1`; contenedor borrado al terminar) ·
+  **Estado:** VIGENTE
+- **Leído:** adenda de E-VIS-100 ("sigue sin verificar contra Firebird: el
+  reemplazo y la carrera de dos POST con el mismo id").
+- **Montaje:** HTTP real, `app.Service` real, `*visitasfb.Repo` real
+  (`Insertar`, `Buscar`, `Cancelar`, `RunInTx`), confirmando. Única costura:
+  `VentaParaTarea` (solo lectura, medida en E-VIS-092) devuelve una venta fija
+  para no confirmar filas de dinero.
+- **Medido — carrera:** una barrera dentro de la transacción deja las dos
+  peticiones adentro antes de que cualquiera inserte. 10 rondas: 20 × 201, las
+  dos respuestas de cada ronda con el mismo cuerpo, `COUNT(*) = 1` por id y
+  **control positivo**: el segundo INSERT chocó con la llave primaria en las 10
+  rondas (contador en `Insertar`). El segundo INSERT espera el COMMIT del
+  primero y recibe la violación de llave (`ErrTareaYaExiste`), no un conflicto
+  de bloqueo. 5 corridas seguidas verdes.
+- **Medido — reemplazo:** la vieja cancelada y la nueva tienen el mismo
+  `RDB$RECORD_VERSION` (las escribió la misma transacción); **control
+  positivo**: dos POST separados dan versiones distintas. Con el INSERT de la
+  nueva rechazado por Firebird (llave duplicada) después del UPDATE que cancela
+  la vieja: dentro de la transacción la vieja se ve cancelada (control
+  positivo); después, `CANCELADA_AT` nula, `UPDATED_AT` y versión iguales a las
+  de antes y la nueva no existe. Residuo al final: `COUNT(*)` de
+  `MSP_TAREAS_VISITA` = 0.
+- **Rojo al revertir (medido en la desechable):** sin tratar `ErrTareaYaExiste`
+  en `CrearTarea` → la ronda 0 responde 500; cancelar la reemplazada fuera de la
+  transacción → las dos subpruebas del reemplazo rojas.
+- **Observación (no se cambió, es de la Tarea 5):** el reemplazo fallido
+  responde 500 y el cuerpo lleva el texto interno en inglés
+  (`errors[0].message = "visitas: la tarea ya existe"`), porque
+  `ErrTareaYaExiste` es un `errors.New` y no un `apperror`.
+- **Sin verificar:** producción; la carrera con la latencia real de la red de
+  la oficina (la barrera la fuerza, no la mide).
+- **Pruebas que lo guardan:** `TestE2E_TareasCarrera_DosPostMismoIDUnaFila_EVIS103`,
+  `TestE2E_TareasReemplazo_MismaTransaccion_EVIS103`,
+  `TestMotivoNoConfirmarTareas_EVIS103`
+  (`internal/visitas/infra/visitashttp/tareas_carrera_e2e_test.go`).
+
+### E-VIS-104 · Goldens del contrato de tareas, compartidos con el escritorio y el teléfono (P3 Tarea 8)
+
+- **Nivel:** MEDIDO (2026-10-20, con fakes, sin base) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 8; contrato de E-VIS-100 (`dto_tareas.go`).
+- **Archivos** (`internal/visitas/infra/visitashttp/testdata/`):
+  `tareas-crear`, `tareas-cancelar` (`TareaDTO`), `tareas-listar`
+  (`TareaConEstadoDTO` con los cuatro estados; `atendida_por` por pago con hora
+  y nombre del catálogo, por pago **sin hora** —`instante: null`— y sin
+  cobrador —`cobrador_id` y `cobrador_nombre` null—, por pago de un cobrador
+  fuera del catálogo —`cobrador_nombre: null`—, y por visita con el nombre del
+  texto de la visita; una que reemplaza a otra), `tareas-sync-pagina` (con
+  nota, `has_more`, cursor par), `tareas-sync-pagina-vacia` (conserva el
+  cursor, `after_id: null`), `tareas-digest`, `tareas-ids`, `tareas-by-ids`.
+  Forma: la respuesta real sin `$schema`, llaves ordenadas, sangría de dos.
+- **Medido:** `TestHTTP_GoldenTareas_EVIS104` arma cada respuesta con handlers y
+  `app.Service` reales sobre fakes deterministas y la compara byte a byte;
+  3 corridas iguales. `TestHTTP_GoldenTareas_CubreLosCasosDelContrato_EVIS104`
+  es el control positivo de los archivos (si se regraban con menos casos,
+  roja). **Rojo al revertir:** renombrar `cobrador_nombre` → `listar` roja;
+  dejar la nota fuera de `TareaDTO` → roja.
+- **Para los otros lados:** los instantes son RFC3339Nano y recortan ceros
+  (`"2026-10-19T15:10:00.5Z"`, `"…30.123456789Z"`): el parser del escritorio y
+  del teléfono debe aceptar fracción variable.
+- **Sin verificar:** la copia a `sistema-cobro-web` (Tarea 9) y a `msp-app-kt`
+  (Tarea 11) — otros repos, no se tocaron.
+
+### E-VIS-105 · Hallazgo: el push llega antes de que la marca segura suelte la tarea (P3 Tarea 7)
+
+- **Nivel:** MEDIDO en la simulación (2026-10-20) · LEÍDO en el código ·
+  la latencia real de FCM es SUPUESTO · **Estado:** VIGENTE
+- **Leído:** `CrearTarea` avisa tras el COMMIT (`app/tareas.go:163`);
+  `SyncTareasZona` lee la marca `upper = ahora − N` antes de la lectura
+  (`app/tareas.go:533`); `N = 30 s` (`visitasfb/marca_segura.go:47`).
+- **Medido (sim, `app.Service` real):** un pull a +1 s, +10 s y +N−1 ms del
+  COMMIT **no** trae la tarea (ni por sync ni por ids); a +N sí. Con latencia
+  de push menor que N, entonces, el pull del push nunca trae la tarea que lo
+  disparó; en 200 guiones (latencia 0.5–10 s) los pulls de push trajeron 137
+  versiones —todas de escrituras de más de N atrás— y el periódico 4,605.
+- **Implicación (INFERIDO; lo vuelve MEDIDO la medición E-INF-025 del
+  canario):** si el teléfono baja **una sola vez** al recibir el push, la tarea
+  espera al periódico (≤ 15 min) y el "aviso inmediato" no es inmediato. Lo
+  tiene que resolver el teléfono (Tarea 14: volver a bajar pasada N, p. ej. un
+  segundo trabajo con retraso inicial ≥ N) o el servidor (mandar el push N
+  después del COMMIT). Decisión del coordinador/dueño; no se cambió código.
+- **Prueba que lo guarda:** `TestSim_Tareas_PushAntesDeLaMarcaNoTraeLaTarea_EVIS105`.
+
 ### E-VIS-106 · Cuatro mutantes de la Tarea 5 que sobrevivían quedan muertos (revisión, 2026-10-20)
 
 - **Nivel:** MEDIDO (2026-10-20, Mac del autor; M7 contra dev local con transacción que se revierte) · **Estado:** VIGENTE
@@ -3777,6 +3942,63 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   que compara contra el literal "tareas" (la fila de la migración 000067), no
   contra la constante.
 - **Sin verificar:** otros mutantes fuera de estos cuatro.
+
+### E-VIS-107 · El choque con la llave de una tarea nunca es 500: misma regla que el reenvío, y 409 si la fila no se puede comparar (2026-10-20)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; fakes y Firebird dev con transacción que se revierte) · **Estado:** VIGENTE
+- **Defecto (MEDIDO, rojo antes del arreglo):** `POST /v2/visitas/tareas` cuyo
+  INSERT choca con `PK_MSP_TAREAS_VISITA` y cuya tarea guardada no se puede
+  leer respondía **500** con `{"detail":"ocurrió un error interno","errors":[{"message":"visitas: la tarea ya existe"}]}`:
+  `app/tareas.go` devolvía el sentinel interno `outbound.ErrTareaYaExiste` tal
+  cual y `mapAppError` vuelve 500 todo lo que no es `apperror`, con su texto.
+- **Regla (plan P3 Tarea 5, manda sobre el pedido del coordinador):** mismo id
+  y mismo contenido → 201 con la tarea guardada, sin escribir ni avisar; mismo
+  id y otro contenido → **422** `tarea_contenido_distinto` ("esta tarea ya
+  existe con otros datos"), no 409. La carrera (el INSERT choca porque la otra
+  petición confirmó primero) cae en la misma regla. Hueco que el plan no fija:
+  choque sin fila legible → **409** `tarea_already_exists` ("la tarea ya
+  existe", `domain.ErrTareaYaExisteSinComparar`); el escritorio reintenta con
+  el mismo id y cae en la regla de reenvío.
+- **Medido contra Firebird dev** (`TestE2E_TareasHTTP_ChoqueDePKMismaRegla_EVIS107`,
+  todo en `WithTestTransaction`): con el `Buscar` del servicio cegado y el
+  INSERT real de `*visitasfb.Repo`, mismo contenido → 201 con el mismo cuerpo;
+  otro contenido → 422; sin fila legible → 409 sin el texto interno; un solo
+  aviso y una sola fila. Control positivo: los tres INSERT chocaron de verdad
+  con la PK (contador = 3).
+- **Rojo al revertir** (`go clean -testcache`, restaurado con `git diff`
+  limpio): sin el arreglo (`return nil, err`) → rojos
+  `TestCrearTarea_ChoqueSinFilaLegibleEs409_EVIS107`,
+  `TestHTTP_CrearTarea_ChoqueSinFilaLegibleEs409_EVIS107` (500 en vez de 409)
+  y la E2E. Mutante **M10** de la revisión de T7 (en la carrera, `return
+  previa, nil` sin comparar) → rojos
+  `TestCrearTarea_CarreraMismoIDOtroContenido_EVIS107`,
+  `TestSim_Tareas_CarreraOtroContenidoEs422_EVIS107` (modo 4 nuevo de la
+  simulación: doble envío concurrente con otro contenido), las cuatro
+  propiedades de E-VIS-102 y la E2E. Control: con la simulación original de T7
+  M10 seguía verde.
+- **Sin verificar:** la carrera real de dos transacciones con contenido
+  distinto contra Firebird (confirma filas: solo en base desechable, ninguna
+  levantada); cómo se llega en Firebird a un choque de PK con la fila
+  invisible para una lectura nueva (con `WAIT` no se encontró camino; INFERIDO);
+  `mapAppError` sigue poniendo el texto de cualquier error no `apperror` en el
+  500 de las demás rutas de visitas (fuera de alcance).
+- **Medido contra Firebird desechable (2026-10-20, rama `feat/visitas-p3-cov`
+  sobre `17ec249`):** `TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107`
+  (prueba del revisor, versionada con 100 rondas) cierra el primer punto de
+  "Sin verificar": dos transacciones reales con el mismo id y otra nota, una
+  barrera que mete a las dos antes del INSERT. Base
+  `msp-vis-p3-e103-desechable` (`127.0.0.1:3097`, `CATVERIF2.FDB`, restaurada
+  del artefacto anonimizado de `make-test-db.sh` usado en E-VIS-103). Comando:
+  `FB_HOST=localhost FB_PORT=3097 FB_DATABASE=/firebird/data/CATVERIF2.FDB VISITAS_FB_DESECHABLE=1 go test -race -count=3 -run 'EVIS107|EVIS103' ./internal/visitas/infra/visitashttp/`
+  → `ok`, 3 × 100 rondas: cada una 201 + 422 `tarea_contenido_distinto`, una
+  sola fila, la nota de la que respondió 201, 100/100 choques de la llave;
+  0 SKIP; residuo `COUNT(*)` de `MSP_TAREAS_VISITA` = 0. **Control
+  positivo:** mutante M10 (en la rama de la carrera, `return previa, nil` sin
+  comparar) → ROJA en la ronda 0 (201 + 201); restaurado, `git diff` limpio.
+  En dev la prueba se salta sola (misma guarda que E-VIS-103).
+- **Pruebas que lo guardan:** las cinco `*_EVIS107` citadas,
+  `TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107` y
+  `TestErroresDeTarea_CodigosYMensajes`.
 
 ## Compuerta antes P1 (2026-10-17)
 

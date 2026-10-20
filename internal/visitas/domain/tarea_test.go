@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
@@ -275,7 +276,7 @@ func TestErroresDeTarea_CodigosYMensajes(t *testing.T) {
 	for _, err := range []error{
 		domain.ErrTareaFechaPasada, domain.ErrTareaHoraInvalida, domain.ErrTareaContenidoDistinto,
 		domain.ErrTareaReemplazaInexistente, domain.ErrTareaVentaNoEncontrada, domain.ErrTareaNoEncontrada,
-		domain.ErrTareaNotaDemasiadoLarga,
+		domain.ErrTareaNotaDemasiadoLarga, domain.ErrTareaYaExisteSinComparar,
 	} {
 		require.Error(t, err)
 		require.NotErrorIs(t, err, domain.ErrTareaIDRequerido)
@@ -283,4 +284,8 @@ func TestErroresDeTarea_CodigosYMensajes(t *testing.T) {
 	assert.Contains(t, domain.ErrTareaFechaPasada.Error(), "tarea_fecha_pasada")
 	assert.Contains(t, domain.ErrTareaContenidoDistinto.Error(), "tarea_contenido_distinto")
 	assert.Contains(t, domain.ErrTareaNoEncontrada.Error(), "tarea_no_encontrada")
+	// E-VIS-107: el choque de PK sin fila legible es 409, no 422 ni 500.
+	assert.Equal(t, apperror.KindConflict, domain.ErrTareaYaExisteSinComparar.Kind)
+	assert.Equal(t, "tarea_already_exists", domain.ErrTareaYaExisteSinComparar.Code)
+	assert.Equal(t, "la tarea ya existe", domain.ErrTareaYaExisteSinComparar.Message)
 }

@@ -296,6 +296,16 @@ var (
 		"esta tarea ya existe con otros datos",
 	)
 
+	// ErrTareaYaExisteSinComparar: el INSERT chocó con la llave primaria pero
+	// la tarea guardada no se pudo leer para compararla (E-VIS-107). 409: el
+	// escritorio reintenta con el mismo id y cae en la regla de reenvío (201
+	// si es el mismo contenido, tarea_contenido_distinto si no). Nunca sale el
+	// sentinel interno del repositorio.
+	ErrTareaYaExisteSinComparar = apperror.NewConflict(
+		"tarea_already_exists",
+		"la tarea ya existe",
+	)
+
 	// ErrTareaReemplazaInexistente: reemplaza_a no es una tarea guardada. Lo
 	// produce la capa de aplicación, que es la que puede buscarla.
 	ErrTareaReemplazaInexistente = apperror.NewValidation(

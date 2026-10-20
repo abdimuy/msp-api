@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 	"github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
@@ -351,6 +352,68 @@ func (r *repoConCarrera) Buscar(_ context.Context, _ uuid.UUID) (*domain.Tarea, 
 
 func (r *repoConCarrera) Insertar(_ context.Context, _ *domain.Tarea) error {
 	r.visto = true
+	return outbound.ErrTareaYaExiste
+}
+
+// TestCrearTarea_CarreraMismoIDOtroContenido_EVIS107: la carrera con el mismo
+// id cae en la misma regla que el reenvío: con otro contenido es 422
+// tarea_contenido_distinto (plan P3 Tarea 5), nunca 201 con la previa (M10).
+func TestCrearTarea_CarreraMismoIDOtroContenido_EVIS107(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundoTareas(t)
+	previa, err := domain.NuevaTarea(domain.NuevaTareaParams{
+		ID: idTareaA, VentaID: 7001, ClienteID: 501, ZonaClienteID: 12, Fecha: "2026-10-20",
+		Hora: ptr("10:30"), Nota: ptr("otra nota de la otra petición"), Por: oficina,
+		Hoy: domain.FechaCivilDe(ahoraTareas, cdmxApp(t)), Ahora: ahoraTareas,
+	})
+	require.NoError(t, err)
+	carrera := &repoConCarrera{fakeTareasRepo: m.repo, previa: previa}
+	svc := app.NewService(newFakeVisitasRepo(), &fakeClock{t: ahoraTareas},
+		app.WithBajada(&fakeBajada{}, nil, 92, cdmxApp(t)),
+		app.WithTareas(carrera, carrera, &fakeTxTareas{repo: m.repo, log: m.log}, m.aviso,
+			func() (time.Time, time.Time) { return ahoraTareas, ahoraTareas }, nil),
+	)
+	_, err = svc.CrearTarea(context.Background(), entradaA, oficina)
+	require.Error(t, err)
+	assert.Equal(t, "tarea_contenido_distinto", codigoDe(t, err))
+	assert.Empty(t, m.aviso.zonas)
+}
+
+// TestCrearTarea_ChoqueSinFilaLegibleEs409_EVIS107: el Insertar choca con la
+// PK (ErrTareaYaExiste) pero la fila no se puede leer para comparar. Antes el
+// sentinel interno salía tal cual y el handler lo volvía 500 con el texto
+// "visitas: la tarea ya existe" en el cuerpo. Ahora es 409
+// tarea_already_exists, sin aviso y sin el texto interno.
+func TestCrearTarea_ChoqueSinFilaLegibleEs409_EVIS107(t *testing.T) {
+	t.Parallel()
+	m := nuevoMundoTareas(t)
+	invisible := &repoChoqueInvisible{fakeTareasRepo: m.repo}
+	svc := app.NewService(newFakeVisitasRepo(), &fakeClock{t: ahoraTareas},
+		app.WithBajada(&fakeBajada{}, nil, 92, cdmxApp(t)),
+		app.WithTareas(invisible, invisible, &fakeTxTareas{repo: m.repo, log: m.log}, m.aviso,
+			func() (time.Time, time.Time) { return ahoraTareas, ahoraTareas }, nil),
+	)
+	_, err := svc.CrearTarea(context.Background(), entradaA, oficina)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, outbound.ErrTareaYaExiste, "el sentinel interno no sale del servicio")
+	assert.Equal(t, "tarea_already_exists", codigoDe(t, err))
+	var ae *apperror.Error
+	require.ErrorAs(t, err, &ae)
+	assert.Equal(t, apperror.KindConflict, ae.Kind)
+	assert.NotContains(t, err.Error(), "visitas: la tarea ya existe")
+	assert.Empty(t, m.aviso.zonas)
+}
+
+// repoChoqueInvisible: Buscar nunca ve la tarea; el Insertar choca con la PK.
+type repoChoqueInvisible struct {
+	*fakeTareasRepo
+}
+
+func (r *repoChoqueInvisible) Buscar(_ context.Context, _ uuid.UUID) (*domain.Tarea, error) {
+	return nil, domain.ErrTareaNoEncontrada
+}
+
+func (r *repoChoqueInvisible) Insertar(_ context.Context, _ *domain.Tarea) error {
 	return outbound.ErrTareaYaExiste
 }
 
