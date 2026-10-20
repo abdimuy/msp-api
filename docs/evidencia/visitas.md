@@ -3469,6 +3469,99 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
   `TestCasosCompromisos_ParserEstrictoDeTareas_EVIS091`,
   `TestDerivarEstadoTarea_Propiedad_*_EVIS091`, `tarea_test.go`.
 
+### E-VIS-092 · El repositorio de tareas guarda, lee y cancela una sola vez, con los instantes del reloj leído dentro de la transacción (P3 Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; base desechable FB 5.0.4
+  `msp-vis-p3-t4-desechable:3094` restaurada del artefacto anonimizado de
+  `scripts/make-test-db.sh` del 2026-08-17 + migraciones 57–69; y en dev,
+  con la 000069 ya aplicada, solo las pruebas que se revierten) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 4; spec §6.1, §6.2, §5.4.4; E-VIS-014.
+- **Medido:** `Insertar` estampa `CREATED_AT` y `UPDATED_AT` con el reloj del
+  repositorio leído dentro de la transacción (no los instantes de la
+  entidad); la fecha civil `DATE` vuelve igual en 2026-12-31 y 2027-01-01;
+  `HORA`, `NOTA` con acentos y `REEMPLAZA_A` vuelven iguales. Mismo id →
+  `outbound.ErrTareaYaExiste`; `REEMPLAZA_A` inexistente →
+  `ErrTareaReemplazaInexistente` (la FK); id inexistente →
+  `ErrTareaNoEncontrada`. `Cancelar` dos veces: `true` y luego `false`, sin
+  mover `CANCELADA_AT/BY` ni `UPDATED_AT`. `VentaParaTarea` lee cliente y zona
+  de `MSP_SALDOS_VENTAS` por `DOCTO_CC_ID` (solo `SELECT`). `ListarPorZona` es
+  el predicado sin marca, con canceladas.
+- **Rojo al revertir (medido en la desechable):** quitar
+  `AND CANCELADA_AT IS NULL` → `CancelarDosVeces` rojo; ligar `CREATED_AT`
+  desde la entidad → `InsertarYBuscar` rojo.
+- **Sin verificar:** una venta con `ZONA_CLIENTE_ID` nulo en
+  `MSP_SALDOS_VENTAS` (devuelve zona 0 y el dominio la rechaza: LEÍDO, no
+  medido); una venta con `CARGO_CANCELADO = 'S'` sí se devuelve (el plan no
+  dice si debe poder asignarse).
+- **Pruebas que lo guardan:** `TestE2E_TareasRepo_*_EVIS092`
+  (`tareas_repo_e2e_test.go`).
+
+### E-VIS-093 · La bajada de tareas entrega el mismo conjunto por los cuatro canales, y la nota de la tarea viaja completa (P3 Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, base desechable anonimizada, ver E-VIS-092) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 4; spec §5.4.2, §5.4.6 (I4), §6.2;
+  COBRANZA-SYNC.md §2 y §4.
+- **Forma:** un solo `WHERE`, `whereBajadaTareas` (`predicado.go`):
+  `t.ZONA_CLIENTE_ID = ? AND t.FECHA >= ? AND t.UPDATED_AT <= ?`. `FECHA` es
+  `DATE` civil, así que `desde` se liga como el día civil del negocio
+  (`YYYY-MM-DD`), nunca por `ToWallClock`. La ventana es la misma V de
+  visitas (hueco del spec §6.2, elegida por simetría). Las canceladas viajan
+  (la cancelación es un cambio con `UPDATED_AT` nuevo; no hay lápidas). Sin
+  `JOIN`.
+- **Medido:** 7 tareas de la zona con la MISMA estampa (empates que cruzan
+  páginas de 2), 2 de ellas canceladas, + 2 con `FECHA < desde`, 2 de otra
+  zona y 2 sobre la marca: sync, ids y by-ids (pidiendo las 13) dan
+  exactamente las 7, y el digest las mismas con el mismo `UPDATED_AT`.
+- **Decisión del dueño (2026-10-20, opción a):** la nota de la TAREA viaja a
+  los teléfonos de la zona, hasta 500 caracteres. Medido: una nota de 500
+  codepoints con multibyte de 2, 3 y 4 bytes llega completa e igual por el
+  sync y por by-ids, y su id por ids; la de 501 la rechaza el dominio
+  (`TestNuevaTarea_Rechazos`, caso "nota 501"). La guarda E-VIS-066 (la nota
+  de la VISITA nunca viaja) sigue intacta; su alcance se limitó a visitas:
+  `tareas_repo.go` queda fuera del escaneo de `NOTA` y, a cambio, no puede
+  nombrar `MSP_VISITAS` (fuera de comentarios).
+- **Rojo al revertir (medido):** quitar la marca de `whereBajadaTareas` →
+  paridad roja; by-ids sin el `WHERE` de la bajada → paridad roja; cursor sin
+  desempate por `ID` → paridad roja; `NOTA` como `CAST(NULL …)` → la de 500
+  roja; `desde` por `ToWallClock` → `TestPredicadoTareasZona_Fragmento` rojo.
+- **Sin verificar:** el hash del digest (lo calcula la capa app, Tarea 5) y el
+  `sync_epoch` de `tareas` (Tarea 5).
+- **Pruebas que lo guardan:** `TestE2E_ParidadCanales_Tareas_EVIS093`,
+  `TestE2E_NotaDeTarea500ViajaCompleta_EVIS093`,
+  `TestPredicadoTareasZona_Fragmento_EVIS093`,
+  `TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093`,
+  `TestBajadaNuncaLeeNota_EVIS066`, `TestPredicado_SinInnerJoin`.
+
+### E-VIS-094 · El commit tardío de una tarea se entrega por el sync, y sin la marca se pierde (P3 Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, base desechable anonimizada, ver E-VIS-092;
+  10 corridas seguidas verdes) · **Estado:** VIGENTE
+- **Leído:** spec §5.4.4; E-VIS-013, E-VIS-056, E-VIS-061. La compuerta antes
+  de P3 encontró que E-VIS-013 solo se había medido contra la base
+  prohibida: de paso, `TestE2E_EVIS013_CommitTardioSeEntrega` y su control
+  positivo también pasaron en esta desechable anonimizada (2026-10-20).
+- **Medido:** con dos conexiones y un reloj de barrera compartido, T1 estampa
+  e inserta una tarea y queda inactiva; T2 inserta y confirma. Con la marca,
+  el sync no entrega T2 hasta t2 + N, T1 confirma con t1 < t2 y el sync
+  entrega las dos; digest, ids y by-ids coinciden. **Control positivo** (la
+  misma secuencia con `upper = ahora`): el sync entrega T2 al instante, su
+  cursor pasa t1 y T1 no se entrega nunca; el inventario sí la ve. Con el
+  reloj real y T1 inactiva más de N, la autocomprobación de la escritura
+  (E-VIS-056) revierte y reintenta la TAREA con estampa nueva y el sync la
+  entrega: las escrituras de `MSP_TAREAS_VISITA` van por la misma
+  transacción guardada que las visitas (`registroEstampas` anota también las
+  tareas; la reestampa tras un COMMIT tardío es `reestamparTareasSQL`).
+- **Rojo al revertir (medido):** quitar la marca → `CommitTardioSeEntrega`
+  rojo; no anotar las tareas en el registro →
+  `InactivaMasDeNSeReintentaYSeEntrega` rojo.
+- **Sin verificar:** la reestampa de una tarea tras un COMMIT lento (regla 3)
+  hace un solo intento, sin los reintentos en segundo plano de visitas
+  (E-VIS-070); si falla, queda al inventario. No se midió con un COMMIT
+  retenido en el cable.
+- **Pruebas que lo guardan:** `TestE2E_SyncTareas_CommitTardioSeEntrega_EVIS094`,
+  `TestE2E_SyncTareas_ControlPositivo_SinMarcaSePierde_EVIS094`,
+  `TestE2E_SyncTareas_InactivaMasDeNSeReintentaYSeEntrega_EVIS094`.
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
