@@ -81,30 +81,30 @@ func (h *Handlers) CrearVisita(ctx context.Context, in *CrearVisitaInput) (*Crea
 		}
 	}()
 	if decodeErr != nil {
-		return nil, mapAppError(decodeErr)
+		return nil, mapAppError(ctx, decodeErr)
 	}
 
 	visitaID, err := parseVisitaID(decoded.Body.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 
 	if in.IdempotencyKey != "" && in.IdempotencyKey != decoded.Body.ID && !httpdispatch.IsInternal(ctx) {
-		return nil, mapAppError(
+		return nil, mapAppError(ctx,
 			apperror.NewValidation("idempotency_key_mismatch", "Idempotency-Key debe coincidir con body.id"),
 		)
 	}
 
 	fecha, err := time.Parse(time.RFC3339, decoded.Body.Fecha)
 	if err != nil {
-		return nil, mapAppError(
+		return nil, mapAppError(ctx,
 			apperror.NewValidation("visita_fecha_invalida", "fecha no es una fecha-hora RFC3339 válida").WithError(err),
 		)
 	}
 
 	lat, lng, err := requireCoordenadas(decoded.Body)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 
 	appIn := visitasapp.RegistrarVisitaInput{
@@ -130,7 +130,7 @@ func (h *Handlers) CrearVisita(ctx context.Context, in *CrearVisitaInput) (*Crea
 
 	visita, err := h.svc.RegistrarVisitaConImagenes(ctx, appIn, decoded.Uploads, cu.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &CrearVisitaOutput{Body: toVisitaDTO(visita)}, nil
 }
@@ -192,12 +192,12 @@ func (h *Handlers) ObtenerVisita(ctx context.Context, in *ObtenerVisitaInput) (*
 
 	visitaID, err := parseVisitaID(in.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 
 	visita, ids, err := h.svc.ObtenerVisitaConImagenIDs(ctx, visitaID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &ObtenerVisitaOutput{Body: VisitaDetalleDTO{
 		VisitaDTO: toVisitaDTO(visita),

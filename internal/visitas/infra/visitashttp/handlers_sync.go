@@ -30,14 +30,14 @@ var (
 // fraction). Empty → nil. A bare day ("2026-10-01") is rejected: a civil day
 // is not an instant (DATETIME_HANDLING.md), and guessing its zone is the trap
 // cobranza's parseDesde still carries.
-func parseInstanteSync(raw string, invalido *apperror.Error) (*time.Time, error) {
+func parseInstanteSync(ctx context.Context, raw string, invalido *apperror.Error) (*time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil //nolint:nilnil // ausente no es error
 	}
 	t, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
-		return nil, mapAppError(invalido.WithField("valor", raw))
+		return nil, mapAppError(ctx, invalido.WithField("valor", raw))
 	}
 	u := t.UTC()
 	return &u, nil
@@ -56,11 +56,11 @@ func (h *Handlers) SyncVisitasZona(ctx context.Context, in *SyncVisitasZonaInput
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, err
 	}
-	cursorT, err := parseInstanteSync(in.Cursor, errSyncCursorInvalido)
+	cursorT, err := parseInstanteSync(ctx, in.Cursor, errSyncCursorInvalido)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (h *Handlers) SyncVisitasZona(ctx context.Context, in *SyncVisitasZonaInput
 	}
 	p, err := h.svc.SyncVisitasZona(ctx, in.ZonaID, desde, cursor, in.Limit)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	body := SyncVisitasZonaBody{
 		Items:     toVisitasZonaDTO(p.Items),
@@ -91,13 +91,13 @@ func (h *Handlers) DigestVisitasZona(ctx context.Context, in *DigestVisitasZonaI
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, err
 	}
 	d, err := h.svc.DigestVisitasZona(ctx, in.ZonaID, desde)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	body := DigestVisitasZonaBody{Count: d.Count, Hash: d.Hash}
 	if d.MaxUpdatedAt != nil {
@@ -112,13 +112,13 @@ func (h *Handlers) IDsVisitasZona(ctx context.Context, in *IDsVisitasZonaInput) 
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, err
 	}
 	ids, hayMas, err := h.svc.IDsVisitasZona(ctx, in.ZonaID, desde, strings.TrimSpace(in.After), in.Limit)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	if ids == nil {
 		ids = []string{}
@@ -131,7 +131,7 @@ func (h *Handlers) ByIDsVisitasZona(ctx context.Context, in *ByIDsVisitasZonaInp
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,7 @@ func (h *Handlers) ByIDsVisitasZona(ctx context.Context, in *ByIDsVisitasZonaInp
 	}
 	filas, err := h.svc.ByIDsVisitasZona(ctx, in.ZonaID, desde, ids)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &ByIDsVisitasZonaOutput{Body: ByIDsVisitasZonaBody{Items: toVisitasZonaDTO(filas)}}, nil
 }

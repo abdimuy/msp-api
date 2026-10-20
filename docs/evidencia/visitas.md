@@ -3966,6 +3966,46 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 - **Pruebas que lo guardan:** las cinco `*_EVIS107` citadas y
   `TestErroresDeTarea_CodigosYMensajes`.
 
+### E-VIS-110 · Ninguna ruta de visitas devuelve texto interno: un 5xx responde el mensaje genérico y el detalle va al log (P3, 2026-10-20)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; fakes, sin base) · **Estado:** VIGENTE
+- **Defecto (MEDIDO, rojo antes del arreglo):** `mapAppError`
+  (`internal/visitas/infra/visitashttp/auth.go`) ponía `err.Error()` en
+  `errors[].message` de todo 500 que no fuera `apperror` —el error crudo de Go
+  o de Firebird, en inglés y con nombres de tabla; E-VIS-107 cita un caso—, y
+  para un `apperror` 5xx devolvía su `Message`, que en el módulo llega a nombrar
+  tablas (`"id inválido en MSP_VISITAS_IMAGENES"`, `visitasfb/lote.go`,
+  `visitasfb/imagenes_lectura.go`). La ruta binaria de la foto (chi crudo) tenía
+  el mismo hueco para el `apperror` 5xx y no dejaba nada en el log.
+- **Arreglo:** `errorPublico` decide para las rutas Huma y las de chi: `apperror`
+  4xx → su código y su mensaje; error que no es `apperror` → 500, `code=internal_error`;
+  `apperror` 5xx → su estado y su código. En los dos últimos el mensaje es
+  `"ocurrió un error interno"` (el mismo de los demás módulos) y el error
+  completo, con su causa, va a `slog.ErrorContext` (`visitas.http.error_interno`).
+- **Rutas:** enumeradas con `chi.Walk` sobre lo que monta `MountRouter` (con SSE),
+  no a mano: 18 llegan al servicio y las 18 están en la tabla; las que no
+  tienen camino interno, en lista explícita: `GET /visitas/capacidades`
+  (responde de la configuración), el stream SSE (errores fijos antes de
+  suscribirse) y las de documentación de Huma. La prueba falla si aparece una
+  ruta nueva sin caso.
+- **Medido:** 4 formas de error interno (crudo, `apperror` 500 con tabla en el
+  mensaje y causa encadenada, `apperror` 500 envuelto con `errors.Join`,
+  `apperror` 503) × 18 rutas = 72 casos: ≥ 500, sin `MSP_VISITAS_SECRETO`,
+  `deadlock`, `concurrent update`, `SQL error` ni el mensaje interno; con el
+  genérico en el cuerpo y el secreto en el log. **Rojo al revertir:** sin el
+  arreglo, 72/72 casos fallan. **Control positivo:** el fake sí hace fallar la
+  ruta (500) y el secreto contiene el fragmento que se busca.
+- **Efecto lateral (LEÍDO, `platform/failedintent/failedintent.go:1538`):** un
+  500 crudo de visitas ahora guarda `ERROR_CODE = 'internal_error'` en
+  `MSP_FAILED_INTENTS` en vez de vacío, y un `apperror` 5xx guarda en
+  `ERROR_MESSAGE` el genérico en vez de su mensaje (el código no cambia). El
+  cuerpo no se guarda, así que el texto crudo nunca estuvo ahí.
+- **Sin verificar:** los mensajes de validación propios de Huma (422 por esquema,
+  p. ej. `expected integer`) siguen en inglés: no son texto interno y no pasan
+  por `mapAppError`. El formato del log en producción no se midió.
+- **Pruebas que lo guardan:** `TestHTTP_ErrorInterno_NoSeFiltraEnNingunaRuta_EVIS110`,
+  `TestHTTP_ErrorInterno_ControlPositivo_EVIS110`.
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
