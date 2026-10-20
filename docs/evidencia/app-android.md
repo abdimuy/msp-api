@@ -2065,9 +2065,13 @@ afirmación.
   el arreglo cubría "también la saldada" queda **corregida**: no la cubre para
   el abono. Seguimiento: **E-APP-083**, espera decisión del dueño.
 - **NO MEDIDOS (fuera del cambio, una sentencia cada uno, sin transacción
-  nueva):** `deleteSaldadasFueraDeVentana` (`SaleDao` `:408`) y el borrado de
+  nueva):** `deleteSaldadasFueraDeVentana` (`SaleDao.kt:494`; verificado en msp-app-kt @6b2d0aaa, la `:408` es
+  la llamada en `CobranzaSyncManager.kt`) y el borrado de
   fantasmas (`CobranzaReconciler.kt:378`). Ninguna prueba ejercita su carrera
   contra un escritor de captura.
+- **Nota sobre el commit msp-app-kt `3c3ff4ea`:** su mensaje todavía dice
+  "incluida la saldada". Es falso: la rama saldada del abono sigue ABIERTA
+  (**E-APP-083**). No se reescribió para no cambiar hashes ya revisados.
 
 ### E-APP-082 · "Inicio de semana" (`AuthViewModel.updateStartOfWeekDate`) lee toda `sales` fuera de transacción y la reescribe completa: pierde el abono o el saldo nuevo que confirmen en medio
 
