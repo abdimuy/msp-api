@@ -235,6 +235,9 @@ func appOptions() []fx.Option {
 			provideVisitasImagenesRepo,
 			provideVisitasStorage,
 			provideVisitasService,
+			// Despertador FCM de tareas (P3 Tarea 6); lo inyecta el servicio
+			// de tareas. Sin consumidor, fx no lo construye.
+			provideVisitasAvisador,
 			// Desempeño de cobradores (solo lectura).
 			provideDesempenoService,
 			provideRootHandler,
