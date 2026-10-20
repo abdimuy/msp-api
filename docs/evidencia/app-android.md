@@ -2582,11 +2582,174 @@ afirmación.
 
 ---
 
+## Diagnóstico de envío por pago y por visita (2026-10-16)
+
+> **Registro (2026-10-19, compuerta T21, hallazgo B4):** este bloque se pasó
+> tal cual del registro sin confirmar del checkout principal (escrito el
+> 2026-10-16 por el autor de la rama `feat/diagnostico-envio`). En esta tarea
+> **no se volvió a correr ninguna prueba**: lo verificado ahora, por `git`, es
+> que existen los seis commits de msp-app-kt que cita (`125dd30c`, `aeaac94b`,
+> `e96d1902`, `09af62ec`, `741f5845`, `eaa87e5c`; viven en
+> `feat/diagnostico-envio` y en las ramas que la integran) y que las clases de
+> prueba nombradas existen en esos commits. Los números de pruebas y los
+> controles positivos son **medidos por el autor, no reproducidos**; para
+> subirlos a MEDIDO por un tercero hace falta la compuerta independiente
+> (antes y después) de CLAUDE.md §8, que E-APP-064 reconoce que falta.
+
+Spec `docs/superpowers/specs/2026-10-15-visitas-compromisos-avisos-design.md`
+§4.7. Rama de msp-app-kt `feat/diagnostico-envio` (worktree
+`msp-app-kt-diagnostico`), commits `125dd30c`, `aeaac94b`, `e96d1902` sobre
+`44fe4593` (2.20.0). Todo lo de abajo se midió en **dev local (Mac)**, sin
+teléfono.
+
+### E-APP-063 · `envio_diagnostico` (Room v34) es tabla nueva, la 33→34 no toca ninguna fila existente, y nada que decida envío o pendientes la lee
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `MIGRATION_33_34` solo ejecuta un `CREATE TABLE`
+  (`envio_diagnostico`, PK `(TIPO, FILA_ID)`); todas las tablas preexistentes
+  —`Payment` y `Visit` incluidas— quedan byte-idénticas (`rowid`, `typeof`,
+  `quote` por columna) y con el mismo SQL en `sqlite_master`. Ningún archivo de
+  producción fuera de `core/diagnosticoenvio/` (registrador, lector,
+  telemetría), `features/home/screens/Home.kt` (pantalla de pendientes),
+  `core/debug/` y la definición de la tabla nombra un símbolo que la lea.
+- **Medido:** 2026-10-16. `Migration33to34Test` (4/4), `EnvioDiagnosticoDaoTest`
+  (6/6), `EnvioDiagnosticoAislamientoTest` (2/2), `LectorDeEnvioDiagnosticoTest`,
+  `RegistradorDeEnvioDiagnosticoTest` (6/6). Siembra con forma real: captura
+  UUID pendiente, soltada con docto, condonación 137026, fila numérica con
+  `PAGO_RECIBIDO_ID` del gemelo, visita con promesa y cita, comprobantes.
+- **Controles positivos** (cada mutación revertida; md5 y `git diff --stat`
+  iguales a antes):
+  1. Agregar a la migración `UPDATE Payment SET GUARDADO_EN_MICROSIP = 1 WHERE
+     GUARDADO_EN_MICROSIP = 0` → 3 de 4 pruebas de `Migration33to34Test` rojas.
+  2. Agregar `AppDatabase.getInstance(...).envioDiagnosticoDao()` en
+     `PendingVisitsWorker.doWork` → `EnvioDiagnosticoAislamientoTest` 2/2 rojas.
+  3. El escáner ve los usos permitidos (`AppDatabase.kt`, `Home.kt`, el DAO) y
+     caza dos lecturas inyectadas (worker de pagos y `core/upload`).
+- **Consumidores enumerados:** `envioDiagnosticoDao()` lo llaman solo
+  `EnvioDiagnostico.instalar` y `Home.kt` (grep `src/main` de todos los
+  módulos, el mismo escáner de la prueba).
+- **Sin verificar:** instalación **encima** de la 2.20.0 en un teléfono real;
+  el texto en pantalla (`Último motivo: … (código)`) no tiene golden de
+  Roborazzi ni captura.
+
+### E-APP-064 · El interceptor de diagnóstico en el cliente v2 no cambia ninguna decisión del `PendingPaymentsWorker`
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** con `EnvioPagoDiagnosticoInterceptor` (primero en el
+  cliente v2, solo observa `POST …/v2/cobranza/pagos` con `Idempotency-Key`),
+  el `PendingPaymentsWorker` REAL contra MockWebServer produce el mismo
+  `Result`, la misma fila `Payment`, la misma secuencia de peticiones (línea,
+  cabeceras sin `host`, cuerpo) y las mismas llamadas a
+  `encolarRefrescoDeSaldo` que sin interceptor, en: 2xx, 422 con
+  `X-Intent-Captured`, 422 sin ella, 422 de condonación
+  `pago_saldo_insuficiente` (el worker **lee** el cuerpo), 500 problem+json,
+  502 HTML, error HTTP con existencia 200, desconexión y tiempo agotado; y
+  también con el interceptor reventando por dentro y con la escritura en la
+  base fallando. El interceptor devuelve el mismo objeto `Response`, re-lanza
+  la misma instancia de excepción, hace una sola petición, y el cuerpo de
+  error (20 KB) llega completo con `X-Intent-Captured` legible.
+- **Medido:** 2026-10-16. `PendingPaymentsWorkerDiagnosticoDecisionTest`
+  (2/2, 9 escenarios × 4 modos, con controles de camino: condonación → 1
+  refresco), `EnvioPagoDiagnosticoInterceptorTest` (8/8),
+  `RetrofitClientFactoryDiagnosticoTest` (3/3: solo `v2()` lo lleva; `legacy`,
+  `images`, `create` y el constructor de Hilt no). LEÍDO: Retrofit 2.9.0
+  `OkHttpCall.java:226-233` bufferea el cuerpo completo de toda respuesta no
+  2xx, así que el `peekBody` de 8 KiB no cambia lo que se lee de la red.
+- **Controles positivos:**
+  1. Quitar el `try/catch` de `observarRespuesta` → rojo en la prueba de
+     decisión (modo SINK_REVIENTA).
+  2. `peekBody(...)` → `response.body!!.string()` (consumir) → rojo en la
+     prueba de decisión.
+  3. `return response` → `return response.newBuilder().build()` → rojo en
+     `devuelve el MISMO objeto Response`.
+- **Consumidores enumerados:** `RetrofitClientFactory.v2()` lo usa solo
+  `V2ApiProvider`, que sirve 15 `create(...)` en `:app`; todos pasan por el
+  interceptor, pero solo `PendingPaymentsWorker.kt:154` hace `crearPago`. Para
+  cualquier otra ruta el interceptor hace `return chain.proceed(request)`.
+- **Sin verificar:** HTTP/2 y TLS reales (MockWebServer es HTTP/1.1 en claro);
+  un cuerpo de error que llega lento y vence el `readTimeout` **durante** el
+  `peekBody` — INFERIDO que da lo mismo (Retrofit leería el mismo cuerpo y
+  vencería igual); lo volvería MEDIDO un MockWebServer con `throttleBody`.
+  Falta la compuerta independiente de CLAUDE.md §8 (antes y después).
+
+### E-APP-065 · El worker de visitas anota el motivo en cada salida sin cambiar su decisión
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `PendingVisitsWorker` anota 2xx (éxito), 409, 422, 403,
+  500 (intento 1 y en el tope), 401 en el tope, 429, desconexión
+  (`network_error`, http 0), tiempo agotado (`timeout`), excepción inesperada
+  (`error_inesperado`) y comprobantes ilegibles (`comprobantes_ilegibles`, sin
+  petición); `Result` y fila `Visit` son idénticos con destino mudo, grabando,
+  reventando y con la base fallando.
+- **Medido:** 2026-10-16, `PendingVisitsWorkerDiagnosticoTest` 3/3 (12
+  escenarios × 4 modos, con `V2VisitsApi` real contra MockWebServer);
+  `PendingVisitsWorkerV2Test` sigue verde sin cambios.
+- **Control positivo:** quitar el `try/catch` de `anotar` → rojo (un destino
+  que revienta convierte el 2xx en `retry`).
+- **Sin verificar:** el camino legacy (`VISITAS_USE_V2=false`, solo
+  `devserver`) anota pero no tiene prueba propia.
+
+### E-APP-066 · `ClasificadorDeFalloDeEnvio` es puro y total
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `(http, cuerpo, excepción) → (código, mensaje, http)`; 2xx
+  sin excepción ⇒ `null`; excepción ⇒ http 0; código `[a-z0-9_]{1,64}`;
+  mensaje no vacío, ≤ 160, sin caracteres de control; determinista; toma el
+  `code`/`detail` del problem+json (`response.go` `Problem`) y los rescata del
+  texto si el vistazo cortó el JSON.
+- **Medido:** 2026-10-16, `ClasificadorDeFalloDeEnvioTest` 14/14, con 20,000
+  entradas aleatorias (semilla `20261016`).
+- **Sin verificar:** los `code` reales que manda producción hoy (no se
+  consultó `MSP_FAILED_INTENTS`).
+
+#### Cambios tras la revisión independiente (2026-10-16, commits `09af62ec`, `741f5845`, `eaa87e5c`)
+
+Veredicto de la revisión: APTO CON CAMBIOS. Lo de abajo **corrige o amplía**
+E-APP-063..066; lo de arriba se conserva tal cual.
+
+- **Telemetría (corrige E-APP-063):** antes era "una vez por cada cambio de
+  código" (`A, B, A, B…` reportaba en cada intento). Ahora es **a lo más una
+  vez por (fila, código)**, con tope de 8 códigos por fila, y un éxito no
+  reinicia la lista. Prueba: `EnvioDiagnosticoDaoTest` `…reporta a lo mas una
+  vez por fila y codigo, aunque alternen` y `el reporte tiene tope…`.
+  Control positivo: volver a `reportados.lastOrNull() != codigo` → 2 rojas.
+- **Poda (amplía E-APP-063):** el registrador borra, a lo más una vez al día por
+  proceso, toda fila con `ULTIMO_INTENTO_AT` de hace más de 30 días, también
+  las que se soltaron sin un 2xx. Una fila que sigue fallando no se poda.
+  Pruebas: `…la poda borra toda fila sin intentos en 30 dias…` (DAO) y `…poda a
+  lo mas una vez al dia…` (registrador). Control positivo: quitar la llamada a
+  `podarSiToca` → rojo.
+- **Sin bloqueo (amplía E-APP-064):** la base trabada espera 1 s como máximo y
+  `registrar` corre en otro hilo con `get(2 s)` (`@Test(timeout = 10_000)`).
+  Control positivo: cambiar `registrar` por `runBlocking { escribir(…) }` →
+  rojo en 14 s de corrida Gradle completa, sin colgarse.
+- **Migración (amplía E-APP-063):** `Migration29a33Test` vuelve a exigir la
+  versión exacta (v34). `MigracionDesde27y28HastaV34Test` (4/4) abre por
+  `buildDatabase` desde v27, v28, v29 y v33 hasta exactamente v34, con todas las
+  columnas de origen de `Payment` y `Visit` iguales en valor y `typeof`.
+  `Migration32to33Test` sigue con `>=`, como la precedente `Migration31to32Test`.
+- **Visitas (amplía E-APP-065):** las dos salidas `Result.failure()` (sin
+  `visit_id` → fila `sin_visit_id`; visita no encontrada →
+  `visita_no_encontrada`) anotan y siguen siendo `failure` en los 4 modos. La
+  cancelación de corrutina se anota como `cancelado` y el worker sigue en
+  `retry`, como antes. Controles positivos: quitar la anotación de "no
+  encontrada" → rojo; quitar la regla de `CancellationException` del
+  clasificador → rojo.
+- **Clasificador (corrige E-APP-066):** `CancellationException` (la de la JVM y
+  la de kotlinx, que es el mismo tipo) → `cancelado`, ya no `error_inesperado`.
+- **Medido:** `prePushCheck` verde (1,325 tareas; 621 clases, 5,988 pruebas, 0
+  fallas en los XML). Hizo falta reintentar 8 veces porque KSP fallaba de forma
+  transitoria con `Wrong plugin option format: null`, en un módulo distinto cada
+  vez y nunca en uno que este cambio tocara, mientras otro daemon de Gradle
+  corría en la máquina. Antes de los reintentos se borraron los XML para que
+  ningún verde fuera de caché.
+
+---
+
 ### Adenda a E-APP-063 · `envio_fallido` manda una huella de la fila, no el UUID (2026-10-18, revisión de la Tarea 14 de visitas P1)
 
-> La entrada E-APP-063 vive hoy en el registro sin confirmar del checkout
-> principal (`### E-APP-063 · envio_diagnostico (Room v34) es tabla nueva…`);
-> esta adenda se escribe aparte para no pisarla y se junta con ella al fusionar.
+> La entrada E-APP-063 está arriba (`### E-APP-063 · envio_diagnostico (Room v34)…`);
+> esta adenda la complementa.
 
 - **Cambio (msp-app-kt `b4995f9a`, rama `feat/visitas-p1-t14`):** el evento de
   telemetría `envio_fallido` (`RegistradorDeEnvioDiagnostico.escribir`) llevaba
@@ -2621,6 +2784,49 @@ afirmación.
   solo el productor (`RegistradorDeEnvioDiagnostico.kt:95`, control positivo).
 - **Pendiente:** hoy la huella solo se calcula en el teléfono. Si se calcula
   también en Go, hace falta un caso compartido Go↔Kotlin con este vector.
+
+### E-APP-096 · Inicio avisa "N sin enviar · no cambies de teléfono" con lo que el teléfono aún no subió, y la guarda de Home se pone roja al quitar la llamada
+
+- **Nivel:** MEDIDO (pruebas y mutantes, dev, JVM/Robolectric) · LEÍDO (consumidores
+  y pendientes) · **Estado:** VIGENTE, con un pendiente de producto
+- **Afirmación:** el aviso de Inicio suma visitas sin enviar
+  (`GUARDADO_EN_MICROSIP = 0`), fotos sin subir, pagos y ventas locales sin
+  subir; no se pinta con cero ni con negativos; una lectura que falla conserva
+  lo último; tocarlo lleva al pie de pendientes (`animateScrollToItem` al
+  último ítem). Solo agrega lecturas (dos `@Query` de observación nuevas; sin
+  escrituras ni tablas de dinero tocadas).
+- **Medido (2026-10-19, dev):**
+  - msp-app-kt `8e76388a` (rama `feat/visitas-p1-aviso`): la prueba del aviso
+    vive en `:feature:visitas` (`AvisoDePendientesLlevaAPendientesTest`, proceso
+    de prueba propio; por qué no en `:app`, ver E-APP-111).
+    `:feature:visitas:testDebugUnitTest` **376/0**; `:app:testDevlocalDebugUnitTest`
+    **2098/0**.
+  - Rojo al revertir: **4 mutantes del autor y 12 del revisor independiente**
+    (adaptador sin pagos, sin ventas o cruzados; consulta de visitas sin
+    `WHERE GUARDADO_EN_MICROSIP = 0`; fotos sin filtro; aviso en cero;
+    negativos que restan; `animateScrollToItem(0)` y `(ultimo-1)`; fallo que
+    borra el aviso; fallo mudo; área táctil chica): los 16 mueren. Control del
+    filtro `*Pendientes*`: 21/0 en 6 clases sobre el código sin mutar.
+  - Guarda de Home, msp-app-kt `5e59af8f` (`InicioPintaElAvisoDePendientesTest`):
+    roja al quitar la llamada al aviso en `Home.kt`. Cierra el hueco que halló
+    el revisor (ninguna prueba montaba `HomeScreen`). Ojo: `5e59af8f` está en
+    `feat/visitas-envio-blindado` y no en `feat/visitas-p1-aviso`
+    (`8e76388a`), y una prueba Compose en `:app` es del tipo que E-APP-111
+    describe: su ubicación final está por decidir.
+  - Revisor independiente: APTO CON CAMBIOS, ya aplicados. Cero escrituras: 0
+    coincidencias de patrones de escritura y de tablas de dinero en las líneas
+    `+` del diff (control positivo: 17 en `PaymentDao.kt`, 27 en
+    `LocalSaleDao.kt`, 152 nombres de tabla en `PaymentDao.kt`).
+  - Fuentes: `scratchpad/aviso-fix/revision.md`, `evidencia-propuesta.md`,
+    `run.log`, `*-xml/`.
+- **Consumidores (LEÍDO, `git grep` sobre `8e76388a`):** `observarSinEnviar`
+  solo `RoomPendientesDelTelefonoAdapter`; `observarSinSubir` (fotos) el mismo
+  adaptador más tres fakes de prueba; `irAPendientes` en `Home.kt` y la prueba.
+- **Pendiente:** el pie al que lleva el toque solo muestra "VISITAS SIN ENVIAR"
+  y "PAGOS SIN ENVIAR" (`HomeFooterSection.kt`): no muestra ventas ni fotos, así
+  que con "1 sin enviar" que sea una venta el cobrador ve 0 y 0. Tampoco se
+  cuenta `pago_imagenes`. Sin medir en aparato ni con Roborazzi en modo
+  comparación; `:core:database` no se corrió con mutantes de los DAO.
 
 ### E-APP-111 · En :app, una prueba Compose más en el mismo proceso deja a las de `navigation.*` en AppNotIdle (depende del orden y de la mezcla, no del código de producción)
 
