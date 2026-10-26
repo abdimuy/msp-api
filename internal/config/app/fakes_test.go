@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -237,5 +238,30 @@ func newTestService() (*app.Service, *fakeConfigRepo, *fakeCatalogoReader, *fake
 	repo := newFakeConfigRepo()
 	catalogo := newFakeCatalogoReader()
 	usuarios := &fakeUsuariosReader{}
-	return app.NewService(repo, catalogo, usuarios, catalogo, catalogo), repo, catalogo, usuarios
+	return app.NewService(repo, catalogo, usuarios, catalogo, catalogo,
+		newFakeZonasExcluidas(), time.Now), repo, catalogo, usuarios
+}
+
+// fakeZonasExcluidas is an in-memory outbound.ZonasExcluidasDesempenoRepo.
+type fakeZonasExcluidas struct {
+	filas        []configdomain.ZonaExcluidaDesempeno
+	agregarCalls []configdomain.ZonaExcluidaDesempeno
+	quitarCalls  []int
+	agregarErr   error
+}
+
+func newFakeZonasExcluidas() *fakeZonasExcluidas { return &fakeZonasExcluidas{} }
+
+func (f *fakeZonasExcluidas) ListarZonasExcluidasDesempeno(_ context.Context) ([]configdomain.ZonaExcluidaDesempeno, error) {
+	return f.filas, nil
+}
+
+func (f *fakeZonasExcluidas) AgregarZonaExcluidaDesempeno(_ context.Context, z configdomain.ZonaExcluidaDesempeno) error {
+	f.agregarCalls = append(f.agregarCalls, z)
+	return f.agregarErr
+}
+
+func (f *fakeZonasExcluidas) QuitarZonaExcluidaDesempeno(_ context.Context, zonaID int) error {
+	f.quitarCalls = append(f.quitarCalls, zonaID)
+	return nil
 }

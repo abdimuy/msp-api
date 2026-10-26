@@ -37,3 +37,30 @@ func TestCalcularCobro(t *testing.T) {
 	assert.Equal(t, "0.00", sobrado.Falta.StringFixed(2), "cobrar de más no da falta negativa")
 	assert.Nil(t, vacio.Pct)
 }
+
+// E-INF-019: un porcentaje sin denominador no es "0 %" (MAYOREO: parcialidad 0 en
+// todas sus ventas → rutas da "0.00").
+func TestCalcularCobro_E_INF_019_SinEsperadoNoHayPct(t *testing.T) {
+	t.Parallel()
+	cero := decimal.RequireFromString("0.00")
+	c := domain.CalcularCobro(domain.CobroSemana{PctPonderado: &cero, Ventas: []domain.CobroVenta{
+		{VentaID: 1, Parcialidad: decimal.Zero, AbonoSemana: decimal.RequireFromString("500"), AplicaPonderado: true},
+	}})
+	assert.True(t, c.Esperado.IsZero())
+	assert.Nil(t, c.Pct)
+	assert.Equal(t, "500.00", c.Cobrado.StringFixed(2), "el cobrado no cambia")
+
+	// Control positivo: con esperado > 0, pct sigue siendo el de rutas, tal cual.
+	pct := decimal.RequireFromString("65.90")
+	c = domain.CalcularCobro(domain.CobroSemana{PctPonderado: &pct, Ventas: []domain.CobroVenta{
+		{VentaID: 1, Parcialidad: decimal.RequireFromString("150"), AbonoSemana: decimal.RequireFromString("100"), AplicaPonderado: true},
+	}})
+	require.NotNil(t, c.Pct)
+	assert.Equal(t, "65.90", c.Pct.StringFixed(2))
+
+	// Ninguna venta aplica: esperado 0 → null aunque rutas diga otra cosa.
+	c = domain.CalcularCobro(domain.CobroSemana{PctPonderado: &pct, Ventas: []domain.CobroVenta{
+		{VentaID: 1, Parcialidad: decimal.RequireFromString("150"), AplicaPonderado: false},
+	}})
+	assert.Nil(t, c.Pct)
+}

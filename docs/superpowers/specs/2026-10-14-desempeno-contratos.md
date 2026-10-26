@@ -1,3 +1,5 @@
+Versión 2.2, revisión del 2026-10-18: `ultimo_movimiento` del tablero sólo mira 7 días (`null` = sin movimiento en 7 días); la ficha y el lote nuevo `GET /v2/desempeno/ultimo-movimiento` miran 92 días (§8, "`ultimo_movimiento`: tablero, ficha y lote"). E-INF-020, E-INF-023.
+Versión 2.2 (2026-10-16): parámetro `contrato=2.2` en todo `/v2/desempeno/usuarios*`; sin él se sirve v2.1 congelado. Tres columnas (`cobertura_por_columna`, `columna`), semana vencida, `ultimo_movimiento`, `promedio_diario`, `hoy`, `eje`, `horario`, condonaciones con importe, `GET /v2/desempeno/usuarios/{uid}`. Cambios compatibles que también aplican a v2.1: zonas excluidas (una fila menos) y `cobro.pct = null` con `esperado = 0`.
 # Desempeño de cobradores — contratos (fuente única para API y escritorio)
 
 Versión 2.1 (2026-10-14): motivo `inicio_semana_futuro` (inicio de semana después de ahora → fila no configurada, nunca 422 del tablero).
@@ -132,6 +134,7 @@ Query: `periodo=hoy|semana` (default `hoy`), `pausa_min`, `desde_hora`, `hasta_h
   `zona_id`, `zona_nombre`, `inicio_semana` y `cobro.pct` pueden venir `null`.
 - `cobertura_por_segmento.sin_nada` == `cobertura.total − cobertura.con_algo`, siempre de la semana
   del usuario (no incluye la semana anterior).
+- v2.1 congelado: la única excepción compatible es que una zona excluida de desempeño (v2.2, §8) da una fila menos; `cobro.pct` es `null` cuando `esperado = 0`.
 - **Sin totales del equipo** (D14): no hay campos agregados fuera de cada usuario.
 - `cobertura`, `cobertura_por_segmento` y `cobro` son siempre de **la semana del usuario**,
   aunque `periodo=hoy`.
@@ -201,6 +204,8 @@ Query: `segmento=sin_visitar|volver|despues|pagados|sin_nada` (opcional), `q`,
     "num_atrasos": 0, "nueva": false } ] }
 ```
 
+> v2.1 congelado: `segmento` y `cobertura_por_segmento` siguen tal cual. Excepciones compatibles únicas: una fila menos por zona excluida (tablero) y `cobro.pct = null` con `esperado = 0`. v2.2 los sustituye por `columna` (§8).
+
 ## 6. Fotos y detalle de pago (módulos existentes)
 
 - `GET /v2/visitas/{id}/imagenes` → `[{ "id", "mime", "size_bytes", "descripcion", "created_at", "updated_at" }]`
@@ -230,3 +235,100 @@ más `VERSION` con el SHA-256 de la concatenación ordenada de los `.json`.
   "esperado": [ { "venta_id": 1, "estado": "pago", "con_algo": true },
                 { "venta_id": 2, "estado": "no_estaba", "con_algo": true } ] }
 ```
+
+## 8. Contrato v2.2 (delta sobre v2.1)
+
+`GET /v2/desempeno/usuarios?…&contrato=2.2`
+```jsonc
+{ "generado_at": "...Z", "hoy": "2026-10-15", "periodo": "semana", "pausa_min": 45,
+  "eje": { "desde_hora": 6, "hasta_hora": 21 },
+  "usuarios": [ {
+    // ...todos los campos de v2.1, salvo cobertura_por_segmento...
+    "semana_vencida": false,
+    "ultimo_movimiento": { "id": "pago:...", "tipo": "pago", "hora": "...Z" } | null,
+    "cobertura_por_columna": { "por_visitar": 66, "no_paga": 3, "pagados": 140, "sin_nada": 46 },
+    "promedio_diario": { "dias": 6, "minutos_activos": 310, "pagos_importe": "1433.33", "visitas": 2.17 } | null,
+    "cobro": { "cobrado": "...", "esperado": "0.00", "falta": "0.00", "pct": null }
+  } ] }
+```
+- `cobertura_por_columna.sin_nada == cobertura.total − cobertura.con_algo`;
+  `por_visitar + no_paga + pagados == cobertura.total` (las columnas son totales).
+- `semana_vencida = true` ⇒ métricas en cero/`null`, `lineas = []`, `promedio_diario = null`.
+- `promedio_diario = null` en `periodo=hoy`. `visitas` del promedio es decimal con 2 cifras
+  (número JSON); `pagos_importe` es string de dinero.
+
+`GET /v2/desempeno/usuarios/{uid}?…&contrato=2.2` (nuevo)
+```jsonc
+{ "generado_at": "...Z", "hoy": "2026-10-15", "periodo": "hoy", "pausa_min": 45, "eje": {...},
+  "usuario": UsuarioTablero /* misma forma que un elemento de usuarios[] v2.2 */,
+  "inicio_semana_dia": "2026-10-09" | null,
+  "dias_navegables": ["2026-10-09", "...", "2026-10-15"] }
+```
+- `dias_navegables` (decisión del dueño 2026-10-19, E-INF-020): con `usuario.semana_vencida = true`
+  es `[]` (arreglo vacío, nunca `null`): la ficha de un vencido no ofrece días, sólo el aviso de
+  semana vencida. Sin vencida, los días del inicio de semana a hoy (≤ 15), sin cambio. Sustituye a
+  lo que decía el spec de pulido 2 §3.2 (vencida → los últimos 14 días de negocio).
+
+`GET /v2/desempeno/usuarios/{uid}/jornada?…&contrato=2.2`: agrega `hoy`, `eje`, `horario`;
+`resumen.condonaciones` pasa de entero a `{ "n": 0, "importe": "0.00" }`; `linea.por_hora` cubre el eje.
+
+`GET /v2/desempeno/usuarios/{uid}/cuentas?…&contrato=2.2`: parámetro `columna=por_visitar|no_paga|pagados|sin_nada`
+(sustituye a `segmento`); `conteos {por_visitar, no_paga, pagados, sin_nada, total}`; en cada cuenta
+`columna` (nunca `null`) en lugar de `segmento`.
+
+`GET /v2/desempeno/usuarios/{uid}/actividad?…&contrato=2.2`: misma forma; rango por omisión según el spec `2026-10-15-desempeno-pulido-2-design.md` §3.2 (semana vencida: `[hasta − 14 días, hasta]`).
+
+Errores nuevos: `desempeno_zona_excluida` (409). `desempeno_semana_vencida` (409, DA-2 aprobado el 2026-10-15).
+
+Precisiones que las pruebas fijan:
+
+- `contrato` acepta `2.1` y `2.2`; cualquier otro valor → 422 `desempeno_parametro_invalido`, `location: query.contrato`.
+- `GET /v2/desempeno/usuarios/{uid}` exige `contrato=2.2` (sin él → 422 `query.contrato`): no existe en v2.1.
+- `ultimo_movimiento = { "id": "pago:…" | "visita:…", "tipo": "pago" | "condonacion" | "visita", "hora": "...Z" } | null`; su `null` significa cosas distintas en el tablero y en la ficha (ver abajo).
+- `promedio_diario.minutos_activos` entero redondeado (mitad hacia arriba); `pagos_importe` string de dinero con 2 decimales; `visitas` número JSON con 2 decimales.
+- `eje = { "desde_hora": int 0–23, "hasta_hora": int 1–24 }`; en el tablero uno solo para todas las filas; en la jornada y en la fila por usuario el de esa respuesta.
+- `horario = { "desde_hora": "HH:MM", "hasta_hora": "HH:MM" } | null` (eco de la consulta, jornada v2.2).
+- En v2.2 `cuentas` rechaza `segmento` (422 `query.segmento`); usa `columna`.
+- Con horario, en v2.2, `minutos_activos` y `pausas {n, minutos}` cuentan sólo lo que cae dentro del horario; `linea.pausas` y la señal `pausa_larga` conservan la pausa completa.
+- Errores nuevos: `desempeno_zona_excluida` (409, todo endpoint por usuario, v2.1 y v2.2), `desempeno_semana_vencida` (409, sólo `cuentas` v2.2).
+
+### `ultimo_movimiento`: tablero, ficha y lote (decisión del coordinador, 2026-10-18)
+
+Por qué: la etapa de 92 días dentro del tablero costaba 9.3 s y devolvía 0 filas en E1; con
+cobradores reales v2.2 costaba +63 % en Hoy y +79 % en Semana, con picos de 8.8 s (MEDIDO en dev,
+2026-10-18, E-INF-023). El tablero deja de correrla; la fecha de 92 días se pide aparte.
+
+**Tablero** `GET /v2/desempeno/usuarios?…&contrato=2.2`
+- `ultimo_movimiento` se calcula sólo con las etapas de 1 y 7 días, para todos los usuarios,
+  vencidos o no. La etapa de 92 días no corre en el tablero.
+- `null` = **sin movimiento en los últimos 7 días; la fecha de 92 días se consulta en la ficha o en
+  el lote**. Nunca significa "sin movimiento en 92 días".
+- La forma no cambia: `{ "id", "tipo", "hora" } | null`.
+
+**Ficha** `GET /v2/desempeno/usuarios/{uid}?…&contrato=2.2`
+- `usuario.ultimo_movimiento` se calcula con las etapas de 1, 7 y 92 días.
+- `null` = **sin movimiento en 92 días**.
+
+**Lote (nuevo)** `GET /v2/desempeno/ultimo-movimiento?contrato=2.2&uids=<uid1>,<uid2>,…`
+```jsonc
+{ "generado_at": "...Z",
+  "usuarios": [ { "uid": "abc",
+                  "ultimo_movimiento": { "id": "pago:…", "tipo": "pago", "hora": "...Z" } | null } ] }
+```
+- Ruta estática fuera de `/usuarios/{uid}`. Mismo permiso que el tablero (`desempeno:ver`), mismo
+  `ahora` del servidor para todo el lote y mismas zonas excluidas.
+- `contrato=2.2` obligatorio; sin él o con otro valor → 422 `desempeno_parametro_invalido`,
+  `location: query.contrato`.
+- `uids` obligatorio, separados por coma; el servidor descarta duplicados y elementos vacíos.
+  Entre 1 y 100 uids distintos; vacío o más de 100 → 422 `desempeno_parametro_invalido`,
+  `location: query.uids`.
+- `ultimo_movimiento` es el mismo de la ficha (etapas 1, 7 y 92 días) e igual a la primera fila de
+  Actividad del usuario en `[ahora − 92 d, ahora]` (orden por hora descendente, empate por id).
+  `null` = **sin movimiento en 92 días**.
+- Un uid que no existe, no está configurado o tiene la zona excluida **no aparece** en `usuarios`;
+  no es error. `usuarios` sigue el orden de `uids` en la consulta, ya sin duplicados.
+- Una sola pasada por lote (una lectura por etapa para todo el lote), no N fichas.
+
+### Retiro de v2.1
+
+Se retira cuando el log de acceso muestre **cero** peticiones a `/v2/desempeno/usuarios*` sin `contrato=2.2` durante 7 días seguidos (MEDIDO sobre el log de producción, no supuesto). Entonces se borran `SegmentoDe`, sus DTOs y la rama v2.1, y este archivo queda sólo con v2.2.

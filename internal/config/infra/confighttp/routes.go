@@ -44,6 +44,7 @@ func MountRouter(r chi.Router, svc *configapp.Service) huma.API {
 	api := humachi.New(r, config)
 	handlers := NewHandlers(svc)
 	registerOperations(api, handlers)
+	registerZonasExcluidasDesempeno(api, handlers, []map[string][]string{{securitySchemeName: {}}}, []string{"config"})
 	return api
 }
 

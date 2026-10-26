@@ -132,6 +132,7 @@ func TestCasosEstadoCuenta_ArchivoIntrusoSeRechaza(t *testing.T) {
 type casoJSON struct {
 	Nombre   string
 	Ventana  domain.Ventana
+	Hoy      domain.Fecha
 	Cuentas  []domain.CuentaPeriodo
 	Pagos    []domain.PagoPeriodo
 	Visitas  []domain.VisitaPeriodo
@@ -141,6 +142,7 @@ type casoJSON struct {
 type esperadoJSON struct {
 	Estado  domain.EstadoCuenta
 	ConAlgo bool
+	Columna domain.Columna
 }
 
 // objeto decodifica un objeto JSON exigiendo EXACTAMENTE las claves dadas:
@@ -226,7 +228,7 @@ func instante(raw json.RawMessage, donde string) (time.Time, error) {
 //nolint:gocognit,cyclop,funlen // parseo lineal de un formato fijo; partirlo esconde el contrato.
 func parsearCaso(archivo string, texto []byte) (casoJSON, error) {
 	var c casoJSON
-	raiz, err := objeto(texto, archivo, "nombre", "ventana", "cuentas", "pagos", "visitas", "esperado")
+	raiz, err := objeto(texto, archivo, "nombre", "ventana", "hoy", "cuentas", "pagos", "visitas", "esperado")
 	if err != nil {
 		return c, err
 	}
@@ -247,6 +249,14 @@ func parsearCaso(archivo string, texto []byte) (casoJSON, error) {
 	}
 	if c.Ventana, err = domain.NuevaVentana(ini, fin); err != nil {
 		return c, err
+	}
+
+	hoy, err := cadena(raiz["hoy"], archivo+".hoy")
+	if err != nil {
+		return c, err
+	}
+	if c.Hoy, err = domain.ParseFecha(hoy); err != nil {
+		return c, fmt.Errorf("%s.hoy: %w", archivo, err)
 	}
 
 	cuentas, err := lista(raiz["cuentas"], archivo+".cuentas")
@@ -370,7 +380,7 @@ func parsearCaso(archivo string, texto []byte) (casoJSON, error) {
 	c.Esperado = map[int]esperadoJSON{}
 	for i, raw := range esperados {
 		donde := fmt.Sprintf("%s.esperado[%d]", archivo, i)
-		m, err := objeto(raw, donde, "venta_id", "estado", "con_algo")
+		m, err := objeto(raw, donde, "venta_id", "estado", "con_algo", "columna")
 		if err != nil {
 			return c, err
 		}
@@ -390,10 +400,18 @@ func parsearCaso(archivo string, texto []byte) (casoJSON, error) {
 		if err != nil {
 			return c, err
 		}
+		codCol, err := cadena(m["columna"], donde+".columna")
+		if err != nil {
+			return c, err
+		}
+		columna, err := domain.ParseColumna(codCol)
+		if err != nil {
+			return c, fmt.Errorf("%s.columna: columna desconocida %q", donde, codCol)
+		}
 		if _, dup := c.Esperado[id]; dup {
 			return c, fmt.Errorf("%s: esperado repite venta_id %d", archivo, id)
 		}
-		c.Esperado[id] = esperadoJSON{Estado: estado, ConAlgo: conAlgo}
+		c.Esperado[id] = esperadoJSON{Estado: estado, ConAlgo: conAlgo, Columna: columna}
 	}
 	if len(c.Esperado) != len(c.Cuentas) {
 		return c, fmt.Errorf("%s: esperado debe traer exactamente una entrada por cuenta", archivo)
@@ -430,6 +448,7 @@ func TestCasosEstadoCuenta_CadaCasoContraElDeriver(t *testing.T) {
 				r := d.PorVenta[ventaID]
 				assert.Equal(t, e.Estado, r.Estado, "%s — venta %d: estado", c.Nombre, ventaID)
 				assert.Equal(t, e.ConAlgo, r.ConAlgo, "%s — venta %d: con_algo", c.Nombre, ventaID)
+				assert.Equal(t, e.Columna, domain.ColumnaDe(r, c.Hoy), "%s — venta %d: columna (E-INF-018)", c.Nombre, ventaID)
 			}
 		})
 	}
@@ -440,11 +459,14 @@ func TestCasosEstadoCuenta_CoberturaMinimaDelJuego(t *testing.T) {
 	t.Parallel()
 	estados := map[domain.EstadoCuenta]bool{}
 	conAlgo := map[bool]bool{}
+	columnas := map[domain.Columna]bool{}
 	var rechazado, condonacion, bordeExacto, parcialidadCero, fueraDeCatalogo, alcanceCliente, sinVenta bool
-	for _, c := range cargarCasos(t) {
+	todos := cargarCasos(t)
+	for _, c := range todos {
 		for _, e := range c.Esperado {
 			estados[e.Estado] = true
 			conAlgo[e.ConAlgo] = true
+			columnas[e.Columna] = true
 		}
 		for _, p := range c.Pagos {
 			rechazado = rechazado || p.Rechazado
@@ -468,6 +490,17 @@ func TestCasosEstadoCuenta_CoberturaMinimaDelJuego(t *testing.T) {
 	for _, e := range domain.EstadosCuenta() {
 		assert.True(t, estados[e], "ningún caso espera el estado %s", e)
 	}
+	for _, c := range domain.Columnas() {
+		assert.True(t, columnas[c], "ningún caso espera la columna %s", c)
+	}
+	for _, n := range []string{
+		"041-cita-a-futuro.json", "042-cita-hora-sin-dia-por-visitar.json", "043-promesa-vencida.json",
+		"044-promesa-de-hoy.json", "045-promesa-a-futuro-no-paga.json", "046-promesa-sin-fecha.json",
+		"047-se-nego-por-visitar.json", "048-parcial-en-pagados.json", "049-no-estaba-por-visitar.json", "050-promesa-y-cita-a-la-vez-por-visitar.json",
+	} {
+		_, ok := todos[n]
+		assert.True(t, ok, "falta el caso obligatorio %s (spec §8.2)", n)
+	}
 	assert.True(t, conAlgo[true] && conAlgo[false], "faltan casos con con_algo true y false")
 	assert.True(t, rechazado, "falta un pago rechazado")
 	assert.True(t, condonacion, "falta una condonación (forma 137026)")
@@ -482,13 +515,15 @@ func TestCasosEstadoCuenta_CoberturaMinimaDelJuego(t *testing.T) {
 
 const casoValido = `{ "nombre": "x",
   "ventana": { "inicio": "2026-10-09T13:46:00Z", "fin": "2026-10-14T22:40:00Z" },
+  "hoy": "2026-10-14",
   "cuentas": [ { "venta_id": 1, "cliente_id": 10, "parcialidad": "150.00" } ],
   "pagos":   [ { "venta_id": 1, "importe": "150.00", "forma_cobro_id": 157,
                  "fecha_hora": "2026-10-10T15:00:00Z", "rechazado": false } ],
   "visitas": [ { "cliente_id": 10, "venta_id": null, "tipo_visita": "No se encontraba",
                  "fecha_hora": "2026-10-11T16:00:00Z", "fecha_cita": null, "hora_cita": null,
                  "fecha_promesa": null } ],
-  "esperado": [ { "venta_id": 1, "estado": "pago", "con_algo": true } ] }`
+  "esperado": [ { "venta_id": 1, "estado": "pago", "con_algo": true,
+                  "columna": "pagados" } ] }`
 
 func TestParsearCaso_Estricto(t *testing.T) {
 	t.Parallel()
@@ -500,8 +535,11 @@ func TestParsearCaso_Estricto(t *testing.T) {
 		{"clave desconocida", `"fecha_cita": null`, `"fecha_cit": null`, "fecha_cit"},
 		{"clave ausente", `, "rechazado": false`, ``, "rechazado"},
 		{"estado desconocido", `"estado": "pago"`, `"estado": "PAGO"`, "PAGO"},
-		{"esperado incompleto", `[ { "venta_id": 1, "estado": "pago", "con_algo": true } ]`, `[]`, "esperado"},
+		{"esperado incompleto", `[ { "venta_id": 1, "estado": "pago", "con_algo": true,
+                  "columna": "pagados" } ]`, `[]`, "esperado"},
 		{"rechazado no booleano", `"rechazado": false`, `"rechazado": "false"`, "rechazado"},
+		{"columna desconocida", `"columna": "pagados"`, `"columna": "volver"`, "columna"},
+		{"hoy ausente", `"hoy": "2026-10-14",`, ``, "hoy"},
 		{"ventana invertida", `"fin": "2026-10-14T22:40:00Z"`, `"fin": "2026-10-01T00:00:00Z"`, "parámetro"},
 	}
 	for _, m := range malos {

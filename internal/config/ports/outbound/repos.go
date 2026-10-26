@@ -82,3 +82,13 @@ type ZonaCajaCatalogoExistence interface {
 type UsuariosReader interface {
 	ListarUsuarios(ctx context.Context) ([]configdomain.AppUsuario, error)
 }
+
+// ZonasExcluidasDesempenoRepo persiste MSP_CFG_DESEMPENO_ZONAS_EXCLUIDAS.
+type ZonasExcluidasDesempenoRepo interface {
+	// ListarZonasExcluidasDesempeno: todas, con ZONAS_CLIENTES.NOMBRE, por ZONA_ID.
+	ListarZonasExcluidasDesempeno(ctx context.Context) ([]configdomain.ZonaExcluidaDesempeno, error)
+	// AgregarZonaExcluidaDesempeno inserta; si ya existe no hace nada (idempotente).
+	AgregarZonaExcluidaDesempeno(ctx context.Context, z configdomain.ZonaExcluidaDesempeno) error
+	// QuitarZonaExcluidaDesempeno borra; si no existe no hace nada.
+	QuitarZonaExcluidaDesempeno(ctx context.Context, zonaID int) error
+}

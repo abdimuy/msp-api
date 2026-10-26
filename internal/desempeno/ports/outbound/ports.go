@@ -58,6 +58,26 @@ type ActividadesLoteRepo interface {
 	ActividadesZonas(ctx context.Context, consultas []ConsultaActividades) ([][]domain.Actividad, error)
 }
 
+// Registradores son las claves CRUDAS por las que una actividad de la app puede
+// atribuirse a un usuario: el FIREBASE_UID del autor de la captura y el
+// COBRADOR_ID de la captura o de la visita (lo que el repositorio deja en
+// RegistradoPor antes de domain.IndiceUsuarios.Completar).
+type Registradores struct {
+	UIDs        []string
+	CobradorIDs []int
+}
+
+// ActividadesRegistradasLoteRepo es ActividadesLoteRepo con un filtro previo
+// por registradores (E-INF-023): out[i] es un subconjunto de
+// ActividadesZonas(consultas)[i], en el mismo orden, que conserva TODA
+// actividad de la app (Origen app) cuyo RegistradoPor crudo trae un UsuarioUID
+// de r.UIDs o un CobradorID de r.CobradorIDs. Es sólo un ahorro: la atribución
+// la sigue decidiendo el servicio con Completar + RegistradaPor, que nunca
+// atribuye a un usuario una actividad sin una de sus claves.
+type ActividadesRegistradasLoteRepo interface {
+	ActividadesZonasDe(ctx context.Context, consultas []ConsultaActividades, r Registradores) ([][]domain.Actividad, error)
+}
+
 // ConsultaUniverso es el universo de una zona para un inicio de semana.
 type ConsultaUniverso struct {
 	ZonaID       int
@@ -85,3 +105,10 @@ type ProductionClock struct{}
 
 // Now devuelve time.Now().UTC().
 func (ProductionClock) Now() time.Time { return time.Now().UTC() }
+
+// ZonasExcluidas entrega las zonas fuera de desempeño (D20), leídas de Configuración por
+// su contrato (internal/config). Un error tumba la consulta: nunca se lista a
+// medias.
+type ZonasExcluidas interface {
+	ZonasExcluidas(ctx context.Context) (map[int]bool, error)
+}
