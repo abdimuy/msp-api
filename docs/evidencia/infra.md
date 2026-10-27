@@ -34,7 +34,54 @@ una prueba está configurada de una forma rara, o desde el mensaje del commit:
 Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
 refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
-**Siguiente identificador libre: `E-INF-024`.** (E-INF-017 lo usa `fix/precios-orden-contado`; E-INF-023 la toma la Tarea 12 del plan `2026-10-16-desempeno-pulido-2`.)
+**Siguiente identificador libre: `E-INF-034`.** (Hasta E-INF-033 están tomados o
+mencionados en alguna rama; verificado con `git grep` en todas las ramas el 2026-10-27.)
+
+---
+
+### E-INF-030 · La bandeja de intentos fallidos guarda el código y el detalle reales aunque la respuesta 5xx sea genérica; si nadie los entrega, la fila sale idéntica a antes
+
+- **Nivel:** MEDIDO (pruebas de unidad, sin Firebird, 2026-10-20) · **Estado:** VIGENTE
+- **Problema:** desde E-VIS-110 visitas responde un 5xx con el mensaje
+  genérico ("ocurrió un error interno"). `CaptureMiddleware` saca
+  `ERROR_CODE`/`ERROR_MESSAGE` del **cuerpo** de la respuesta
+  (`parseProblemJSON`, LEÍDO `failedintent.go`, medido por la compuerta
+  "antes"), así que la fila de `MSP_FAILED_INTENTS` perdía el mensaje real
+  (p. ej. `visita_escritura_reintentos_agotados`). Pérdida rechazada.
+- **Arreglo:** `failedintent.SetErrorDetail(ctx, code, message)`
+  (`internal/platform/failedintent/detalle_error.go`). `handle` planta un
+  portador mutable en el contexto (uno solo aunque haya dos instancias
+  anidadas) y `buildIntent`/`buildMultipartIntent` lo prefieren, campo por
+  campo, sobre el cuerpo (`errorFields`). Código que no es token ASCII se
+  ignora; código >80 se recorta; mensaje >1000 bytes se recorta sin partir
+  runas. Visitas lo llena en `errorPublico` **sólo para 5xx**: el código real y
+  `mensaje del apperror (causa: <clase>)`, donde la clase es "plazo agotado",
+  "petición cancelada" o el tipo Go del error más interno — **nunca el texto
+  de la causa**, que puede citar valores de la fila (nombres). Un error no
+  apperror queda `internal_error` / `error no tipificado (causa: <tipo>)`. El
+  cuerpo HTTP no cambia.
+- **Golden pagos y ventas (MEDIDO):** `TestFailedIntentGolden_EINF030_Pagos`
+  y `_Ventas` reproducen las 26 líneas del golden "antes" (main `2fdc4b2`,
+  13 casos por módulo: 2xx, 401, 403, 422, 409, 500, 503, error crudo, envuelto,
+  Huma JSON, `X-Internal-Replay`). Las líneas emitidas con el cambio, comparadas
+  con `cmp` contra el golden: idénticas byte por byte.
+- **Rojo al revertir (MEDIDO):** M-a, portador vacío pisa el cuerpo → golden
+  pagos y ventas ROJOS. M-b, `buildIntent` vuelve a `parseProblemJSON` → 4/6
+  pruebas `TestSetErrorDetail_EINF030_*` y 4/4 subcasos de visitas ROJOS (golden
+  verde, como debe). M-c, visitas no llena el portador → 4/4 subcasos ROJOS.
+  M-d, cada instancia planta su portador → `InstanciasAnidadasCompartenPortador`
+  ROJA. M-e, la causa va con su texto → ROJA por el nombre en la fila.
+  Restaurado; `git diff` limpio contra lo commiteado.
+- **Consumidores enumerados (`grep -rn SetErrorDetail`, `errorPublico`):**
+  `SetErrorDetail` sólo lo llama `visitashttp.errorPublico`; éste lo usan
+  `mapAppError` (rutas Huma de visitas) y `obtenerImagenVisita` (chi, GET: no
+  se captura). Pagos y ventas no lo llaman.
+- **Lo que NO se midió:** el INSERT en Firebird del `ERROR_MESSAGE` nuevo
+  (columna BLOB UTF8; LEÍDO migración 000031, no medido); producción; que la
+  pantalla del escritorio muestre el detalle; la dedup (`UPDATE` de una fila
+  pendiente) con el detalle nuevo (LEÍDO `firebird/store.go`, no medido).
+- **Caduca si:** otro módulo empieza a llamar `SetErrorDetail` (su golden
+  debe regrabarse), o cambia la forma en que `parseProblemJSON` lee el cuerpo.
 
 ---
 

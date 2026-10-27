@@ -506,6 +506,9 @@ func handle(cfg Config, next http.Handler, w http.ResponseWriter, r *http.Reques
 		next.ServeHTTP(w, r)
 		return
 	}
+	// E-INF-030: the carrier SetErrorDetail writes into. Every branch below
+	// must use this r, or the handler and buildIntent see different carriers.
+	r = withErrorDetail(r)
 	multipart := cfg.Blob != nil && isMultipart(r)
 	switch {
 	case multipart && statusFiltered(cfg):
@@ -1149,7 +1152,8 @@ func buildMultipartIntent(
 		id := cu.ID
 		intent.UsuarioID = &id
 	}
-	intent.ErrorCode, intent.ErrorMessage = parseProblemJSON(cw.body.Bytes())
+	// E-INF-030: what the handler put in the carrier wins; the body otherwise.
+	intent.ErrorCode, intent.ErrorMessage = errorFields(r.Context(), cw.body.Bytes())
 	return intent
 }
 
@@ -1430,7 +1434,8 @@ func buildIntent(cfg Config, r *http.Request, body []byte, truncated bool, cw *c
 		id := cu.ID
 		intent.UsuarioID = &id
 	}
-	intent.ErrorCode, intent.ErrorMessage = parseProblemJSON(cw.body.Bytes())
+	// E-INF-030: what the handler put in the carrier wins; the body otherwise.
+	intent.ErrorCode, intent.ErrorMessage = errorFields(r.Context(), cw.body.Bytes())
 	return intent
 }
 

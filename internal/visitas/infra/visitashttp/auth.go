@@ -4,14 +4,17 @@ package visitashttp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/abdimuy/msp-api/internal/auth"
 	"github.com/abdimuy/msp-api/internal/platform/apperror"
+	"github.com/abdimuy/msp-api/internal/platform/failedintent"
 )
 
 // currentUserOrError extracts the CurrentUser from the context planted by the
@@ -113,13 +116,56 @@ func errorPublico(ctx context.Context, err error) (int, string, string) {
 	if !errors.As(err, &ae) {
 		slog.ErrorContext(ctx, "visitas.http.error_interno",
 			"code", codigoErrorInterno, "status", http.StatusInternalServerError, "error", err)
+		// E-INF-030: not its text — only what kind of error it was.
+		failedintent.SetErrorDetail(ctx, codigoErrorInterno,
+			"error no tipificado (causa: "+clasificarCausa(err)+")")
 		return http.StatusInternalServerError, codigoErrorInterno, mensajeErrorInterno
 	}
 	status := ae.Kind.HTTPStatus()
 	if status >= http.StatusInternalServerError {
 		slog.ErrorContext(ctx, "visitas.http.error_interno",
 			"code", ae.Code, "status", status, "error", err)
+		// E-INF-030: the inbox keeps the real message the response no longer carries.
+		failedintent.SetErrorDetail(ctx, ae.Code, detalleInterno(ae.Message, ae.Cause))
 		return status, ae.Code, mensajeErrorInterno
 	}
 	return status, ae.Code, ae.Message
+}
+
+// detalleInternoMaxRunas bounds the description handed to the inbox. The
+// longest visitas message is well under it; the cap only bites on a message
+// that is not one.
+const detalleInternoMaxRunas = 300
+
+// detalleInterno builds the description MSP_FAILED_INTENTS keeps for a 5xx
+// (E-INF-030): the apperror's own message, written by us, plus what KIND of
+// cause it had — never the cause's text. A driver error can quote the row it
+// choked on (a name, a phone number), and the inbox is an office screen.
+// The full text stays in the log, as E-VIS-110 left it.
+func detalleInterno(mensaje string, causa error) string {
+	if causa != nil {
+		mensaje += " (causa: " + clasificarCausa(causa) + ")"
+	}
+	if utf8.RuneCountInString(mensaje) > detalleInternoMaxRunas {
+		mensaje = string([]rune(mensaje)[:detalleInternoMaxRunas])
+	}
+	return mensaje
+}
+
+// clasificarCausa names a cause without quoting it: the two context errors by
+// what they mean, anything else by the Go type of its innermost error.
+func clasificarCausa(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "plazo agotado"
+	case errors.Is(err, context.Canceled):
+		return "petición cancelada"
+	}
+	for {
+		inner := errors.Unwrap(err)
+		if inner == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = inner
+	}
 }
