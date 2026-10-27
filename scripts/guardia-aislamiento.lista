@@ -1,0 +1,99 @@
+# Archivos de dinero. Spec 2026-10-15-visitas-compromisos-avisos-design.md §7.1.
+# Quitar una línea es un PR aparte que aprueba el dueño. No hay bandera para saltar esta guardia.
+internal/cobranza/**
+internal/ventas/**
+internal/rutas/**
+internal/clientes/**
+internal/desempeno/domain/cobro.go
+internal/desempeno/domain/formas_cobro.go
+internal/platform/firebird/**
+internal/platform/idempotency/**
+internal/platform/failedintent/**
+migrations-firebird/*pagos*
+migrations-firebird/*saldos*
+migrations-firebird/*sync_epoch*
+docs/COBRANZA-SYNC.md
+cmd/api/failedintent_wiring.go
+# Atributos de git: pueden esconder un diff (-diff, binary, textconv).
+.gitattributes
+**/.gitattributes
+# Autoprotección: la guardia, sus ganchos y el CI que la corre.
+# «@base» = rige desde que la lista ya está en la base; en la rama que introduce
+# la guardia (la base aún no tiene lista) no aplica, porque esa rama los crea.
+# Enmienda: con la lista ya en la base, la lista solo cambia en un diff que
+# toque ÚNICAMENTE la lista (va primero a main; en rango se juzga con la de main).
+@base scripts/guardia-aislamiento*
+@base lefthook.yml
+@base .github/workflows/**
+# Enmienda puntual: rutas exactas que se pueden MODIFICAR (no crear, borrar ni
+# renombrar), cada una con su motivo. Vence al fusionarse el PR que la usa;
+# volver a vedar requiere otro PR del dueño.
+@permitir internal/platform/failedintent/failedintent.go # E-VIS-024, aprobado por el dueño 2026-10-17, PR failedintent
+@permitir internal/platform/failedintent/capture_confirm_test.go # E-VIS-024, aprobado por el dueño 2026-10-17, PR failedintent
+@permitir internal/platform/failedintent/multipart_test.go # E-VIS-024, aprobado por el dueño 2026-10-17, PR failedintent
+# Relevo 6 (2026-10-26), aprobado por el dueño como una sola decisión. Solo modificaciones (@permitir no autoriza crear).
+@permitir docs/COBRANZA-SYNC.md # ce9caab evidencia del sync de captura E-APP-081/082; compuertas ANTES y DESPUÉS de captura-sync
+@permitir internal/cobranza/app/adjuntar_imagen_pago_test.go # Captura servidor E-COB-040..042; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/app/crear_pago.go # Captura servidor E-COB-040..044; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/app/crear_pago_con_imagenes.go # Captura servidor E-COB-040..042; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/app/crear_pago_con_imagenes_property_test.go # Captura servidor E-COB-040..042; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/app/crear_pago_con_imagenes_test.go # Captura servidor E-COB-040..042; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/app/crear_pago_concurrente_test.go # Captura servidor E-COB-043/044; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/domain/errors.go # Captura servidor E-COB-043 pago_id_en_uso; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/infra/cobranzahttp/auth.go # Captura servidor E-COB-043/044; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/cobranza/infra/ventfb/microsip_caos_driver_test.go # Captura servidor E-COB-040..042 (solo prueba); ANTES+DESPUÉS
+@permitir internal/platform/failedintent/firebird/store.go # Captura servidor E-COB-044 cierre del intento; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/ventas/app/crear_venta_con_imagenes.go # Captura servidor E-VEN-011..013; ANTES+DESPUÉS, re-revisión APTO
+@permitir internal/ventas/domain/errors.go # Captura servidor E-VEN-011..013 y precios E-VEN-007/008; revisiones APTO
+@permitir internal/ventas/app/aplicar_venta.go # Precios E-VEN-008 aplicar revalida lo guardado; revisión APTO 2026-10-16
+@permitir internal/ventas/app/edit_property_test.go # Precios E-VEN-006..008 (solo prueba); revisión APTO 2026-10-16
+@permitir internal/ventas/domain/monto_tier_order_test.go # Precios E-VEN-006 (solo prueba); revisión APTO 2026-10-16
+@permitir internal/ventas/domain/venta.go # Precios E-VEN-006..008 orden y contado; revisión APTO 2026-10-16
+@permitir internal/ventas/domain/venta_montos_test.go # Precios E-VEN-006..008 (solo prueba); revisión APTO 2026-10-16
+@permitir internal/ventas/domain/venta_property_test.go # Precios E-VEN-006..008 (solo prueba); revisión APTO 2026-10-16
+@permitir internal/ventas/infra/microsip/venta_writer.go # Precios E-VEN-009 sin líneas con precio 0; revisión APTO 2026-10-16
+@permitir internal/ventas/infra/venthttp/auth.go # Precios E-VEN-008 código del rechazo; revisión APTO 2026-10-16
+# E-INF-031 (relevo 6, 2026-10-26): 13 pruebas modificadas, sin cambio de producción.
+@permitir internal/cobranza/infra/cobranzahttp/handlers_sync_by_ids_integration_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/changelog_repo_integration_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/changelog_repo_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/digest_query_integration_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/fb_event_listener_integration_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/mig23_recompute_changelog_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/mig24_tombstone_changelog_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/money_integrity_property_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/pagos_recibidos_concurrency_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/pagos_repo_pago_recibido_id_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/ventfb/ventana_paridad_integration_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/ventas/infra/ventfb/atomicity_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/ventas/infra/ventfb/e2e_lineas_deltas_test.go # Infra de pruebas E-INF-031: limpiar escrituras confirmadas sin descartar el error (CLAUDE.md §7), sin cambio de producción; revisión independiente
+@permitir internal/cobranza/infra/microsip/pago_writer_e2e_test.go # Infra de pruebas E-INF-031: microsip sin residuo (TrackCommits), solo prueba, medido en desechable; revisión independiente
+# «@permitir-nuevo <ruta exacta> # <motivo>»: solo CREAR esa ruta (no existe en
+# la base y sí en la punta); modificarla, borrarla o renombrarla sigue vedado.
+# Relevo 6 (2026-10-26), aprobado por el dueño como una sola decisión: 26 archivos nuevos.
+@permitir-nuevo internal/cobranza/app/crear_pago_reenvio_captura_test.go # Captura servidor (feat/captura-servidor) E-COB-040..043 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/auth_motivo_internal_test.go # Captura servidor (feat/captura-servidor) E-COB-042 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/captura_reenvio_saldada_e2e_test.go # Captura servidor (feat/captura-servidor) E-COB-041/042/044 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/medicion_captura_dedupe_test.go # Captura servidor (feat/captura-servidor) medición E-COB-040/041 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/medicion_carrera_confirmada_test.go # Captura servidor (feat/captura-servidor) medición de la carrera E-COB-040..044, 8f1be86 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/platform/failedintent/firebird/conflicto_identidad_integration_test.go # Captura servidor (feat/captura-servidor) E-COB-043/044, 5cb3295 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/ventas/app/crear_venta_con_imagenes_reenvio_test.go # Captura servidor (feat/captura-servidor) E-VEN-011..013 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/ventas/infra/venthttp/captura_reenvio_evidencia_test.go # Captura servidor (feat/captura-servidor) E-VEN-011/012 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/ventas/infra/venthttp/medicion_captura_dedupe_test.go # Captura servidor (feat/captura-servidor) medición E-VEN-011 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/ventas/infra/venthttp/medicion_carrera_confirmada_test.go # Captura servidor (feat/captura-servidor) medición de la carrera E-VEN-011..013, 8f1be86 (solo prueba); compuertas ANTES+DESPUÉS, re-revisión APTO
+@permitir-nuevo internal/ventas/app/aplicar_precios_guardados_test.go # Precios (fix/precios-orden-contado) E-VEN-007/008 (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/domain/export_test.go # Precios (fix/precios-orden-contado) E-VEN-008, d77462f (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/domain/precio_anual_credito_test.go # Precios (fix/precios-orden-contado) E-VEN-007, cc9287a (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/domain/precio_contado_y_aplicar_test.go # Precios (fix/precios-orden-contado) E-VEN-005/008 (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/domain/precios_orden_casos_compartidos_test.go # Precios (fix/precios-orden-contado) E-VEN-006 casos compartidos Go-Kotlin (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/domain/precios_orden_propiedad_test.go # Precios (fix/precios-orden-contado) E-VEN-005/007/008 propiedades (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/domain/testdata/precios-orden/casos.json # Precios (fix/precios-orden-contado) E-VEN-005/007/008 casos compartidos (solo datos de prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/infra/microsip/precios_lineas_internal_test.go # Precios (fix/precios-orden-contado) E-VEN-009, 1b4b713 (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/infra/ventfb/aplicar_e2e_precio_guardado_test.go # Precios (fix/precios-orden-contado) E-VEN-008 (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/ventas/infra/venthttp/linea_rechazada_body_test.go # Precios (fix/precios-orden-contado) E-VEN-008, d77462f (solo prueba); revisión APTO 2026-10-16
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/failedintent_golden_e_inf_030_test.go # E-INF-030 llave de contexto de la bandeja (vis-p3-maperr), aprobado por el dueño 2026-10-26 (solo prueba, golden de pagos); lleva las dos compuertas de §8 antes de integrarse
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/failedintent_golden_e_inf_030_want_test.go # E-INF-030 llave de contexto de la bandeja (vis-p3-maperr), aprobado por el dueño 2026-10-26 (solo prueba, golden de pagos); lleva las dos compuertas de §8 antes de integrarse
+@permitir-nuevo internal/platform/failedintent/detalle_error.go # E-INF-030 llave de contexto de la bandeja (vis-p3-maperr), aprobado por el dueño 2026-10-26 y E-VIS-110; lleva las dos compuertas de §8 antes de integrarse
+@permitir-nuevo internal/platform/failedintent/detalle_error_test.go # E-INF-030 llave de contexto de la bandeja (vis-p3-maperr), aprobado por el dueño 2026-10-26 y E-VIS-110 (solo prueba); lleva las dos compuertas de §8 antes de integrarse
+@permitir-nuevo internal/ventas/infra/venthttp/failedintent_golden_e_inf_030_test.go # E-INF-030 llave de contexto de la bandeja (vis-p3-maperr), aprobado por el dueño 2026-10-26 (solo prueba, golden de ventas); lleva las dos compuertas de §8 antes de integrarse
+@permitir-nuevo internal/ventas/infra/venthttp/failedintent_golden_e_inf_030_want_test.go # E-INF-030 llave de contexto de la bandeja (vis-p3-maperr), aprobado por el dueño 2026-10-26 (solo prueba, golden de ventas); lleva las dos compuertas de §8 antes de integrarse
