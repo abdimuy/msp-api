@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,7 +58,9 @@ var errIdempotentReplay = errors.New("cobranza: idempotent replay")
 // reintentos will duplicate images.
 //
 // Pago idempotency: same UUID twice → second call returns the existing pago
-// without rewriting blobs. A pago rolled back by a Microsip rejection never
+// without writing, overwriting or deleting any blob, and without re-running
+// the saldo/fecha validations (E-COB-040, E-COB-041) — as long as the cliente
+// matches; same UUID with another cliente is ErrPagoIDEnUso (E-COB-043). A pago rolled back by a Microsip rejection never
 // reached the table, so its UUID is NOT burned and the phone's retry works.
 func (s *Service) CrearPagoConImagenes(
 	ctx context.Context,
@@ -65,25 +68,21 @@ func (s *Service) CrearPagoConImagenes(
 	imgs []ImagenUploadInput,
 	by uuid.UUID,
 ) (*domain.PagoRecibido, error) {
-	if s.pagosRecibidos == nil {
-		return nil, errWriteDepsMissing("pagos_recibidos_repo")
+	if err := s.requireCrearPagoDeps(len(imgs) > 0); err != nil {
+		return nil, err
 	}
-	// The writer and the transaction are no longer optional on any path: the
-	// pago is created and pushed to Microsip as a single act, so without them
-	// there is no creation to speak of.
-	if s.microsipPago == nil {
-		return nil, errWriteDepsMissing("microsip_pago_writer")
-	}
-	if s.txMgr == nil {
-		return nil, errWriteDepsMissing("tx_manager")
-	}
-	if len(imgs) > 0 {
-		if s.pagosImagenes == nil {
-			return nil, errWriteDepsMissing("pagos_imagenes_repo")
-		}
-		if s.storage == nil {
-			return nil, errWriteDepsMissing("storage_provider")
-		}
+
+	// Idempotent replay FIRST, before any business validation and before any
+	// blob is written. A resend of a pago that is already in
+	// MSP_PAGOS_RECIBIDOS is a fact, not a new request: validating it again
+	// turned the retry of the pago that SALDÓ the venta into a 422
+	// pago_saldo_insuficiente (E-COB-041, MEDIDO 2026-10-19), and writing its
+	// blobs overwrote — then cleanupBlobs deleted — the ORIGINAL comprobante,
+	// because the storage key pagos/<pago>/<imagen> is deterministic
+	// (E-COB-040, MEDIDO fb633b5). The in-tx ErrPagoYaExiste branch below
+	// stays for the race where both requests miss this lookup.
+	if existing, err := s.pagoReenviado(ctx, in); err != nil || existing != nil {
+		return existing, err
 	}
 
 	now := s.clock.Now()
@@ -122,25 +121,115 @@ func (s *Service) CrearPagoConImagenes(
 	// instead of forking into a second, untested flow.
 	processed, storedKeys, perr := s.storeAllBlobs(ctx, imgs)
 	if perr != nil {
-		s.cleanupBlobs(ctx, storedKeys)
+		s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
 		return nil, perr
 	}
 
 	existing, txErr := s.persistPagoTx(ctx, pago, processed, in.ID, by, now)
 	switch {
 	case errors.Is(txErr, errIdempotentReplay):
-		s.cleanupBlobs(ctx, storedKeys)
+		s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
+		if existing.ClienteID() != in.ClienteID {
+			return nil, domain.ErrPagoIDEnUso
+		}
 		return existing, nil
 	case txErr != nil:
-		s.cleanupBlobs(ctx, storedKeys)
+		s.cleanupBlobsSinFila(ctx, in.ID, storedKeys)
 		return nil, txErr
 	}
 	return pago, nil
 }
 
+// requireCrearPagoDeps checks the write-side dependencies. The writer and the
+// transaction are not optional on any path: the pago is created and pushed to
+// Microsip as a single act, so without them there is no creation to speak of.
+func (s *Service) requireCrearPagoDeps(conImagenes bool) error {
+	if s.pagosRecibidos == nil {
+		return errWriteDepsMissing("pagos_recibidos_repo")
+	}
+	if s.microsipPago == nil {
+		return errWriteDepsMissing("microsip_pago_writer")
+	}
+	if s.txMgr == nil {
+		return errWriteDepsMissing("tx_manager")
+	}
+	if conImagenes {
+		if s.pagosImagenes == nil {
+			return errWriteDepsMissing("pagos_imagenes_repo")
+		}
+		if s.storage == nil {
+			return errWriteDepsMissing("storage_provider")
+		}
+	}
+	return nil
+}
+
+// pagoReenviado returns the stored pago when in is a replay of it (same UUID,
+// same cliente), ErrPagoIDEnUso when the UUID exists with another cliente
+// (E-COB-043: decisión 4 del dueño, sólo se compara el cliente; antes se
+// devolvía 200 con el original y el teléfono nunca podía marcar "un envío no
+// coincide con la oficina"), and (nil, nil) when there is no such pago.
+func (s *Service) pagoReenviado(ctx context.Context, in CrearPagoInput) (*domain.PagoRecibido, error) {
+	existing, err := s.pagoExistente(ctx, in.ID)
+	if err != nil || existing == nil {
+		return existing, err
+	}
+	if existing.ClienteID() != in.ClienteID {
+		return nil, domain.ErrPagoIDEnUso
+	}
+	return existing, nil
+}
+
+// pagoExistente resolves the idempotent replay: the stored pago for id, or
+// (nil, nil) when there is none. A lookup error other than "not found" is
+// propagated, never read as a miss — proceeding on an indeterminate answer
+// would write blobs over the original's (E-COB-040).
+func (s *Service) pagoExistente(ctx context.Context, id uuid.UUID) (*domain.PagoRecibido, error) {
+	found, err := s.pagosRecibidos.FindByID(ctx, id)
+	switch {
+	case err == nil:
+		return found, nil
+	case errors.Is(err, domain.ErrPagoNoEncontrado):
+		return nil, nil //nolint:nilnil // (nil, nil) is the documented "no pago, no error" case
+	default:
+		return nil, err
+	}
+}
+
+// cleanupBlobsSinFila deletes the blobs this request wrote EXCEPT those whose
+// key a persisted MSP_PAGOS_IMAGENES row of pagoID names. Keys are
+// deterministic (pagos/<pago>/<imagen>), so in a replay race the blob this
+// request wrote is the very file the committed row points at; deleting it
+// left a row without its comprobante (E-COB-040). If the rows cannot be read,
+// nothing is deleted: an orphan file is the lesser evil, a row without its
+// file is a lost comprobante.
+func (s *Service) cleanupBlobsSinFila(ctx context.Context, pagoID uuid.UUID, keys []string) {
+	if len(keys) == 0 {
+		return
+	}
+	imgs, err := s.pagosImagenes.ListImagenes(ctx, pagoID)
+	if err != nil {
+		slog.WarnContext(ctx, "pago_imagen.cleanup_skipped",
+			slog.String("pago_id", pagoID.String()),
+			slog.String("error", err.Error()),
+		)
+		return
+	}
+	conFila := make(map[string]struct{}, len(imgs))
+	for _, img := range imgs {
+		conFila[img.Storage().Key()] = struct{}{}
+	}
+	for _, k := range keys {
+		if _, ok := conFila[k]; ok {
+			continue
+		}
+		s.bestEffortDeleteBlob(ctx, k)
+	}
+}
+
 // storeAllBlobs processes and persists every blob BEFORE the tx opens.
 // Firebird transactions cannot enclose filesystem writes; the cost of this
-// ordering is compensated via [Service.cleanupBlobs] when the tx rolls back.
+// ordering is compensated via [Service.cleanupBlobsSinFila] when the tx rolls back.
 // Returns the materialized imagenes ready to attach + the storage keys that
 // were written (for cleanup if any later step fails).
 func (s *Service) storeAllBlobs(
@@ -157,14 +246,6 @@ func (s *Service) storeAllBlobs(
 		processed = append(processed, p)
 	}
 	return processed, storedKeys, nil
-}
-
-// cleanupBlobs best-effort deletes every blob whose key is in keys. Used on
-// any error path after [Service.storeAllBlobs] has run.
-func (s *Service) cleanupBlobs(ctx context.Context, keys []string) {
-	for _, k := range keys {
-		s.bestEffortDeleteBlob(ctx, k)
-	}
 }
 
 // persistPagoTx runs the atomic Insert(pago) + InsertImagen(img)*N + push to

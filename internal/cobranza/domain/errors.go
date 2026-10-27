@@ -7,6 +7,14 @@ package domain
 
 import "github.com/abdimuy/msp-api/internal/platform/apperror"
 
+// CampoMotivo is the apperror.Fields key that refines a rejection without
+// changing its code; MotivoVentaSaldada is its value when the cargo's saldo
+// is already zero. E-COB-042.
+const (
+	CampoMotivo        = "motivo"
+	MotivoVentaSaldada = "venta_saldada"
+)
+
 // Sentinel errors for the cobranza domain. All are produced via apperror.New*
 // constructors so they participate in the typed error model and so the err113
 // linter does not flag them.
@@ -221,6 +229,29 @@ var (
 		"pago_saldo_insuficiente",
 		"el importe excede el saldo del cargo",
 	)
+
+	// ErrPagoIDEnUso is returned when a pago arrives with the UUID of an
+	// existing pago whose cliente differs: it is not a replay of the same
+	// capture, so the original is NOT returned as if it were. 409, not a 422
+	// validation error, so the phone can tell "this send does not match the
+	// office" (decisión 4 del dueño, 2026-10-20: sólo se compara el cliente).
+	// E-COB-043.
+	ErrPagoIDEnUso = apperror.NewConflict(
+		"pago_id_en_uso",
+		"ya existe un pago con este identificador para otro cliente",
+	)
+
+	// ErrPagoVentaSaldada is the same rejection when the saldo is already
+	// zero. It keeps the code pago_saldo_insuficiente on purpose — the phone
+	// (PendingPaymentsWorker condonación branch) and MSP_FAILED_INTENTS key
+	// on that code — and adds the reason in Fields[CampoMotivo], which the
+	// HTTP layer surfaces as a second errors[] entry "motivo=venta_saldada".
+	// errors.Is(err, ErrPagoSaldoInsuficiente) stays true (match by code).
+	// E-COB-042.
+	ErrPagoVentaSaldada = apperror.NewValidation(
+		"pago_saldo_insuficiente",
+		"la venta ya está saldada",
+	).WithField(CampoMotivo, MotivoVentaSaldada)
 
 	// ErrPagoFechaFutura is returned when FechaHoraPago is more than 5 minutes
 	// ahead of the server clock.

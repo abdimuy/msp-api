@@ -51,3 +51,61 @@ incidentes de `docs/ops/` y las notas de ventas bloqueadas por precio tier, del
 `VERSION`/CAS y de los combos no editables— pero **nada de eso se ha
 reverificado abriendo los archivos**, y sembrarlo sin verificar es exactamente
 lo que este registro existe para impedir.
+
+---
+
+> `E-VEN-011…015` reservados para «Captura nunca se pierde» (verificado con
+> `git grep` en todas las `refs/heads` el 2026-10-20: el último usado es
+> `E-VEN-010`, en otra rama).
+
+### E-VEN-011 · El reenvío de una venta que ya existe devuelve la original sin tocar blobs
+
+- **Nivel:** MEDIDO (el defecto) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  MEDICIÓN EN EMULADOR (Q5/Q8) Y COMPUERTA ANTES — rama `feat/captura-servidor`
+- **Medido el defecto:** 2026-10-18, dev, `fb633b5`
+  (`TestMedicionCaptura_Venta_ReenvioMultipartNuevo` (b)): con la llave de
+  idempotencia caducada el reenvío llegaba a `Save` y salía
+  `409 firebird_unique_violation`, nunca 2xx. Compuerta ANTES `ae84f8d` Q2:
+  el `FindByID` de `CrearVenta` es código muerto (el handler sólo llama
+  `CrearVentaConImagenes`). Con `id_0` estable el 409 borraba la evidencia del
+  original (Q1, INFERIDO entonces; hoy el teléfono no manda `id_0` en ventas).
+- **Arreglo:** `CrearVentaConImagenes` llama `ventaReenviada` antes de validar
+  y de escribir blobs; si `Save` falla porque la otra petición ganó la carrera,
+  vuelve a consultar y devuelve la existente. La limpieza pasa por
+  `cleanupBlobsSinFila` (no borra llaves con fila persistida).
+- **Guardada por:** `TestCrearVentaConImagenes_E_VEN_011_*` (4; la de
+  `LecturaDeFilasFalla` mata el mutante V6 de la compuerta DESPUÉS) ·
+  `TestCaptura_E_VEN_011_Venta_ReenvioConLaMismaEvidencia_ConservaElBlob` ·
+  `TestMedicionCaptura_Venta_ReenvioMultipartNuevo` y `..._MismoIDCuerpoDistinto`
+  (ajustadas: 201 en vez de 409).
+- **Sin cambiar:** con la llave VIVA y multipart nuevo el middleware sigue
+  respondiendo `422 idempotency_key_mismatch` (`platform/idempotency`); lo
+  resuelve el GET del teléfono (decisión 4).
+
+### E-VEN-012 · El mismo id con otro cliente no se da por la misma venta
+
+- **Nivel:** LEÍDO (decisión 4 del dueño, 2026-10-20: sólo se compara el
+  cliente) · **Estado:** IMPLEMENTADO, PENDIENTE DE MEDICIÓN EN EMULADOR Y
+  COMPUERTA ANTES
+- **Qué hace:** si existe la venta con ese id y `cliente_id` difiere (nil = nil),
+  `409 venta_id_en_uso` antes de escribir blobs. Hoy ese caso ya era 409 (PK),
+  así que el teléfono ve el mismo estado y hace su GET + comparación de cliente.
+- **Guardada por:** `TestCrearVentaConImagenes_E_VEN_012_MismoIDOtroCliente_ConflictoSinTocarBlobs`
+  · `TestCaptura_E_VEN_012_Venta_MismoIDOtroCliente_409SinTocarLaEvidencia`.
+- **Riesgo que existía en `5db17ff`:** si la oficina asigna cliente a una
+  venta nacida sin `cliente_id`, el reenvío recibía 409 falso. Corregido en
+  `E-VEN-013`.
+
+### E-VEN-013 · Una captura sin cliente que la oficina aplicó se reenvía como llegada
+
+- **Nivel:** MEDIDO (el defecto, compuerta DESPUÉS 2026-10-20, dev: venta con
+  `cliente_id` nulo + `CLIENTE_ID` asignado → reenvío 409 `venta_id_en_uso`)
+  · **Estado:** IMPLEMENTADO, PENDIENTE DE MEDICIÓN EN EMULADOR Y COMPUERTA ANTES
+- **Arreglo:** `mismoCliente`: una captura sin cliente coincide con cualquier
+  valor guardado (la oficina lo asigna con `AsignarClienteMicrosip` al
+  aplicar); con cliente capturado se exige igualdad. Misma regla que el
+  teléfono (`PendingLocalSalesWorker`, no compara si el local es nulo — LEÍDO
+  por la compuerta).
+- **Guardada por:** `TestCrearVentaConImagenes_E_VEN_013_*` ·
+  `TestCaptura_E_VEN_013_Venta_SinClienteQueLaOficinaAplico_ReenvioEsLlegada`
+  (asignación simulada con UPDATE dentro de la tx, no con `AplicarVenta`).

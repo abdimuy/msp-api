@@ -20,6 +20,16 @@ var (
 		"venta_not_found",
 		"venta no encontrada",
 	)
+	// ErrVentaIDEnUso is returned when a create arrives with the id of an
+	// existing venta whose cliente differs from the request's: it is not a
+	// replay of the same capture, so the original is not returned as if it
+	// were. 409 like the primary-key violation it replaces, but raised before
+	// any blob is written, so the original's evidence is never touched.
+	// E-VEN-012.
+	ErrVentaIDEnUso = apperror.NewConflict(
+		"venta_id_en_uso",
+		"ya existe una venta con este identificador para otro cliente",
+	)
 	// ErrVentaYaCancelada is returned when attempting to cancel a venta that
 	// is already canceled.
 	ErrVentaYaCancelada = apperror.NewConflict(

@@ -105,6 +105,8 @@ func TestConcurrente_MismoUUID_UnSoloEnvioAMicrosip(t *testing.T) {
 	store := newConcurrentSafeStorage()
 	writer := &concurrentSafeMicrosipWriter{resultado: validWriterResult()}
 	runner := newSnapshottingTxRunner(pagosRepo.fakePagosRecibidosRepo, imgRepo.fakePagosImagenesRepo)
+	runner.guards = []sync.Locker{&pagosRepo.mu, &imgRepo.mu}
+	pagosRepo.aislamiento = runner
 
 	svc := app.NewService(
 		saldos, newFakePagosRepo(), nil, fixedClock{T: now},
@@ -171,6 +173,8 @@ func TestConcurrente_MismoUUID_MicrosipRechaza_NoDejaFilaNiQuemaElUUID(t *testin
 	rechazo := errors.New("microsip_docto_cc_rechazado")
 	writer := &concurrentSafeMicrosipWriter{rechazo: rechazo, resultado: validWriterResult()}
 	runner := newSnapshottingTxRunner(pagosRepo.fakePagosRecibidosRepo, imgRepo.fakePagosImagenesRepo)
+	runner.guards = []sync.Locker{&pagosRepo.mu, &imgRepo.mu}
+	pagosRepo.aislamiento = runner
 
 	svc := app.NewService(
 		saldos, newFakePagosRepo(), nil, fixedClock{T: now},

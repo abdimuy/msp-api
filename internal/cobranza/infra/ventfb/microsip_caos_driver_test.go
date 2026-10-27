@@ -307,6 +307,20 @@ func (r *caosSaldosRepo) PorCargo(context.Context, int) (*domain.Saldo, error) {
 	return &r.saldo, nil
 }
 
+// caosPagosRepo answers the replay pre-check (FindByID before any write,
+// E-COB-040/041) in memory with "not found" — every chaos pago is new — for
+// the same reason caosSaldosRepo exists: that read happens before the
+// transaction, has nothing to do with what these tests measure, and routing
+// it through the driver would shift every ordinal. Everything else is the
+// real repository over the fault-injecting driver.
+type caosPagosRepo struct {
+	*cobranzaventfb.PagosRecibidosRepo
+}
+
+func (caosPagosRepo) FindByID(context.Context, uuid.UUID) (*domain.PagoRecibido, error) {
+	return nil, domain.ErrPagoNoEncontrado
+}
+
 // caosHarness wires a *sql.DB over the fault-injecting driver into the real
 // TxManager, the real PagosRecibidosRepo, the real PagoWriter and the real
 // cobranza Service. Everything except the saldos read and the driver itself
@@ -336,8 +350,8 @@ func newCaosHarness(t *testing.T, failAt int, failErr error) *caosHarness {
 			nil, // pagos — unused by CrearPagoConImagenes
 			nil, // ventas — unused
 			cobranzaoutbound.ProductionClock{},
-			repo, // PagosRecibidosRepo
-			repo, // PagosImagenesRepo — same struct satisfies both
+			caosPagosRepo{repo}, // PagosRecibidosRepo (pre-check in memory)
+			repo,                // PagosImagenesRepo
 			cobranzamicrosip.NewPagoWriter(pool),
 			nil, // storage — no imagenes on this path
 			nil, // imageProc — idem

@@ -722,9 +722,13 @@ func (s *Store) MarkResolvedByKeys(
 			args = append(args, k)
 		}
 		//nolint:gosec // los marcadores son "?" generados aquí; los valores van por parámetro.
+		// Un conflicto de identidad (código *_id_en_uso) no lo cierra el éxito
+		// de la misma clave: ese éxito es el del OTRO cuerpo, el original, y el
+		// envío que no coincide sigue sin resolver (E-COB-044).
 		q := `UPDATE MSP_FAILED_INTENTS
 		         SET STATUS = ?, RESOLVED_AT = ?
 		       WHERE PATH = ? AND STATUS = ?
+		         AND (ERROR_CODE IS NULL OR ERROR_CODE NOT LIKE '%\_id\_en\_uso' ESCAPE '\')
 		         AND IDEMPOTENCY_KEY IN (` + strings.Join(marcadores, ",") + `)`
 
 		q2 := firebird.GetQuerier(ctx, s.pool.DB)

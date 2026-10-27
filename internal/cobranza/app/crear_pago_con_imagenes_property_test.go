@@ -186,13 +186,15 @@ func TestConcurrent_CrearPagoConImagenes_SameUUID_OnePagoOneImagenSet(t *testing
 		require.NoError(t, err, "concurrent CrearPagoConImagenes must all succeed (idempotency replay)")
 	}
 	// Exactly one pago row exists; exactly one imagen attached (only the
-	// winner's; losers' blobs were cleaned up because the pago already
-	// existed). Total stores happened goroutines times; cleanups happened
-	// goroutines-1 times.
+	// winner's). A loser that sees the pago in the pre-check writes no blob
+	// at all (E-COB-040); one that raced past it stored its own blob (fresh
+	// key, no row) and cleaned it up. So every store but the winner's has a
+	// matching delete, however the goroutines interleave.
 	assert.Equal(t, 1, pagosRepo.count(), "exactly one pago after concurrent same-UUID writes")
 	assert.Equal(t, 1, imgRepo.count(), "winner's single imagen survives")
-	assert.Equal(t, goroutines, store.storeCallCount(), "every goroutine stored its blob")
-	assert.Equal(t, goroutines-1, store.deleteCallCount(), "losers' blobs cleaned up via idempotent replay path")
+	assert.GreaterOrEqual(t, store.storeCallCount(), 1, "the winner stored its blob")
+	assert.Equal(t, store.storeCallCount()-1, store.deleteCallCount(),
+		"every loser's blob is cleaned up; the winner's is not")
 }
 
 // concurrentSafePagosImagenesRepo wraps fakePagosImagenesRepo with a mutex so
@@ -215,6 +217,14 @@ func (r *concurrentSafePagosImagenesRepo) InsertImagen(ctx context.Context, pago
 	}
 	r.n.Add(1)
 	return nil
+}
+
+// ListImagenes takes the mutex: the blob cleanup reads it outside any
+// transaction (E-COB-040), concurrently with other goroutines' inserts.
+func (r *concurrentSafePagosImagenesRepo) ListImagenes(ctx context.Context, pagoID uuid.UUID) ([]*domain.Imagen, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fakePagosImagenesRepo.ListImagenes(ctx, pagoID)
 }
 
 func (r *concurrentSafePagosImagenesRepo) count() int {
@@ -275,6 +285,9 @@ type concurrentSafePagosRecibidosRepo struct {
 	*fakePagosRecibidosRepo
 	mu sync.Mutex
 	n  atomic.Int32
+	// aislamiento, when set, makes FindByID outside a transaction read only
+	// committed state (see snapshottingTxRunner.leerComprometido).
+	aislamiento *snapshottingTxRunner
 }
 
 func newConcurrentSafePagosRecibidosRepo() *concurrentSafePagosRecibidosRepo {
@@ -292,6 +305,9 @@ func (r *concurrentSafePagosRecibidosRepo) Insert(ctx context.Context, p *domain
 }
 
 func (r *concurrentSafePagosRecibidosRepo) FindByID(ctx context.Context, id uuid.UUID) (*domain.PagoRecibido, error) {
+	if r.aislamiento != nil {
+		defer r.aislamiento.leerComprometido(ctx)()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.fakePagosRecibidosRepo.FindByID(ctx, id)

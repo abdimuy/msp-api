@@ -377,6 +377,10 @@ type Store interface {
 	// llegar un 2xx con una clave que ya tenía intento fallido, y el janitor
 	// cuando la fuente confirma que el trabajo aterrizó por otro camino.
 	// keys vacío es un no-op sin ir a la base.
+	//
+	// Excepción: un intento cuyo ERROR_CODE termina en "_id_en_uso" (la clave
+	// la usa OTRO cuerpo: pago_id_en_uso, venta_id_en_uso) no se cierra por
+	// este camino; el éxito de esa clave es el del cuerpo original. E-COB-044.
 	MarkResolvedByKeys(ctx context.Context, path string, keys []string, now time.Time) (int64, error)
 }
 
@@ -1543,10 +1547,12 @@ func parseProblemJSON(body []byte) (string, string) {
 // mistaken for a code, hence the exact-prefix requirement rather than a
 // substring search.
 //
-// When several entries carry the prefix the FIRST one wins. mapAppError only
-// ever attaches a single detail, so more than one can only come from a writer
-// that does not exist yet; taking the first keeps the result deterministic
-// instead of depending on map/slice ordering elsewhere.
+// When several entries carry the prefix the FIRST one wins. mapAppError puts
+// "code=" first and, since E-COB-042, may add a SECOND entry with another
+// prefix ("motivo=venta_saldada") that this scan skips; more than one "code="
+// could only come from a writer that does not exist yet, and taking the first
+// keeps the result deterministic instead of depending on map/slice ordering
+// elsewhere.
 //
 // The candidate must also look like a code — printable ASCII, no spaces.
 // The 500 branch of every mapAppError passes a raw err.Error() as the detail
