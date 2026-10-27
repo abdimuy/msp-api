@@ -138,6 +138,33 @@ type casoCompromisoJSON struct {
 	Visitas  []visitaJSON           `json:"visitas"`
 	Pagos    []pagoJSON             `json:"pagos"`
 	Esperado []compromisoEsperadoJS `json:"esperado"`
+	// Tareas de oficina (plan P3 Tarea 3, spec §6.3, E-VIS-091). Opcionales,
+	// pero van juntas: un caso con "tareas" trae "esperado_tareas" y viceversa.
+	Tareas         []tareaJSON         `json:"tareas,omitempty"`
+	EsperadoTareas []tareaEsperadaJSON `json:"esperado_tareas,omitempty"`
+}
+
+type tareaJSON struct {
+	ID          *string `json:"id"`
+	VentaID     *int    `json:"venta_id"`
+	Fecha       *string `json:"fecha"`
+	Hora        *string `json:"hora"`
+	CreatedAt   *string `json:"created_at"`
+	CanceladaAt *string `json:"cancelada_at"`
+}
+
+type tareaEsperadaJSON struct {
+	ID          *string          `json:"id"`
+	Estado      *string          `json:"estado"`
+	AtendidaPor *atendidaPorJSON `json:"atendida_por"`
+}
+
+type atendidaPorJSON struct {
+	Tipo     *string `json:"tipo"`
+	ID       *string `json:"id"`
+	Por      *int    `json:"por"`
+	Instante *string `json:"instante"`
+	Fecha    *string `json:"fecha"`
 }
 
 type cuentaJSON struct {
@@ -153,6 +180,9 @@ type visitaJSON struct {
 	Instante   *string      `json:"instante"`
 	Promesa    *promesaJSON `json:"promesa"`
 	Cita       *citaJSON    `json:"cita"`
+	// CobradorID: obligatorio (puede ser null) en los casos con tareas, que
+	// lo informan en atendida_por.por; ausente en los demás.
+	CobradorID *int `json:"cobrador_id,omitempty"`
 }
 
 type promesaJSON struct {
@@ -167,6 +197,10 @@ type citaJSON struct {
 }
 
 type pagoJSON struct {
+	// ID es opcional en el formato; obligatorio en los casos con tareas, que
+	// lo citan en atendida_por.
+	ID             *string `json:"id,omitempty"`
+	CobradorID     *int    `json:"cobrador_id,omitempty"`
 	VentaID        *int    `json:"venta_id"`
 	Instante       *string `json:"instante"`
 	Fecha          *string `json:"fecha"`
@@ -205,6 +239,28 @@ func clavesExactas(raw json.RawMessage, donde string, claves ...string) error {
 	return nil
 }
 
+// clavesConOpcionales es clavesExactas con un grupo de claves opcionales que
+// van todas o ninguna.
+func clavesConOpcionales(raw json.RawMessage, donde string, opcionales []string, claves ...string) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fmt.Errorf("%s: no es un objeto: %w", donde, err)
+	}
+	presentes := 0
+	for _, o := range opcionales {
+		if _, ok := m[o]; ok {
+			presentes++
+		}
+	}
+	switch presentes {
+	case 0:
+		return clavesExactas(raw, donde, claves...)
+	case len(opcionales):
+		return clavesExactas(raw, donde, append(append([]string{}, claves...), opcionales...)...)
+	}
+	return fmt.Errorf("%s: las claves %v van todas juntas o ninguna", donde, opcionales)
+}
+
 func listaCruda(raw json.RawMessage, donde string) ([]json.RawMessage, error) {
 	var l []json.RawMessage
 	if err := json.Unmarshal(raw, &l); err != nil {
@@ -221,7 +277,8 @@ func verificarClaves(b []byte) error {
 	if err := json.Unmarshal(b, &top); err != nil {
 		return err
 	}
-	if err := clavesExactas(b, "caso", "nombre", "hoy", "ahora", "zona", "cuentas", "visitas", "pagos", "esperado"); err != nil {
+	if err := clavesConOpcionales(b, "caso", []string{"tareas", "esperado_tareas"},
+		"nombre", "hoy", "ahora", "zona", "cuentas", "visitas", "pagos", "esperado"); err != nil {
 		return err
 	}
 	revisar := func(campo string, cada func(json.RawMessage, string) error) error {
@@ -241,8 +298,13 @@ func verificarClaves(b []byte) error {
 	}); err != nil {
 		return err
 	}
+	_, conTareas := top["tareas"]
+	clavesVisita := []string{"id", "cliente_id", "venta_id", "tipo_visita", "instante", "promesa", "cita"}
+	if conTareas {
+		clavesVisita = append(clavesVisita, "cobrador_id")
+	}
 	if err := revisar("visitas", func(e json.RawMessage, d string) error {
-		if err := clavesExactas(e, d, "id", "cliente_id", "venta_id", "tipo_visita", "instante", "promesa", "cita"); err != nil {
+		if err := clavesExactas(e, d, clavesVisita...); err != nil {
 			return err
 		}
 		var v map[string]json.RawMessage
@@ -262,12 +324,36 @@ func verificarClaves(b []byte) error {
 		return err
 	}
 	if err := revisar("pagos", func(e json.RawMessage, d string) error {
-		return clavesExactas(e, d, "venta_id", "instante", "fecha", "rechazado", "local_pendiente")
+		if conTareas {
+			return clavesExactas(e, d, "id", "cobrador_id", "venta_id", "instante", "fecha", "rechazado", "local_pendiente")
+		}
+		return clavesConOpcionales(e, d, []string{"id"}, "venta_id", "instante", "fecha", "rechazado", "local_pendiente")
 	}); err != nil {
 		return err
 	}
-	return revisar("esperado", func(e json.RawMessage, d string) error {
+	if err := revisar("esperado", func(e json.RawMessage, d string) error {
 		return clavesExactas(e, d, "venta_id", "visita_id", "tipo", "estado", "dia", "hora", "monto_centavos", "columna")
+	}); err != nil {
+		return err
+	}
+	if !conTareas {
+		return nil
+	}
+	if err := revisar("tareas", func(e json.RawMessage, d string) error {
+		return clavesExactas(e, d, "id", "venta_id", "fecha", "hora", "created_at", "cancelada_at")
+	}); err != nil {
+		return err
+	}
+	return revisar("esperado_tareas", func(e json.RawMessage, d string) error {
+		if err := clavesExactas(e, d, "id", "estado", "atendida_por"); err != nil {
+			return err
+		}
+		var v map[string]json.RawMessage
+		_ = json.Unmarshal(e, &v)
+		if esNull(v["atendida_por"]) {
+			return nil
+		}
+		return clavesExactas(v["atendida_por"], d+".atendida_por", "tipo", "id", "por", "instante", "fecha")
 	})
 }
 
@@ -280,6 +366,15 @@ type casoCompromiso struct {
 	visitas  []domain.VisitaCompromiso
 	pagos    []domain.PagoCompromiso
 	esperado map[int]esperadoCompromiso
+	// Tareas (E-VIS-091): cada tarea con la cuenta de su venta y su estado
+	// esperado. nil si el caso no trae tareas.
+	tareas []tareaDeCaso
+}
+
+type tareaDeCaso struct {
+	tarea    domain.TareaCompromiso
+	cuenta   domain.CuentaCompromiso
+	esperado domain.EstadoDeTarea
 }
 
 type esperadoCompromiso struct {
@@ -339,6 +434,7 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 		return c, fmt.Errorf("hoy %s no es el día de ahora %s en %s (%s)", c.hoy, j.Ahora, j.Zona, got)
 	}
 	ventas := map[int]bool{}
+	clienteDe := map[int]int{}
 	for i, cu := range j.Cuentas {
 		d := fmt.Sprintf("cuentas[%d]", i)
 		venta, err := requerido(cu.VentaID, d+".venta_id")
@@ -353,6 +449,7 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 			return c, fmt.Errorf("%s: venta %d repetida", d, venta)
 		}
 		ventas[venta] = true
+		clienteDe[venta] = cliente
 		c.cuentas = append(c.cuentas, domain.CuentaCompromiso{VentaID: venta, ClienteID: cliente})
 	}
 	ids := map[string]bool{}
@@ -370,6 +467,7 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 			return c, err
 		}
 		vc.VentaID = v.VentaID
+		vc.CobradorID = v.CobradorID
 		if vc.TipoVisita, err = requerido(v.TipoVisita, d+".tipo_visita"); err != nil {
 			return c, err
 		}
@@ -401,9 +499,20 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 		}
 		c.visitas = append(c.visitas, vc)
 	}
+	idsPago := map[string]bool{}
 	for i, p := range j.Pagos {
 		d := fmt.Sprintf("pagos[%d]", i)
 		var pc domain.PagoCompromiso
+		if p.ID != nil {
+			if *p.ID == "" || idsPago[*p.ID] {
+				return c, fmt.Errorf("%s: id vacío o repetido: %q", d, *p.ID)
+			}
+			idsPago[*p.ID] = true
+			pc.ID = *p.ID
+			pc.CobradorID = p.CobradorID
+		} else if len(j.Tareas) > 0 {
+			return c, fmt.Errorf("%s: un caso con tareas lleva id en cada pago", d)
+		}
 		if pc.VentaID, err = requerido(p.VentaID, d+".venta_id"); err != nil {
 			return c, err
 		}
@@ -492,7 +601,171 @@ func parsearCasoCompromiso(b []byte) (casoCompromiso, error) {
 		ec.columna = domain.ColumnaSugerida(col)
 		c.esperado[ec.vigente.VentaID] = ec
 	}
+	if c.tareas, err = parsearTareasDeCaso(j, clienteDe, ids, idsPago, ahora, loc); err != nil {
+		return c, err
+	}
 	return c, nil
+}
+
+// parsearTareasDeCaso convierte "tareas" y "esperado_tareas" (E-VIS-091).
+// visitasIDs y pagosIDs son los ids del caso: atendida_por solo puede citar
+// uno de ellos, del tipo que dice.
+//
+//nolint:gocognit,cyclop,funlen // conversión campo a campo, cada error con su ruta.
+func parsearTareasDeCaso(
+	j casoCompromisoJSON,
+	clienteDe map[int]int,
+	visitasIDs, pagosIDs map[string]bool,
+	ahora time.Time,
+	loc *time.Location,
+) ([]tareaDeCaso, error) {
+	if len(j.Tareas) == 0 && len(j.EsperadoTareas) == 0 {
+		return nil, nil
+	}
+	if len(j.Tareas) == 0 || len(j.EsperadoTareas) != len(j.Tareas) {
+		return nil, fmt.Errorf("tareas %d y esperado_tareas %d: una entrada esperada por tarea", len(j.Tareas), len(j.EsperadoTareas))
+	}
+	var out []tareaDeCaso
+	porID := map[string]int{}
+	for i, tj := range j.Tareas {
+		d := fmt.Sprintf("tareas[%d]", i)
+		var tc tareaDeCaso
+		id, err := requerido(tj.ID, d+".id")
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := porID[id]; dup {
+			return nil, fmt.Errorf("%s: id %s repetido", d, id)
+		}
+		tc.tarea.ID = id
+		if tc.tarea.VentaID, err = requerido(tj.VentaID, d+".venta_id"); err != nil {
+			return nil, err
+		}
+		cliente, ok := clienteDe[tc.tarea.VentaID]
+		if !ok {
+			return nil, fmt.Errorf("%s: venta %d no está en cuentas", d, tc.tarea.VentaID)
+		}
+		tc.cuenta = domain.CuentaCompromiso{VentaID: tc.tarea.VentaID, ClienteID: cliente}
+		f, err := requerido(tj.Fecha, d+".fecha")
+		if err != nil {
+			return nil, err
+		}
+		if tc.tarea.Fecha, err = domain.ParseFechaCivil(f); err != nil {
+			return nil, fmt.Errorf("%s.fecha: %w", d, err)
+		}
+		if tj.Hora != nil {
+			h, err := domain.ParseHoraCivil(*tj.Hora)
+			if err != nil {
+				return nil, fmt.Errorf("%s.hora: %w", d, err)
+			}
+			tc.tarea.Hora = &h
+		}
+		s, err := requerido(tj.CreatedAt, d+".created_at")
+		if err != nil {
+			return nil, err
+		}
+		if tc.tarea.CreatedAt, err = instanteUTC(s, d+".created_at"); err != nil {
+			return nil, err
+		}
+		if tc.tarea.CreatedAt.After(ahora) {
+			return nil, fmt.Errorf("%s: created_at posterior a ahora", d)
+		}
+		if tj.CanceladaAt != nil {
+			ca, err := instanteUTC(*tj.CanceladaAt, d+".cancelada_at")
+			if err != nil {
+				return nil, err
+			}
+			if ca.Before(tc.tarea.CreatedAt) || ca.After(ahora) {
+				return nil, fmt.Errorf("%s: cancelada_at fuera de [created_at, ahora]", d)
+			}
+			tc.tarea.CanceladaAt = &ca
+		}
+		porID[id] = i
+		out = append(out, tc)
+	}
+	vistos := map[string]bool{}
+	for i, ej := range j.EsperadoTareas {
+		d := fmt.Sprintf("esperado_tareas[%d]", i)
+		id, err := requerido(ej.ID, d+".id")
+		if err != nil {
+			return nil, err
+		}
+		k, ok := porID[id]
+		if !ok || vistos[id] {
+			return nil, fmt.Errorf("%s: id %s no es una tarea del caso o está repetido", d, id)
+		}
+		vistos[id] = true
+		estado, err := requerido(ej.Estado, d+".estado")
+		if err != nil {
+			return nil, err
+		}
+		if !estadoTareaConocido(estado) {
+			return nil, fmt.Errorf("%s.estado: %q", d, estado)
+		}
+		e := domain.EstadoDeTarea{Estado: domain.EstadoTarea(estado)}
+		if (estado == string(domain.EstadoTareaAtendida)) != (ej.AtendidaPor != nil) {
+			return nil, fmt.Errorf("%s: atendida_por va solo y siempre con estado atendida", d)
+		}
+		if a := ej.AtendidaPor; a != nil {
+			if e.Atendida, err = parsearAtendidaPor(a, d+".atendida_por", visitasIDs, pagosIDs, loc); err != nil {
+				return nil, err
+			}
+		}
+		out[k].esperado = e
+	}
+	return out, nil
+}
+
+func parsearAtendidaPor(a *atendidaPorJSON, d string, visitasIDs, pagosIDs map[string]bool, loc *time.Location) (*domain.AtendidaPor, error) {
+	var ap domain.AtendidaPor
+	tipo, err := requerido(a.Tipo, d+".tipo")
+	if err != nil {
+		return nil, err
+	}
+	if ap.ID, err = requerido(a.ID, d+".id"); err != nil {
+		return nil, err
+	}
+	switch domain.TipoAtencion(tipo) {
+	case domain.AtencionVisita:
+		if !visitasIDs[ap.ID] || a.Instante == nil {
+			return nil, fmt.Errorf("%s: visita %s inexistente o sin instante", d, ap.ID)
+		}
+	case domain.AtencionPago:
+		if !pagosIDs[ap.ID] {
+			return nil, fmt.Errorf("%s: pago %s inexistente", d, ap.ID)
+		}
+	default:
+		return nil, fmt.Errorf("%s.tipo: %q", d, tipo)
+	}
+	ap.Tipo = domain.TipoAtencion(tipo)
+	ap.Por = a.Por
+	if a.Instante != nil {
+		t, err := instanteUTC(*a.Instante, d+".instante")
+		if err != nil {
+			return nil, err
+		}
+		ap.Instante = &t
+	}
+	f, err := requerido(a.Fecha, d+".fecha")
+	if err != nil {
+		return nil, err
+	}
+	if ap.Fecha, err = domain.ParseFechaCivil(f); err != nil {
+		return nil, fmt.Errorf("%s.fecha: %w", d, err)
+	}
+	if ap.Instante != nil && domain.FechaCivilDe(*ap.Instante, loc) != ap.Fecha {
+		return nil, fmt.Errorf("%s: fecha %s no es el día civil de su instante", d, f)
+	}
+	return &ap, nil
+}
+
+func estadoTareaConocido(s string) bool {
+	for _, e := range domain.EstadosTarea() {
+		if string(e) == s {
+			return true
+		}
+	}
+	return false
 }
 
 func estadoConocido(s string) bool {
@@ -613,5 +886,112 @@ func TestCasosCompromisos_CasosObligatoriosDelReviewFocus(t *testing.T) {
 	casos := casosCompromisos(t)
 	for _, obligatorio := range []string{"021-empate-mismo-segundo.json", "022-visita-2330-local.json"} {
 		assert.Contains(t, casos, obligatorio)
+	}
+}
+
+// ─── Tareas de oficina (plan P3 Tarea 3, spec §6.3, E-VIS-091) ──────────────
+
+// El estado de cada tarea de los casos contra DerivarEstadoTarea.
+func TestCasosCompromisos_CadaTareaContraLaDerivacion_EVIS091(t *testing.T) {
+	t.Parallel()
+	conTareas := 0
+	for archivo, c := range cargarCasosCompromisos(t) {
+		if len(c.tareas) > 0 {
+			conTareas++
+		}
+		for _, tc := range c.tareas {
+			got := domain.DerivarEstadoTarea(tc.tarea, c.visitas, c.pagos, tc.cuenta, c.hoy, c.loc)
+			assert.Equal(t, tc.esperado, got, "%s: %s (tarea %s)", archivo, c.nombre, tc.tarea.ID)
+		}
+	}
+	assert.GreaterOrEqual(t, conTareas, 15, "el juego exige al menos 15 casos con tareas")
+}
+
+func TestCasosCompromisos_CoberturaMinimaDeTareas_EVIS091(t *testing.T) {
+	t.Parallel()
+	estados := map[domain.EstadoTarea]bool{}
+	atenciones := map[domain.TipoAtencion]bool{}
+	sinHora := false
+	for _, c := range cargarCasosCompromisos(t) {
+		for _, tc := range c.tareas {
+			estados[tc.esperado.Estado] = true
+			if a := tc.esperado.Atendida; a != nil {
+				atenciones[a.Tipo] = true
+				sinHora = sinHora || a.Instante == nil
+			}
+		}
+	}
+	for _, e := range domain.EstadosTarea() {
+		assert.True(t, estados[e], "falta un caso de tarea con estado %s", e)
+	}
+	assert.True(t, atenciones[domain.AtencionPago] && atenciones[domain.AtencionVisita], "atendida por pago y por visita")
+	assert.True(t, sinHora, "atendida por un pago de oficina sin hora (DA-7)")
+	casos := casosCompromisos(t)
+	for _, canonico := range []string{
+		"062-tarea-cancelada-gana-a-atendida.json",
+		"072-tarea-visita-anterior-o-en-el-instante-no-atiende.json",
+		"075-tarea-pago-sin-hora-asignada-2330-local.json",
+		"076-tarea-pago-sin-hora-y-visita-del-mismo-dia.json",
+	} {
+		assert.Contains(t, casos, canonico)
+	}
+}
+
+// Control positivo del parser de tareas: cada forma rota se rechaza.
+func TestCasosCompromisos_ParserEstrictoDeTareas_EVIS091(t *testing.T) {
+	t.Parallel()
+	const archivo = "058-tarea-atendida-por-pago-posterior.json"
+	b, err := os.ReadFile(filepath.Join(dirCasosCompromisos, archivo))
+	require.NoError(t, err)
+	c, err := parsearCasoCompromiso(b)
+	require.NoError(t, err, "control positivo: el caso real se acepta")
+	require.Len(t, c.tareas, 1)
+	malos := map[string]func(string) string{
+		"tareas sin esperado_tareas": func(s string) string {
+			i := strings.Index(s, `,
+  "esperado_tareas"`)
+			return s[:i] + "\n}\n"
+		},
+		"clave de menos en tarea": func(s string) string { return strings.Replace(s, `"hora": "10:30",`, ``, 1) },
+		"clave de más en tarea": func(s string) string {
+			return strings.Replace(s, `"hora": "10:30",`, `"hora": "10:30", "nota": null,`, 1)
+		},
+		"pago sin id": func(s string) string {
+			return strings.Replace(s, `"id": "00000000-0000-5000-8000-000000000001",`, ``, 1)
+		},
+		"estado inventado": func(s string) string { return strings.Replace(s, `"estado": "atendida"`, `"estado": "vencida"`, 1) },
+		"atendida_por con estado no atendida": func(s string) string {
+			return strings.Replace(s, `"estado": "atendida"`, `"estado": "pendiente"`, 1)
+		},
+		"atendida_por a un pago que no existe": func(s string) string {
+			return strings.Replace(s, `"id": "00000000-0000-5000-8000-000000000001",
+        "por"`, `"id": "00000000-0000-5000-8000-000000000009",
+        "por"`, 1)
+		},
+		"pago sin cobrador_id":       func(s string) string { return strings.Replace(s, `"cobrador_id": 7,`, ``, 1) },
+		"atendida_por sin por":       func(s string) string { return strings.Replace(s, `"por": 7,`, ``, 1) },
+		"tipo de atención inventado": func(s string) string { return strings.Replace(s, `"tipo": "pago"`, `"tipo": "llamada"`, 1) },
+		"venta de la tarea fuera de cuentas": func(s string) string {
+			return strings.Replace(s, `"venta_id": 100,
+      "fecha": "2026-10-20"`, `"venta_id": 101,
+      "fecha": "2026-10-20"`, 1)
+		},
+		"created_at sin Z": func(s string) string {
+			return strings.Replace(s, `"created_at": "2026-10-14T16:00:00Z"`, `"created_at": "2026-10-14T10:00:00-06:00"`, 1)
+		},
+		"created_at después de ahora": func(s string) string {
+			return strings.Replace(s, `"created_at": "2026-10-14T16:00:00Z"`, `"created_at": "2026-10-20T16:00:00Z"`, 1)
+		},
+		"fecha de atendida_por no es la de su instante": func(s string) string {
+			return strings.Replace(s, `"instante": "2026-10-15T17:00:00Z",
+        "fecha": "2026-10-15"`, `"instante": "2026-10-15T17:00:00Z",
+        "fecha": "2026-10-16"`, 1)
+		},
+	}
+	for nombre, romper := range malos {
+		s := romper(string(b))
+		require.NotEqual(t, string(b), s, "la mutación %q debe aplicar", nombre)
+		_, err := parsearCasoCompromiso([]byte(s))
+		require.Error(t, err, nombre)
 	}
 }

@@ -44,34 +44,51 @@ import (
 const ReintentosReestampaMax = 5
 
 // registroEstampas collects the UPDATED_AT stamps written by one attempt of a
-// transaction, and the visitas they belong to. One per attempt: a retried
-// closure starts with a new one.
+// transaction, and the rows they belong to: visitas (MSP_VISITAS) and tareas
+// (MSP_TAREAS_VISITA, plan P3 Tarea 4, E-VIS-094). One per attempt: a retried
+// closure starts with a new one. The oldest stamp of either table is the one
+// checked: one transaction, one rule.
 type registroEstampas struct {
-	mu     sync.Mutex
-	minimo time.Time
-	hay    bool
-	ids    []string
+	mu        sync.Mutex
+	minimo    time.Time
+	hay       bool
+	ids       []string
+	idsTareas []string
 }
 
 func (r *registroEstampas) anotar(t time.Time, id string) {
+	r.anotarEn(&r.ids, t, id)
+}
+
+func (r *registroEstampas) anotarTarea(t time.Time, id string) {
+	r.anotarEn(&r.idsTareas, t, id)
+}
+
+func (r *registroEstampas) anotarEn(lista *[]string, t time.Time, id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.hay || t.Before(r.minimo) {
 		r.minimo = t
 	}
 	r.hay = true
-	for _, x := range r.ids {
+	for _, x := range *lista {
 		if x == id {
 			return
 		}
 	}
-	r.ids = append(r.ids, id)
+	*lista = append(*lista, id)
 }
 
 func (r *registroEstampas) leer() (time.Time, []string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.minimo, append([]string(nil), r.ids...), r.hay
+}
+
+func (r *registroEstampas) leerTareas() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.idsTareas...)
 }
 
 type registroKey struct{}
@@ -207,14 +224,44 @@ func (r *Repo) reestamparSiTardo(ctx context.Context, reg *registroEstampas) {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	if r.intentarReestampa(ctx, ids, t1, 0) {
-		return
+	if len(ids) > 0 && !r.intentarReestampa(ctx, ids, t1, 0) {
+		r.segundoPlano.Add(1)
+		go func() {
+			defer r.segundoPlano.Done()
+			r.reintentarReestampa(ctx, ids, t1)
+		}()
 	}
-	r.segundoPlano.Add(1)
-	go func() {
-		defer r.segundoPlano.Done()
-		r.reintentarReestampa(ctx, ids, t1)
-	}()
+	// The tareas of the same transaction (E-VIS-094): one attempt, logged
+	// like the visitas'. A failure is left to the inventory of the tareas
+	// download (digest/ids/by-ids), as the visitas' abandoned retries are.
+	if tareas := reg.leerTareas(); len(tareas) > 0 {
+		if err := r.reestamparTareas(ctx, tareas); err != nil {
+			r.logger().ErrorContext(ctx, "visitas.escritura.reestampa_tareas_fallida",
+				"evidencia", "E-VIS-094", "tarea_ids", tareas,
+				"fallos_total", r.fallosReestampa.Add(1), "error", err)
+		} else {
+			r.logger().InfoContext(ctx, "visitas.escritura.tareas_reestampadas",
+				"evidencia", "E-VIS-094", "tarea_ids", tareas,
+				"retraso_commit", transcurridoPared(r.clock.Now(), t1).String())
+		}
+	}
+}
+
+// reestamparTareas is reestampar for MSP_TAREAS_VISITA: UPDATED_AT forward
+// only, in a new guarded transaction whose own stamp is checked before its
+// COMMIT (and not restamped again).
+func (r *Repo) reestamparTareas(ctx context.Context, ids []string) error {
+	return r.escrituraSegura(ctx, false, func(ctx context.Context) error {
+		return r.enTxConEstampaTareas(ctx, ids, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
+			stamp := firebird.ToWallClock(ahora)
+			for _, id := range ids {
+				if _, err := q.ExecContext(ctx, reestamparTareasSQL, stamp, id, stamp); err != nil {
+					return firebird.MapError(err)
+				}
+			}
+			return nil
+		})
+	})
 }
 
 // intentarReestampa runs one restamp and logs its outcome; true when it
@@ -294,10 +341,24 @@ func anotarEstampa(ctx context.Context, ahora time.Time, ids []string) {
 	}
 }
 
+// anotarEstampaTareas is anotarEstampa for rows of MSP_TAREAS_VISITA.
+func anotarEstampaTareas(ctx context.Context, ahora time.Time, ids []string) {
+	if reg := registroDe(ctx); reg != nil {
+		for _, id := range ids {
+			reg.anotarTarea(ahora, id)
+		}
+	}
+}
+
 // reestamparSQL moves UPDATED_AT forward only: a row already stamped later
 // (another write committed after this one) keeps its newer stamp.
 const reestamparSQL = `
 UPDATE MSP_VISITAS SET UPDATED_AT = ?
+WHERE ID = ? AND UPDATED_AT < ?`
+
+// reestamparTareasSQL is reestamparSQL for MSP_TAREAS_VISITA.
+const reestamparTareasSQL = `
+UPDATE MSP_TAREAS_VISITA SET UPDATED_AT = ?
 WHERE ID = ? AND UPDATED_AT < ?`
 
 func (r *Repo) logger() *slog.Logger {

@@ -91,15 +91,24 @@ type VisitaCompromiso struct {
 	Instante   time.Time // UTC
 	Promesa    *Promesa
 	Cita       *Cita
+	// CobradorID es el cobrador que capturó la visita, o nil. Solo lo usa
+	// DerivarEstadoTarea para informar quién atendió (E-VIS-091).
+	CobradorID *int
 }
 
 // PagoCompromiso es lo que la derivación necesita de un pago (o condonación, o
 // captura local pendiente en el teléfono).
 type PagoCompromiso struct {
-	VentaID   int
-	Instante  *time.Time // nil = pago de oficina sin hora (DA-7)
-	Fecha     FechaCivil // fecha civil del pago (siempre)
-	Rechazado bool
+	// ID identifica el pago al informar quién atendió una tarea
+	// (DerivarEstadoTarea, E-VIS-091). DerivarCompromisos no lo usa.
+	ID string
+	// CobradorID es el cobrador del pago, o nil (pago de oficina). Solo lo
+	// usa DerivarEstadoTarea (E-VIS-091).
+	CobradorID *int
+	VentaID    int
+	Instante   *time.Time // nil = pago de oficina sin hora (DA-7)
+	Fecha      FechaCivil // fecha civil del pago (siempre)
+	Rechazado  bool
 }
 
 // CompromisoVigente es la entrada derivada de una venta.

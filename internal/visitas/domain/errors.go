@@ -224,6 +224,108 @@ var (
 		"esta visita ya tiene otro compromiso registrado",
 	)
 
+	// ─── Tarea de oficina (spec §6.1, §6.2; plan P3 Tarea 3) ────────────────.
+
+	// ErrTareaIDRequerido: el UUID de la tarea es cero. Lo genera el
+	// escritorio al abrir el formulario y es la llave de idempotencia.
+	ErrTareaIDRequerido = apperror.NewValidation(
+		"tarea_id_requerido",
+		"el id de la tarea es obligatorio",
+	)
+
+	// ErrTareaVentaInvalida: venta_id <= 0 o fuera de INTEGER (int32).
+	ErrTareaVentaInvalida = apperror.NewValidation(
+		"tarea_venta_invalida",
+		"la venta de la tarea no es válida",
+	)
+
+	// ErrTareaClienteInvalido: cliente_id <= 0 o fuera de int32.
+	ErrTareaClienteInvalido = apperror.NewValidation(
+		"tarea_cliente_invalido",
+		"el cliente de la tarea no es válido",
+	)
+
+	// ErrTareaZonaInvalida: zona_cliente_id <= 0 o fuera de int32.
+	ErrTareaZonaInvalida = apperror.NewValidation(
+		"tarea_zona_invalida",
+		"la zona de la tarea no es válida",
+	)
+
+	// ErrTareaUsuarioRequerido: el usuario que asigna es cero.
+	ErrTareaUsuarioRequerido = apperror.NewValidation(
+		"tarea_usuario_requerido",
+		"el usuario que asigna la tarea es obligatorio",
+	)
+
+	// ErrTareaFechaInvalida: la fecha no es "YYYY-MM-DD" con un día que existe.
+	ErrTareaFechaInvalida = apperror.NewValidation(
+		"tarea_fecha_invalida",
+		"la fecha de la tarea no es válida",
+	)
+
+	// ErrTareaFechaPasada: la fecha es anterior a hoy (civil). La oficina
+	// está en línea y corrige en el acto (spec §6.2).
+	ErrTareaFechaPasada = apperror.NewValidation(
+		"tarea_fecha_pasada",
+		"la fecha de la tarea ya pasó",
+	)
+
+	// ErrTareaHoraInvalida: la hora no es "HH:MM" en 00:00–23:59.
+	ErrTareaHoraInvalida = apperror.NewValidation(
+		"tarea_hora_invalida",
+		"la hora de la tarea no es válida",
+	)
+
+	// ErrTareaNotaDemasiadoLarga: la nota pasa de 500 caracteres
+	// (MSP_TAREAS_VISITA.NOTA es VARCHAR(500) UTF8).
+	ErrTareaNotaDemasiadoLarga = apperror.NewValidation(
+		"tarea_nota_demasiado_larga",
+		"la nota no puede pasar de 500 caracteres",
+	)
+
+	// ErrTareaReemplazaASiMisma: reemplaza_a es el mismo id de la tarea.
+	ErrTareaReemplazaASiMisma = apperror.NewValidation(
+		"tarea_reemplaza_a_si_misma",
+		"la tarea no puede reemplazarse a sí misma",
+	)
+
+	// ErrTareaContenidoDistinto: el mismo id ya existe con otro contenido
+	// (Tarea.MismoContenido). 422: el escritorio no reintenta.
+	ErrTareaContenidoDistinto = apperror.NewValidation(
+		"tarea_contenido_distinto",
+		"esta tarea ya existe con otros datos",
+	)
+
+	// ErrTareaYaExisteSinComparar: el INSERT chocó con la llave primaria pero
+	// la tarea guardada no se pudo leer para compararla (E-VIS-107). 409: el
+	// escritorio reintenta con el mismo id y cae en la regla de reenvío (201
+	// si es el mismo contenido, tarea_contenido_distinto si no). Nunca sale el
+	// sentinel interno del repositorio.
+	ErrTareaYaExisteSinComparar = apperror.NewConflict(
+		"tarea_already_exists",
+		"la tarea ya existe",
+	)
+
+	// ErrTareaReemplazaInexistente: reemplaza_a no es una tarea guardada. Lo
+	// produce la capa de aplicación, que es la que puede buscarla.
+	ErrTareaReemplazaInexistente = apperror.NewValidation(
+		"tarea_reemplaza_inexistente",
+		"la tarea que se reemplaza no existe",
+	)
+
+	// ErrTareaVentaNoEncontrada: la venta no existe en Microsip. Lo produce la
+	// capa de aplicación.
+	ErrTareaVentaNoEncontrada = apperror.NewValidation(
+		"tarea_venta_no_encontrada",
+		"la venta no existe",
+	)
+
+	// ErrTareaNoEncontrada: cancelar una tarea que no existe (404).
+	ErrTareaNoEncontrada = apperror.NewNotFound(
+		"tarea_no_encontrada",
+		"la tarea no existe",
+	)
+
 	// ─── Imagen (hija de Visita) ───────────────────────────────────────────.
 
 	// ErrImagenIDRequerido is returned when the imagen UUID is the zero value.

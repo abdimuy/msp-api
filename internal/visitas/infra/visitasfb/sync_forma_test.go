@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -109,6 +110,39 @@ func TestPredicado_LoUsanLosTresCanales(t *testing.T) {
 	assert.Equal(t, []string{"X"}, faltaElPredicado(map[string]string{"X": `q := "SELECT ID FROM MSP_VISITAS v WHERE v.ZONA_CLIENTE_ID = ?"`}, []string{"X"}))
 }
 
+// canalesDeTareas son las cuatro funciones que entregan la bajada de tareas
+// (plan P3 Tarea 4, I4).
+var canalesDeTareas = []string{"SyncTareasPorZona", "DigestTareasZona", "IDsTareasZona", "ByIDsTareasZona"}
+
+// TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093 (I4 para tareas): los
+// cuatro canales arman su WHERE con whereBajadaTareas; whereBajadaTareas usa
+// predicadoTareasZona y agrega la marca; fuera de él, solo ListarPorZona (el
+// listado del escritorio, sin marca) llama al predicado. Que
+// `ZONA_CLIENTE_ID = ?` solo esté en predicado.go ya lo exige
+// TestPredicado_LoUsanLosTresCanales para todo el paquete.
+func TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093(t *testing.T) {
+	t.Parallel()
+	cuerpos := cuerposDeFunciones(t, fuentesDelPaquete(t))
+	var faltan []string
+	for _, c := range canalesDeTareas {
+		require.Contains(t, cuerpos, c, "el canal %s existe", c)
+		if !strings.Contains(cuerpos[c], "whereBajadaTareas(") {
+			faltan = append(faltan, c)
+		}
+	}
+	assert.Empty(t, faltan, "todo canal de tareas arma su WHERE con whereBajadaTareas")
+
+	w := cuerpos["whereBajadaTareas"]
+	assert.Contains(t, w, "predicadoTareasZona(", "whereBajadaTareas usa el predicado de tareas")
+	assert.Contains(t, w, ".UPDATED_AT <= ?", "whereBajadaTareas agrega la marca segura")
+	for nombre, cuerpo := range cuerpos {
+		if nombre == "whereBajadaTareas" || nombre == "ListarPorZona" {
+			continue
+		}
+		assert.NotContains(t, cuerpo, "predicadoTareasZona(", "%s no arma el predicado de tareas por su cuenta", nombre)
+	}
+}
+
 // reJoinNoLeft encuentra un JOIN que no es LEFT JOIN (INNER, CROSS, a secas…).
 var reJoinNoLeft = regexp.MustCompile(`(?i)(^|[^A-Z_])((INNER|CROSS|RIGHT|FULL|NATURAL)\s+(OUTER\s+)?JOIN|JOIN)\b`)
 
@@ -130,13 +164,14 @@ func joinsQueNoSonLeft(sql string) []string {
 func TestPredicado_SinInnerJoin(t *testing.T) {
 	t.Parallel()
 	fuentes := fuentesDelPaquete(t)
-	for _, archivo := range []string{"sync_repo.go", "agenda_repo.go"} {
+	for _, archivo := range []string{"sync_repo.go", "agenda_repo.go", "tareas_repo.go"} {
 		src, ok := fuentes[archivo]
 		require.True(t, ok, "%s existe", archivo)
 		assert.Empty(t, joinsQueNoSonLeft(string(src)), archivo)
 	}
 	assert.Empty(t, joinsQueNoSonLeft(selectVisitaZonaCols), "selectVisitaZonaCols")
 	assert.Empty(t, joinsQueNoSonLeft(whereBajada("v")), "whereBajada")
+	assert.Empty(t, joinsQueNoSonLeft(whereBajadaTareas("t")), "whereBajadaTareas")
 
 	// Control positivo de la búsqueda.
 	assert.NotEmpty(t, joinsQueNoSonLeft("FROM MSP_VISITAS v INNER JOIN CLIENTES c ON c.CLIENTE_ID = v.CLIENTE_ID"))
@@ -190,15 +225,29 @@ func TestBajadaNuncaLeeNota_EVIS066(t *testing.T) {
 	// Todos los .go no-test del paquete, salvo repo.go: ahí vive la escritura
 	// y la lectura de UNA visita (INSERT/SELECT por id), que sí usan NOTA y no
 	// son la bajada. Un archivo nuevo entra al escaneo solo.
+	//
+	// Alcance (P3 Tarea 4, E-VIS-093): la guarda es de la nota de VISITA.
+	// tareas_repo.go queda fuera porque la nota de la TAREA sí viaja
+	// (decisión del dueño, 2026-10-20) y ese archivo lee MSP_TAREAS_VISITA.NOTA;
+	// a cambio, tareas_repo.go no puede nombrar MSP_VISITAS, así que ninguna
+	// consulta de visitas se esconde en la excepción.
 	fuentes := fuentesDelPaquete(t)
 	require.Contains(t, fuentes, "sync_repo.go")
 	require.Contains(t, fuentes, "repo.go", "la excepción apunta a un archivo que existe")
+	require.Contains(t, fuentes, "tareas_repo.go", "la excepción apunta a un archivo que existe")
 	for archivo, src := range fuentes {
-		if archivo == "repo.go" {
+		switch archivo {
+		case "repo.go":
+			continue
+		case "tareas_repo.go":
+			assert.False(t, nombraMSPVisitas(string(src)), "tareas_repo.go no lee MSP_VISITAS")
 			continue
 		}
 		assert.False(t, mencionaNota(string(src)), "%s referencia NOTA o * fuera de CAST(NULL) AS NOTA", archivo)
 	}
+	assert.True(t, nombraMSPVisitas("SELECT v.NOTA FROM MSP_VISITAS v"), "control positivo: encuentra MSP_VISITAS")
+	assert.False(t, nombraMSPVisitas("SELECT t.NOTA FROM MSP_TAREAS_VISITA t; MSP_VISITAS_IMAGENES"), "no confunde MSP_TAREAS_VISITA ni MSP_VISITAS_IMAGENES")
+	assert.False(t, nombraMSPVisitas("// nunca lee MSP_VISITAS\nconst q = 1"), "un comentario no cuenta")
 
 	// Control positivo: la búsqueda sí encuentra cada forma prohibida y deja
 	// pasar la permitida; y la constante real sí contiene la forma permitida.
@@ -210,4 +259,176 @@ func TestBajadaNuncaLeeNota_EVIS066(t *testing.T) {
 	assert.True(t, mencionaNota("SELECT * FROM MSP_VISITAS"))
 	assert.False(t, mencionaNota("SELECT CAST(NULL AS VARCHAR(1)) AS NOTA FROM MSP_VISITAS v"))
 	assert.Contains(t, selectVisitaZonaCols, "AS NOTA", "la forma permitida existe en la constante real")
+}
+
+// nombraMSPVisitas dice si el código (sin comentarios //) nombra la tabla
+// MSP_VISITAS (no MSP_VISITAS_IMAGENES ni MSP_TAREAS_VISITA).
+func nombraMSPVisitas(src string) bool {
+	sinComentarios := regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(src, "")
+	return regexp.MustCompile(`(?i)\bMSP_VISITAS\b`).MatchString(sinComentarios)
+}
+
+// archivosQuePuedenLeerNotaDeVisita son los únicos que pueden usar una
+// constante que lee MSP_VISITAS.NOTA: repo.go (escritura y lectura de UNA
+// visita) y lote.go (FindByIDs: las visitas que el teléfono mismo subió, por
+// id; no es la bajada por zona).
+var archivosQuePuedenLeerNotaDeVisita = map[string]bool{"repo.go": true, "lote.go": true}
+
+// identificadoresConNota devuelve las constantes y variables de paquete
+// definidas en repo.go cuyo valor menciona NOTA, más —en cualquier archivo—
+// las que se arman a partir de ellas (cierre transitivo): `const x =
+// selectVisitaCols` también lee la nota.
+func identificadoresConNota(t *testing.T, fuentes map[string][]byte) map[string]bool {
+	t.Helper()
+	type decl struct {
+		archivo, texto string
+		usa            []string
+	}
+	decls := map[string]decl{}
+	for nombre, src := range fuentes {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, nombre, src, 0)
+		require.NoError(t, err)
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || (g.Tok != token.CONST && g.Tok != token.VAR) {
+				continue
+			}
+			for _, sp := range g.Specs {
+				vs, ok := sp.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, n := range vs.Names {
+					if i >= len(vs.Values) {
+						continue
+					}
+					ini, fin := fset.Position(vs.Values[i].Pos()).Offset, fset.Position(vs.Values[i].End()).Offset
+					var usa []string
+					ast.Inspect(vs.Values[i], func(x ast.Node) bool {
+						if id, ok := x.(*ast.Ident); ok {
+							usa = append(usa, id.Name)
+						}
+						return true
+					})
+					decls[n.Name] = decl{archivo: nombre, texto: string(src[ini:fin]), usa: usa}
+				}
+			}
+		}
+	}
+	con := map[string]bool{}
+	for n, d := range decls {
+		if d.archivo == "repo.go" && regexp.MustCompile(`(?i)\bNOTA\b`).MatchString(d.texto) {
+			con[n] = true
+		}
+	}
+	for cambio := true; cambio; {
+		cambio = false
+		for n, d := range decls {
+			if con[n] {
+				continue
+			}
+			for _, u := range d.usa {
+				if con[u] {
+					con[n], cambio = true, true
+					break
+				}
+			}
+		}
+	}
+	return con
+}
+
+// usosDeNotaDeVisita devuelve "archivo:declaración → identificador" por cada
+// declaración de paquete (función, o constante/variable con su valor, incluida
+// una función literal) que usa un identificador con nota fuera de los archivos
+// permitidos, o que lo combina con el WHERE de la bajada por zona en
+// cualquier archivo.
+func usosDeNotaDeVisita(t *testing.T, fuentes map[string][]byte) []string {
+	t.Helper()
+	con := identificadoresConNota(t, fuentes)
+	var hallados []string
+	revisar := func(archivo, nombre string, nodo ast.Node) {
+		var usados []string
+		bajada := false
+		ast.Inspect(nodo, func(x ast.Node) bool {
+			if id, ok := x.(*ast.Ident); ok {
+				if con[id.Name] && id.Name != nombre {
+					usados = append(usados, id.Name)
+				}
+				if id.Name == "whereBajada" || id.Name == "predicadoZona" {
+					bajada = true
+				}
+			}
+			return true
+		})
+		for _, u := range usados {
+			if !archivosQuePuedenLeerNotaDeVisita[archivo] || bajada {
+				hallados = append(hallados, archivo+":"+nombre+" → "+u)
+			}
+		}
+	}
+	for archivo, src := range fuentes {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, archivo, src, 0)
+		require.NoError(t, err)
+		for _, d := range f.Decls {
+			switch g := d.(type) {
+			case *ast.FuncDecl:
+				if g.Body != nil {
+					revisar(archivo, g.Name.Name, g.Body)
+				}
+			case *ast.GenDecl:
+				for _, sp := range g.Specs {
+					vs, ok := sp.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, n := range vs.Names {
+						if i < len(vs.Values) {
+							revisar(archivo, n.Name, vs.Values[i])
+						}
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(hallados)
+	return hallados
+}
+
+// TestBajadaNuncaLeeNota_PorIdentificador_EVIS096 cierra el límite de
+// TestBajadaNuncaLeeNota_EVIS066 que encontró la revisión de P3 T4: un
+// archivo nuevo que arma la bajada con selectVisitaCols + whereBajada no
+// escribe "NOTA" y el escaneo de texto no lo veía. Aquí se sigue el
+// IDENTIFICADOR: ninguna función fuera de repo.go y lote.go usa una constante
+// que lee MSP_VISITAS.NOTA (ni una armada a partir de ella), y ninguna función
+// la combina con whereBajada o predicadoZona. Sigue sin cubrir una cadena
+// partida ("NO"+"TA") ni SQL que se arme en otro paquete.
+func TestBajadaNuncaLeeNota_PorIdentificador_EVIS096(t *testing.T) {
+	t.Parallel()
+	fuentes := fuentesDelPaquete(t)
+	con := identificadoresConNota(t, fuentes)
+	require.True(t, con["selectVisitaCols"], "control: selectVisitaCols lee NOTA")
+	require.True(t, con["insertVisitaSQL"], "control: insertVisitaSQL escribe NOTA")
+	require.False(t, con["selectVisitaZonaCols"], "control: la columna de la bajada es CAST(NULL) AS NOTA, fuera de repo.go")
+	assert.Empty(t, usosDeNotaDeVisita(t, fuentes), "la nota de visita no sale de repo.go/lote.go ni entra a la bajada")
+
+	// Control positivo: el mutante de la revisión (archivo nuevo con
+	// selectVisitaCols + whereBajada) y su variante con alias se detectan.
+	mutante := map[string][]byte{}
+	for k, v := range fuentes {
+		mutante[k] = v
+	}
+	mutante["zona_detalle.go"] = []byte("package visitasfb\n" +
+		"const aliasCols = selectVisitaCols\n" +
+		"func detalleZona() string { return \"SELECT \" + selectVisitaCols + \" FROM MSP_VISITAS v WHERE \" + whereBajada(\"v\") }\n" +
+		"func otraZona() string { return aliasCols }\n" +
+		"var literal = func() string { return selectVisitaCols + whereBajada(\"v\") }\n")
+	assert.Equal(t, []string{
+		"zona_detalle.go:aliasCols → selectVisitaCols",
+		"zona_detalle.go:detalleZona → selectVisitaCols",
+		"zona_detalle.go:literal → selectVisitaCols",
+		"zona_detalle.go:otraZona → aliasCols",
+	}, usosDeNotaDeVisita(t, mutante))
 }

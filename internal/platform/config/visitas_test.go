@@ -42,3 +42,20 @@ func TestLoad_Visitas_RetrasoBajada_EVIS056(t *testing.T) { //nolint:paralleltes
 	require.NoError(t, err)
 	assert.Equal(t, 45*time.Second, cfg.Visitas.RetrasoBajada)
 }
+
+// Spec §6.4 (P3 Tarea 6): el despertador FCM nace apagado y sin credencial;
+// la ruta la pone el dueño en el servidor.
+func TestLoad_Visitas_FCMApagadoPorOmision(t *testing.T) { //nolint:paralleltest // uses t.Setenv
+	setMinimal(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.False(t, cfg.Visitas.TareasFCMEnabled)
+	assert.Empty(t, cfg.Visitas.FCMCredentialsFile)
+
+	t.Setenv("TAREAS_FCM_ENABLED", "true")
+	t.Setenv("FCM_CREDENTIALS_FILE", `C:\msp\fcm.json`)
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.True(t, cfg.Visitas.TareasFCMEnabled)
+	assert.Equal(t, `C:\msp\fcm.json`, cfg.Visitas.FCMCredentialsFile)
+}

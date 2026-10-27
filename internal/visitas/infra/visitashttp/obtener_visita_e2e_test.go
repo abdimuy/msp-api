@@ -252,6 +252,7 @@ func TestE2E_ObtenerVisita_FullChain_ImagenIDsSonLasFilasConfirmadas(t *testing.
 		rows, err := q.QueryContext(ctx,
 			"SELECT ID FROM MSP_VISITAS_IMAGENES WHERE VISITA_ID = ?", visitaID.String())
 		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
 		var enTabla []string
 		for rows.Next() {
 			var id string
@@ -259,7 +260,6 @@ func TestE2E_ObtenerVisita_FullChain_ImagenIDsSonLasFilasConfirmadas(t *testing.
 			enTabla = append(enTabla, strings.TrimSpace(id))
 		}
 		require.NoError(t, rows.Err())
-		require.NoError(t, rows.Close())
 		require.Len(t, enTabla, 2, "control positivo: las dos fotos quedaron en la tabla")
 		slices.Sort(enTabla)
 

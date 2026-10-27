@@ -85,13 +85,18 @@ func prohibidosEn(sents []string) []string {
 	return hallados
 }
 
-func TestMigracion000067_EVIS039_SinLogicaEnLaBase(t *testing.T) {
+// TestMigracionesDeVisitas_EVIS039_EVIS090_SinLogicaEnLaBase cubre todas las
+// migraciones de visitas: 000067 y 000068 (P2, E-VIS-039) y 000069
+// (MSP_TAREAS_VISITA, P3, E-VIS-090).
+func TestMigracionesDeVisitas_EVIS039_EVIS090_SinLogicaEnLaBase(t *testing.T) {
 	t.Parallel()
 	for _, f := range []string{
 		"000067_msp_visitas_compromisos.up.sql",
 		"000067_msp_visitas_compromisos.down.sql",
 		"000068_msp_cfg_sync_epoch_visitas_tareas.up.sql",
 		"000068_msp_cfg_sync_epoch_visitas_tareas.down.sql",
+		"000069_create_msp_tareas_visita.up.sql",
+		"000069_create_msp_tareas_visita.down.sql",
 	} {
 		assert.Empty(t, prohibidosEn(sentencias(t, f)), f)
 	}
