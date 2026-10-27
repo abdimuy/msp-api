@@ -2608,7 +2608,7 @@ solo aparece como este mismo apuntador).
 
 ### Adenda a E-APP-125 · El abono no aplicado (`DOCTO_CC_ID = -2`) cumple la promesa en el teléfono (2026-10-27)
 
-- La entrada completa de E-APP-125 (límite conocido: el servidor no ve el -2) está en `docs/evidencia-captura-r6` @512035b. Decisión del dueño del 2026-10-27: en el teléfono el -2 SÍ cumple la promesa.
+- La entrada completa de E-APP-125 (límite conocido: el servidor no ve el -2) está en `docs/evidencia-captura-r6` @512035b. Decisión del coordinador del 2026-10-27, siguiendo 4b del dueño: en el teléfono el -2 SÍ cumple la promesa.
 - **Prueba** (msp-app-kt `1e9dfa17`): `AgendaLocalRoomTest` "abono no aplicado -2 cumple la promesa en el telefono - E-APP-125" (CUMPLIDA); control: `-1` no cumple. Tratar `< 0` como rechazado pone roja la del -2. Ya pasaba antes del cambio: fija la conducta.
 
 ## Compuerta previa del 2026-09-23
