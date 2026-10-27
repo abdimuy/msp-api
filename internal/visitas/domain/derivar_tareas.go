@@ -7,7 +7,7 @@ import "time"
 // una tarea de oficina se DERIVA del historial y nunca se guarda (la tabla no
 // tiene columna de estado). Función pura: "hoy" y la zona del negocio se
 // inyectan. La misma regla vive en msp-app-kt (Tareas.kt, plan P3 Tarea 11) y
-// las dos se amarran con los casos 057–074 de testdata/compromisos/ (I5).
+// las dos se amarran con los casos 057–077 de testdata/compromisos/ (I5).
 //
 // En este orden, el primero que aplique gana:
 //

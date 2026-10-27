@@ -14,7 +14,7 @@ import (
 )
 
 // Estado derivado de la tarea de oficina (spec §6.3, plan P3 Tarea 3,
-// E-VIS-091). Los casos del juego compartido (057–074) son la referencia; esto
+// E-VIS-091). Los casos del juego compartido (057–077) son la referencia; esto
 // añade bordes puntuales y propiedades sobre historiales generados.
 
 func fc(t require.TestingT, s string) domain.FechaCivil {
