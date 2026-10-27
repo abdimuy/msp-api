@@ -53,3 +53,7 @@ analysis/**
 !analysis/**/requirements.txt
 !analysis/**/README.md
 .claude/settings.local.json
+
+# Historiales generados por TestCompromisos_RapidGeneraCasosParaKotlin
+# (COMPROMISOS_GENERADOS=1) para la paridad con msp-app-kt — se regeneran, no se versionan.
+/testdata/compromisos-generados/

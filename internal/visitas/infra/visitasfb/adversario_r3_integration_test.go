@@ -74,13 +74,13 @@ func nuevoEscenarioR3(t *testing.T) escenarioR3 {
 }
 
 func (e escenarioR3) servicio(img outbound.VisitasImagenesRepo) *app.Service {
-	return app.NewService(visitasfb.New(e.pool), outbound.ProductionClock{},
+	return app.NewService(visitasfb.New(e.pool, outbound.ProductionClock{}), outbound.ProductionClock{},
 		app.WithImagenes(img, e.disco, firebird.NewTxManager(e.pool.DB)))
 }
 
 func (e escenarioR3) retenido(retenerEn uuid.UUID) (*app.Service, *imagenesRetenidas) {
 	r := &imagenesRetenidas{
-		Repo: visitasfb.New(e.pool), retenerEn: retenerEn,
+		Repo: visitasfb.New(e.pool, outbound.ProductionClock{}), retenerEn: retenerEn,
 		listo: make(chan struct{}), soltar: make(chan error, 1),
 	}
 	return e.servicio(r), r
@@ -154,7 +154,7 @@ func TestIntegracion_T19R3_EVIS051_ConcurrenteOtraVisitaConfirmaPrimero(t *testi
 	resA := enParalelo(a, v1, foto(v1, p, "aaaaaaaaaaaaaaaa", "P-de-V1"), foto(v1, z, "aaaaaaaaaaaaaaaa", "Z-de-V1"))
 	esperarListo(t, ra)
 
-	resB := enParalelo(e.servicio(visitasfb.New(e.pool)), v2, foto(v2, p, "bbbbbbbbbbbbbbbb", "P-de-V2"))
+	resB := enParalelo(e.servicio(visitasfb.New(e.pool, outbound.ProductionClock{})), v2, foto(v2, p, "bbbbbbbbbbbbbbbb", "P-de-V2"))
 	select {
 	case r := <-resB:
 		t.Fatalf("control: B tenía que esperar el bloqueo de A y terminó antes: err=%v", r.err)
@@ -189,7 +189,7 @@ func TestIntegracion_T19R3_EVIS051_ConcurrenteOtraVisitaSeRevierte(t *testing.T)
 	a, ra := e.retenido(z)
 	resA := enParalelo(a, v1, foto(v1, p, "aaaaaaaaaaaaaaaa", "P-de-V1"), foto(v1, z, "aaaaaaaaaaaaaaaa", "Z-de-V1"))
 	esperarListo(t, ra)
-	resB := enParalelo(e.servicio(visitasfb.New(e.pool)), v2, foto(v2, p, "bbbbbbbbbbbbbbbb", "P-de-V2"))
+	resB := enParalelo(e.servicio(visitasfb.New(e.pool, outbound.ProductionClock{})), v2, foto(v2, p, "bbbbbbbbbbbbbbbb", "P-de-V2"))
 	select {
 	case r := <-resB:
 		t.Fatalf("control: B tenía que esperar el bloqueo de A y terminó antes: err=%v", r.err)
@@ -208,7 +208,7 @@ func TestIntegracion_T19R3_EVIS051_ConcurrenteOtraVisitaSeRevierte(t *testing.T)
 	assert.False(t, e.disco.tiene("visitas/"+v1.String()+"/"+p.String()+"-aaaaaaaaaaaaaaaa.jpg"), "error de fn: el blob de A se borra")
 
 	// El teléfono de V1 reintenta.
-	_, err := e.servicio(visitasfb.New(e.pool)).RegistrarVisitaConImagenes(context.Background(), entradaVisita(v1),
+	_, err := e.servicio(visitasfb.New(e.pool, outbound.ProductionClock{})).RegistrarVisitaConImagenes(context.Background(), entradaVisita(v1),
 		[]app.ImagenUploadInput{foto(v1, p, "cccccccccccccccc", "P-de-V1"), foto(v1, z, "cccccccccccccccc", "Z-de-V1")}, uuid.New())
 	require.ErrorIs(t, err, domain.ErrImagenIDDeOtraVisita, "el reintento de V1 no es éxito sin P")
 	assert.False(t, e.visitaExiste(t, v1))
@@ -293,7 +293,7 @@ func TestIntegracion_T19R3_EVIS051_InterbloqueoSeReportaComoViolacionDePK(t *tes
 	v1, v2, p, q := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	borrarAlTerminar(t, e.pool, v1)
 	borrarAlTerminar(t, e.pool, v2)
-	svc := e.servicio(visitasfb.New(e.pool))
+	svc := e.servicio(visitasfb.New(e.pool, outbound.ProductionClock{}))
 	for _, v := range []uuid.UUID{v1, v2} {
 		_, err := svc.RegistrarVisita(ctx, entradaVisita(v), uuid.New())
 		require.NoError(t, err)

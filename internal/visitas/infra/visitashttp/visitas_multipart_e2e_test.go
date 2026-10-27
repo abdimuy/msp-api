@@ -107,7 +107,7 @@ func newMultipartE2EEnv(txCtx context.Context, t *testing.T, pool *firebird.Pool
 	fsProvider, err := storage.NewFilesystemProvider(dir)
 	require.NoError(t, err)
 
-	repo := visitasfb.New(pool)
+	repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 	svc := app.NewService(
 		repo,
 		visitasoutbound.ProductionClock{},
@@ -375,7 +375,7 @@ func TestE2E_VisitasMultipart_UnaVisitaRechazadaConFotoSeCaptura(t *testing.T) {
 		dir := t.TempDir()
 		fsProvider, err := storage.NewFilesystemProvider(dir)
 		require.NoError(t, err)
-		repo := visitasfb.New(pool)
+		repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 		svc := app.NewService(repo, visitasoutbound.ProductionClock{},
 			app.WithImagenes(repo, &visitasE2EStorageAdapter{inner: fsProvider}, firebird.NewTxManager(pool.DB)))
 

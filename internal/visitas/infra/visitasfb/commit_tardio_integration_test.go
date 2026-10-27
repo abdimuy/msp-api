@@ -299,7 +299,7 @@ func nuevoEscenarioCommitTardio(t *testing.T, pasar bool) escenarioCommitTardio 
 
 	disco := &discoEnMemoria{blobs: map[string][]byte{}}
 	var log bytes.Buffer
-	repo := visitasfb.New(pool)
+	repo := visitasfb.New(pool, outbound.ProductionClock{})
 	svc := app.NewService(repo, outbound.ProductionClock{},
 		app.WithImagenes(repo, disco, txQueArma{inner: firebird.NewTxManager(pool.DB), proxy: proxy, pool: pool}),
 		app.WithLogger(slog.New(slog.NewTextHandler(&log, nil))))

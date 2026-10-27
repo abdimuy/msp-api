@@ -143,4 +143,7 @@ const (
 
 	// PermDesempenoVer — see domain.PermDesempenoVer.
 	PermDesempenoVer = domain.PermDesempenoVer
+
+	// PermVisitasAsignarTareas — see domain.PermVisitasAsignarTareas.
+	PermVisitasAsignarTareas = domain.PermVisitasAsignarTareas
 )

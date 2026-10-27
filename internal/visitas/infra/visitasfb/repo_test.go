@@ -20,6 +20,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
+	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
 // requireFBEnv skips the test when FB_DATABASE is not set.
@@ -81,7 +82,7 @@ func buildValidVisita(t *testing.T) *domain.Visita {
 
 // newVisitasRepo is a convenience helper that builds the repo under test.
 func newVisitasRepo(pool *firebird.Pool) *visitasfb.Repo {
-	return visitasfb.New(pool)
+	return visitasfb.New(pool, visitasoutbound.ProductionClock{})
 }
 
 // ─── Insert + FindByID round-trip ──────────────────────────────────────────

@@ -1,0 +1,41 @@
+{
+  "nombre": "relleno-del-apk-nuevo-llega-por-la-bajada",
+  "por": "§5.2.5: una visita que subió el APK viejo sin bloques; el APK nuevo la reenvía con promesa y cita, el servidor rellena los dos bloques con estampa nueva bajo las reglas de escritura y la versión nueva baja a la zona.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true,
+      "cita": true,
+      "apk_viejo": true
+    },
+    {
+      "accion": "enviar"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "relleno"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "relleno_bloques",
+    "bloques=2"
+  ]
+}

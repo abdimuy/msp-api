@@ -63,6 +63,20 @@ func (v *Visita) AdjuntarImagen(p AdjuntarImagenParams) (*Imagen, error) {
 	return img, nil
 }
 
+// Copia returns an independent copy of the aggregate: same fields, its own
+// collection of images. The write path works on a copy per attempt of its
+// transaction, so an attempt that rolls back and is retried (E-VIS-056: the
+// stamp self-check) does not leave the photos of the failed attempt attached
+// twice.
+func (v *Visita) Copia() *Visita {
+	c := *v
+	if v.imagenes != nil {
+		c.imagenes = make([]*Imagen, len(v.imagenes))
+		copy(c.imagenes, v.imagenes)
+	}
+	return &c
+}
+
 // Imagenes returns the images attached to this visita, in attachment order.
 // The slice is a copy: callers cannot append to or reorder the aggregate's
 // collection from outside.

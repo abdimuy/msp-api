@@ -377,3 +377,21 @@ func TestRegistrarVisitaConImagenes_T19R2_ContadorDeConservadosBajoConcurrencia(
 		app.WithImagenes(imgConCandado{c}, storeConCandado{c}, txCommitQueda{}))
 	assert.Equal(t, 0, reiniciado.BlobsConservadosPorCommitIncierto(), "el contador no sobrevive al reinicio")
 }
+
+func (r imgConCandado) ListImagenesDeVisitas(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]*domain.Imagen, error) {
+	r.c.mu.Lock()
+	defer r.c.mu.Unlock()
+	return r.c.img.ListImagenesDeVisitas(ctx, ids)
+}
+
+func (r repoConCandado) RellenarCompromiso(ctx context.Context, id uuid.UUID, p *domain.Promesa, c *domain.Cita) (int64, error) {
+	r.c.mu.Lock()
+	defer r.c.mu.Unlock()
+	return r.c.repo.RellenarCompromiso(ctx, id, p, c)
+}
+
+func (r repoConCandado) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error) {
+	r.c.mu.Lock()
+	defer r.c.mu.Unlock()
+	return r.c.repo.FindByIDs(ctx, ids)
+}

@@ -43,22 +43,25 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 
 Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
 
-**Siguiente identificador libre: `E-VIS-056`.** (`E-VIS-052`…`E-VIS-055` son
-de la tercera ronda del adversario sobre E-VIS-051, 2026-10-18: verificado con
-`git grep` en todas las `refs/heads` de msp-api y msp-app-kt, sin
-coincidencias; control positivo, el mismo grep sí encuentra `E-VIS-051` en
-msp-api y `E-VIS-033` en msp-app-kt. `E-VIS-030`…`E-VIS-033`,
-`E-VIS-042` y `E-VIS-051` son de la Tarea 19 y del arreglo de E-VIS-030, 2026-10-18;
-`E-VIS-034`…`E-VIS-050` viven en las ramas de P2 —dominio, `t01`, `t06`, `t07`
-y `t08`, que usa hasta `E-VIS-050`— y entran con ellas. `E-VIS-029` es de la
-revisión de la Tarea 14. `E-VIS-018` lo reserva el plan P1 para el caos y
-`E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020` y `E-VIS-024` son de
-la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5, `E-VIS-023` sin asignar por
-el coordinador, `E-VIS-027` de la Tarea 16, `E-VIS-028` de la Tarea 13.
-Verificado con `git grep` en todas las `refs/heads` y en los worktrees el
-2026-10-18: el máximo usado es `E-VIS-050` (`feat/visitas-p2-t08`) y
-`E-VIS-051` solo aparecía como "siguiente libre" y lo toma esta rama; al
-integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
+**Siguiente identificador libre: `E-VIS-075`** (`E-VIS-071`…`E-VIS-074` son de `feat/visitas-p1-envio`). (`E-VIS-070` es de la Tarea 12 de P2, 2026-10-19: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-069` es de la Tarea 11 de P2, 2026-10-19: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-068` es el hallazgo de autorización por zona de T10, 2026-10-19, verificado libre igual. `E-VIS-067` es del PLAN medido por el revisor de T10, 2026-10-19, verificado libre en todas las `refs/heads` de msp-api y msp-app-kt. `E-VIS-066` es de la Tarea 10 de P2, 2026-10-18: verificado libre con `git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecía como "siguiente libre" en esta línea. `E-VIS-060`…`E-VIS-065` son del adversario
+de la marca de bajada, Tarea 9 de P2, commit `3606e0f`, 2026-10-18: verificados libres con
+`git grep` en todas las `refs/heads` de msp-api y msp-app-kt; solo aparecían en la propia
+rama del adversario. `E-VIS-056`…`E-VIS-059` son de la
+Tarea 9 de P2, 2026-10-18: verificado libre con `git grep` en todas las
+`refs/heads` de msp-api y msp-app-kt y en los worktrees; control positivo, el
+mismo grep encuentra `E-VIS-055`. Al integrar `feat/visitas-p1-e030`
+en la rama de la Tarea 9 de P2, 2026-10-18, el siguiente libre pasó al mayor de
+las dos ramas. `E-VIS-052`…`E-VIS-055` son de la tercera ronda del adversario
+sobre E-VIS-051; `E-VIS-030`…`E-VIS-033`, `E-VIS-042` y `E-VIS-051` son de la
+Tarea 19 de P1 y del arreglo de E-VIS-030. `E-VIS-046`…`E-VIS-050` son de la
+Tarea 8 de P2 y `E-VIS-043`…`E-VIS-045` de la Tarea 7 de P2, 2026-10-18.
+`E-VIS-034`…`E-VIS-038` son del dominio de compromisos de P2; `E-VIS-039` sigue
+reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
+`feat/visitas-p2-t01`. `E-VIS-029` es de la revisión de la Tarea 14.
+`E-VIS-018` lo reserva el plan P1 para el caos y `E-VIS-019` el plan P2 para
+`MON$TIMESTAMP`; `E-VIS-020` y `E-VIS-024` son de la rama de la Tarea 6b,
+`E-VIS-022` de la Tarea 5, `E-VIS-023` sin asignar por el coordinador,
+`E-VIS-027` de la Tarea 16, `E-VIS-028` de la Tarea 13.)
 
 ---
 
@@ -586,10 +589,45 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
 
 ### E-VIS-013 · La marca segura por tiempo entrega el commit tardío; sin ella no
 
-- **Nivel:** INFERIDO · **Estado:** VIGENTE
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
 - **Leído:** spec §5.4.4.
-- **Qué lo vuelve MEDIDO:** prueba de dos transacciones en dev.
-- **Lo usa:** P2.
+- **Nota (2026-10-18, Tarea 9):** la marca ya no es `MIN(MON$TIMESTAMP)`
+  (REFUTADA, E-VIS-059) sino el retraso fijo `ahora − N` con autocomprobación
+  de la escritura; su prueba de dos conexiones contra la escritura está en
+  E-VIS-056.
+- **Medido (Tarea 10, commit `c7b225a`) contra los CANALES REALES**
+  (`SyncPorZona`, `DigestZona`, `IDsZona`, `ByIDsZona`), con la escritura de
+  producción (`Repo.RunInTx` + `Insert`), dos conexiones y `N = 4 s`.
+  Contenedor desechable `msp-vis-p2-t10-desechable` (`firebirdsql/firebird:5.0.3`,
+  puerto 3077, base `T10-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` +
+  migraciones 47, 50, 52-65, 66 de `feat/desempeno-pulido-2`, 67 y 68; borrado
+  al terminar). Control positivo antes de cada corrida: la prueba exige
+  `MSP_VISITAS.UPDATED_AT` en `RDB$RELATION_FIELDS` y se salta sin
+  `VISITAS_FB_DESECHABLE=1`, con el puerto 3050 o con `MUEBLERA.FDB`.
+  `internal/visitas/infra/visitasfb/sync_commit_tardio_e2e_test.go`:
+  - `TestE2E_EVIS013_CommitTardioSeEntrega`: T1 estampa, inserta y queda
+    inactiva N/4; T2 inserta y confirma; con la marca el sync **no** entrega T2
+    todavía (control); T1 confirma con `t1 < t2` sin reintento (`intentos = 1`)
+    y el sync entrega las dos; digest, ids y by-ids = {T1, T2}.
+  - `TestE2E_EVIS013_InactivaMasDeNSeReintentaYSeEntrega`: T1 inactiva más de
+    N; el sync entrega T2 y su cursor pasa `t1`; al confirmar, la
+    autocomprobación revierte y reintenta (`intentos = 2`) y el sync la entrega.
+  - `TestE2E_EVIS013_ControlPositivo_SinMarcaSePierde`: la misma secuencia con
+    la marca apagada en el lector (`Upper = ahora`) **pierde** T1 en el sync
+    (la prueba pasa cuando se pierde); el inventario sí la ve.
+  - Matriz (arnés `t9g3` adaptado): 40 escritores con retención inactiva de
+    {0, 0.1, 0.3, 0.6, 1.2}·N y un lector paginando `SyncPorZona` con
+    `limit = 7` sin parar. Con marca: `confirmadas=40 perdidas=0
+    reintentadas=16 inventario_igual=true`. Sin marca (control positivo):
+    `confirmadas=40 perdidas=9 reintentadas=16 inventario_igual=true`.
+- **Rojo al revertir:** ver E-VIS-066 (M1, M4).
+- **Sin verificar:** el COMMIT lento (op_commit retenido en el cable) contra
+  los canales reales: lo cubre `TestIntegracion_EVIS056_CommitLento…` con el
+  lector en miniatura de T9, no repetido aquí. El COMMIT ambiguo y un salto
+  del reloj hacia atrás mayor que N siguen siendo los huecos declarados de
+  E-VIS-056 (los cubre el inventario).
+- **Lo usa:** P2 Tareas 10, 11, 16, 18.
 
 ### E-VIS-014 · `DATE` ida y vuelta sin corrimiento
 
@@ -602,6 +640,8 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
 
 - **Nivel:** SUPUESTO · **Estado:** PENDIENTE
 - **Qué lo vuelve MEDIDO:** `SET PLANONLY` en dev y producción (spec §5.4.2).
+- **Nota (2026-10-19):** el PLAN en dev (solo PLANONLY, 13 filas) está en
+  E-VIS-067; producción y el costo real siguen pendientes.
 - **Lo usa:** P2.
 
 ### E-VIS-016 · El orden de `ID` es igual en `CHARACTER SET NONE` (prod) y `ASCII` (dev)
@@ -1519,6 +1559,420 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   activos.
 - **Lo usa:** P1 Tarea 14; spec §12-5.
 
+### E-VIS-043 · Una transacción de lectura-escritura abierta entre sentencias se ve con `MON$STATE = 0`, no 1
+
+- **Nivel:** MEDIDO (bases desechables restauradas del artefacto, FB 4.0.2) ·
+  **Estado:** VIGENTE
+- **Medido:** 2026-10-18, contenedor desechable `msp-vis-p2-t07-desechable`
+  (artefacto `msp-test-db.fbk.gz` + migraciones 47–68), prueba
+  `visitasfb.TestE2E_Estampa_DentroDeLaTransaccion_EVIS043`. Con el repo dentro
+  de su transacción (después de la lectura trivial), una consulta sin filtro de
+  estado desde otra conexión devolvió:
+  `1038` y `1040` con `estado=0 ro=0 att=106` (una de ellas es la del repo,
+  ociosa entre sentencias; esa corrida no las distinguió),
+  `1043 estado=1 ro=0 att=109` (la propia consulta, ejecutando) y `1041
+  estado=0 att=109`. Ninguna transacción con `estado=1` salvo la propia. Con `MON$STATE = 1` la prueba **no** veía la
+  transacción del repo (mapa vacío); con `MON$STATE IN (0, 1)` sí (p. ej.
+  `1077` iniciada 4 ms antes del `now`).
+- **Medido por el revisor independiente de la Tarea 7:** 2026-10-18,
+  contenedor desechable propio (puerto 3058), lectura de `MON$TRANSACTIONS`
+  desde otra conexión: la transacción 1120, ociosa entre sentencias, dio
+  `MON$STATE = 0`, y la misma transacción ejecutando una sentencia dio `1`; la
+  transacción de la propia lectura dio `1` en las dos lecturas. Tras un
+  `BeginTx` sin ninguna sentencia, `MAX(MON$TRANSACTION_ID)` ya era 1120: el
+  driver abre la transacción en el servidor al empezar
+  (`firebirdsql@v0.9.19/transaction.go:96-108`). Por eso quitar la lectura
+  trivial de `enTxConEstampa` no se pone rojo (mutación R4 de la Tarea 7): la
+  lectura queda como defensa, no como lo que hace correcta la estampa.
+- **Control positivo:** la propia consulta aparece con `MON$STATE = 1`: el
+  filtro distingue "ejecutando" de "abierta"; y al leer el reloj antes de
+  abrir la transacción (mutación R3) la prueba se pone roja.
+- **Consecuencia:** un filtro `MON$STATE = 1` no ve las transacciones abiertas
+  ociosas, que son justo las que pueden confirmar tarde. El spec §5.4.4-1
+  copia ese filtro de la marca de pagos.
+- **Referencia cruzada:** **E-COB-033** (`docs/evidencia/cobranza.md` de la rama
+  `docs/cobranza-watermark-mon-state`): la misma causa en el watermark de pagos
+  (`internal/cobranza/infra/ventfb/watermark.go:71`), MEDIDA en FB 4.0.2 y
+  5.0.3 por otra compuerta. No se arregla aquí (capa 2).
+- **Nota para la Tarea 9:** la marca segura de visitas **no** usa
+  `MON$STATE = 1`. Debe contar como abiertas las transacciones de
+  lectura-escritura en estado 0 y 1 (distintas de la propia), con
+  `MON$TIMESTAMP` crudo y `.UTC()` (E-VIS-019).
+- **Lo usa:** P2 Tarea 7 (prueba de la estampa), P2 Tarea 9 (marca segura).
+- **Adenda 2026-10-20 · punto ciego de la prueba, MEDIDO en dev
+  (`mueblera-firebird`, solo pruebas que revierten).** Avisado por el
+  coordinador de P3 (E-VIS-095, `bcdff52`, rama `feat/visitas-p3-t4fix`).
+  `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` decía garantizar que el
+  reloj se lee "después de la lectura trivial", pero solo comprobaba que la
+  transacción existiera, y el driver la abre en el BEGIN (ver arriba).
+  Mutante: en `enTxConEstampa` (`repo.go`), `ahora := r.clock.Now()` movido
+  ANTES de `iniciarTxSQL`. Resultado con la prueba como estaba: **VERDE 3 de
+  3** (el hueco existía; lo mismo que la mutación R4 de la Tarea 7). Arreglo de
+  la prueba: el reloj espía cuenta además, por transacción nueva, las lecturas
+  de registro en `MON$RECORD_STATS` (`MON$RECORD_SEQ_READS +
+  MON$RECORD_IDX_READS`) y exige que alguna sea > 0. Con el mutante: **ROJA 3
+  de 3**, `lecturas = map[14042070:0 14042071:0]` → `"0" is not positive`.
+  Con el código real: **VERDE 3 de 3**, `lecturas = map[14042099:1
+  14042100:0]` (la del repo lleva la lectura de `RDB$DATABASE`; la otra
+  transacción nueva, con 0, es ajena a la estampa). `enTxConEstampa` es el
+  único punto de estampa (`Insert`, el relleno y `reestampar`), así que la
+  prueba guarda los tres por la misma función; solo `Insert` se ejerce.
+  **Sin verificar:** qué es la segunda transacción nueva con 0 lecturas (no se
+  midió; INFERIDO que es la transacción automática de la conexión nueva del
+  driver).
+
+### E-VIS-044 · En el artefacto de pruebas, `COBRADOR_ID`, `FORMA_COBRO_ID`, `LAT`, `LNG` y `ZONA_CLIENTE_ID` de `MSP_VISITAS` son NOT NULL
+
+- **Nivel:** MEDIDO (artefacto) · **Estado:** VIGENTE · dev y producción PENDIENTE
+- **Leído:** `000047_create_msp_visitas.up.sql` declara esas cinco columnas
+  nulables, pero solo crea la tabla si no existe (E-VIS-021): donde ya existía,
+  manda la definición heredada.
+- **Medido:** 2026-10-18, base desechable del artefacto `msp-test-db.fbk.gz`:
+  `RDB$RELATION_FIELDS.RDB$NULL_FLAG = 1` en las cinco (y en `ID`, `COBRADOR`,
+  `FECHA`, `TIPO_VISITA`, `CLIENTE_ID`); un `INSERT` con `LAT` nulo falla con
+  `validation error for column "MSP_VISITAS"."LAT", value "*** null ***"`.
+  `TestE2E_Lectura_ColumnasNulasDeFilasLegadas` registra
+  `columnas que admiten NULL en esta base: []` y se salta.
+- **Control positivo:** la misma consulta de catálogo da `<null>` (nulable) en
+  `NOTA`, `IMPTE_DOCTO_CC_ID` y las siete columnas de la 000067.
+- **Consecuencia:** la premisa del plan (Tarea 7, paso 3: "la tabla los permite
+  nulos") sale del texto de la migración, no de la tabla. El repo los escanea
+  como nulables de todos modos (defensa: no cuesta nada y una fila rara no
+  tumba una página); la lectura de una fila con esos campos en NULL quedó sin
+  ejercer.
+- **Qué lo volvería MEDIDO en dev y producción:** la misma consulta de
+  `RDB$RELATION_FIELDS` (solo lectura) en las dos bases.
+- **Lo usa:** P2 Tarea 7 (escaneo de filas legadas), Tarea 10 (canal de bajada).
+
+### E-VIS-045 · Un campo base INTEGER de la visita que no cabe en int32 responde 500, no 422
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE · arreglo HECHO en P2 Tarea 8 (E-VIS-046)
+- **Leído:** `NewVisita` (`internal/visitas/domain/visita.go`) no acota
+  `CobradorID`, `FormaCobroID`, `ZonaClienteID`, `ClienteID` (solo `> 0`) ni
+  `ImpteDoctoCCID`; las columnas de `MSP_VISITAS` son `INTEGER` (int32). El
+  valor llega al `INSERT` y el servidor lo rechaza con `-303 numeric value is
+  out of range` (la misma falla medida para `PROMESA_VENTA_ID` antes de
+  `b897ae3`, que ya responde 422 `visita_promesa_venta_invalida`).
+- **Medido:** 2026-10-18, revisor independiente de la Tarea 7, en su base
+  desechable: `cobrador_id`, `forma_cobro_id`, `zona_cliente_id`,
+  `cliente_id` e `impte_docto_cc_id` con `2147483648` → **HTTP 500
+  `firebird_error`**, uno por uno.
+- **Control positivo:** la misma petición con valores que caben → **201**.
+- **Por qué importa:** un 5xx el teléfono lo reintenta (y en el tope lo marca
+  enviado, E-VIS-001); un dato que nunca va a caber debe ser 422 con su
+  código, resguardado en la bandeja.
+- **Arreglo:** en P2 Tarea 8 (contrato HTTP), no en la Tarea 7. Cuando se
+  acote `COBRADOR_ID`, `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` (que
+  usa `COBRADOR_ID = MaxInt32+1` para hacer fallar el `INSERT` después de leer
+  el reloj) tiene que buscar otra falla forzada; nunca un `COMMIT`.
+- **Lo usa:** P2 Tarea 8.
+
+### E-VIS-046 · Con el arreglo, cada campo base INTEGER fuera de int32 responde 422 con su código y queda en la bandeja
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, contenedor desechable `msp-vis-p2-t08-desechable`
+  (puerto 3059; artefacto `msp-test-db.fbk.gz` + migraciones 47, 50 y 52–68, la
+  66 de `feat/desempeno-pulido-2`; la 51 ya venía aplicada en el artefacto),
+  prueba `visitashttp.TestE2E_CampoBaseFueraDeInt32Es422_EVIS046`: `cliente_id`,
+  `cobrador_id`, `forma_cobro_id`, `zona_cliente_id` e `impte_docto_cc_id` con
+  `2147483648`, uno por uno → **422** con
+  `visita_cliente_id_out_of_range`, `visita_cobrador_id_out_of_range`,
+  `visita_forma_cobro_id_out_of_range`, `visita_zona_cliente_id_out_of_range`
+  y `visita_impte_docto_cc_id_out_of_range`, `X-Intent-Captured` presente,
+  cero filas en `MSP_VISITAS` y una fila nueva en la bandeja por cada uno.
+- **Control positivo:** la misma petición con `2147483647` en `cobrador_id` e
+  `impte_docto_cc_id` → 201, sin captura. **Rojo al revertir:** con la regla
+  apagada en `NewVisita` la misma prueba da `expected: 422, actual: 500`
+  (reproduce E-VIS-045) y 10 subcasos de
+  `domain.TestNewVisita_CampoBaseFueraDeInt32_EVIS046` fallan.
+- **Dónde:** `internal/visitas/domain/visita.go` (`validarCamposInt32`), códigos
+  en `errors.go`. Los códigos los propone esta tarea: el spec §5.2.2 no los
+  define. Mensajes: «el id del cliente no es válido», «el id del cobrador no es
+  válido», «la forma de cobro no es válida», «la zona del cliente no es
+  válida», «el pago vinculado a la visita no es válido».
+- **Consecuencia para E-VIS-043:** la falla forzada de
+  `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` ya no puede salir de
+  `NewVisita`; la visita se arma con `RehydrateVisita` (que no valida) y el
+  servidor sigue rechazando el mismo `INSERT` después del reloj. Sin `COMMIT`.
+  Medido verde ese día, con `visita_not_found` al releer (revertida).
+- **Lo usa:** P2 Tarea 8.
+
+### E-VIS-047 · El reenvío con un compromiso distinto es 422, queda en la bandeja con `X-Intent-Captured` y no cambia la fila
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, misma base que E-VIS-046, prueba
+  `visitashttp.TestE2E_Reenvio_CompromisoDistintoSeCapturaEnLaBandeja` (la que
+  la Tarea 7 dejó a esta), con la captura montada como en producción: primer
+  envío con promesa `2026-10-20` → 201; reenvío igual → 201; reenvío con
+  `2026-10-21` → **422** `visita_compromiso_distinto` («esta visita ya tiene
+  otro compromiso registrado»), `X-Intent-Captured` presente, una fila en la
+  bandeja, y `PROMESA_FECHA` sigue en `2026-10-20`.
+- **Control positivo:** los dos 201 no dejan fila en la bandeja (cero
+  capturas antes del distinto). **Rojo al revertir:** con `case d.Distinto`
+  apagado en `app/reenvio.go` la prueba falla.
+- **Lo usa:** P2 Tarea 8; P2 Tarea 15 (el teléfono resguarda el 422).
+
+### E-VIS-048 · `GET /v2/visitas/by-ids` sin `detalle` responde byte a byte lo de antes del contrato 3
+
+- **Nivel:** MEDIDO (pruebas con fakes) · **Estado:** VIGENTE
+- **Medido:** 2026-10-18. El golden
+  `internal/visitas/infra/visitashttp/testdata/by-ids-sin-detalle.golden.json`
+  se grabó con el código de **antes** del cambio (HEAD `1812811` más solo la
+  prueba), y `TestHTTP_ByIDs_SinDetalleIgualAHoy_EVIS048` compara cuerpo y
+  `Content-Type: application/json` contra él con el código nuevo: igual.
+  `detalle=0` también responde el arreglo de ids
+  (`TestHTTP_ByIDs_DetalleCeroEsElArregloDeIDs`).
+- **Control positivo:** devolver otra forma sin detalle (un objeto
+  `{"ids": …}`) pone roja la prueba.
+- **Cómo:** una sola operación de Huma con `Body any` y `detalle` como query
+  `bool`, no la ruta chi aparte que sugería el plan: así los errores
+  (`ids_required`, `ids_invalid`, `ids_too_many`) y la autorización son los
+  mismos con y sin detalle, y la OpenAPI publica el parámetro y un `oneOf` de
+  las dos respuestas (`TestOpenAPI_ContratoV3`, rojo si se quita
+  `describeByIDsResponse`).
+- **No medido:** contra un teléfono viejo real; solo contra el golden.
+- **Lo usa:** P2 Tarea 8; P2 Tarea 15.
+
+### E-VIS-049 · `ColumnaDe` del documento 1 está fusionada en su rama de integración con la forma del plan, sin compromiso
+
+- **Nivel:** LEÍDO · **Estado:** VIGENTE
+- **Leído:** 2026-10-18,
+  `git show feat/desempeno-pulido-2:internal/desempeno/domain/columna.go:37`
+  (lo mismo en `feat/desempeno-p2-t04` y `feat/desempeno-p2-t12`):
+  `func ColumnaDe(r ResultadoCuenta, hoy Fecha) Columna`, con `Columna`
+  `por_visitar`/`no_paga`/`pagados`. Ningún `.go` de `internal/desempeno` en esa rama
+  importa `internal/visitas` (`git grep '"github.com/abdimuy/msp-api/internal/visitas'
+  feat/desempeno-pulido-2 -- internal/desempeno/` → sin coincidencias; control
+  positivo: el mismo grep sobre `cmd/api/` encuentra 2 en `server.go` y 3 en
+  `visitas_wiring.go`). No está en `main`
+  (`git merge-base --is-ancestor feat/desempeno-p2-t04 main` → no).
+- **Consecuencia:** la forma coincide con el plan del documento 1 (Tarea 4);
+  todavía no consume `visitas.AgendaReader` ni `ColumnaSugerida`. La Tarea 13
+  de visitas P2 es la que agrega `*CompromisoCuenta` a `ColumnaDe`, coordinada
+  con el dueño del documento 1. La Tarea 8 no toca `internal/desempeno`. Los
+  literales de `visitas.ColumnaSugerida` (`por_visitar`, `no_paga`) son los de
+  `desempeno.Columna`.
+- **Qué lo volvería MEDIDO:** la prueba de la Tarea 13 Step 1 (8 tratos × 4
+  fechas × cada `ColumnaSugerida`), cuando el documento 1 esté fusionado.
+- **Lo usa:** P2 Tareas 8 y 13.
+
+### E-VIS-050 · `by-ids?detalle=1` con 100 ids pasa de 201 lecturas a 2, con la misma salida byte a byte
+
+- **Nivel:** MEDIDO (base desechable) · **Estado:** VIGENTE
+- **Antes** (implementación de `d859f26`, una visita y sus fotos por id),
+  medido el 2026-10-18 en `msp-vis-p2-t08-desechable` (puerto 3059, misma
+  receta que E-VIS-046, reconstruido para esta medición), con 100 visitas
+  sembradas en `WithTestTransaction` (1 de cada 3 con promesa, 1 de cada 4 con
+  cita, 1 de cada 5 con una foto), 3 llamadas de calentamiento y 30 medidas,
+  `TestE2E_ByIDs_ConDetalleMedicion_EVIS050` (`MEDIR_BYIDS=1`):
+  **201 lecturas del repositorio por petición** (1 `FindExistingIDs` + 100
+  `FindByID` + 100 `ListImagenes`), **p50 287 ms, p90 565 ms, máx 754 ms**.
+  El revisor midió en su base p50 386 ms y máximo 583 ms.
+- **Después** (`FindByIDs` y `ListImagenesDeVisitas`, cada uno un
+  `SELECT … WHERE … IN (…)` por tanda de hasta 100, en una transacción de
+  lectura), misma prueba y misma base: **2 lecturas** (1 + 1), **p50 19 ms,
+  p90 21 ms, máx 22 ms**. Las lecturas se cuentan con un decorador del
+  repositorio real: cada método ejecuta una sentencia por tanda (LEÍDO,
+  `internal/visitas/infra/visitasfb/lote.go`). La latencia es del desechable
+  local, no de producción.
+- **Misma salida:** el golden
+  `internal/visitas/infra/visitashttp/testdata/by-ids-con-detalle.golden.json`
+  se grabó con la implementación de antes (caso con promesa completa, promesa
+  solo con fecha, cita con y sin hora, sin bloques, dos fotos desordenadas, una
+  foto sin archivo, ids repetidos y desconocidos), y
+  `TestHTTP_ByIDs_ConDetalleIgualALaDeUnaConsultaPorID_EVIS050` da los mismos
+  bytes con la de lotes. Contra Firebird,
+  `TestE2E_ByIDs_ConDetalleIgualAGetPorID_EVIS050` compara cada uno de los 100
+  objetos con `GET /v2/visitas/{id}` (que sigue leyendo una visita a la vez) y
+  exige 1 + 1 lecturas. Las fotos pasan por `imagenIDsConArchivo`, la misma
+  función que usa `GET /visitas/{id}` (E-VIS-022).
+- **Hallazgo al medir:** un id repetido en dos tandas distintas volvía dos
+  veces (252 de 250 en
+  `TestE2E_FindByIDsYListImagenesDeVisitas_EnTandas_EVIS050`); se quitan los
+  repetidos antes de partir en tandas. El HTTP ya acota a 100 ids, así que no
+  se alcanzaba por la ruta, pero el repositorio queda correcto por sí mismo.
+- **Rojo al revertir** (cada uno comprobado y restaurado): sin quitar
+  repetidos, rojo; una tanda que pierde su último id, rojo; sin ordenar por
+  id, el golden rojo; las fotos sin el filtro de archivo, el golden rojo; de
+  vuelta a una lectura por id, rojo la E2E de conteo.
+- **Lo usa:** P2 Tarea 8; P2 Tarea 15 (reconciliador del teléfono).
+
+---
+
+### E-VIS-034 · Los bloques promesa y cita validan las reglas de §5.2.2; la fecha y la hora civiles solo aceptan la forma canónica (P2 Tarea 3)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, en dev (pruebas unitarias del dominio, sin base),
+  rama `feat/visitas-p2-dominio`, commit `014a519`.
+- **Qué se sostiene:** `NuevaPromesa` y `NuevaCita`
+  (`internal/visitas/domain/compromiso.go`) aplican las seis reglas de spec
+  §5.2.2, en orden incompleta → fecha → monto → venta, con los códigos y
+  mensajes exactos (`visita_promesa_*`, `visita_cita_*`,
+  `visita_compromiso_distinto`, todos 422). Una fecha pasada o lejana se
+  acepta. `ParseFechaCivil` y `ParseHoraCivil` (`calendario.go`) solo aceptan
+  `YYYY-MM-DD` y `HH:MM`. `FechaCivilDe` usa la zona inyectada: 05:30Z del 17
+  es el día 16 en CDMX (Review Focus 2).
+- **Pruebas que lo guardan:** `TestNuevaPromesa_Reglas_EVIS034`,
+  `TestNuevaCita_Reglas_EVIS034`, `TestFechaCivil_ParseEstricto_EVIS034`,
+  `TestFechaCivilDe_UsaLaZonaDelNegocio_EVIS034`,
+  `TestErroresDeCompromiso_CodigosYMensajes`, y las propiedades `rapid` de ida
+  y vuelta y de `DiasHasta`.
+- **Control positivo (rojo al revertir, medido):** 9 mutantes, todos ROJO:
+  hora no canónica aceptada, `FechaCivilDe` en UTC, monto 0 aceptado, venta 0
+  aceptada, promesa sin fecha, código de cita cambiado, igualdad que ignora la
+  hora, igualdad que ignora el monto, `DiasHasta` invertido.
+- **Mutante equivalente, medido:** quitar el chequeo de forma canónica de
+  `ParseFechaCivil` no cambia nada. `time.Parse("2006-01-02")` aceptó 656,926
+  variantes casi canónicas (sustituir, borrar o insertar un carácter) y todas
+  eran canónicas. El chequeo se queda como defensa.
+- **Lo usa:** P2 Tareas 4, 5, 7 y 8.
+
+---
+
+### E-VIS-035 · `CompararReenvio` implementa la tabla 5.2.3: la ausencia nunca borra (I10) y un bloque distinto da 422 sin rellenar (P2 Tarea 4)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, en dev (pruebas unitarias), commits `71e6a35` y
+  `50baff9`.
+- **Qué se sostiene:** `CompararReenvio` (`internal/visitas/domain/reenvio.go`)
+  decide cada bloque por separado:
+  - bloque nulo en el servidor y presente en la petición → rellenar;
+  - igual → nada;
+  - presente en el servidor y ausente en la petición → nada (I10, Review
+    Focus 3);
+  - distinto → `Distinto` (422 `visita_compromiso_distinto`, DA-1).
+  - Precisión de este dominio: si algún bloque es distinto, no se rellena
+    ninguno, porque el 422 deja la petición entera en la bandeja.
+  - Los campos base distintos solo se reportan (fase A, DA-12), con nota en
+    NFC, lat/lng con tolerancia 1e-7, impte nulo ≡ 0 y fecha al segundo UTC.
+    El nombre del cobrador no es base.
+- `NewVisita` valida los bloques después de las reglas de antes, no estampa
+  `UpdatedAt` (lo estampa el repositorio dentro de la transacción, §5.4.4-2) y
+  deja `CreatedBy` nulo si llega `uuid.Nil`.
+- **Pruebas que lo guardan:** `TestReenvio_Tabla523_EVIS035` (incluye "cita
+  igual: nada" y "promesa y cita iguales: nada", que pidió el revisor),
+  `TestReenvio_BloqueAusenteNoBorra`,
+  `TestReenvio_Propiedad_MismoContenidoNoHaceNada`, `TestReenvio_CadaCampoBase`,
+  `TestNewVisita_ConCompromiso_EVIS035`.
+- **Control positivo (rojo al revertir, medido):** 13 mutantes, todos ROJO:
+  - la ausencia borra;
+  - promesa distinta no detectada; cita distinta no detectada;
+  - relleno que ignora el bloque nulo del servidor (promesa y cita; al
+    revisor solo le sobrevivió el de la cita);
+  - sin NFC; sin tolerancia; impte nulo distinto de 0; fecha con subsegundos;
+  - `NewVisita` sin validar bloques; "distinto anula relleno" quitado.
+- **Lo usa:** P2 Tarea 7 (`TestReenvio_BloqueAusenteNoBorra` del servicio) y
+  Tarea 19.
+
+---
+
+### E-VIS-036 · `DerivarCompromisos` es pura, sin reloj ni estado guardado, y coincide con los casos compartidos de `testdata/compromisos/` (I5, I9; P2 Tarea 5)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (lado Go; el lado Kotlin es P2 Tarea 17)
+- **Medido:** 2026-10-18, en dev, commits `76d16fd`, `50baff9` y `9ade965`.
+- **Qué se sostiene:**
+  - `DerivarCompromisos` (`internal/visitas/domain/derivar_compromisos.go`)
+    sigue los siete puntos del plan y da lo esperado en los casos de
+    `testdata/compromisos/` (55 al medirse; 52 desde E-VIS-038), incluidos los obligatorios
+    `021-empate-mismo-segundo.json` (gana el menor id en orden de bytes) y
+    `022-visita-2330-local.json` ("hoy" y el día del pago sin hora en la zona
+    del negocio).
+  - El cargador exige `hoy == FechaCivilDe(ahora, zona)` en cada caso, claves
+    exactas y literales del catálogo; `VERSION` es el SHA-256 de los `.json`
+    ordenados.
+  - `AlcanceDe` coincide literal por literal con desempeño
+    (`cmd/api/alcance_visitas_paridad_test.go`).
+- **I9 / sin reloj:** prueba de forma sobre el AST de cada archivo no-prueba
+  del paquete (`time.Now`, `Since`, `Until` y `Local`, con alias). Control
+  positivo: el mismo buscador encuentra `time.Now` en
+  `internal/platform/idempotency/idempotency.go` y en un archivo sintético.
+- **Propiedades `rapid`:** solo aparecen ventas de `cuentas` con visita
+  aplicable; resultado idempotente e independiente del orden; no muta la
+  entrada; sin pagos no hay `cumplida`.
+- **Control positivo (rojo al revertir, medido):** todos ROJO, entre ellos:
+  - `After` cambiado por `!Before` (caso 031); desempate por id mayor (021);
+  - pago sin hora en UTC (022); inicio de la cita en UTC (049);
+  - rechazado que cierra; gracia de 15 días;
+  - promesa que aplica a otra venta; `>=` cambiado por `>`;
+  - quitar el punto 5; cita vieja que revive (056);
+  - cita que no fuerza alcance cliente; columna de cita futura;
+  - "hoy" calculado en UTC; un literal de alcance cambiado (paridad);
+  - visitas de venta filtradas por cliente, que sobrevivía y ya muere con el
+    caso 045;
+  - visita de venta sin venta pasada al cliente, que muere solo con el caso
+    046 de los compartidos.
+- **Pendiente fuera de esta rama:** `.gitattributes` no tiene
+  `testdata/compromisos/** -text`. El archivo está vedado por la guardia de
+  aislamiento (`scripts/guardia-aislamiento.lista:18-19`) y necesita un
+  `@permitir` aprobado por el dueño; msp-app-kt necesita la misma línea (T17).
+- **Lo usa:** P2 Tareas 11, 12, 17 y 21.
+
+---
+
+### E-VIS-037 · El monto de la promesa acompaña a la cita solo en la venta de la promesa; promesa y cita a la vez gana la cita, decidido por el dueño (P2, revisión)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-18, en dev, commits `1e3eba6` y `ab263a6`.
+- **Defecto encontrado por el revisor independiente:** una visita con promesa
+  y cita pegaba el monto de la promesa a la cita en todas las ventas del
+  cliente. Ahora va solo si `Promesa.VentaID` es nulo o es V (`promesaEsDe`).
+  Lo cubren los casos 043 (promesa a la otra venta: monto solo en la 101) y
+  044 (promesa sin venta: monto en las dos); 043 estuvo ROJO antes del arreglo.
+- **Decisión del dueño, 2026-10-17:** con promesa y cita a la vez, la cuenta
+  queda en "Por visitar" y gana la cita. Es el caso 050 del documento 1
+  (`testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json`, en
+  la rama `feat/desempeno-p2-t09b`). Su espejo es
+  `testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json`,
+  con la misma visita y el mismo hoy: da cita `vigente_futura` y
+  `por_visitar`, **equivalente al 050**. Registrado en spec §5.3.1/§5.3.2.
+- **Control positivo (rojo al revertir, medido):** pegar el monto siempre →
+  ROJO; no aceptar la promesa sin venta → ROJO; tratar promesa+cita como
+  promesa → ROJO (047).
+- **Lo usa:** P2 Tareas 11, 17 y 21; interfaz con el documento 1 (§5.6).
+
+---
+
+### E-VIS-038 · Una visita posterior sin compromiso, anterior al inicio de la cita, NO la reemplaza: la cita sigue vigente (P2, revisión; decidido por el dueño 2026-10-18)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE — **DECIDIDA por el dueño el
+  2026-10-18** (opción 2). Antes estuvo PENDIENTE DUEÑO, con las dos opciones
+  implementadas (commits `0a11a97` y `9ade965` de `feat/visitas-p2-dominio`).
+- **Medido:** 2026-10-18, en dev (pruebas unitarias), commits `983f8a7`
+  (la regla decidida y los casos) y `8184d3b` (se quita la opción descartada)
+  de `feat/visitas-p2-t08`.
+- **La regla:** cuando la visita más reciente a V no trae compromiso y antes
+  hubo una cita, la responde una sola función, `desenlaceCitaAnterior`
+  (`internal/visitas/domain/derivar_compromisos.go`):
+  - una visita aplicable con instante ≥ inicio de la cita la **cumple**
+    (`cita_cumplida`);
+  - una visita intermedia **con** compromiso para V la **reemplaza** (caso 054,
+    `cita-reemplazada-por-promesa-intermedia`; lectura de este dominio que el
+    revisor aceptó);
+  - una visita **sin** compromiso anterior al inicio **no** la reemplaza: la
+    cita **sigue**, con su estado por pago (medido desde la visita de la cita,
+    caso 055) o por día.
+  - Solo cuenta la cita más reciente: una cita vieja no revive (casos 050 y 056).
+- **Opción descartada:** "manda la visita más reciente; un 'no estaba' antes de
+  la hora reemplaza la cita". Se quitó del código: `ReglaCitaAnterior`,
+  `DerivarCompromisosConRegla` y la rama de dos opciones ya no existen. Los
+  casos compartidos describen una sola regla y no llevan `regla_cita_anterior`.
+  Los casos que solo valían para la opción descartada (018, 034, 042 y 051) se
+  eliminaron porque su versión de la regla decidida ya existía (048, 049, 050 y
+  052); sus números no se reutilizan. Kotlin (Tarea 17) implementa una sola regla.
+- **Pruebas que lo guardan:** `TestCasosCompromisos_CadaCasoContraLaDerivacion_EVIS036`
+  sobre los 52 casos, y `TestCasosCompromisos_CoberturaMinima`, que exige los
+  canónicos 048, 052 y 055.
+- **Control positivo (rojo al revertir, medido 2026-10-18):**
+  - Con la regla descartada (un "no estaba" previo reemplaza la cita), la suite
+    de casos se pone ROJA: fallan 048, 049, 050, 052, 053 y 055.
+  - También ROJO: la intermedia con compromiso no reemplaza; el pago se mide
+    desde la visita más reciente; la cita que sigue ignora el pago; `>` en vez
+    de `>=`.
+  - La cita vieja que revive sobrevivió al quitar los casos de la opción 1 y
+    ahora muere con el caso nuevo 056
+    (`cita-vieja-cumplida-no-revive-tras-reemplazo`).
+- **Pendiente fuera de esta rama:** el mismo cambio en `Compromisos.kt` (Tarea 17).
+- **Lo usa:** P2 Tareas 11, 17 y 21.
 ### E-VIS-030 · Con error de COMMIT no se borra ningún archivo: el COMMIT puede quedar, o llegar 2 s tarde, y no se distingue (agente adversario T19 + compuerta antes)
 
 - **Nivel:** MEDIDO (compuerta antes, Firebird 4 y 5.0.3 desechables;
@@ -1999,7 +2453,1681 @@ integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
   prueba que haga lanzar la telemetría en cada punto y cuente el pago escrito.
   Pendiente de decisión del dueño.
 
+
+### E-VIS-056 · La bajada entrega solo `UPDATED_AT ≤ ahora − N` y la escritura se autocomprueba: el commit tardío llega (P2 Tarea 9)
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 (hora
+  de México; 2026-10-19 UTC) · **Estado:** VIGENTE
+- **Diseño** (decidido por el coordinador tras tres compuertas ANTES; reemplaza
+  la marca por `MON$` del plan, que queda REFUTADA en E-VIS-059):
+  - **Bajada:** solo filas con `UPDATED_AT ≤ ahora − N`; el cursor par
+    `(UPDATED_AT, ID)` nunca pasa de `ahora − N`. `N = 30 s`,
+    `VISITAS_BAJADA_RETRASO`. "ahora" es el reloj de Go del repo, la misma
+    fuente que la estampa; nada de `MON$`. `MarcaSeguraEn`, `CursorTrasPagina`
+    (`internal/visitas/infra/visitasfb/marca_segura.go`).
+  - **Escritura** (`Repo.RunInTx`, `escritura_segura.go`): la estampa `t1` se
+    lee de Go dentro de la transacción, justo antes de escribir
+    (`enTxConEstampa`); al FINAL de la transacción exterior —después de
+    adjuntar las fotos— si `ahora − t1 ≥ N/2` (reloj de pared) se revierte y
+    se reintenta con estampa nueva; tope de 3 intentos y luego
+    `visita_escritura_reintentos_agotados` (503); cada sentencia con statement
+    timeout `N/4` (E-VIS-057). **Después** del COMMIT, si `ahora − t1 ≥ N/2`,
+    se reestampa `UPDATED_AT` en una transacción nueva (`UPDATE … WHERE ID = ?
+    AND UPDATED_AT < ?`, parámetro desde Go, CLAUDE.md §1).
+  - El repo es el `TxRunner` del servicio (`cmd/api/visitas_wiring.go`), así
+    que el camino con fotos pasa por las mismas reglas. Un intento revertido
+    corre el closure desde cero sobre copias del agregado (`Visita.Copia`),
+    sin duplicar fotos.
+  - **Fotos (E-VIS-030):** agotar los intentos es un rollback propio y cierto:
+    se borran solo las claves de esta petición. Con un error de COMMIT no se
+    borra nada (sin cambio).
+- **Lo que NO cubre, dicho en voz alta:** el COMMIT ambiguo (error de COMMIT
+  que aterriza; no corre la reestampa) y un salto del reloj de pared hacia
+  atrás mayor que N. Los cubre el inventario de T10/T18 (digest/ids/by-ids y
+  la conciliación directa diaria del teléfono), no la marca. Tampoco una
+  reestampa cuyo propio COMMIT tarde más de N (no se reestampa la reestampa):
+  mismo inventario.
+- **Medido por la 3ª compuerta ANTES (verificador independiente, arnés
+  `t9g3`, FB 4.0.2 y 5.0.3 desechables, 2026-10-19 UTC; registro no
+  versionado):** con autocomprobación y reestampa (corrida
+  `D_reparacion_postcommit`, 1,200 casos por versión) **0 pérdidas** fuera del
+  commit ambiguo (`ambiguo2`: 200/200 perdidas, el hueco declarado). Sin
+  reestampa (`A_principal_N2`) se pierden `lento06_borde` y `lento2` (commit
+  lento después de la autocomprobación). Control positivo: sin
+  autocomprobación (`B`) 605 pérdidas y con margen 0 (`C`) 499. Saltos de
+  reloj de −2N pierden filas (`F`/`G`), el otro hueco declarado.
+- **Medido por el autor (esta rama, contenedor desechable
+  `msp-vis-p2-t09-desechable`, Firebird 5.0.3, puerto 3069, base
+  `T09-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` + migraciones 47,
+  50, 52-65, 67, 68; borrado al terminar):** con `N = 4 s`.
+  **Corrección (compuerta después de T9):** la primera versión decía "3 PASS"
+  por haber corrido solo `-run TestIntegracion_EVIS056`. Con el paquete
+  completo, `CommitLento…` y `BloqueoSeCorta…` fallaban 2 de 8 veces (las
+  midió el revisor): compartían el pool de `fbtestutil` con las demás pruebas
+  en paralelo y dependían de tiempos fijos. Desde `b317958` cada escenario abre
+  su propio pool y se ordena con barreras: el COMMIT retenido se suelta
+  cuando el lector ya pasó la estampa y el bloqueo, cuando el guardia
+  registró el corte. Medido 2026-10-18 en una desechable nueva con las mismas
+  condiciones: `go test -race -count=1 ./internal/visitas/infra/visitasfb/`
+  completo 10 veces → las 3 de E-VIS-056 en verde **10 de 10** (108 PASS por
+  corrida). En esas 10 corridas también salió roja siempre
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`, que exige más
+  de 200,000 filas en `MSP_VISITAS` cuando el artefacto anonimizado no tiene
+  ninguna. **Corrección (re-revisión de la compuerta después de T9):** la
+  primera redacción decía que esa era "la única roja", y es falso. El revisor
+  midió `TestIntegracion_EVIS030_CommitTardioDosSegundosConservaElArchivo`
+  roja 2 de 10 con el paquete completo, y ya fallaba así en `b212c91`, antes
+  de T9. Es una prueba de P1 que dependía de tiempos y del pool compartido:
+  se arregla en `feat/visitas-p1-e030` con pool propio y barreras, y se
+  vuelve a integrar aquí. Ninguna de las dos es de este cambio. Rojo al revertir con barreras: sin autocomprobación
+  → `TransaccionInactiva…`, sin reestampa → `CommitLento…`, sin statement
+  timeout → `BloqueoSeCorta…` (termina a los 15 s, la cota de la barrera).
+  Las pruebas:
+  - `TransaccionInactivaYCommitTardioSeEntrega` (dos conexiones, reestampa
+    APAGADA para aislar la regla 2): T1 estampa, inserta y queda inactiva; T2
+    inserta y confirma; el lector entrega T2 con el cursor ya pasado de `t1`;
+    al soltar T1 la autocomprobación revierte (`motivo=estampa_vieja`),
+    reintenta (`intentos = 2`) con estampa posterior a `t2` y el lector la
+    entrega.
+  - `CommitLentoTrasLaAutocomprobacionSeReestampa`: un intermediario TCP
+    retiene el `op_commit` de T1 1.5 N; T2 confirma y el lector pasa `t1`; el
+    COMMIT llega bien y tarde, se reestampa (`visitas.escritura.reestampada`)
+    y el lector la entrega.
+  - `BloqueoSeCortaEnNCuartosYSeReintenta`: E-VIS-057.
+  - Control positivo antes de cada corrida: la prueba lee
+    `RDB$RELATION_FIELDS` y exige `MSP_VISITAS.UPDATED_AT` en la base; se
+    salta sin `VISITAS_FB_DESECHABLE=1`, con el puerto 3050 o con
+    `MUEBLERA.FDB` (`motivoParaNoConfirmarFilas`). Residuo tras las corridas:
+    `COUNT(*)` de `MSP_VISITAS` con `ZONA_CLIENTE_ID >= 900000` → 0.
+- **Rojo al revertir (2026-10-18, cada mutación restaurada; `git status` sin
+  restos):**
+  | Revertido | Rojas |
+  |---|---|
+  | cota: `Upper = ahora` | `MarcaSeguraEsAhoraMenosN`, `LeerMarcaSeguraUsaElRelojDeLaEstampa`, la propiedad `NingunaConfirmadaSePierde`; integración `TransaccionInactiva…` |
+  | cursor sin cota en `CursorTrasPagina` | `CursorTrasPagina`, la propiedad `CursorNuncaPasaLaMarca` |
+  | autocomprobación antes | `AutocomprobacionAntesDelCommit…`, `…UsaLaEstampaMasVieja`, `TopeDeTresIntentos…`; integración `TransaccionInactiva…` |
+  | autocomprobación después (sin reestampa) | `AutocomprobacionDespuesDelCommitReestampa`, `ReestampaFallida…`; integración `CommitLento…` |
+  | `enTxConEstampa` no anota la estampa | integración `TransaccionInactiva…` y `CommitLento…` |
+  | umbral `N` en vez de `N/2` | `RetrasoConfigurable`, `AutocomprobacionAntes…`, `…Despues…`, `…EstampaMasVieja` |
+  | tope 4 | `TopeDeTresIntentosResponde503` |
+  | 503 → 500 | `TopeDeTresIntentosResponde503`; `cmd/api` `TestEVIS056_ReintentosAgotadosResponde503CapturadoConSuCodigo` |
+  | sin statement timeout | `BloqueoAcotadoANCuartosYReintentado`; integración `BloqueoSeCorta…` |
+  | sin `Copia` (visita nueva / existente) | `app` `ReintentoDeLaTransaccionNoDuplicaFotos…` / `ReintentoSobreVisitaExistente…` |
+  | agotados tratado como commit incierto | `app` `ReintentosAgotadosBorraSoloLasClavesDeEstaPeticion` |
+  | `TxManager` en vez del repo / sin `WithRetrasoBajada` en el cableado | `cmd/api` `ElRepoEsElDuenoDeLaTransaccion` / `RetrasoDeLaConfiguracion` |
+- **Propiedades (rapid):** `PropiedadCursorNuncaPasaLaMarca` y
+  `PropiedadNingunaConfirmadaSePierde` (modelo: escritores con las reglas 2 y
+  3, COMMIT que aterriza y regresa tarde, lector paginado con las funciones
+  de producción). Control positivo del modelo:
+  `ControlPositivoSinReglasSePierde` (sin reglas, y sin la regla 3, el
+  commit tardío se pierde).
+- **El 503 y el teléfono:** decisión (a) del coordinador (2026-10-18): al
+  agotar los intentos se responde 503 **capturado**, como hoy, sin tocar el
+  cableado de la captura. La fila de la bandeja lleva el código
+  `visita_escritura_reintentos_agotados` (mensaje "no se pudo guardar la
+  visita a tiempo, intente de nuevo"). El teléfono v3 la resguarda (E-VIS-058).
+  **Con la 2.20.0 de producción la protección depende de que la oficina la
+  reinyecte desde la bandeja:** ese APK reintenta un 5xx hasta 10 veces y
+  luego la da por hecha y la borra (E-VIS-058). Vigilancia en el runbook del
+  canario P1.
+- **`server_now`:** en `internal/visitas` no hay `CURRENT_TIMESTAMP` ni
+  `ScanUTCTime(CURRENT_TIMESTAMP)` fuera de pruebas (`grep -rn
+  'CURRENT_TIMESTAMP' internal/visitas --include='*.go' | grep -v _test` → 0
+  líneas; control positivo: el mismo grep sin el filtro de pruebas encuentra
+  `migracion_000067_test.go`). Nada que corregir en esta tarea.
+- **Suposición explícita (SUPUESTO):** todos los escritores de `MSP_VISITAS`
+  siguen estas reglas: estampan `UPDATED_AT` dentro de su transacción con el
+  reloj de Go, se autocomprueban y reestampan. Un escritor que no lo haga
+  —el backend Node, un script, una corrección a mano— puede confirmar una fila
+  por debajo del cursor y la bajada no la vería; solo el inventario de T10/T18.
+  Que nadie más que este API escriba es **E-VIS-011**, en FALTA EVIDENCIA:
+  pendiente de medir en producción (Q6 y el muestreo como SYSDBA).
+- **Reloj de pared contra monotónico (compuerta después de T9):**
+  `TestEVIS056_UmbralUsaRelojDeParedNoMonotonico`, la prueba del revisor,
+  fabrica con `unsafe` un instante cuyo reloj de pared va 20 s adelante y el
+  monotónico 0; la estampa cuenta como vieja. Roja al cambiar
+  `transcurridoPared` por `a.Sub(b)`. No hay forma limpia de inyectarlo: un
+  reloj falso no lleva lectura monotónica.
+- **Cancelación con la estampa vieja (compuerta después de T9, `2d5ec49`):**
+  con el contexto cancelado, `RunInTx` devolvía la señal interna
+  `errEstampaVieja` y `service.go` la envolvía como commit incierto (500 y
+  blobs conservados) aunque el rollback era propio y cierto. Ahora sale como
+  `visita_escritura_reintentos_agotados` (503) con la causa de la
+  cancelación, y el servicio borra las claves de la petición como en
+  cualquier rollback cierto.
+  `TestEVIS056_CancelacionConEstampaViejaEsRollbackCiertoNoIncierto`, roja
+  antes del arreglo.
+- **Sin verificar:** si el reloj de pared y el monotónico difieren en
+  producción (la prueba de arriba fija la regla, no lo que pasa allá), el
+  desfase de reloj Go↔Firebird de producción (E-VIS-012; aquí "ahora" es de Go
+  en los dos lados, así que no entra), y el costo en producción del
+  `SET STATEMENT TIMEOUT` extra por conexión.
+- **Lo usa:** P2 Tareas 10 (canal de bajada), 11 (agenda), 18 (inventario).
+
+### E-VIS-057 · El statement timeout de Firebird corta una espera por bloqueo; el driver no tiene lock timeout
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Leído:** `nakagami/firebirdsql@v0.9.19` arma la TPB solo con
+  `isc_tpb_wait` o `isc_tpb_nowait` (`transaction.go:36-90`); la constante
+  `isc_tpb_lock_timeout` existe (`consts.go:178`) pero ningún camino la usa.
+  Por eso el "lock_timeout de N/4" se aplica como statement timeout del
+  servidor (`firebird.WithStatementTimeout`, segundos enteros redondeados
+  hacia arriba: `N/4 = 7.5 s → 8 s` con `N = 30 s`).
+- **Medido:** `TestIntegracion_EVIS056_BloqueoSeCortaEnNCuartosYSeReintenta`
+  con `N = 4 s` (límite 1 s): otra conexión tiene insertada sin confirmar la
+  misma visita y la revierte a los 1.5 s; el `Insert` esperó la llave, el
+  servidor lo cortó al segundo (`visitas.escritura.reintento intento=1
+  motivo=bloqueo_tiempo_agotado`), se reintentó y entró; terminó en 1.507 s.
+- **Control positivo:** sin el statement timeout la misma prueba no registra
+  ningún `bloqueo_tiempo_agotado` (espera el bloqueo entero): roja.
+- **Lo usa:** E-VIS-056.
+
+### E-VIS-058 · Qué hace el teléfono con el 503 de reintentos agotados: la 2.20.0 la suelta, la v3 la resguarda
+
+- **Nivel:** LEÍDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **APK de producción 2.20.0** (msp-app-kt `44fe4593`, "chore(release):
+  2.20.0 (67)"; flavor `prod` con `VISITAS_USE_V2 = true`,
+  `app/build.gradle.kts`): `VisitUploadClassifier.kt:92` clasifica todo
+  500..599 como `RETRY_THEN_DONE` y no mira `X-Intent-Captured`;
+  `PendingVisitsWorker.kt:133-146` reintenta y, con `runAttemptCount + 1 >=
+  10` (`:297`), llama `markDone` (`GUARDADO_EN_MICROSIP = 1`, `:289-291`) y
+  devuelve éxito. Después `SalesViewModel.kt:163` →
+  `VisitsLocalDataSource.kt:194-200` → `VisitDao.kt:294-305` borra las
+  visitas con `GUARDADO_EN_MICROSIP = 1`; una sin promesa ni cita
+  (`MAX('', '') = ''`) cae en la siguiente sincronización de ventas, salvo
+  comprobante pendiente de menos de 7 días. **Con un 503 sostenido la 2.20.0
+  la da por hecha y la borra.** Por eso, con ese APK, la protección es la
+  fila de la bandeja y que la oficina la reinyecte (E-VIS-056).
+- **Teléfono v3** (`feat/visitas-envio-blindado` @ `37db01f4`):
+  `UploadDecision.kt:36` deja el 503 fuera de `ALWAYS_RETRY`;
+  `UploadDecision.kt:75` suelta (`RELEASE`) un 4xx/5xx con custodia;
+  `DecisionDeEnvio.kt:59-73` lo traduce a `RESGUARDADA` (sin custodia,
+  `REINTENTA`); `PendingVisitsWorker.kt:192-193` lee la cabecera y
+  `:291-302` marca `RESGUARDADA_EN` (`VisitDao.resguardar`) y termina.
+  `PendingVisitsWorker.kt:155-158`: sin tope en v3. La poda de una resguardada
+  espera su ventana (`VisitDao.kt:443-448`). **La v3 la deja en custodia y no
+  la reintenta para siempre.**
+- **La captura del 503 cumple el cuerpo completo** (rama `feat/visitas-p2-t08`
+  @ `729b36b`): la instancia de visitas no filtra estados
+  (`cmd/api/failedintent_wiring.go:246-256`; `failedintent.go:405-407`,
+  `:586-605`); la cabecera sale solo de `confirmationFor`
+  (`failedintent.go:740-752`), que la niega si `Store.Save` falló o si
+  `BodyTruncated` (JSON pasado del tope, blob fallido o multipart sin EOF,
+  `:801-809`, `:1110-1127`); una respuesta que crece más allá del búfer se
+  suelta sin cabecera (`:1350-1366`). No hay camino del 503 que confirme con
+  cuerpo incompleto (E-VIS-020, E-VIS-024).
+- **Qué lo volvería MEDIDO:** el 503 de la cadena real con su fila completa
+  está MEDIDO sin base (`cmd/api`
+  `TestEVIS056_ReintentosAgotadosResponde503CapturadoConSuCodigo`, con y sin
+  fotos: `BodyTruncated = false`, `X-Intent-Captured` = id de la fila). Lo que
+  sigue LEÍDO es el lado de los teléfonos: un 503 servido a la 2.20.0 y a la
+  v3 en un emulador.
+- **Lo usa:** E-VIS-056, runbook del canario P1.
+
+### E-VIS-059 · La marca segura por `MIN(MON$TIMESTAMP)` con `MON$STATE = 1` del plan P2 (Tarea 9): REFUTADA
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** REFUTADA
+- **La afirmación:** el SQL de la Tarea 9 del plan P2 (y del spec
+  §5.4.4-1), `SELECT MIN(MON$TIMESTAMP) FROM MON$TRANSACTIONS WHERE
+  MON$STATE = 1 AND MON$TRANSACTION_ID <> CURRENT_TRANSACTION AND
+  MON$READ_ONLY = 0`, da el inicio de la transacción de lectura-escritura más
+  vieja que puede confirmar tarde.
+- **Por qué es falsa:** una transacción abierta e inactiva entre sentencias
+  se ve con `MON$STATE = 0`, no 1 (E-VIS-043, MEDIDO en FB 4.0.2 por la Tarea
+  7 y su revisor; la misma causa en el watermark de pagos, E-COB-033, MEDIDA
+  en FB 4.0.2 y 5.0.3). Ese filtro no ve justo las transacciones que confirman
+  tarde. Las tres compuertas ANTES de la Tarea 9 (2026-10-18) lo
+  confirmaron y eligieron el retraso fijo con autocomprobación (E-VIS-056).
+- **Qué la volvería cierta:** que Firebird reporte `MON$STATE = 1` para una
+  transacción abierta sin sentencia en curso. No pasa en 4.0.2 ni en 5.0.3.
+- **Consecuencia:** el plan y el spec quedan anotados; la Tarea 9 no usa
+  `MON$` (E-VIS-056).
+
 ---
+
+### E-VIS-060 · Filas del binario P1 con `UPDATED_AT` nulo entre el relleno y el binario P2 quedan invisibles; el relleno se repite después del paso 5
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS060_FilaSinEstampaDelBinarioP1EsInvisibleParaLosTresCanales`.
+- **Hallazgo:** si el binario P1 sigue vivo entre el paso 4 (migración y
+  relleno) y el paso 5 (binario P2), inserta filas con `UPDATED_AT` NULL
+  (main `repo.go:57-63`, LEÍDO). `predicadoZona` exige `UPDATED_AT IS NOT NULL`,
+  así que esas filas quedan fuera de sync, digest, ids, by-ids y agenda. Si
+  después se repite el relleno, quedan con `UPDATED_AT = FECHA`, por debajo del
+  cursor de los teléfonos, y solo el inventario las ve.
+- **Regla:** repetir el relleno **después del paso 5 y ANTES del paso 7**. Si el
+  relleno corre después de que algún teléfono tenga cursor, hay que subir el
+  epoch `visitas`. Entra al runbook de integración de P2 como paso obligatorio
+  (`docs/superpowers/plans/2026-10-18-visitas-p2-runbook-integracion.md` §3).
+- **Nota:** el encabezado de `scripts/visitas-relleno-updated-at.sh` en esta
+  rama **no** dice todavía esta regla (solo dice que repetirlo no cambia nada);
+  queda por agregar.
+
+### E-VIS-061 · Un lector en snapshot que lee la marca después del BEGIN pierde el commit tardío: contrato para la Tarea 10
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS061_LectorEnSnapshotQueLeeLaMarcaDespuesPierdeElCommit`.
+- **Hallazgo:** si el lector abre un snapshot (`RunInSnapshotTx`), T1 confirma
+  después del BEGIN y el lector lee la marca más de N/2 después, hay pérdida:
+  el snapshot no ve a T1 y la marca ya pasó su `UPDATED_AT`. Con READ COMMITTED
+  la fila se entrega.
+- **CONTRATO para la Tarea 10:** la marca se lee **antes** del BEGIN, o la
+  página se lee en READ COMMITTED. Anotado en el plan P2, Tarea 10.
+
+### E-VIS-062 · Dos procesos con relojes o N distintos pierden en la bajada; el inventario lo recupera
+
+- **Nivel:** MEDIDO en modelo (no con dos procesos reales) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Dónde:** commit `3606e0f`,
+  `TestEVIS062_DosProcesosConRelojDesfasadoONDistintoPierdenLaVisita`.
+- **Hallazgo:** con relojes desfasados o N distintos entre procesos, la visita
+  se pierde en la bajada por sync; el inventario la recupera.
+- **Suposición (SUPUESTO, no medida):** un solo proceso del API (servicio
+  Windows) o el mismo N y el mismo reloj. Si se agrega un segundo proceso, esto
+  vuelve a abrirse.
+
+### E-VIS-063 · No hay hora repetida en America/Mexico_City hasta 2036: canario de tzdata
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** commit `3606e0f`,
+  `TestEVIS063_LaZonaDelNegocioNoRepiteHorasEnLosProximosDiezAnios`.
+- **Hallazgo:** no hay hora repetida en la zona del negocio en los próximos diez
+  años (hasta 2036).
+- **Control positivo:** el 2021-10-31 la zona sí repetía una hora.
+- **Uso:** canario si cambia la tzdata de Go; si el cambio reintroduce el cambio
+  de horario, la prueba se pone roja.
+
+### E-VIS-064 · Si la reestampa no corrió y el teléfono reenvía, la fila no se repara
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS064_ReenvioIdempotenteNoReestampa`.
+- **Hallazgo:** un reenvío idempotente no reestampa `UPDATED_AT`; si la
+  reestampa original no corrió, la fila no se repara por esa vía. Lo cubre el
+  inventario.
+
+### E-VIS-065 · 120 filas empatadas cruzan dos fronteras de página y cada fila llega una vez; el CAS y el relleno no se pisan
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-18 · **Estado:** VIGENTE · **Sin hallazgo**
+- **Dónde:** FB 5.0.3 desechable. Commit `3606e0f`,
+  `TestIntegracion_EVIS065_EmpateEnLaFronteraDePaginaYRellenoCASDeFilaLegada`.
+- **Resultado:** 120 filas con el mismo `UPDATED_AT` cruzan dos fronteras de
+  página y cada una llega exactamente una vez. El CAS más el relleno no se
+  pisan sobre una fila legada.
+
+### E-VIS-066 · La bajada de visitas por zona: un solo WHERE en los cuatro canales, cursor par con empate de 2,000 y el id como lo guarda la base (P2 Tarea 10)
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Dónde:** commit `c7b225a`; misma desechable que E-VIS-013.
+- **Diseño:** `whereBajada(alias)` = `predicadoZona` + `UPDATED_AT <= ?` (marca
+  segura) es el único WHERE de sync, digest, ids y by-ids
+  (`internal/visitas/infra/visitasfb/sync_repo.go`); cada canal lee la marca
+  **antes** del BEGIN y la página en READ COMMITTED (contrato E-VIS-061).
+  Ningún JOIN. `desde` por omisión = 00:00 de `hoy − V` en
+  `America/Mexico_City` (`domain.DesdeBajadaPorOmision`, antes
+  `desdePorOmision` de visitasfb), aplicado en el caso de uso a los cuatro
+  canales. `sync_epoch` de `MSP_CFG_SYNC_EPOCH` con `RECURSO = 'visitas'`,
+  **global + zona** (semántica de 000055 y de `ventfb.SyncEpochRepo`, copiada;
+  el plan decía "zona si existe y > 0, si no la global" — se siguió el código
+  y la migración, que es lo que el operador conoce). Error de epoch → 0 y
+  `visitas.sync_epoch.read_failed`.
+- **El id viaja como lo guarda la base:** el cursor, `ids` y `by-ids` comparan
+  el texto de `MSP_VISITAS.ID`; el DTO lleva ese texto (`IDCrudo`), no
+  `uuid.String()` (que pasaría a minúsculas). Una fila con id en mayúsculas
+  se entrega, pagina y rescata igual
+  (`TestE2E_SyncVisitas_IDConMayusculasViajaComoEstaEnLaBase`). Que existan
+  ids en mayúsculas en producción: **SUPUESTO**, sin medir. Que todos los ids
+  sean UUID de 36 caracteres: **SUPUESTO**; un id que `uuid.Parse` rechace
+  hace fallar la página de esa zona (como `FindByIDs` hoy).
+- **Medido** (`internal/visitas/infra/visitashttp/sync_zona_e2e_test.go`, por
+  HTTP, en transacción que se revierte, reloj fijo):
+  - `TestE2E_ParidadCanales_Visitas`: 30 sembradas (10 en ventana, 5 con
+    `FECHA < desde`, 5 con `UPDATED_AT` nulo, 5 de otra zona, 5 con
+    compromiso) + 3 sobre la marca: sync = ids = by-ids (pidiendo las 33) =
+    las 15 esperadas; `hash` del digest = el recalculado desde los items del
+    sync; mismo resultado con `desde` explícito.
+  - `TestE2E_PropiedadParidadCanales_Visitas` (rapid; 100 casos por corrida,
+    1,000 una vez): zonas, `FECHA` en el borde de `desde` o antes,
+    `UPDATED_AT` nulo, empatado, exactamente en la marca o encima, ids en
+    mayúsculas, páginas de 1 a 6: los cuatro canales = el modelo del
+    predicado.
+  - `TestE2E_SyncVisitas_EmpateDe2000` (Review Focus 4): 2,000 filas con el
+    mismo `UPDATED_AT` más una antes y una después, con `limit` 333 (termina
+    dentro del grupo), 500 y 2000: 2,002 ids distintos, ninguno repetido ni
+    saltado, en orden de id dentro del empate; la página final vacía devuelve
+    el cursor recibido y `after_id = null`.
+  - `TestE2E_SyncVisitas_EpochEsElDeVisitas`: control positivo `pagos` = 1 y
+    `visitas` = 0 en la base; `sync_epoch` = el de visitas; subir la global
+    +2 y agregar la de zona 3 da +5. Solo se tocan filas `visitas`, revertidas.
+  - ~~`TestE2E_SyncVisitas_ByIDsAceptaQuinientosIDs`~~ (tope 500, primera
+    versión). **Corrección (compuerta después de T10, 2026-10-19):** el tope
+    bajó a **100**, el mismo de P1 (`maxIDsPorRequest`): los ids van en la
+    query, 37 bytes cada uno; 100 ≈ 3.7 KB, 500 ≈ 18.5 KB, por encima del
+    límite típico de 8 KB de un proxy. `TestE2E_SyncVisitas_ByIDsAceptaCienIDs`:
+    100 → 200, 101 → 422. Rojo al revertir a 500: esa prueba y
+    `TestBajada_ByIDs`.
+- **PLAN en la desechable (tabla vacía, sin estadísticas; E-VIS-015 sigue
+  pendiente en dev y producción):** sync → `PLAN (V ORDER
+  IDX_MSP_VISITAS_ZONA_UPD)`; digest e ids → `PLAN (V ORDER PK_MSP_VISITAS
+  INDEX (IDX_MSP_VISITAS_ZONA_FECHA))`; by-ids → `PLAN (V INDEX
+  (IDX_MSP_VISITAS_ZONA_FECHA, PK_MSP_VISITAS))`.
+- **Rojo al revertir (2026-10-18; cada mutación aplicada y restaurada por
+  guion, huella md5 del árbol idéntica antes y después):**
+  | Mutación | Rojas |
+  |---|---|
+  | M1 `whereBajada` sin la marca | `WhereBajada_Fragmento`, `LoUsanLosTresCanales`, `EVIS013_CommitTardio…`, `…InactivaMasDeN…`, las dos matrices, `ParidadCanales`, `PropiedadParidad…` |
+  | M2 `v.ID > ?` → `>=` | `EmpateDe2000`, `ParidadCanales`, `IDConMayusculas…`, `PropiedadParidad…` |
+  | M3 digest sin la marca | `LoUsanLosTresCanales`, `ParidadCanales`, `PropiedadParidad…` |
+  | M4 sync con marca = solo reloj | `EVIS013_CommitTardio…`, `…InactivaMasDeN…`, `Matriz_Ninguna…`, `ParidadCanales`, `PropiedadParidad…` |
+  | M5 página vacía sin el cursor recibido | `EmpateDe2000` |
+  | M6 by-ids solo zona + IN | `LoUsanLosTresCanales`, `ParidadCanales`, `PropiedadParidad…` |
+  | M7 epoch de `pagos` | `EpochEsElDeVisitas…`, `Bajada_EpochEsElDeVisitas…`, `VisitasWiring_Bajada…` |
+  | M8 "hoy" en UTC | `DesdePorOmision…Cuatro…`, `VisitasWiring_Bajada…`, `ParidadCanales`, `EmpateDe2000` |
+  | M9 id reformateado con `uuid.String()` | `IDConMayusculas…`, `PropiedadParidad…` |
+  | M10 `updated_at` sin fracción | `Digest…SHA256…`, `FormatearUpdatedAt…`, `PropiedadParidad…` |
+  | M11 sin la fila extra de `has_more` | `ParidadCanales`, `EmpateDe2000` |
+  | M12 `after_id` sin cursor aceptado | `AfterIDSinCursorSeRechaza`, `SyncVisitas_Validaciones` |
+- **Suite completa (2026-10-19 UTC, `go clean -testcache`; `go test -race -p 1
+  -count=1 -timeout 1800s -v ./internal/visitas/... ./cmd/api/`, 3 veces):**
+  1,022 PASS, 2 SKIP y 1 FAIL en cada una. La roja es siempre
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy` (exige más de
+  200,000 filas en `MSP_VISITAS`; el artefacto anonimizado no tiene
+  ninguna), roja igual antes de este cambio en la misma desechable. Residuo:
+  `COUNT(*)` de `MSP_VISITAS` con `ZONA_CLIENTE_ID >= 900000` → 0.
+- **Contrato E-VIS-061 protegido (compuerta después de T10, 2026-10-19):** el
+  revisor movió el sync a `RunInSnapshotTx` con la marca leída después del
+  BEGIN y todo siguió verde. Ahora lo guarda
+  `TestIntegracion_EVIS061_LosCuatroCanalesLeenLaMarcaAntesDelSnapshot`
+  (`sync_contrato_evis061_e2e_test.go`): un reloj de prueba confirma, en otra
+  conexión, una visita con `UPDATED_AT` una hora bajo la marca en el instante
+  en que el canal lee "ahora"; cada canal debe entregarla. Mutantes (cada
+  canal envuelto en una transacción con la marca leída dentro; huella md5 de
+  `sync_repo.go` idéntica antes y después): en `RunInSnapshotTx` mueren los
+  cuatro (sync, digest, ids, by-ids, cada uno con su mensaje); en
+  `RunInReadTx` los cuatro siguen verdes, como debe ser: READ COMMITTED con
+  la marca dentro está permitido por el contrato.
+- **Ninguna ruta borra `MSP_VISITAS`:** `TestNingunaRutaBorraVisitas_EVIS039`
+  sigue verde; `grep -rn 'DELETE FROM MSP_VISITAS' internal --include='*.go' |
+  grep -v _test.go` → 0 líneas (control positivo: sin el filtro lo encuentra en
+  `migracion_000067_test.go`).
+- **Hueco del spec (plan, Tarea 10) — PENDIENTE DE DECISIÓN DEL DUEÑO:** la
+  primera versión entregaba la `nota` (decisión del plan). **Corrección
+  (2026-10-19, decisión provisional y conservadora del coordinador mientras
+  pregunta al dueño):** la `nota` libre **no** viaja en la bajada — ni sync ni
+  by-ids, y la agenda (Tarea 11) tampoco debe llevarla —, porque puede traer
+  datos personales y la agenda no la necesita. El repositorio la lee como
+  `NULL` en la bajada (`selectVisitaZonaCols`) y `VisitaZonaDTO` ya no embebe
+  `VisitaDTO`: lista sus campos sin `nota`. Viajan compromiso, fecha, tipo,
+  cuenta (`impte_docto_cc_id`), lat/lng y cobrador. La paridad y el hash del
+  digest no cambian (el hash es solo `id|updated_at`; sync y by-ids siguen
+  dando la misma fila). `TestE2E_SyncVisitas_LaNotaNoViaja` (control
+  positivo: la fila sembrada sí tiene nota); rojo al revertir la proyección
+  (la entidad trae la nota) y al volver a poner `nota` en el DTO (la clave
+  aparece en sync y by-ids). Si el dueño decide que sí viaje, se revierte este
+  cambio y **hay que subir el epoch `visitas`** (cambia la proyección).
+- **Adenda 2026-10-19: DECISIÓN DEL DUEÑO, DEFINITIVA (opción A).** La nota
+  libre de la visita **no** viaja en la bajada por zona (sync, ids, by-ids ni
+  digest); deja de ser provisional (commit `ea49a8f`, "nota fuera"). Si algún
+  día se revierte hay que subir el epoch `visitas`. Lo guarda
+  `TestE2E_BajadaVisitas_NotaNuncaViaja_DecisionDuenio20261019`
+  (`internal/visitas/infra/visitashttp/sync_zona_e2e_test.go`), más estricta
+  que `TestE2E_SyncVisitas_LaNotaNoViaja`: el DTO por reflexión sin campo de
+  nota; las claves de cada item son un conjunto permitido (una nota con otro
+  nombre también falla); el texto sembrado no aparece en el cuerpo
+  serializado de los cuatro canales. MEDIDO en dev (transacción revertida,
+  2026-10-19), con control positivo (la fila sí tiene nota): verde en la
+  rama; rojo al meter la nota (repo lee `NOTA` + DTO `observacion`: falla por
+  clave y por texto; solo DTO con clave `nota`: falla) y verde al restaurar.
+  Guarda estructural en el origen (revisor, M3 con `LENGTH(nota)` en otra
+  columna pasaba): `TestBajadaNuncaLeeNota_EVIS066` falla si cualquier consulta
+  de la bajada referencia `NOTA` o `*` salvo `CAST(NULL ...) AS NOTA`; rojo
+  medido con `v.NOTA` y con `LENGTH(v.NOTA)`, restaurado. Ampliada a todos los
+  `.go` no-test de `visitasfb` (salvo `repo.go`, la visita individual): rojo
+  medido con un `zz_mut.go` temporal con `v.NOTA` (borrado). **Límite NO
+  cubierto:** una cadena partida (`"v.NO"+"TA"`) no se detecta; tampoco otro
+  paquete que arme la respuesta (el DTO lo guarda la prueba E2E).
+- **Los canales en el paquete `visitasfb`, en dev (2026-10-20, rama
+  `feat/visitas-p3-cov`):** `TestE2E_BajadaVisitas_CuatroCanalesEnDev_EVIS066`
+  (sync paginado con empate, página vacía con el cursor recibido y `after_id`
+  nulo, página exacta sin has_more, digest/ids/by-ids iguales, by-ids en dos
+  lotes, la nota no viaja, errores de entrada) y
+  `TestE2E_SyncEpochRepo_SumaGlobalYZonaYCachea_EVIS066` (global + zona sin
+  otro recurso, caché dentro del TTL, relectura con TTL 0, último valor ante
+  falla). Todo en `WithTestTransaction`. Existen porque la cobertura se mide
+  por paquete y las pruebas de `visitashttp` que ya pasaban por estos canales
+  no contaban para `visitasfb` (68.9% en dev contra un piso de 80). Rojo
+  medido: has_more con `>=`, epoch sin el global, sin el valor viejo ante
+  falla, by-ids sin la marca.
+- **Lo usa:** P2 Tareas 11 (la agenda debe armar su WHERE con `whereBajada`
+  y agregarse a `canalesDeBajada` de `sync_forma_test.go`), 16 y 18.
+
+### E-VIS-067 · PLAN de los canales de la bajada en dev (solo PLANONLY): usan los índices de zona; el costo real no se puede medir aún
+
+- **Nivel:** MEDIDO (dev, solo `SET PLANONLY`; medido por el revisor de la
+  compuerta después de T10, no por el autor) · **Fecha:** 2026-10-19 ·
+  **Estado:** VIGENTE
+- **Resultado (consultas de `internal/visitas/infra/visitasfb/sync_repo.go`):**
+  - sync: `PLAN (V ORDER IDX_MSP_VISITAS_ZONA_UPD INDEX (IDX_MSP_VISITAS))`;
+  - digest e ids: `PLAN (V ORDER PK_MSP_VISITAS INDEX (IDX_MSP_VISITAS_ZONA_FECHA))`;
+  - by-ids: por la llave primaria (`PK_MSP_VISITAS`).
+- **Diferencia con la desechable (E-VIS-066):** ahí el sync daba
+  `PLAN (V ORDER IDX_MSP_VISITAS_ZONA_UPD)` sin el `INDEX (IDX_MSP_VISITAS)`;
+  dev tiene la tabla heredada de Node con su índice propio (E-VIS-021).
+- **Lo que NO dice:** el costo. Dev tiene 13 filas en `MSP_VISITAS`; con eso no
+  hay lecturas ni tiempos que signifiquen algo. El PLAN y el costo en
+  producción siguen pendientes (**E-VIS-015**, que sigue en SUPUESTO para
+  producción).
+- **Qué lo completaría:** `SET PLANONLY` y `SET STATS` con las mismas consultas
+  en producción (guion `.bat` de solo lectura, lo corre el dueño).
+- **Lo usa:** P2 Tareas 10, 11, 18.
+
+### E-VIS-068 · Ni la bajada de pagos ni la de visitas validan que la zona pedida sea la del usuario (hallazgo para el dueño)
+
+- **Nivel:** LEÍDO (2026-10-19, rama `feat/visitas-p2-t10`) · **Estado:**
+  VIGENTE · **Sin arreglo:** pagos tampoco lo hace, así que no se inventó una
+  regla en visitas (instrucción del coordinador).
+- **Leído:**
+  - `internal/cobranza/infra/cobranzahttp/handlers_pagos.go:69`
+    (`SyncPagosPorZona`), `handlers_ventas.go:17` (`SyncVentasPorZona`) y
+    `handlers_sync_reconcile.go:65` (digest): solo `authorize(ctx,
+    auth.PermCobranzaVerPagos)` y luego `in.ZonaID` tal cual.
+    `authorize` (`auth.go:48`) es `requirePerm`: permisos, no alcance.
+  - `internal/auth/auth_contracts.go:26`: `CurrentUser` tiene `ID`,
+    `FirebaseUID`, `Email`, `Nombre`, `AlmacenID` y `Permisos`. **No hay zona**:
+    el servidor no sabe a qué zona pertenece un cobrador, así que no podría
+    validarla sin un dato nuevo.
+  - `cmd/api/server.go`: ningún middleware revisa `zona_id`.
+  - Visitas (`handlers_sync.go`, `autorizarBajada`) hace lo mismo que pagos:
+    `PermCobranzaVerPagos` y la zona del path.
+- **Control positivo de la búsqueda:** la misma lectura sí encuentra los
+  chequeos que existen (`requirePerm(cu, perms...)` en
+  `cobranzahttp/auth.go:53` y en `visitashttp/auth.go`); de alcance por zona
+  o por almacén no aparece ninguno.
+- **Consecuencia:** cualquier usuario con `cobranza:ver_pagos` puede bajar los
+  pagos, ventas y —desde T10— las visitas (con sus compromisos) de cualquier
+  zona, cambiando el número en la ruta.
+- **Qué lo resolvería:** decisión del dueño sobre de dónde sale la zona del
+  usuario (catálogo cobrador→zona de Microsip o una asignación propia) y
+  aplicarla a los tres módulos a la vez. Hasta entonces la nota libre ya no
+  viaja en la bajada de visitas (E-VIS-066), lo que reduce lo expuesto.
+- **Lo usa:** dueño; P2 Tareas 10, 11, 16, 18.
+
+### E-VIS-069 · La agenda del servidor deriva sobre la bajada, solo lee dinero y concilia con el teléfono (P2 Tarea 11)
+
+- **Nivel:** MEDIDO (base desechable, FB 5.0.3) · **Fecha:** 2026-10-19 ·
+  **Estado:** VIGENTE
+- **Dónde:** rama `feat/visitas-p2-t11` (desde `f12d459` de T10), commits
+  `b1227d2`, `930e335`, `451dc7c`. Contenedor desechable
+  `msp-vis-p2-t11-desechable` (Firebird 5.0.3, puerto 3091, base
+  `T11-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` + migraciones 47,
+  50, 52-65, 67, 68; borrado al terminar). Control positivo antes de cada
+  corrida: `MSP_VISITAS.UPDATED_AT` existe y `MON$DATABASE_NAME` es la
+  desechable. **Nada en dev ni en producción.**
+- **Diseño:**
+  - `GET /v2/visitas/agenda?zona_id=&hoy=` → `{zona_id, hoy, items: [{venta_id,
+    visita_id, tipo, estado, dia, hora, monto_centavos, columna}]}`;
+    `POST /v2/visitas/agenda/conciliacion` `{zona_id, hoy, items: [{venta_id,
+    visita_id, estado}]}` → `{diferencias: [{venta_id, telefono|null,
+    servidor|null}]}`. Las dos solo leen y aceptan `desempeno:ver` **o**
+    `cobranza:ver_pagos` (decisión del coordinador, 2026-10-19;
+    `requireAnyPerm`; pruebas `TestHTTP_Agenda_PermisoDesempenoVer_EVIS069`,
+    `…PermisoCobranzaVerPagos…`, `…SinNingunoDeLosDosEs403…`, rojas al quitar
+    cada permiso y al dejar pasar a todos); la zona **no** se
+    valida contra el usuario (E-VIS-068, pendiente del dueño). Errores con
+    código propio (422): `visitas_agenda_zona_invalida`,
+    `visitas_agenda_hoy_invalido`, `visitas_conciliacion_hoy_requerido`,
+    `…_estado_invalido`, `…_visita_id_requerido`, `…_venta_repetida`,
+    `…_demasiados_items` (máx. 5,000).
+  - `app.AgendaDeZona` implementa `visitas.AgendaReader` y usa
+    `domain.DerivarCompromisos` **tal cual**. `desde` = `hoy − V` a las 00:00
+    del negocio, con la V y la zona de `WithBajada` (sin `WithBajada` o sin
+    `WithAgenda` → `visitas_agenda_no_configurada`, nunca lista vacía). El
+    `visita_id` es el texto de la base (`IDCrudo`, E-VIS-066). La nota no
+    viaja (la agenda lee con `selectVisitaZonaCols`).
+  - Repositorio **solo lectura** (`visitasfb/agenda_repo.go`):
+    `VisitasDeAgenda` = `whereBajada` con la marca leída antes del BEGIN y la
+    página en READ COMMITTED (E-VIS-061); agregada a `canalesDeBajada`.
+    `CuentasDeAgenda(zona, clientes, ventas)` = `MSP_SALDOS_VENTAS` no
+    canceladas, con o sin saldo, de los clientes y ventas que nombran las
+    visitas (venta de la visita y de la promesa), zona filtrada en Go para que
+    el `=` de zona siga escrito solo en `predicado.go`. **Desvío del plan:** el
+    plan decía `CuentasDeZona(ctx, zona)`; leer todas las ventas de la zona no
+    cambia el resultado (sin visita aplicable no hay compromiso) y cuesta
+    más. `PagosDeVentas(ventas, desde)` = aplicados (`MSP_PAGOS_VENTAS` +
+    `LEFT JOIN`, conceptos 87327 y 27969, no cancelados, instante de
+    `MSP_PAGOS_RECIBIDOS` si la app lo capturó, si no día civil de
+    `DOCTOS_CC.FECHA`, DA-7) y capturas en `'P'` con `Rechazado = INTENTOS > 0`
+    (DA-8). Tandas de ≤ 500 ids por `IN`. Desde con un día de margen.
+- **Medido:**
+  - `TestAgenda_CasosCompartidos_EVIS069`: los 52 casos de
+    `testdata/compromisos` dan su `esperado` por el camino completo del
+    servicio (visitas → cuentas → pagos → derivación → contrato con columna);
+    control positivo: el juego cubre los seis estados.
+  - `TestE2E_Agenda_DerivaConPagosRealesDeMicrosip_EVIS069` (HTTP + Firebird,
+    cascada real de Microsip): promesa con abono de oficina posterior →
+    `cumplida`; sin pago y con captura rechazada (`INTENTOS = 3`) →
+    `incumplida`/`por_visitar`; con captura pendiente no rechazada →
+    `cumplida`; cita futura → `vigente_futura`/`por_visitar`, hora `10:00`.
+    Conciliación igual → 0 diferencias; el teléfono sin el abono → 1
+    diferencia exacta. El log lleva zona y conteos; ni nombres ni ids de visita.
+  - `TestE2E_AgendaRepo_*_EVIS069`: agenda = canal `ids` de la bajada (fuera
+    `FECHA < desde`, `UPDATED_AT` nulo, otra zona, sobre la marca); cuentas sin
+    otra zona ni canceladas, más de dos tandas sin repetidos; pagos sin el
+    concepto 155, sin los anteriores a `desde`, sin ventas no pedidas, con la
+    hora de la captura enlazada. Controles positivos: los triggers llenaron
+    `MSP_SALDOS_VENTAS` (5) y `MSP_PAGOS_VENTAS` (6).
+  - `TestIntegracion_EVIS061_LosCuatroCanales…` ahora también exige que la
+    agenda entregue el commit que aterrizó al leer la marca.
+- **PLAN en la desechable (sin estadísticas; dev y producción PENDIENTES,
+  E-VIS-015/E-VIS-067):** visitas → `PLAN (V ORDER PK_MSP_VISITAS INDEX
+  (IDX_MSP_VISITAS_ZONA_FECHA))`; cuentas → `IDX_MSP_SALDOS_CLIENTE` y
+  `PK_MSP_SALDOS_VENTAS`; aplicados → `P INDEX (IDX_MSP_PAGOS_CARGO)` + PKs,
+  subconsultas por `IDX_MSP_PAGOS_REC_IMPTE_ID` /
+  `IDX_MSP_PAGOS_REC_DOCTO_IMPTE_ID`; pendientes → `IDX_MSP_PAGOS_REC_ESTADO,
+  IDX_MSP_PAGOS_RECIBIDOS, IDX_MSP_PAGOS_REC_CARGO`. Ningún `NATURAL`.
+- **Rojo al revertir (2026-10-19; 21 mutantes por guion, huella md5 de los
+  cuatro archivos idéntica antes y después):** R1 agenda sin `whereBajada`;
+  R2 marca dentro de un snapshot; R3 cuentas sin zona; R4 con canceladas; R5
+  pagos sin concepto; R6 rechazado siempre falso; R7 sin la hora de la
+  captura; R8 sin pendientes; R9 pagos sin `desde`; R10 `INNER JOIN`; A1 id
+  con `uuid.String()`; A2 sin la venta de la promesa; A3 "hoy" en UTC; A4
+  conciliación con el hoy del servidor; A5 diferencia solo por estado; A6 nil
+  sin visitas; A7 error de cuentas tragado; A8 sin validar zona; A9 estado sin
+  validar; H1 `hora` con `omitempty`; W1 sin `WithAgenda` en la composición.
+  Los 21 mueren. **Corrección (compuerta después de T11, 2026-10-19):** el
+  revisor encontró dos mutantes vivos — `INTENTOS > 1` (solo se sembraban 2 y
+  3 intentos) y `AND s.SALDO > 0` en las cuentas. Ahora los matan
+  `TestE2E_AgendaRepo_PagosDeVentas_EVIS069` (captura con `INTENTOS = 1` →
+  rechazada, `382760d`) y `TestE2E_Agenda_DerivaConPagosRealesDeMicrosip_EVIS069`
+  (venta saldada con promesa cumplida, control positivo saldo = 0, `4a797d8`),
+  medido en una desechable nueva igual a la de arriba.
+- **Suite completa:** 2026-10-19, en `451dc7c`, `go clean -testcache`;
+  `golangci-lint run ./...` → 0 issues; `go test -race -short ./...` sin
+  base → verde; `go test -race -p 1 -count=1 -timeout 1800s ./internal/visitas/...
+  ./cmd/api/` contra la desechable, 3 veces → **1,051 PASS, 2 SKIP, 1 FAIL**
+  en cada una. La roja es siempre
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy` (exige más de
+  200,000 filas en `MSP_VISITAS`; el artefacto no tiene ninguna), la misma
+  roja previa de E-VIS-066. Residuo: `MSP_VISITAS` con `ZONA_CLIENTE_ID >=
+  900000` → 0.
+- **Escrituras de dinero:** el código no de prueba no escribe ninguna tabla de
+  dinero (`TestSinEscriturasDeDinero_EVIS056` y grep del diff: 0). Las
+  pruebas siembran, dentro de `WithTestTransaction` (se revierte), con
+  `microsipseed` (DOCTOS_PV/DOCTOS_CC/IMPORTES_DOCTOS_CC), `INSERT INTO
+  MSP_PAGOS_RECIBIDOS` (como desempeño) y un `UPDATE MSP_SALDOS_VENTAS SET
+  CARGO_CANCELADO = 'S'` para la venta cancelada. Ninguna ruta borra
+  `MSP_VISITAS` (`TestNingunaRutaBorraVisitas_EVIS039`).
+- **Lo que NO está verificado, dicho en voz alta:**
+  - DA-8 sigue sin medir (~~E-COB-031~~ **E-COB-032**; corrección de la
+    compuerta después de T11: el 031 es el cruce de E-VIS-017): el servidor usa `INTENTOS > 0`, el
+    teléfono `DOCTO_CC_ID = -1`; si difieren, la conciliación lo contará como
+    diferencia.
+  - Que el instante de un pago aplicado sea el mismo en el teléfono: el
+    teléfono recibe `COALESCE(p.FECHA, dc.FECHA)` del sync de pagos y el
+    servidor usa la `FECHA` de la captura o el día de `DOCTOS_CC`. Lo fija la
+    Tarea 17 al mapear `Payment`; hasta entonces es SUPUESTO que derivan igual.
+  - PLAN y costo en dev y producción (la desechable no tiene filas ni
+    estadísticas). Guion de solo lectura: `scripts/medicion/visitas-agenda-plan.sql`, para el
+    `.bat` del dueño.
+  - Ventas de contado: la agenda no las excluye (desempeño sí). Sin visita
+    aplicable no producen nada; con visita, aparecen. Sin medir si existen.
+- **Lo usa:** P2 Tareas 13 (documento 1), 18 (conciliación diaria), 21
+  (escritorio).
+
+### E-VIS-070 · Simulación de la escritura con compromiso y de la bajada por zona: nada confirmado queda bajo un cursor entregado fuera de los huecos declarados, y el inventario los encuentra (P2 Tarea 12)
+
+- **Nivel:** MEDIDO (simulación determinista, sin base; mutación con y sin
+  base desechable) · **Fecha:** 2026-10-19 · **Estado:** VIGENTE
+- **Dónde:** rama `feat/visitas-p2-t12` (desde `e41ad12` de T11),
+  `internal/visitas/sim/bajada_*_test.go` y
+  `internal/visitas/sim/testdata/semillas/bajada/*.json`.
+- **Qué modela (código real vs modelo, dicho en voz alta):**
+  - **Real:** `app.Service` (`RegistrarVisita` con la tabla 5.2.3 —rellena,
+    igual, ausente, distinto con relectura—, `SyncVisitasZona`,
+    `DigestVisitasZona`, `IDsVisitasZona`, `ByIDsVisitasZona`,
+    `ConciliarAgenda`), `domain.CompararReenvio`, `domain.DerivarCompromisos`,
+    `app.HashInventario`, y la marca y el cursor de producción
+    (`visitasfb.MarcaSeguraEn`, `visitasfb.CursorTrasPagina`, `N =
+    RetrasoBajadaPorOmision`, `IntentosEscrituraMax`).
+  - **Modelado:** las reglas de escritura de E-VIS-056 (estampa dentro del
+    intento, autocomprobación N/2 en reloj de pared, tope de 3 →
+    `ErrVisitaEscrituraReintentosAgotados`/503 capturado, bloqueo cortado a
+    N/4, reestampa tras un COMMIT que regresa viejo). El bucle real
+    (`Repo.RunInTx`) solo se maneja desde su paquete; lo guardan
+    `escritura_segura_test.go` y la integración de E-VIS-056. El teléfono
+    (`visita_zona`, cursor par, epoch, `Visit`) también es modelo: Room real es
+    la Tarea 19.
+  - Un salto de reloj espera a que no haya escrituras en vuelo: el salto
+    DURANTE una transacción no está en el modelo (lo fija
+    `TestEVIS056_UmbralUsaRelojDeParedNoMonotonico`).
+- **Acciones (fallas):** commit ambiguo (aterriza y el cliente recibe error),
+  commit lento (aterriza y/o regresa tarde), transacción inactiva antes de la
+  autocomprobación, bloqueo (candado ajeno y otra escritura del mismo id en
+  vuelo), salto de reloj (±N/2, ±2N, −3N), reenvío del APK viejo sin bloques,
+  reenvío con bloque distinto, relleno del APK nuevo (§5.2.5), reinyección de
+  la bandeja, bajada paginada (con proceso muerto entre página y cursor),
+  inventario, subida de epoch, cambio de zona, fila del binario P1 sin estampa
+  y relleno de T6 después del paso 7 (E-VIS-060), reestampa que falla.
+- **Verificador, después de CADA acción:** I-bajada (ninguna visita confirmada
+  y asentada en o bajo el cursor par guardado falta en `visita_zona` con esa
+  versión, salvo las declaradas), I-inventario (al correr el inventario, toda
+  declarada bajo la marca SÍ está), I4 (sync drenado = ids = by-ids y digest
+  igual, por zona), I6 (par, no retrocede salvo reinicio, la fila del cursor
+  está aplicada), I8 (bajada, inventario y cambio de zona no tocan `Visit`
+  con `GUARDADO = 0`), I10 (ninguna versión pierde un bloque), 5.2.3 (bloque
+  distinto → 422 y la fila no cambia). Al final, todo aterrizado: inventario y
+  sync hasta agotar, el teléfono tiene exactamente lo de los canales y la
+  conciliación del servidor sobre lo bajado da 0 diferencias (I5).
+- **Huecos declarados (versión marcada al escribirse, por causa):** commit
+  ambiguo; estampa escrita con el reloj ≥ N por debajo del máximo que ya leyó
+  un lector (salto atrás); y **uno que E-VIS-056 no listaba**: la reestampa
+  que falla tras una autocomprobación limpia y un COMMIT lento. Las tres las
+  rescata el inventario en la simulación (`rescatada_declarada=…` en la
+  cobertura).
+- **Corrección (compuerta después de T12, 2026-10-19): la reestampa fallida
+  se reintenta** (`19a6721`, decisión técnica del coordinador, opción
+  mínima). Antes se registraba y no se reintentaba. Ahora
+  `reestamparSiTardo` la reintenta en segundo plano cada N/4, hasta
+  `ReintentosReestampaMax = 5` veces; cada fallo va a
+  `visitas.escritura.reestampa_fallida` con `reintento` y el contador del
+  proceso `fallos_total`; tras el quinto, `visitas.escritura.reestampa_abandonada`.
+  **Si el proceso se reinicia antes de que un reintento entre, o si los cinco
+  fallan, la fila la rescata el inventario de T18** (digest/ids/by-ids y la
+  conciliación diaria del teléfono): el hueco declarado es ahora la
+  reestampa ABANDONADA (`reestampa_abandonada` en la simulación). Pruebas:
+  `TestEVIS070_ReestampaFallidaSeReintentaEnSegundoPlanoCadaNCuartos`,
+  `…QueSiempreFallaSeAbandonaTrasCincoReintentos`,
+  `…QueEntraALaPrimeraNoEspera`. Rojo al revertir (cada uno restaurado):
+  sin segundo plano, espera N/2 en vez de N/4, tope 4, sin contador, sin el
+  log de abandono → rojas.
+- **Corrección (compuerta después de T12): la reestampa de la simulación era
+  optimista** (`3d1fdb9`). (b) Era instantánea, sin autocomprobación ni
+  reintentos; (c) reescribía la fila entera, cuando la real es `UPDATE …
+  SET UPDATED_AT = ? WHERE ID = ? AND UPDATED_AT < ?`. Ahora se agenda al
+  regresar el COMMIT y corre cuando el mundo llega a ese instante, con su
+  propia autocomprobación N/2, tope de 3 intentos, candado cortado a N/4,
+  reintentos de fondo cada N/4 hasta 5 y abandono; solo mueve `UPDATED_AT`
+  sobre la fila de ESE momento. **I10 compara ahora la secuencia VISIBLE**
+  (instante en que aterriza cada versión), no el orden de escritura. Al
+  hacerla fiel, rapid encontró que el candado de la PK del modelo contaba
+  solo desde el último intento; los intentos revertidos también tenían la
+  fila insertada, así que cuenta desde el primero (semilla
+  `rapid-candado-desde-el-primer-intento`). Semillas nuevas:
+  `reestampa-solo-mueve-updated-at`, `…-se-reintenta-en-segundo-plano`,
+  `reestampa-lenta-la-revierte-su-autocomprobacion`. Rojo al revertir:
+  reestampa que reescribe la fila (I10 en `reestampa-solo-mueve-updated-at`),
+  sin autocomprobación de la reestampa, sin reintentos de fondo, candado
+  desde el último intento (I10), reestampa corrida al escribir en vez de al
+  regresar (I10) → rojas. Con la reestampa fiel, el control de la regla 2
+  necesitó guiones de 120 pasos (antes 60): la pérdida tarda más en
+  asentarse. Nota honesta: con la reestampa agendada, el orden de escritura
+  y el visible coinciden en las semillas; revertir solo I10 al orden de
+  escritura no pone nada rojo por sí solo.
+- **Hallazgos:**
+  1. **La regla 2 (autocomprobación) es redundante con la regla 3 mientras la
+     reestampa no falle:** sin la regla 2 y con la reestampa siempre bien, 200
+     guiones no pierden nada. La regla 2 es la que protege cuando la reestampa
+     falla. Por eso el control positivo de la regla 2 necesita la falla de la
+     reestampa.
+  2. **rapid encontró** (2026-10-19, `-rapid.checks=20000 -rapid.steps=200`,
+     a los 8,041 casos) que tras un salto atrás de −60 s un relleno 5.2.3 deja
+     la fila del cursor con `UPDATED_AT` POR DEBAJO del cursor una vez que el
+     inventario la rescata. No es pérdida (hueco declarado). Congelada como
+     `rapid-salto-atras-el-inventario-baja-la-estampa-de-la-fila-del-cursor`.
+     **Relajación de I6, explicada:** la primera versión del verificador
+     exigía que la fila del cursor (`AFTER_ID`) estuviera en `visita_zona` con
+     `UPDATED_AT ≥ CURSOR`. Esa segunda mitad no es una propiedad del sistema:
+     el cursor lo fija la página que lo entregó, y después el inventario puede
+     reemplazar esa fila por una versión posterior en el tiempo pero con
+     estampa MENOR (escrita con el reloj atrasado). I6 exige ahora lo que sí
+     garantiza la transacción de Room: el cursor es par, no retrocede salvo
+     reinicio (epoch o zona), y la fila `AFTER_ID` está aplicada en
+     `visita_zona`. La versión estricta queda refutada por esa semilla; la
+     relajada sigue cazando el cambio de zona que conserva el cursor y el
+     `AFTER_ID` que no se persiste.
+     **Condición para T16 (obligatoria):** el cursor **nunca se reconstruye
+     desde `visita_zona`** (p. ej. `MAX(UPDATED_AT)` o la fila con estampa
+     mayor). Se persiste SOLO desde la respuesta del sync, en la misma
+     transacción que aplica la página. Reconstruirlo desde la tabla daría un
+     cursor que no es el que el servidor entregó: tras esta secuencia daría
+     uno más bajo (se re-bajaría todo, aceptable) y, con una fila rescatada
+     por el inventario con estampa sobre la marca, uno MÁS ALTO que la marca,
+     que salta filas para siempre. Lo que el inventario rescata no mueve el
+     cursor.
+  3. **Para T18 (decisión de diseño):** un inventario que podara lo que el
+     servidor no devuelve en ese instante borraría por un momento filas
+     reestampadas que están sobre la marca. El modelo no poda.
+- **Controles positivos (cada uno ≤ 200 guiones deterministas y cada semilla
+  del catálogo con su defecto):** sin autocomprobación (+reestampa fallida),
+  sin reestampa, sin marca, cursor solo por tiempo (I4), sin AFTER_ID (I6),
+  bajada que escribe `Visit` (I8), repositorio que pisa la fila (I10/5.2.3),
+  relleno T6 sin subir epoch, teléfono que ignora el epoch, inventario sin
+  rescate (I-inventario), cambio de zona que conserva el cursor (I6), agenda
+  que lee otra zona (I5). `TestSim_EVIS070_ControlPositivo`,
+  `TestSim_EVIS070_SemillasRojasConSuDefecto`.
+- **Rojo al revertir el verificador** (cada pieza apagada y restaurada por
+  guion; huella md5 del paquete idéntica): sin I-bajada, sin exigir
+  inventario, sin I6 par, sin I6 fila aplicada, sin I8, sin I10, sin I4, sin
+  5.2.3, sin I5 → rojos; declarar saltos menores que N → rojo
+  (`SaltoMenorQueNNoSeDeclara` y controles); juzgar filas no asentadas → rojo
+  (`Cobertura`, falsos positivos). **Código de producción** mutado bajo la
+  simulación: 5.2.3 distinto como igual, nunca rellenar promesa, marca =
+  ahora, hash del digest sin `updated_at`, `Promesa.Igual` siempre verdadero
+  → los cinco rojos. `CursorTrasPagina` sin su cota sigue verde en la
+  simulación (las consultas ya filtran `≤ Upper`; la cota es defensa y la
+  mata `TestEVIS056_CursorTrasPagina`).
+- **Semillas congeladas** (`testdata/semillas/bajada`, 17): una por falla del
+  catálogo y la de rapid; cada una exige en el historial la falla que dice
+  ejercer.
+- **Mutación (gremlins, `scripts/gremlins-gate.sh`, sin base):**
+  - `internal/visitas/domain`: primera corrida 249 mutantes, 224 evaluados
+    (89 %), eficacia 97.77 %: **la compuerta fallaba por evaluados (89 % <
+    90 %)**, y el piso de cobertura de `domain` (99 %) también (98.5 %:
+    `Visita.Copia` de T9 en 0 % y la rama final de `ColumnaSugeridaDe`). Ya
+    fallaba en `e41ad12`; esta tarea no toca código de `domain`. Pruebas nuevas:
+    `TestVisitaCopia_ColeccionDeImagenesIndependiente_EVIS070` (roja con la
+    copia compartiendo el arreglo), el estado desconocido en
+    `TestColumnaSugeridaDe`, `TestReenvio_UnLadoNuloNoDecideNada_EVIS070` y
+    `TestReenvio_ToleranciaExactaEsIgual_EVIS070` (matan `reenvio.go:46`,
+    `:76`, `:77`). Segunda corrida: 226 evaluados (90 %), eficacia 99.12 %,
+    **pasa**; cobertura de `domain` 100 %. Quedan 2 vivos equivalentes
+    (`calendario.go:39`: con `time.Parse` exitoso el `Format` siempre es igual;
+    `derivar_compromisos.go:305`: `<` → `<=` entre ids únicos) y 22 NO
+    CUBIERTOS según gremlins en líneas que `go test -cover` sí cubre (sin
+    explicar; no se investigó).
+  - `internal/visitas/app`: 164 mutantes, 157 evaluados (95 %), eficacia
+    94.90 % (pasa). Vivos: 8; muertos con pruebas nuevas 2 (`reenvio.go:73`
+    `TestRegistrarVisita_RellenoDeCitaQueAfecta0FilasRelee_EVIS070`;
+    `sync.go:257` `TestBajada_ByIDsAceptaExactamenteElTope_EVIS070`, que sin
+    base solo mataba la e2e); equivalentes 6 (`agenda.go:163` y `sync.go:124`,
+    comparadores de orden sobre llaves únicas; `agenda.go:316`, `(enTel ||
+    enSrv) && tel == srv` solo difiere con los dos lados vacíos, imposible;
+    `reenvio.go:84`, `<=` relee de más y da lo mismo;
+    `registrar_visita_con_imagenes.go:402`, solo cambia un log;
+    `visitas_existentes_detalle.go:32`, `WithImagenes` pone los dos a la vez).
+    Cada muerto comprobado: mutante aplicado → su prueba roja → restaurado.
+  - `infra/visitasfb` y `infra/visitashttp`: gremlins no mide (sin base, 274
+    no cubiertos y 26 expirados en `visitasfb`; con `--diff` saltó todos).
+    En su lugar, 19 mutaciones dirigidas a mano sobre los expirados de
+    `escritura_segura.go` y `marca_segura.go` (las reglas de E-VIS-056):
+    **19 de 19 muertas** sin base. Lo que necesita base se mide abajo.
+  - DB (desechable abajo), mutaciones dirigidas a lo de T10/T11 que T10 y T11
+    no listaban: epoch con `&&` en vez de `||`, epoch asignado en vez de
+    sumado, tanda de la agenda que pierde el último id, dedupe invertido →
+    **4 de 4 muertas**.
+- **Prueba frágil estabilizada (compuerta después de T12, `bb49682`):**
+  `TestE2E_EVIS013_ControlPositivo_SinMarcaSePierde` medía la inactividad de
+  T1 con el reloj de pared; con carga pasaban más de N/2 entre la estampa y
+  el COMMIT y la autocomprobación reintentaba (`intentos = 2`). Ahora
+  escritor y lector comparten un reloj que solo avanza cuando la prueba lo
+  pide (10 ms entre t1 y t2). Medido en la desechable: la versión anterior
+  con 2.5 s de carga simulada antes de soltar T1 → roja (`expected: 1,
+  actual: 2`); la nueva con la misma carga → verde; la nueva 10 veces
+  seguidas → verde.
+- **Re-revisión de T12 (2026-10-19), tres cambios más:**
+  - **Guardia determinista de I10** (`3a59b4c`):
+    `TestSim_EVIS070_I10ComparaLaVersionVisible` arma a mano una reestampa
+    con el contenido viejo escrita primero y aterrizando después, y un relleno
+    escrito después y aterrizando antes: por versión visible es I10 (roja);
+    por orden de escritura (control en la misma prueba) no se ve. Antes, I10
+    revertido junto con "reestampa al escribir" solo lo cazaba el guion
+    aleatorio 341; quedó congelado como `aleatorio-341` (roja con esa doble
+    reversión, medido). Rojo al revertir solo I10 al orden de escritura: la
+    prueba nueva.
+  - **Empate del modelo de T9** (`c9a0751`): `TestEVIS056_PropiedadNingunaConfirmadaSePierde`
+    fallaba ~1 de 20,000 (desde `191b315`). Caso mínimo de rapid: 10
+    escritores en cero, el 8 con COMMIT que aterriza a los 3N, reestampa y
+    regreso en cero → original y reestampa visibles en el mismo instante y
+    `filaEn` (`marca_segura_test.go`) se quedaba con la original (estampa
+    0, bajo el cursor). **Defecto del modelo, no de producción:** la
+    reestampa real es otra transacción que empieza cuando el COMMIT ya
+    regresó y confirma después, así que la versión visible es la
+    reestampada. El modelo desempata ahora como producción (gana la escrita
+    después). Congelado como
+    `TestEVIS070_ModeloEmpateLaReestampaGanaComoEnProduccion` (roja antes del
+    arreglo: "0008" no visto); 100,000 casos de rapid verdes después.
+  - **`TestE2E_EVIS013_CommitTardioSeEntrega`** (`4d9c92f`): el mismo reloj de
+    barrera de `bb49682` para escritor y lector; T1 queda inactiva N/4 de ese
+    reloj y la marca deja pasar a T2 solo cuando la prueba avanza N + 1 s.
+    La versión anterior con 2.5 s de carga simulada → roja (`expected: 1,
+    actual: 2`); la nueva con la misma carga → verde.
+  - `-race -count=200` de las pruebas cambiadas (I10, semilla 341, empate del
+    modelo, la propiedad de T9, las dos de E-VIS-013 con base): **todas
+    verdes**. Suite en `4d9c92f` con `go clean -testcache`: lint 0, `-race
+    -short` verde, integración 3 veces → **1,094 PASS, 2 SKIP, 1 FAIL** (la
+    roja previa de las 200,000 filas); residuo 0.
+- **Exploración con rapid:** `-rapid.checks=20000 -rapid.steps=200` dos veces
+  (2026-10-19): la primera encontró la semilla de rapid de arriba; la segunda,
+  con el verificador corregido, **20,000 casos verdes** (1,614 s).
+- **Suite (2026-10-19, `623d908`, `go clean -testcache`):** `golangci-lint
+  run ./...` → 0 issues; `go test -race -short ./...` sin base → verde;
+  `go test -race -p 1 -count=1 -timeout 1800s ./internal/visitas/...
+  ./cmd/api/` contra una desechable propia (contenedor
+  `msp-vis-p2-t12-desechable`, Firebird 5.0.3, puerto 3093, base
+  `T12-DESECHABLE.FDB` restaurada de `msp-test-db.fbk.gz` + migraciones 47,
+  50, 52-65, 67, 68; `VISITAS_FB_DESECHABLE=1`; control positivo antes de cada
+  corrida: `MSP_VISITAS.UPDATED_AT` existe y `MON$DATABASE_NAME` es la
+  desechable), 3 veces → **1,087 PASS, 2 SKIP, 1 FAIL** en cada una; la roja es
+  la previa de siempre (`TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`,
+  exige > 200,000 filas). Residuo `ZONA_CLIENTE_ID >= 900000` → 0.
+  **Trampa medida:** la primera tanda dio 6 rojas porque la imagen
+  `firebirdsql/firebird:5.0.3` trae `WireCrypt = Required` y las pruebas con
+  intermediario TCP (`CommitLento…`, `EVIS030_…`, `T19R2_…`) apagan el cifrado
+  ("Incompatible wire encryption levels"); con `WireCrypt = Enabled` en el
+  `firebird.conf` de la desechable (como dice
+  `docs/base-de-datos-de-pruebas.md`) verdes las 3 corridas.
+- **Suite tras la compuerta después de T12 (2026-10-19, `6890fe8`, misma
+  desechable recreada con `WireCrypt = Enabled`, `go clean -testcache`):**
+  lint 0 issues; `-race -short ./...` verde; integración 3 veces → **1,091
+  PASS, 2 SKIP, 1 FAIL** (la roja previa de las 200,000 filas). Una corrida
+  intermedia en `bb49682` dio 13 rojas: todas por UN reporte de `-race` —
+  `TestEVIS056_ReestampaFallidaSeAvisaYLaEscrituraNoFalla` leía el log
+  mientras el reintento de fondo nuevo escribía en él. Reproducido 2 de 200
+  con `-count=200 -race`; con la espera de los reintentos antes de leer
+  (`6890fe8`), 0 de 200. Residuo `ZONA_CLIENTE_ID >= 900000` → 0.
+- **Cobertura** (`scripts/go-cover-gate.sh` con la desechable): `domain`
+  100 %, `app` 97.0 %, `visitashttp` 84.3 %, `visitasfb` 82.3 %, el resto
+  100 %; todos sobre su piso. La compuerta sale 1 por la roja previa de
+  `visitasfb` (la prueba de las 200,000 filas), no por un piso.
+- **Lo que NO está verificado:** Room real y el worker del teléfono (T19);
+  dos procesos del API (E-VIS-062, sigue SUPUESTO uno solo); el salto de reloj
+  a mitad de una transacción dentro de la simulación; la reestampa cuyo
+  propio COMMIT tarda más de N (fuera del modelo; E-VIS-056 la deja al
+  inventario).
+- **Lo usa:** P2 Tareas 16, 18, 19, 22, 23 y 24.
+
+---
+
+### E-VIS-039 · Las migraciones 000067 y 000068 no ponen lógica en la base, y el relleno de `UPDATED_AT` va en tandas sin huecos (P2 Tarea 6)
+
+- **Nivel:** MEDIDO (copia desechable; dev en la adenda del 2026-10-18) · **Estado:** VIGENTE
+- **Leído:** spec §5.1, §5.1.2, §5.4.5 y §11; plan P2 Tarea 6. El plan las
+  llamaba 000066/000067; 000066 lo tomó `feat/desempeno-pulido-2`
+  (`git ls-tree` en todas las ramas, 2026-10-18), así que van en 000067
+  (siete columnas nullable más `IDX_MSP_VISITAS_ZONA_UPD`) y 000068 (filas
+  `visitas`/`tareas` de `MSP_CFG_SYNC_EPOCH`, zona 0, epoch 0, `UPDATED_AT`
+  literal). `PROMESA_FECHA` y `CITA_FECHA` son `DATE` por E-VIS-014.
+- **Medido por el autor (2026-10-18, contenedor nuevo
+  `firebirdsql/firebird:5.0.4`, aparte de `mueblera-firebird`):** base
+  restaurada del artefacto de pruebas local (`msp-test-db.fbk.gz` del 31-jul).
+  El artefacto trae las migraciones 000001–000046 más la 000051 (corrección del
+  revisor; el autor solo leyó `MAX(ID) = 51` y lo tomó por «hasta 000051»).
+  Antes se aplicaron 000052–000065, **sin** 000047–000050 (000066 no está en
+  esta rama). Faltar la 000050 (garantías) es la causa probable de la falla
+  parcial de la 000057 en esta corrida; con 000047–000066 aplicadas el revisor
+  no tuvo errores. Sin las previas la 000068 falla (`MSP_CFG_SYNC_EPOCH` nace
+  en 000055) y, como isql corre sin `-bail`, aun así queda registrada en
+  `MSP_MIGRATIONS`.
+  - up → down → up sin errores; el catálogo tras el down es idéntico al de
+    antes del up (`diff` vacío).
+  - Tras el up, en `RDB$RELATION_FIELDS`/`RDB$FIELDS`: las siete columnas con
+    `NULL_FLAG` 0 y `DEFAULT_SOURCE` nulo; tipos 8, 12, 16, 12, 14 (ASCII),
+    35, 14 (ASCII). En `RDB$INDICES`: `IDX_MSP_VISITAS_ZONA_UPD` (ZONA_CLIENTE_ID,
+    UPDATED_AT, ID), activo. Triggers de usuario 0, CHECK 0. Filas de `pagos` y
+    `ventas` sin cambio.
+  - Relleno, con 5 filas sintéticas: llena las 2 que están en rango; deja
+    intactas la del día siguiente, la de julio y la que ya traía
+    `UPDATED_AT`. La segunda corrida afecta 0 filas; `ATORADAS 0` en cada
+    tanda. PLAN del UPDATE: `INDEX (IDX_MSP_VISITAS)`; PLAN del cursor
+    (literal): `ORDER IDX_MSP_VISITAS_ZONA_UPD`.
+- **Medido por el revisor independiente (2026-10-18, informado por el
+  coordinador):** con 000047–000066 aplicadas antes, up/down/up limpio, y la
+  fila de control `pagos` de la zona 7 sobrevivió up/down/up; 186 tandas con
+  `ATORADAS 0`; `--conteo` bajo `READ ONLY`, con su control (25006);
+  6 mutaciones de las migraciones más 1 de un `.go` que borra `MSP_VISITAS`,
+  todas rojas; 4 mutaciones del script del relleno, todas rojas.
+- **Control positivo:** las consultas al catálogo ven lo que buscan. La tabla
+  heredada trae `DEFAULT ''` en `COBRADOR` (sale CON_DEFAULT) y el trigger de
+  sistema `CHECK_1123` (`RDB$SYSTEM_FLAG` 4, cuenta en TRIGGERS_TODOS); una
+  tabla de control con DEFAULT, CHECK y trigger de usuario los muestra todos
+  (CON_DEFAULT, 1 de usuario, CHECKS 1), y después se borró.
+- **Pruebas que lo guardan:**
+  - `TestMigracion000067_EVIS039_*` y `TestMigracion000068_EVIS039_*` (forma
+    de up y down, sin DEFAULT, trigger, CHECK, procedimiento ni columna de
+    estado);
+  - `TestNingunaRutaBorraVisitas_EVIS039` (spec §5.4.7);
+  - `TestRellenoScript_EVIS039_*`: solo `UPDATE MSP_VISITAS SET UPDATED_AT = FECHA`,
+    `--conteo` solo con SELECT bajo READ ONLY, tandas sin huecos ni solapes,
+    argumentos fuera de regla rechazados.
+  - **Modelo de amenaza del guion** `scripts/visitas-p2-aplicar-dev.sh`
+    (decisión del coordinador, 2026-10-18): el **error accidental**, no un
+    atacante local. Cubre un `.env`, un entorno o un contexto de docker que
+    quedaron apuntando a otro lado; no cubre a quien puede escribir en el
+    repositorio, en el `PATH` o en el propio guion, porque ese puede cambiar
+    el guion mismo. Defensas en `HEAD`: contenedor y base fijos y `readonly`;
+    el `.env` no se ejecuta (se valida y se leen con grep `FB_USER` y
+    `FB_PASSWORD`), tiene que ser `$RAIZ/.env` regular y no enlace (`realpath`
+    del archivo), cada renglón es comentario, vacío o `CLAVE=valor` sin `$`,
+    `` ` `` ni `\`, y solo se aceptan las claves de la lista blanca
+    `CLAVES_ENV` del guion (las de `.env.example` más `PG_*` y las llaves de
+    LLM que trae el `.env` de dev: sin eso el guion rechazaría el `.env` real);
+    `make` y `docker` van por ruta absoluta con `env -i`, `PATH` mínimo,
+    `HOME` y `DOCKER_CONFIG` en un directorio temporal vacío y
+    `DOCKER_CONTEXT=default`, sin `DOCKER_HOST`, `MAKEFILES`, `MAKEFLAGS` ni
+    `GNUMAKEFLAGS`; antes del snapshot se verifica que `docker context show`
+    dé `default`, que ese contexto apunte a un socket `unix://` y que
+    `docker inspect mueblera-firebird` dé `/mueblera-firebird true`.
+  - MEDIDO (2026-10-18, solo lectura, Mac del dueño): el contexto activo es
+    `desktop-linux`, pero `default` (`unix:///var/run/docker.sock`, enlace a
+    `~/.docker/run/docker.sock`) llega al mismo daemon: `docker inspect` de
+    `mueblera-firebird` da el mismo id con los dos contextos y también con
+    `env -i … DOCKER_CONTEXT=default DOCKER_CONFIG=<vacío>`. Forzar `default`
+    no rompe el guion en esta máquina.
+  - `TestAplicarDev_EVIS039_*` (estado en `HEAD`): cada corrida arma un
+    repositorio temporal con una copia del guion, del generador, de la
+    consulta de catálogo y un `.env` propio, y pone `docker` y `make` falsos
+    al frente del `PATH`; no toca nada real. Lo que cubren, y nada más:
+    - orden identidad → snapshot → migraciones → conteo → relleno →
+      catálogo; sin la palabra `detenido` (ni `--ya-detuve-api`) no hay
+      ninguna llamada;
+    - alto antes del snapshot si el contexto no es `default`, si su endpoint
+      no es `unix://`, si el contenedor es otro o está detenido, o si ya existe
+      un snapshot con el mismo nombre (este, sin ninguna llamada);
+    - alto si falla el snapshot o falta su archivo; ante un SQLSTATE o un
+      código distinto de 0 en las migraciones, con la restauración `cd <raíz>
+      && env -u MAKEFILES -u MAKEFLAGS -u GNUMAKEFLAGS make fb-restore
+      NAME=antes-000067 …`; ante una tanda (o un día, con 24 h) de más de
+      10,000 filas; ante un SQLSTATE en el conteo o el relleno; ante una
+      tanda atorada o sin tandas;
+    - con `--horas` < 24, el conteo que se manda agrupa por
+      `EXTRACT(HOUR FROM FECHA) / horas`;
+    - sin llamada ninguna y con ALTO: `FB_DATABASE` o `FB_CONTAINER`
+      distintos en el entorno; `FB_DATABASE` con `:` aun con
+      `MSP_GUION_PRUEBA=1`; un `.env` con otro `FB_DATABASE`, con
+      `FB_CONTAINER`, `PATH`, `HOME`, una clave desconocida, un renglón
+      `override …` o `$(shell …)` (y el archivo que ese `$(shell)` crearía no
+      aparece: el `.env` no se ejecuta); sin `.env`; y los desvíos que el
+      revisor midió con falsos: (1) `.env` con `prueba=1` o
+      `MSP_GUION_PRUEBA=1`, (3) `.env` enlazado a un archivo de fuera y
+      (4) `.env` con `DOCKER_HOST` o `DOCKER_CONTEXT` (el Makefile hace
+      `include .env` y `export`, `Makefile:48-50`);
+    - desvío (2), `MAKEFILES`/`MAKEFLAGS`/`GNUMAKEFLAGS` en el entorno: el
+      `make` falso no recibe ninguno (ni `FB_DATABASE` ni `FB_SNAPSHOTS_DIR`)
+      y todas las llamadas van a lo fijo;
+    - desvío (5), `HOME` con un `.docker/config.json` de `currentContext`
+      ajeno, más `DOCKER_HOST`, `DOCKER_CONTEXT` y `DOCKER_CONFIG` en el
+      entorno: `docker` y `make` falsos reciben `DOCKER_CONTEXT=default`, sin
+      `DOCKER_HOST`, y `HOME` igual a `DOCKER_CONFIG`, un directorio que no es
+      el ajeno y que docker ve vacío;
+    - las credenciales de isql salen del `.env` leído con grep (sin comillas);
+    - controles positivos: sin desvío corre completo contra lo fijo; con
+      `MSP_GUION_PRUEBA=1` acepta un contenedor propio.
+    No cubren: `make` y `docker` reales (si `make` real o el `include .env`
+    se comportaran distinto de lo que asume el patrón de renglones, o si
+    alguna clave de la lista blanca afectara a docker por una vía que no
+    conocemos), a un atacante local (fuera del modelo), ni la base de dev.
+  - **Corrección (2026-10-18, REFUTADO):** la versión de esta entrada de
+    `2f32c70` decía que, sin la bandera, «un valor distinto en el entorno o en
+    el `.env` detiene antes de cualquier llamada». Era falso: el revisor
+    midió con falsos que un `.env` con `prueba=1` encendía el modo de prueba,
+    que `MAKEFILES` con override le ganaba a la línea de comandos de make y
+    que un `.env` enlazado afuera pasaba la revisión; y sobre `840638e`, que
+    `DOCKER_HOST`/`DOCKER_CONTEXT` en el `.env` y el `HOME` del entorno
+    llevaban docker a otro daemon. Lo que vale hoy es la lista de arriba.
+  - Rojo al revertir, sobre el guion de `HEAD` (16 mutaciones, todas
+    rojas): quitar la lista blanca (desvío 4); volver a `HOME` del usuario sin
+    variables de docker (desvío 5), y por separado quitar `DOCKER_CONTEXT`,
+    usar el `HOME` del usuario, quitar `DOCKER_CONFIG` o quitar `env -i` de
+    docker; quitar cada chequeo de identidad (contexto, socket, contenedor) y
+    mover la identidad después del snapshot; volver a ejecutar el `.env` con
+    una bandera mutable (desvío 1); quitar `unset` y `env -i` de make
+    (desvío 2); quitar el rechazo de enlace y la comparación con `realpath`
+    (desvío 3); aceptar el snapshot viejo; quitar el `cd` de la restauración;
+    quitar el rechazo de `:`. Siguen verdes por defensa doble, no por hueco de
+    la prueba: quitar solo el `unset` (lo tapa `env -i`) y quitar solo la
+    exigencia de que exista el `.env` (lo tapa la comparación con
+    `realpath`), medidos en `840638e`.
+  - Conteo por tanda MEDIDO (2026-10-18, Firebird 5.0.4 desechable con base
+    vacía y una tabla de 6 filas sintéticas; contenedor borrado después): con
+    8 h, 07:59:59 cae en la tanda 0 y 08:00:00 en la 1; con 12 h y por día los
+    totales coinciden con las filas sembradas y la fila con `UPDATED_AT` no
+    cuenta.
+  - Rojo al revertir: 10 mutaciones de las migraciones, un `.go` con
+    `DELETE FROM MSP_VISITAS` y 9 mutaciones del script, todas rojas.
+- **Condición de uso del relleno:** `UPDATED_AT = FECHA` solo es seguro antes
+  de que algún teléfono tenga cursor de visitas (paso 7 de §11). Se corre en
+  el paso 4 y otra vez después del 5 y antes del 7. Rompe §5.4.4-2 a
+  propósito: es un relleno de dato que pide §5.1.2.
+- **Sin medir:** dev (FB 4.0.2) y producción (FB 5.0.3, nombres de índice
+  distintos); el volumen real por día; el PLAN con `FECHA >= ?` como
+  parámetro, que depende de E-VIS-015; que `ATORADAS` llegue a contar una
+  sentencia atorada (sin control positivo).
+- **Adenda 2026-10-18 · MEDIDO en dev (`mueblera-firebird`, Firebird
+  4.0.2.2816, `/firebird/data/MUEBLERA.FDB`), con autorización del dueño:**
+  aplicadas 000067 y 000068 con `scripts/visitas-p2-aplicar-dev.sh
+  --ya-detuve-api` desde `feat/visitas-p2-aplicar-dev` (`b4d861a`: t06 más el
+  merge de `main` `2fdc4b2`, Makefile con `isql -bail` y `fb-restore` que exige
+  `NAME`). Corrida 19:49:09–19:52:53 CST, `msp-api-dev` detenido durante ella.
+  - Antes, en solo lectura: `MON$ATTACHMENTS` solo con `Cache Writer`,
+    `Garbage Collector` y cinco conexiones `SYSDBA` de `msp-api-dev`
+    (172.19.0.3, `/app/tmp/api`); ningún `go test` contra dev (uno ajeno
+    apuntaba a 192.0.2.1 y terminó solo). Pendientes según `MSP_MIGRATIONS`:
+    solo 67 y 68.
+  - Guion, salida 0: snapshot único `antes-visitas-p2-000067-000068.fbk`
+    (2.4 GB, en `<checkout principal>/data/firebird-snapshots`, no existía
+    antes); `fb-migrate-up` aplicó 67 y 68, sin `SQLSTATE` en toda la salida;
+    conteo por día en la ventana 2026-07-18 a 2026-10-18: 1, 6, 1, 2, 1, 2
+    (13 filas, máximo 6 por tanda); 93 tandas de 24 h, todas `ATORADAS 0`;
+    catálogo con las siete columnas nullable `sin_default`, tipos 8, 12, 16,
+    12, 14 (CSET 2), 35, 14 (CSET 2), `IDX_MSP_VISITAS_ZONA_UPD` activo
+    (ZONA_CLIENTE_ID, UPDATED_AT, ID), `TRIGGERS_DE_USUARIO 0`, `CHECKS 0`.
+  - Después, en solo lectura (19:53:41): 7 columnas nuevas en
+    `RDB$RELATION_FIELDS`; el índice existe; `MSP_MIGRATIONS` tiene 67 y 68;
+    de 226,759 filas, 0 con valor en las seis columnas nuevas que no son
+    `UPDATED_AT`; dentro de la ventana 13 filas, 13 con `UPDATED_AT = FECHA`,
+    0 nulas, 0 distintas; fuera de ella 226,746 filas, todas con `UPDATED_AT`
+    nulo. `MSP_CFG_SYNC_EPOCH`: `visitas` y `tareas` con zona 0, epoch 0,
+    `2026-10-18 00:00:00`; `pagos` 0/3/2026-08-15, `ventas` 0/3/2026-08-15,
+    21550/1/2026-08-20 y 21563/2/2026-08-21 12:00, idénticas a la lectura de
+    antes.
+  - Controles: `SELECT COLUMNA_QUE_NO_EXISTE FROM MSP_VISITAS` da
+    `SQLSTATE 42S22`, código -206; el conteo de la ventana (13) coincide con la
+    suma del conteo previo al relleno.
+  - `msp-api-dev` levantado al final: `/readyz` 200
+    (`{"status":"ok","probes":{"firebird":"ok"}}`), `/healthz` 200.
+  - Sin medir: que el binario de `msp-api-dev` (sin el código de P2) siga
+    insertando visitas con `UPDATED_AT` nulo; hay que volver a correr el
+    relleno antes del paso 7, como dice la condición de uso.
+- **Lo usa:** P2 Tareas 7, 9, 10 y 11; paso 4 de §11.
+
+---
+
+### E-VIS-090 · La migración 000069 crea `MSP_TAREAS_VISITA` sin lógica en la base y sin columna de estado (P3 Tarea 2)
+
+- **Nivel:** MEDIDO la forma del archivo (2026-10-19, prueba sin base) y el up aplicado en dev (2026-10-20, adenda abajo); el down en Firebird **no** se midió · **Estado:** VIGENTE
+- **Leído:** spec §6.1 y §6.3; plan P3 Tarea 2. El plan la llamaba 000068;
+  P2 tomó 000067 y 000068, así que va en 000069 (decisión del coordinador).
+  `FECHA` es `DATE` por E-VIS-014, igual que `PROMESA_FECHA`/`CITA_FECHA`.
+- **Medido (2026-10-19, Mac del autor, sin base):** la prueba de forma acepta
+  el up y el down; cuatro mutaciones del up la ponen roja: `FECHA TIMESTAMP`,
+  columna `ESTADO`, `DEFAULT CURRENT_TIMESTAMP` en `CREATED_AT` y quitar
+  `IDX_MSP_TAREAS_VENTA`.
+- **Sin verificar:** down → up en Firebird y que la FK a la misma tabla no
+  estorbe al `DROP TABLE` del down (el up ya se aplicó en dev, ver adenda).
+- **Pruebas que lo guardan:** `TestMigracion000069_EVIS090_*` y
+  `TestMigracionesDeVisitas_EVIS039_EVIS090_SinLogicaEnLaBase`.
+- **Adenda — aplicada en dev 2026-10-20 (MEDIDO, dev, autorizada por el dueño
+  sólo para la 000069; producción no se tocó):** reloj del Mac 2026-10-19
+  23:46:15 CST = 2026-10-20 05:46 UTC (el `APPLIED_AT` de la base es UTC).
+  - Respaldo previo: `make fb-snapshot NAME=antes-visitas-p3-000069` (Makefile
+    de main `2fdc4b2`, con `-bail`) →
+    `data/firebird-snapshots/antes-visitas-p3-000069.fbk`, 2.4G
+    (2,622,756,864 bytes escritos por gbak).
+  - Antes (sólo lectura): `MAX(ID)` de `MSP_MIGRATIONS` = 68; IDs ≥ 60:
+    60…68 sin huecos; `MSP_TAREAS_VISITA` no existía (0 en `RDB$RELATIONS`);
+    `RDB$RELATIONS` 645, `RDB$TRIGGERS` 1917, `RDB$INDICES` 1953; en
+    `MON$ATTACHMENTS` 5 conexiones ociosas de `/app/tmp/api` (msp-api-dev).
+    No se detuvo msp-api-dev: crear una tabla nueva no bloquea objetos
+    existentes, y el DDL entró sin error.
+  - Aplicada SÓLO la 000069 con isql directo (no `make fb-migrate-up`):
+    `docker exec -i mueblera-firebird /usr/local/firebird/bin/isql -bail -u SYSDBA -p masterkey -ch UTF8 /firebird/data/MUEBLERA.FDB < migrations-firebird/000069_create_msp_tareas_visita.up.sql`
+    → exit 0. `curl localhost:3001/readyz` → 200 después.
+  - Después (sólo lectura), cada ausencia con su control positivo:
+    - `COUNT(*)` de `MSP_TAREAS_VISITA` = 0.
+    - 14 columnas en el orden del archivo: `ID`, `REEMPLAZA_A`, `CREATED_BY`,
+      `UPDATED_BY`, `CANCELADA_BY` tipo 14 (CHAR) largo 36 charset 2 (ASCII);
+      `HORA` CHAR(5) ASCII; `NOTA` tipo 37 (VARCHAR) 500 caracteres charset 4
+      (UTF8); `VENTA_ID`, `CLIENTE_ID`, `ZONA_CLIENTE_ID` tipo 8 (INTEGER);
+      `FECHA` tipo 12 (DATE); `CREATED_AT`, `UPDATED_AT`, `CANCELADA_AT`
+      tipo 35 (TIMESTAMP). NOT NULL en `ID`, `VENTA_ID`, `CLIENTE_ID`,
+      `ZONA_CLIENTE_ID`, `FECHA`, `CREATED_AT`, `CREATED_BY`, `UPDATED_AT`,
+      `UPDATED_BY`; el resto anulable.
+    - DEFAULT (`RDB$DEFAULT_SOURCE/VALUE` en `RDB$RELATION_FIELDS` y en
+      `RDB$FIELDS`): 0 en la tabla; control, la misma condición en toda la
+      base da 1913 (p. ej. `ATRIBUTOS.VALOR_MINIMO`).
+    - Triggers sobre la tabla: 0; control, la misma consulta halla 11 en
+      `DOCTOS_CC`.
+    - CHECK en `RDB$RELATION_CONSTRAINTS`: 0 en la tabla; control, 287 en la
+      base (p. ej. `ATRIBUTOS`). Restricciones de la tabla: la PK, la FK
+      `FK_MSP_TAREAS_VISITA_REEMPLAZA` y 9 NOT NULL.
+    - `MSP_MIGRATIONS`: fila 69 `000069_create_msp_tareas_visita`,
+      `APPLIED_AT` 2026-10-20 05:46:16.
+    - Conteos: `RDB$RELATIONS` 645→646 (+1), `RDB$TRIGGERS` 1917→1917 (+0),
+      `RDB$INDICES` 1953→1957 (+4: PK, FK, `IDX_MSP_TAREAS_ZONA_UPD`,
+      `IDX_MSP_TAREAS_VENTA`).
+  - Sigue sin verificar: el down en Firebird (no estaba autorizado).
+
+### E-VIS-091 · El estado de la tarea de oficina se deriva con una sola regla y 20 casos compartidos (P3 Tarea 3)
+
+- **Nivel:** MEDIDO (2026-10-19, pruebas en la Mac del autor, sin base) · **Estado:** VIGENTE
+- **Leído:** spec §6.3, §5.3.1 (alcance, DA-6), DA-7, DA-11; plan P3 Tarea 3.
+  Decisión del dueño (coordinador, 2026-10-19): una visita anterior a la
+  asignación no la atiende (instante **>** `CreatedAt`).
+- **La regla** (`internal/visitas/domain/derivar_tareas.go`): cancelada →
+  atendida (pago no rechazado a la venta o visita aplicable con instante >
+  `CreatedAt`; pago sin hora si su fecha civil ≥ la de `CreatedAt`; se informa
+  el primero con su cobrador en `Por`, pago sin hora ordenado al inicio de
+  su día, empate → menor id)
+  → no_atendida (hoy − fecha > 14) → pendiente. El alcance es la misma función
+  de P2 (`indexarVisitasCompromiso(...).aplicables`), no una copia.
+- **Medido:** casos `057`–`074` de `testdata/compromisos/` (los 031–045 del
+  plan ya estaban ocupados por P2). Nueve reversiones, cada una roja en el caso
+  que la guarda: quitar «cancelada gana» (062, 068); visita `>=` en vez de `>`
+  (072); pago sin hora `>` en vez de `>=` (065); no_atendida `>= 14` (064);
+  informar la última (067); empate por mayor id (071); contar rechazados (066);
+  ignorar el alcance (061); ignorar el cliente de la cuenta (060). Las dos
+  últimas también ponen roja la propiedad contra el oráculo.
+- **Corrección tras la revisión (2026-10-19):** `AtendidaPor.Por` (cobrador_id)
+  sale de `CobradorID *int`, campo opcional nuevo de `VisitaCompromiso` y
+  `PagoCompromiso` que `DerivarCompromisos` no usa (casos 001–056 sin cambio).
+  Regla decidida para el orden: un pago sin hora se ordena al **inicio** de su
+  día civil (la convención «sin hora» de la cita, §5.3.2; DA-7 lo cuenta para
+  todo el día), así que gana a una visita del mismo día (caso 076). El día de
+  la asignación es el civil en la zona del negocio (caso 075, asignación a las
+  23:30 locales). Reversiones medidas, rojas 3 de 3 corridas cada una: día de
+  la asignación en UTC (075), pago sin hora al final del día (076), `Por` de la
+  visita vacío (060, 067, 070, 071).
+- **Formato nuevo de los casos (para Kotlin, plan P3 Tarea 11):** dos claves
+  opcionales que van juntas, `tareas: [{id, venta_id, fecha, hora,
+  created_at, cancelada_at}]` y `esperado_tareas: [{id, estado, atendida_por:
+  {tipo, id, por, instante, fecha} | null}]`. En un caso con tareas, cada
+  visita lleva `cobrador_id` y cada pago `id` y `cobrador_id` (el valor puede
+  ser null); en los demás, `cobrador_id` no va y el `id` del pago es
+  opcional. `atendida_por` va solo y siempre con
+  `atendida`; `instante` es null para un pago sin hora. El `VERSION` cambió:
+  la copia de msp-app-kt queda desfasada hasta la Tarea 11.
+- **Sin verificar:** la paridad con Kotlin (no existe `Tareas.kt` todavía).
+- **Pruebas que lo guardan:** `TestCasosCompromisos_CadaTareaContraLaDerivacion_EVIS091`,
+  `TestCasosCompromisos_CoberturaMinimaDeTareas_EVIS091`,
+  `TestCasosCompromisos_ParserEstrictoDeTareas_EVIS091`,
+  `TestDerivarEstadoTarea_Propiedad_*_EVIS091`, `tarea_test.go`.
+
+### E-VIS-092 · El repositorio de tareas guarda, lee y cancela una sola vez, con los instantes del reloj leído dentro de la transacción (P3 Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; base desechable FB 5.0.4
+  `msp-vis-p3-t4-desechable:3094` restaurada del artefacto anonimizado de
+  `scripts/make-test-db.sh` del 2026-08-17 + migraciones 57–69; y en dev,
+  con la 000069 ya aplicada, solo las pruebas que se revierten) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 4; spec §6.1, §6.2, §5.4.4; E-VIS-014.
+- **Medido:** `Insertar` estampa `CREATED_AT` y `UPDATED_AT` con el reloj del
+  repositorio leído dentro de la transacción (no los instantes de la
+  entidad); la fecha civil `DATE` vuelve igual en 2026-12-31 y 2027-01-01;
+  `HORA`, `NOTA` con acentos y `REEMPLAZA_A` vuelven iguales. Mismo id →
+  `outbound.ErrTareaYaExiste`; `REEMPLAZA_A` inexistente →
+  `ErrTareaReemplazaInexistente` (la FK); id inexistente →
+  `ErrTareaNoEncontrada`. `Cancelar` dos veces: `true` y luego `false`, sin
+  mover `CANCELADA_AT/BY` ni `UPDATED_AT`. `VentaParaTarea` lee cliente y zona
+  de `MSP_SALDOS_VENTAS` por `DOCTO_CC_ID` (solo `SELECT`). `ListarPorZona` es
+  el predicado sin marca, con canceladas.
+- **Rojo al revertir (medido en la desechable):** quitar
+  `AND CANCELADA_AT IS NULL` → `CancelarDosVeces` rojo; ligar `CREATED_AT`
+  desde la entidad → `InsertarYBuscar` rojo.
+- **Sin verificar:** una venta con `ZONA_CLIENTE_ID` nulo en
+  `MSP_SALDOS_VENTAS` (devuelve zona 0 y el dominio la rechaza: LEÍDO, no
+  medido); una venta con `CARGO_CANCELADO = 'S'` sí se devuelve (el plan no
+  dice si debe poder asignarse).
+- **Pruebas que lo guardan:** `TestE2E_TareasRepo_*_EVIS092`
+  (`tareas_repo_e2e_test.go`).
+
+### E-VIS-093 · La bajada de tareas entrega el mismo conjunto por los cuatro canales, y la nota de la tarea viaja completa (P3 Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, base desechable anonimizada, ver E-VIS-092) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 4; spec §5.4.2, §5.4.6 (I4), §6.2;
+  COBRANZA-SYNC.md §2 y §4.
+- **Forma:** un solo `WHERE`, `whereBajadaTareas` (`predicado.go`):
+  `t.ZONA_CLIENTE_ID = ? AND t.FECHA >= ? AND t.UPDATED_AT <= ?`. `FECHA` es
+  `DATE` civil, así que `desde` se liga como el día civil del negocio
+  (`YYYY-MM-DD`), nunca por `ToWallClock`. La ventana es la misma V de
+  visitas (hueco del spec §6.2, elegida por simetría). Las canceladas viajan
+  (la cancelación es un cambio con `UPDATED_AT` nuevo; no hay lápidas). Sin
+  `JOIN`.
+- **Medido:** 7 tareas de la zona con la MISMA estampa (empates que cruzan
+  páginas de 2), 2 de ellas canceladas, + 2 con `FECHA < desde`, 2 de otra
+  zona y 2 sobre la marca: sync, ids y by-ids (pidiendo las 13) dan
+  exactamente las 7, y el digest las mismas con el mismo `UPDATED_AT`.
+- **Decisión del dueño (2026-10-20, opción a):** la nota de la TAREA viaja a
+  los teléfonos de la zona, hasta 500 caracteres. Medido: una nota de 500
+  codepoints con multibyte de 2, 3 y 4 bytes llega completa e igual por el
+  sync y por by-ids, y su id por ids; la de 501 la rechaza el dominio
+  (`TestNuevaTarea_Rechazos`, caso "nota 501"). La guarda E-VIS-066 (la nota
+  de la VISITA nunca viaja) sigue intacta; su alcance se limitó a visitas:
+  `tareas_repo.go` queda fuera del escaneo de `NOTA` y, a cambio, no puede
+  nombrar `MSP_VISITAS` (fuera de comentarios).
+- **Rojo al revertir (medido):** quitar la marca de `whereBajadaTareas` →
+  paridad roja; by-ids sin el `WHERE` de la bajada → paridad roja; cursor sin
+  desempate por `ID` → paridad roja; `NOTA` como `CAST(NULL …)` → la de 500
+  roja; `desde` por `ToWallClock` → `TestPredicadoTareasZona_Fragmento` rojo.
+- **Sin verificar:** el hash del digest (lo calcula la capa app, Tarea 5) y el
+  `sync_epoch` de `tareas` (Tarea 5).
+- **Pruebas que lo guardan:** `TestE2E_ParidadCanales_Tareas_EVIS093`,
+  `TestE2E_NotaDeTarea500ViajaCompleta_EVIS093`,
+  `TestPredicadoTareasZona_Fragmento_EVIS093`,
+  `TestPredicadoTareas_LoUsanLosCuatroCanales_EVIS093`,
+  `TestBajadaNuncaLeeNota_EVIS066`, `TestPredicado_SinInnerJoin`.
+- **En dev, sin confirmar (2026-10-20, rama `feat/visitas-p3-cov`):**
+  `TestE2E_BajadaTareas_CuatroCanalesEnDev_EVIS093` repite la paridad dentro
+  de `WithTestTransaction` (los canales leen con la transacción del ctx): 7
+  esperadas con empate, 2 canceladas que viajan, 6 fuera; by-ids con 150
+  desconocidas cruza dos lotes; has_more exacto. Rojo medido con by-ids en un
+  solo lote y con `len(out) >= limit` en `IDsTareasZona`. No reemplaza a la
+  de la desechable: el commit tardío solo lo mide aquella.
+
+### E-VIS-094 · El commit tardío de una tarea se entrega por el sync, y sin la marca se pierde (P3 Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, base desechable anonimizada, ver E-VIS-092;
+  10 corridas seguidas verdes) · **Estado:** VIGENTE
+- **Leído:** spec §5.4.4; E-VIS-013, E-VIS-056, E-VIS-061. La compuerta antes
+  de P3 encontró que E-VIS-013 solo se había medido contra la base
+  prohibida: de paso, `TestE2E_EVIS013_CommitTardioSeEntrega` y su control
+  positivo también pasaron en esta desechable anonimizada (2026-10-20).
+- **Medido:** con dos conexiones y un reloj de barrera compartido, T1 estampa
+  e inserta una tarea y queda inactiva; T2 inserta y confirma. Con la marca,
+  el sync no entrega T2 hasta t2 + N, T1 confirma con t1 < t2 y el sync
+  entrega las dos; digest, ids y by-ids coinciden. **Control positivo** (la
+  misma secuencia con `upper = ahora`): el sync entrega T2 al instante, su
+  cursor pasa t1 y T1 no se entrega nunca; el inventario sí la ve. Con el
+  reloj real y T1 inactiva más de N, la autocomprobación de la escritura
+  (E-VIS-056) revierte y reintenta la TAREA con estampa nueva y el sync la
+  entrega: las escrituras de `MSP_TAREAS_VISITA` van por la misma
+  transacción guardada que las visitas (`registroEstampas` anota también las
+  tareas; la reestampa tras un COMMIT tardío es `reestamparTareasSQL`).
+- **Rojo al revertir (medido):** quitar la marca → `CommitTardioSeEntrega`
+  rojo; no anotar las tareas en el registro →
+  `InactivaMasDeNSeReintentaYSeEntrega` rojo.
+- **Sin verificar:** la reestampa de una tarea tras un COMMIT lento (regla 3)
+  hace un solo intento, sin los reintentos en segundo plano de visitas
+  (E-VIS-070); si falla, queda al inventario. No se midió con un COMMIT
+  retenido en el cable.
+- **Pruebas que lo guardan:** `TestE2E_SyncTareas_CommitTardioSeEntrega_EVIS094`,
+  `TestE2E_SyncTareas_ControlPositivo_SinMarcaSePierde_EVIS094`,
+  `TestE2E_SyncTareas_InactivaMasDeNSeReintentaYSeEntrega_EVIS094`.
+
+### E-VIS-095 · La estampa de una tarea se lee tras la lectura trivial, se reestampa tras un COMMIT tardío y nunca retrocede (revisión de la Tarea 4)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; base desechable FB 5.0.4
+  `msp-vis-p3-t4fix-desechable:3095` del artefacto anonimizado + migraciones
+  57–69; las dos pruebas que se revierten también en dev) · **Estado:** VIGENTE
+- **Origen:** la revisión de la Tarea 4 dejó vivos tres mutantes de la
+  escritura de tareas: (1) la reestampa sin `UPDATED_AT <` en su condición;
+  (2) el reloj leído ANTES de la lectura trivial; (3) sin reestampa tras un
+  COMMIT tardío.
+- **Hallazgo medido:** el driver abre la transacción en el servidor ya en el
+  BEGIN (al leer el reloj, con el mutante 2, la transacción ya aparece en
+  `MON$TRANSACTIONS`). Mirar solo si existe —como hace
+  `TestE2E_Estampa_DentroDeLaTransaccion_EVIS043` para visitas— NO distingue
+  el orden. Lo que sí: `MON$RECORD_STATS` de la transacción nueva tiene 1
+  lectura de registro (la de `RDB$DATABASE`) cuando el reloj se lee después,
+  y 0 con el mutante. La prueba de visitas tiene el mismo punto ciego (LEÍDO,
+  no se midió con su mutante; queda fuera del alcance de esta tarea).
+- **Medido, rojo con el mutante y verde sin él:**
+  (1) `TestE2E_TareasReestampa_NuncaRetrocede_EVIS095` — una tarea estampada en
+  t0 + 2N conserva su estampa ante una reestampa en t0 + N; control: la de t0
+  sí pasa a t0 + N. (2) `TestE2E_TareasEstampa_DentroDeLaTransaccion_EVIS095`
+  — lecturas de la transacción al leer el reloj = 1 (mutante: 0). (3)
+  `TestE2E_TareasReestampa_TrasCommitTardio_EVIS095` — con un reloj guionado
+  (estampa y autocomprobación ven t0, la comprobación tras el COMMIT ve t0 +
+  N) `UPDATED_AT` termina en t0 + N y `CREATED_AT` en t0; control con la
+  regla 3 apagada: t0. Cinco corridas seguidas verdes en la desechable.
+- **Sin verificar:** el reloj guionado depende del número de lecturas del
+  reloj (2 antes del COMMIT); si cambia el orden de la escritura guardada,
+  la prueba lo dice en rojo, no en silencio.
+- **Pruebas que lo guardan:** `TestE2E_TareasEstampa_DentroDeLaTransaccion_EVIS095`,
+  `TestE2E_TareasReestampa_TrasCommitTardio_EVIS095`,
+  `TestE2E_TareasReestampa_NuncaRetrocede_EVIS095`
+  (`tareas_estampa_e2e_test.go`).
+
+### E-VIS-096 · La guarda de la nota de visita sigue al identificador, no solo al texto (revisión de la Tarea 4; límite de E-VIS-066)
+
+- **Nivel:** MEDIDO (2026-10-20, prueba sin base) · **Estado:** VIGENTE
+- **Límite encontrado (MEDIDO):** un archivo nuevo de `visitasfb` con
+  ``"SELECT " + selectVisitaCols + " FROM MSP_VISITAS v WHERE " + whereBajada("v")``
+  no escribe "NOTA" y `TestBajadaNuncaLeeNota_EVIS066` sigue verde con él (el
+  escaneo es de texto). Es un límite de P2, no de la Tarea 4.
+- **Cierre, sin cambiar el alcance de E-VIS-066:** prueba nueva
+  `TestBajadaNuncaLeeNota_PorIdentificador_EVIS096`. Toma las constantes y
+  variables de `repo.go` cuyo valor menciona NOTA (`selectVisitaCols`,
+  `insertVisitaSQL`, …) y su cierre transitivo en cualquier archivo; ninguna
+  declaración de paquete (función, constante, variable o función literal)
+  fuera de `repo.go` y `lote.go` puede usarlas, y ninguna, en ningún archivo,
+  puede combinarlas con `whereBajada` o `predicadoZona`. `lote.go` queda
+  permitido porque `FindByIDs` devuelve las visitas que el teléfono mismo
+  subió, por id: no es la bajada por zona.
+- **Rojo con el mutante:** el archivo de la revisión, puesto de verdad en el
+  paquete, la pone roja (`zz_mutante4.go:mutante4SQL → selectVisitaCols`);
+  el control positivo sintético además detecta un alias
+  (`const aliasCols = selectVisitaCols`) y una función literal.
+- **Sigue sin cubrir (dicho en voz alta):** una cadena partida ("NO"+"TA")
+  y SQL armado en otro paquete.
+- **Pruebas que lo guardan:** `TestBajadaNuncaLeeNota_PorIdentificador_EVIS096`,
+  `TestBajadaNuncaLeeNota_EVIS066`.
+
+### E-VIS-100 · Asignar, cancelar y listar tareas: idempotente por id, reemplazo en una transacción, aviso FCM tras el commit, permiso propio (P3 Tarea 5)
+
+- **Nivel:** MEDIDO con fakes (2026-10-19, Mac del autor, sin base) · **Estado:** VIGENTE
+- **Leído:** spec §6.2–§6.5, DA-9, DA-13; plan P3 Tareas 5 y 6. Decisión del
+  dueño 2026-10-20 (por el coordinador): la nota de la tarea **viaja** a los
+  teléfonos de la zona, hasta 500 caracteres; va completa en el DTO del
+  escritorio y en las cuatro vías de la bajada.
+- **La regla** (`internal/visitas/app/tareas.go`): mismo id y mismo contenido →
+  la tarea guardada, sin escribir ni avisar; otro contenido → 422
+  `tarea_contenido_distinto`; carrera con el mismo id (`ErrTareaYaExiste`) se
+  contesta como repetición. Con `reemplaza_a`, cancelar la vieja e insertar la
+  nueva van en **una** transacción. `AvisarSync` va **después** del commit y
+  solo si algo cambió; su error no cambia la respuesta. GET `/visitas/tareas`
+  deriva con `domain.DerivarEstadoTarea` sobre el cargador de la agenda (mismas
+  visitas desde hoy − V y mismos pagos) y filtra el estado después de derivar.
+  Permiso `visitas:asignar_tareas` (categoría cobranza) para POST; la lista
+  acepta también `cobranza:ver_pagos`. Concederlo a roles es del dueño.
+- **Contrato de `atendida_por`:** `{tipo, id, cobrador_id, cobrador_nombre,
+  instante, fecha}`. `cobrador_id` = `AtendidaPor.Por`; `cobrador_nombre` =
+  `COBRADORES.NOMBRE` de ese id, si no el texto `MSP_VISITAS.COBRADOR` de la
+  visita, si no null. `instante` null = pago sin hora (DA-7).
+- **Medido (rojo al revertir, una corrida cada una, `go clean -testcache`):**
+  aviso dentro de la transacción → `TestCrearTarea_AvisoDespuesDelCommit_EVIS100`;
+  sin chequeo de repetición → `TestCrearTarea_DobleClicMismaRespuesta_EVIS100` y
+  `TestHTTP_CrearTarea_DobleClicMismaRespuesta_EVIS100`; cancelar la reemplazada
+  en otra transacción → `TestCrearTarea_ReemplazoEnLaMismaTransaccion_EVIS100`;
+  POST con `cobranza:ver_pagos` → `TestHTTP_Tareas_SinPermisoEs403_EVIS100`;
+  quitar la nota de la página de sync y aceptar 501 → 
+  `TestHTTP_Tareas_Nota500ViajaCompleta_EVIS100`; devolver el error de FCM →
+  `TestCrearTarea_FCMFallaNoAfectaLaRespuesta`; sacar el permiso del catálogo →
+  `TestAllPermissions_NonEmpty`; no usar el nombre del catálogo →
+  `TestListarTareas_EstadoDerivadoConQuienAtendio_EVIS100` y
+  `TestHTTP_ListarTareas_AtendidaPorContrato_EVIS100`.
+- **Sin verificar (al escribirse; ver la adenda):** el cableado real. Los métodos de `TareasRepo` y
+  `TareasBajadaRepo` sobre `*visitasfb.Repo` son de la Tarea 4 (otra rama);
+  hasta fusionarla `opcionTareasVisitas` no cablea nada y las rutas contestan
+  500 `visitas_tareas_no_configuradas` (`TestWiring_TareasCableadas` se pone
+  roja al fusionar, para cambiarlo por la llamada directa). Ninguna prueba
+  E2E contra Firebird de las rutas de tareas. Que el escritorio pinte el
+  contrato (Tarea 8/9).
+- **Adenda — cableado real y E2E (MEDIDO, 2026-10-20, dev con la 000069,
+  solo transacción revertida; integración de T4+T5 en
+  `feat/visitas-p3-servidor`):** `opcionTareasVisitas` llama `WithTareas`
+  directo sobre el `*visitasfb.Repo`, con la aserción estática de
+  `TareasRepo` y `TareasBajadaRepo`. `TestWiring_TareasCableadas` estaba roja
+  al fusionar la Tarea 4 (fijaba el estado provisional) y ahora arma el
+  servicio con `provideVisitasService` y comprueba que un POST con id nulo
+  llega al dominio (`ErrTareaIDRequerido`) y no a
+  `visitas_tareas_no_configuradas`; quitar `opcionTareasVisitas` de las
+  opciones → roja. `TestE2E_TareasHTTP_CrearRepetirCancelarListarYBajar_EVIS100`
+  por HTTP contra dev: crear → 201 con cliente y zona de la venta; mismo id →
+  201 con el mismo cuerpo y sin otro aviso; otra nota → 422; lista →
+  `pendiente`; cancelar → 200 con `cancelada_at` y un aviso; otra vez → 200
+  igual y sin aviso; filtro `cancelada`/`pendiente`; la página de sync,
+  pasada la marca, trae la tarea cancelada con su nota; inexistente → 404.
+  Después, `COUNT(*)` de `MSP_TAREAS_VISITA` = 0 y la zona sembrada no
+  existe (control: la misma consulta ve 43 zonas reales). Sigue sin
+  verificar contra Firebird: el reemplazo (`reemplaza_a`) y la carrera de dos
+  POST con el mismo id (solo con fakes).
+- **Pruebas que lo guardan:** `internal/visitas/app/tareas_test.go`,
+  `internal/visitas/infra/visitashttp/handlers_tareas_test.go`,
+  `internal/visitas/infra/visitashttp/tareas_e2e_test.go`,
+  `cmd/api/visitas_tareas_wiring_test.go`, `permission_codes_test.go`.
+
+### E-VIS-101 · El cargador de pagos de la agenda dice el id del pago y su cobrador, y el catálogo da el nombre (P3 Tarea 5)
+
+- **Nivel:** MEDIDO (2026-10-19, dev local `mueblera-firebird`, transacción que se revierte) · **Estado:** VIGENTE
+- **Leído:** `agenda_repo.go` no llenaba `PagoCompromiso.ID`: `atendida_por.id`
+  de un pago salía vacío. Se **agregaron columnas** sin tocar FROM ni WHERE
+  (condición del coordinador): aplicado → `p.IMPTE_DOCTO_CC_ID` (el id del
+  sync de pagos), `pr.COBRADOR_ID`, `dc.COBRADOR_ID`; pendiente → `pr.ID`,
+  `pr.COBRADOR_ID`. Cobrador = el de la captura, si no el del documento de
+  Microsip. Nombres: `SELECT COBRADOR_ID, NOMBRE FROM COBRADORES WHERE
+  COBRADOR_ID IN (...)` (ISO8859_1 en plano; `visitasfb` registrado en
+  `fbcharset`). Solo SELECT.
+- **Medido:** `TestE2E_AgendaRepo_PagosTraenIDYCobrador_EVIS101` (control
+  positivo: el documento sembrado trae cobrador) y
+  `TestE2E_NombresDeCobradores_EVIS101` (nombre con acentos y eñe intacto; id
+  inexistente ausente). Vaciar el id del pago → rojo. Las pruebas P2 del
+  cargador (`TestE2E_AgendaRepo_*_EVIS069`, `TestSinEscriturasDeDinero_EVIS056`)
+  siguen verdes.
+- **Sin verificar:** un pago de oficina sin captura y sin `COBRADOR_ID` en el
+  documento sale con `cobrador_id` y `cobrador_nombre` null (no medido en
+  producción cuántos son).
+
+### E-VIS-102 · Simulación de tareas: un id una fila, cuatro canales iguales, estado recalculado y toda tarea llega en ≤ N + 15 min aunque se pierdan todos los push (P3 Tarea 7)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor, sin base: `app.Service` real sobre un repositorio modelado) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 7; spec §2.3 (I2, I4, I9), §6.2–§6.4, §8.1.
+- **El mundo** (`internal/visitas/sim/tareas_mundo_test.go`): asignar por
+  `CrearTarea` con doble envío seguido, doble envío **concurrente** (la segunda
+  petición corre entera dentro del INSERT de la primera y confirma antes: la
+  primera choca con la llave) y mismo id con otro contenido; cancelar (una y dos
+  veces); reemplazar con y sin INSERT fallido; pagos con y sin hora; el push
+  FCM tras el COMMIT, que se puede perder; un teléfono con cursor par que baja al
+  recibir el push y en el periódico de 15 min; la bajada por `SyncTareasZona`,
+  digest, ids y by-ids reales con la marca `upper = ahora − N`.
+- **Invariantes, después de cada acción:** I2 (una fila por id; el doble envío
+  responde lo mismo; otro contenido → 422); I4 (sync drenado, ids, by-ids y
+  digest —count y hash— dan el mismo conjunto `(id, updated_at)`); I9 (el estado
+  mostrado = recalcular desde cero en un `app.Service` nuevo, y el teléfono
+  deriva lo mismo con `DerivarEstadoTarea` sobre lo que bajó); I-llegada (toda
+  versión escrita en `u` está en el teléfono si `ahora ≥ u + N + 15 min`);
+  I-reemplazo (INSERT fallido → la vieja intacta y la nueva inexistente).
+- **Medido:** rapid `-rapid.checks=2000` verde dos veces: normal y con **todos**
+  los push perdidos (`TestSim_Tareas_TodosLosPushPerdidos_EVIS102`). Cobertura
+  en 400 guiones deterministas (200 normales + 200 sin push): doble envío
+  concurrente 2,014 con choque de llave 2,014; reemplazo con INSERT fallido 936;
+  push perdido 10,003; versiones llegadas por el periódico 9,327; los cuatro
+  estados alcanzados.
+- **Controles positivos (un defecto del modelo por invariante, ≤ 200 guiones):**
+  tabla sin llave → I2; cursor sin desempate por id → I4; ids sin marca → I4;
+  estado guardado la primera vez → I9; sin periódico (con y sin push) →
+  I-llegada; transacción sin rollback → I-reemplazo. Catálogo de 6 guiones
+  fijos, verdes sin defecto y rojos con el suyo (`TestSim_Tareas_Catalogo_EVIS102`).
+- **Rojo al revertir en el código real** (`app/tareas.go`, una corrida cada uno,
+  restaurado con `git diff` limpio): sin tratar `ErrTareaYaExiste` → I2;
+  cancelar la reemplazada fuera de la transacción → I-reemplazo; cursor de la
+  página tomado de la primera fila → I4; marca ignorada (`upper = ahora`) → I4;
+  derivación sin `CanceladaAt` → I9.
+- **Lo que el modelo NO es:** el repositorio y su transacción están modelados
+  (Firebird: E-VIS-103); el COMMIT es instantáneo (el tardío lo cubre
+  E-VIS-094); el periódico es exacto cada 15 min (WorkManager no lo garantiza:
+  es del teléfono, Tareas 11 y 14); la latencia de FCM (0.5–10 s) es SUPUESTO;
+  la sim no genera visitas: la atención por visita la cubren los casos 057–076
+  y el golden de la lista (E-VIS-104).
+- **Corridas de la Tarea 7 Step 2 que no constaban** (2026-10-20, rama
+  `feat/visitas-p3-t5dup`, con E-VIS-107): `make test-mutation-visitas-domain`
+  verde — 319 mutantes, 293 evaluados (91 %), eficacia 98.63 %, 4 vivos
+  (`calendario.go:39`, `derivar_compromisos.go:314`, `derivar_tareas.go:123`,
+  `tarea.go:115`), 1 expirado. `make coverage-visitas` **rojo** (exit 2), por
+  pisos de paquetes que este arreglo no toca: `visitasfb` 68.9 % < 80,
+  `visitasfcm` 61.5 % < 70, `ports/outbound` 50 % < 100, y `sim` sin
+  sentencias con piso 70 (solo tiene `_test.go`: falta declararlo NOSTMT). Los
+  demás en verde (`app` 91.8, `domain` 99.8, `visitashttp` 84.8). Queda para
+  el dueño de la Tarea 7. El mutante M10 de la revisión vivía en esta
+  simulación (solo reusaba el mismo contenido en el modo concurrente): ahora
+  lo mata el modo 4 (E-VIS-107).
+- **Pruebas que lo guardan:** `TestSim_Tareas_EVIS102`,
+  `TestSim_Tareas_TodosLosPushPerdidos_EVIS102`,
+  `TestSim_Tareas_Cobertura_EVIS102`, `TestSim_Tareas_ControlPositivo_EVIS102`,
+  `TestSim_Tareas_Catalogo_EVIS102`.
+
+### E-VIS-103 · Contra Firebird: dos POST con el mismo id dejan una fila y responden igual; el reemplazo cancela e inserta en la misma transacción (P3 Tarea 7)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; base desechable FB 5.0.4
+  `msp-vis-p3-t7-desechable:3096`, `prueba-t7.fdb`, restaurada del artefacto
+  anonimizado de `scripts/make-test-db.sh` —el mismo de E-VIS-092— + migraciones
+  57–65 y 67–69; `VISITAS_FB_DESECHABLE=1`; contenedor borrado al terminar) ·
+  **Estado:** VIGENTE
+- **Leído:** adenda de E-VIS-100 ("sigue sin verificar contra Firebird: el
+  reemplazo y la carrera de dos POST con el mismo id").
+- **Montaje:** HTTP real, `app.Service` real, `*visitasfb.Repo` real
+  (`Insertar`, `Buscar`, `Cancelar`, `RunInTx`), confirmando. Única costura:
+  `VentaParaTarea` (solo lectura, medida en E-VIS-092) devuelve una venta fija
+  para no confirmar filas de dinero.
+- **Medido — carrera:** una barrera dentro de la transacción deja las dos
+  peticiones adentro antes de que cualquiera inserte. 10 rondas: 20 × 201, las
+  dos respuestas de cada ronda con el mismo cuerpo, `COUNT(*) = 1` por id y
+  **control positivo**: el segundo INSERT chocó con la llave primaria en las 10
+  rondas (contador en `Insertar`). El segundo INSERT espera el COMMIT del
+  primero y recibe la violación de llave (`ErrTareaYaExiste`), no un conflicto
+  de bloqueo. 5 corridas seguidas verdes.
+- **Medido — reemplazo:** la vieja cancelada y la nueva tienen el mismo
+  `RDB$RECORD_VERSION` (las escribió la misma transacción); **control
+  positivo**: dos POST separados dan versiones distintas. Con el INSERT de la
+  nueva rechazado por Firebird (llave duplicada) después del UPDATE que cancela
+  la vieja: dentro de la transacción la vieja se ve cancelada (control
+  positivo); después, `CANCELADA_AT` nula, `UPDATED_AT` y versión iguales a las
+  de antes y la nueva no existe. Residuo al final: `COUNT(*)` de
+  `MSP_TAREAS_VISITA` = 0.
+- **Rojo al revertir (medido en la desechable):** sin tratar `ErrTareaYaExiste`
+  en `CrearTarea` → la ronda 0 responde 500; cancelar la reemplazada fuera de la
+  transacción → las dos subpruebas del reemplazo rojas.
+- **Observación (no se cambió, es de la Tarea 5):** el reemplazo fallido
+  responde 500 y el cuerpo lleva el texto interno en inglés
+  (`errors[0].message = "visitas: la tarea ya existe"`), porque
+  `ErrTareaYaExiste` es un `errors.New` y no un `apperror`.
+- **Sin verificar:** producción; la carrera con la latencia real de la red de
+  la oficina (la barrera la fuerza, no la mide).
+- **Re-medido por un agente independiente (2026-10-20, 07:10–07:20 UTC):**
+  base desechable `msp-vis-p3-e103-desechable` (jacobalberty/firebird:v4.0,
+  `127.0.0.1:3097`, `/firebird/data/CATVERIF2.FDB`), restaurada de un
+  artefacto generado ese día por `scripts/make-test-db.sh` contra dev (solo
+  `gbak -b`/lectura) y con `db-test-pii-scan.py` en 0 más revisión manual;
+  migraciones 1–69 presentes (`fb-migrate-up` sin pendientes). Commit
+  probado: `37ab8f3`. Comando:
+  `FB_HOST=localhost FB_PORT=3097 FB_DATABASE=/firebird/data/CATVERIF2.FDB VISITAS_FB_DESECHABLE=1 go test -race -count=5 -timeout 1800s -run EVIS103 -v ./internal/visitas/infra/visitashttp/`
+  → `ok` 5.0 s: 5/5 la carrera, 5/5 el reemplazo (10/10 subpruebas), 5/5 la
+  guarda; 0 SKIP. Tras restaurar los mutantes, `-count=3` otra vez verde.
+  Residuo `COUNT(*)` de `MSP_TAREAS_VISITA` = 0. **Control positivo
+  (mutantes, restaurados, `git diff` limpio):** (1) en `CrearTarea`, devolver
+  el error ante `ErrTareaYaExiste` → la carrera ROJA en la ronda 0 (petición 1
+  responde 500 `"visitas: la tarea ya existe"`); (2) cancelar la reemplazada
+  antes y fuera de `RunInTx` → las dos subpruebas del reemplazo ROJAS
+  (versión distinta; la vieja queda cancelada, `UPDATED_AT` y versión
+  movidos). Sostiene lo medido por el autor.
+  - **Hallazgo de paso (no se cambió, fuera de alcance):** el generador, tal
+    como está versionado, ya no produce el artefacto contra la dev de hoy:
+    (a) el paso 2 falla con `FK_MSP_PAGOS_IMG_PAGO` (`MSP_PAGOS_IMAGENES`
+    trae datos y su padre `MSP_PAGOS_RECIBIDOS` está omitido); (b) agregando
+    solo eso, el escaneo sale con 1: `MSP_FLOTA_ASIGNACION_ACTUAL.NOMBRE/EMAIL`
+    (migración 000062) lleva nombres y correos reales. Para esta medición se
+    usó una copia local de la lista de omisión con `MSP_PAGOS_IMAGENES` y
+    `MSP_FLOTA_%` añadidos; con eso el escaneo dio 0. El artefacto no salió de
+    la máquina y los intermedios con datos reales se borraron.
+- **Pruebas que lo guardan:** `TestE2E_TareasCarrera_DosPostMismoIDUnaFila_EVIS103`,
+  `TestE2E_TareasReemplazo_MismaTransaccion_EVIS103`,
+  `TestMotivoNoConfirmarTareas_EVIS103`
+  (`internal/visitas/infra/visitashttp/tareas_carrera_e2e_test.go`).
+
+### E-VIS-104 · Goldens del contrato de tareas, compartidos con el escritorio y el teléfono (P3 Tarea 8)
+
+- **Nivel:** MEDIDO (2026-10-20, con fakes, sin base) · **Estado:** VIGENTE
+- **Leído:** plan P3 Tarea 8; contrato de E-VIS-100 (`dto_tareas.go`).
+- **Archivos** (`internal/visitas/infra/visitashttp/testdata/`):
+  `tareas-crear`, `tareas-cancelar` (`TareaDTO`), `tareas-listar`
+  (`TareaConEstadoDTO` con los cuatro estados; `atendida_por` por pago con hora
+  y nombre del catálogo, por pago **sin hora** —`instante: null`— y sin
+  cobrador —`cobrador_id` y `cobrador_nombre` null—, por pago de un cobrador
+  fuera del catálogo —`cobrador_nombre: null`—, y por visita con el nombre del
+  texto de la visita; una que reemplaza a otra), `tareas-sync-pagina` (con
+  nota, `has_more`, cursor par), `tareas-sync-pagina-vacia` (conserva el
+  cursor, `after_id: null`), `tareas-digest`, `tareas-ids`, `tareas-by-ids`.
+  Forma: la respuesta real sin `$schema`, llaves ordenadas, sangría de dos.
+- **Medido:** `TestHTTP_GoldenTareas_EVIS104` arma cada respuesta con handlers y
+  `app.Service` reales sobre fakes deterministas y la compara byte a byte;
+  3 corridas iguales. `TestHTTP_GoldenTareas_CubreLosCasosDelContrato_EVIS104`
+  es el control positivo de los archivos (si se regraban con menos casos,
+  roja). **Rojo al revertir:** renombrar `cobrador_nombre` → `listar` roja;
+  dejar la nota fuera de `TareaDTO` → roja.
+- **Para los otros lados:** los instantes son RFC3339Nano y recortan ceros
+  (`"2026-10-19T15:10:00.5Z"`, `"…30.123456789Z"`): el parser del escritorio y
+  del teléfono debe aceptar fracción variable.
+- **Sin verificar:** la copia a `sistema-cobro-web` (Tarea 9) y a `msp-app-kt`
+  (Tarea 11) — otros repos, no se tocaron.
+
+### E-VIS-105 · Hallazgo: el push llega antes de que la marca segura suelte la tarea (P3 Tarea 7)
+
+- **Nivel:** MEDIDO en la simulación (2026-10-20) · LEÍDO en el código ·
+  la latencia real de FCM es SUPUESTO · **Estado:** VIGENTE
+- **Leído:** `CrearTarea` avisa tras el COMMIT (`app/tareas.go:163`);
+  `SyncTareasZona` lee la marca `upper = ahora − N` antes de la lectura
+  (`app/tareas.go:533`); `N = 30 s` (`visitasfb/marca_segura.go:47`).
+- **Medido (sim, `app.Service` real):** un pull a +1 s, +10 s y +N−1 ms del
+  COMMIT **no** trae la tarea (ni por sync ni por ids); a +N sí. Con latencia
+  de push menor que N, entonces, el pull del push nunca trae la tarea que lo
+  disparó; en 200 guiones (latencia 0.5–10 s) los pulls de push trajeron 137
+  versiones —todas de escrituras de más de N atrás— y el periódico 4,605.
+- **Implicación (INFERIDO; lo vuelve MEDIDO la medición E-INF-025 del
+  canario):** si el teléfono baja **una sola vez** al recibir el push, la tarea
+  espera al periódico (≤ 15 min) y el "aviso inmediato" no es inmediato. Lo
+  tiene que resolver el teléfono (Tarea 14: volver a bajar pasada N, p. ej. un
+  segundo trabajo con retraso inicial ≥ N) o el servidor (mandar el push N
+  después del COMMIT). Decisión del coordinador/dueño; no se cambió código.
+- **Prueba que lo guarda:** `TestSim_Tareas_PushAntesDeLaMarcaNoTraeLaTarea_EVIS105`.
+
+### E-VIS-106 · Cuatro mutantes de la Tarea 5 que sobrevivían quedan muertos (revisión, 2026-10-20)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; M7 contra dev local con transacción que se revierte) · **Estado:** VIGENTE
+- **Leído:** revisión independiente de E-VIS-100/101 (APTO CON CAMBIOS), cuatro
+  mutantes vivos. Ningún cambio de código de producción: solo pruebas.
+- **Medido (cada mutante, `go clean -testcache`, rojo):**
+  M4 — la bajada de tareas acepta `visitas:asignar_tareas` →
+  `TestHTTP_BajadaTareas_ExigeVerPagos_EVIS106` (las cuatro vías, 403 solo con
+  asignar; 200 con `cobranza:ver_pagos` como control positivo).
+  M6 — `cobrador_nombre` "" en vez de null →
+  `TestHTTP_ListarTareas_SinCobradorEsNull_EVIS106` (pago sin cobrador; nombre
+  en blanco en el catálogo).
+  M7 — cobrador del documento antes que el de la captura →
+  `TestE2E_AgendaRepo_PagosTraenIDYCobrador_EVIS101`, ahora con documento y
+  captura de cobradores distintos (control positivo: difieren).
+  M8 — recurso de epoch "visitas" → `TestSyncTareas_MarcaCursorYEpoch_EVIS100`,
+  que compara contra el literal "tareas" (la fila de la migración 000067), no
+  contra la constante.
+- **Sin verificar:** otros mutantes fuera de estos cuatro.
+
+### E-VIS-107 · El choque con la llave de una tarea nunca es 500: misma regla que el reenvío, y 409 si la fila no se puede comparar (2026-10-20)
+
+- **Nivel:** MEDIDO (2026-10-20, Mac del autor; fakes y Firebird dev con transacción que se revierte) · **Estado:** VIGENTE
+- **Defecto (MEDIDO, rojo antes del arreglo):** `POST /v2/visitas/tareas` cuyo
+  INSERT choca con `PK_MSP_TAREAS_VISITA` y cuya tarea guardada no se puede
+  leer respondía **500** con `{"detail":"ocurrió un error interno","errors":[{"message":"visitas: la tarea ya existe"}]}`:
+  `app/tareas.go` devolvía el sentinel interno `outbound.ErrTareaYaExiste` tal
+  cual y `mapAppError` vuelve 500 todo lo que no es `apperror`, con su texto.
+- **Regla (plan P3 Tarea 5, manda sobre el pedido del coordinador):** mismo id
+  y mismo contenido → 201 con la tarea guardada, sin escribir ni avisar; mismo
+  id y otro contenido → **422** `tarea_contenido_distinto` ("esta tarea ya
+  existe con otros datos"), no 409. La carrera (el INSERT choca porque la otra
+  petición confirmó primero) cae en la misma regla. Hueco que el plan no fija:
+  choque sin fila legible → **409** `tarea_already_exists` ("la tarea ya
+  existe", `domain.ErrTareaYaExisteSinComparar`); el escritorio reintenta con
+  el mismo id y cae en la regla de reenvío.
+- **Medido contra Firebird dev** (`TestE2E_TareasHTTP_ChoqueDePKMismaRegla_EVIS107`,
+  todo en `WithTestTransaction`): con el `Buscar` del servicio cegado y el
+  INSERT real de `*visitasfb.Repo`, mismo contenido → 201 con el mismo cuerpo;
+  otro contenido → 422; sin fila legible → 409 sin el texto interno; un solo
+  aviso y una sola fila. Control positivo: los tres INSERT chocaron de verdad
+  con la PK (contador = 3).
+- **Rojo al revertir** (`go clean -testcache`, restaurado con `git diff`
+  limpio): sin el arreglo (`return nil, err`) → rojos
+  `TestCrearTarea_ChoqueSinFilaLegibleEs409_EVIS107`,
+  `TestHTTP_CrearTarea_ChoqueSinFilaLegibleEs409_EVIS107` (500 en vez de 409)
+  y la E2E. Mutante **M10** de la revisión de T7 (en la carrera, `return
+  previa, nil` sin comparar) → rojos
+  `TestCrearTarea_CarreraMismoIDOtroContenido_EVIS107`,
+  `TestSim_Tareas_CarreraOtroContenidoEs422_EVIS107` (modo 4 nuevo de la
+  simulación: doble envío concurrente con otro contenido), las cuatro
+  propiedades de E-VIS-102 y la E2E. Control: con la simulación original de T7
+  M10 seguía verde.
+- **Sin verificar:** la carrera real de dos transacciones con contenido
+  distinto contra Firebird (confirma filas: solo en base desechable, ninguna
+  levantada); cómo se llega en Firebird a un choque de PK con la fila
+  invisible para una lectura nueva (con `WAIT` no se encontró camino; INFERIDO);
+  `mapAppError` sigue poniendo el texto de cualquier error no `apperror` en el
+  500 de las demás rutas de visitas (fuera de alcance).
+- **Medido contra Firebird desechable (2026-10-20, rama `feat/visitas-p3-cov`
+  sobre `17ec249`):** `TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107`
+  (prueba del revisor, versionada con 100 rondas) cierra el primer punto de
+  "Sin verificar": dos transacciones reales con el mismo id y otra nota, una
+  barrera que mete a las dos antes del INSERT. Base
+  `msp-vis-p3-e103-desechable` (`127.0.0.1:3097`, `CATVERIF2.FDB`, restaurada
+  del artefacto anonimizado de `make-test-db.sh` usado en E-VIS-103). Comando:
+  `FB_HOST=localhost FB_PORT=3097 FB_DATABASE=/firebird/data/CATVERIF2.FDB VISITAS_FB_DESECHABLE=1 go test -race -count=3 -run 'EVIS107|EVIS103' ./internal/visitas/infra/visitashttp/`
+  → `ok`, 3 × 100 rondas: cada una 201 + 422 `tarea_contenido_distinto`, una
+  sola fila, la nota de la que respondió 201, 100/100 choques de la llave;
+  0 SKIP; residuo `COUNT(*)` de `MSP_TAREAS_VISITA` = 0. **Control
+  positivo:** mutante M10 (en la rama de la carrera, `return previa, nil` sin
+  comparar) → ROJA en la ronda 0 (201 + 201); restaurado, `git diff` limpio.
+  En dev la prueba se salta sola (misma guarda que E-VIS-103).
+- **Pruebas que lo guardan:** las cinco `*_EVIS107` citadas,
+  `TestE2E_TareasCarrera_MismoIDOtroContenido_EVIS107` y
+  `TestErroresDeTarea_CodigosYMensajes`.
 
 ## Compuerta antes P1 (2026-10-17)
 
@@ -2253,6 +4381,25 @@ telemetría de T14, aún sin integrar):
 3. visita pendiente más vieja > 2 h con el teléfono reportando red (DA-18);
 5. teléfono sin reporte > 24 h.
 Una alerta detiene el avance hasta explicarla con evidencia.
+
+**Vigilar además, desde que el binario lleve P2 Tarea 9 (E-VIS-056):**
+cualquier fila de visitas en la bandeja con el 503 de agotamiento. No debería
+haber ninguna: aparece solo si una escritura de `MSP_VISITAS` se revirtió tres
+veces por estampa vieja o por bloqueo. **Con la 2.20.0 esa visita depende de
+que la oficina la reinyecte desde la bandeja:** el APK viejo la da por hecha
+tras 10 reintentos y luego la borra (E-VIS-058); la v3 la resguarda. Consulta
+de solo lectura (patrón `.bat` de `scripts/medicion/`, la corre el dueño):
+```sql
+SELECT ID, RECEIVED_AT, IDEMPOTENCY_KEY, STATUS
+FROM MSP_FAILED_INTENTS
+WHERE PATH STARTING WITH '/v2/visitas'
+  AND ERROR_CODE = 'visita_escritura_reintentos_agotados'
+ORDER BY RECEIVED_AT DESC;
+```
+Control positivo: la misma consulta con `ERROR_CODE =
+'visita_compromiso_distinto'` (o cualquier código que ya tenga filas) tiene
+que devolver filas. Una fila con `STATUS = 'new'` es una alerta el mismo día.
+SIN MEDIR: la consulta no se ha corrido en ninguna base.
 
 **Reversa:** `config/visitas_envio` → `modo: "v2_actual"` (el envío de hoy
 sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.

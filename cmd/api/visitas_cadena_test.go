@@ -142,6 +142,13 @@ func (r *cadenaVisitas) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([]u
 	return out, nil
 }
 
+// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
+// receives compromiso blocks (the chain test sends contract-2 bodies only), so it fails
+// loudly instead of pretending to have filled something.
+func (*cadenaVisitas) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
+	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
+}
+
 type cadenaImagenes struct {
 	visitasoutbound.VisitasImagenesRepo // solo Insert/FindImagenIDs se usan al registrar
 }
@@ -189,6 +196,11 @@ type opcionesCadena struct {
 	// imagenes reemplaza el repo de fotos (nil = cadenaImagenes, que acepta
 	// todo).
 	imagenes visitasoutbound.VisitasImagenesRepo
+	// tx reemplaza el dueño de la transacción del camino con fotos (nil =
+	// cadenaTx, que corre el closure tal cual).
+	tx visitasapp.TxRunner
+	// visitas reemplaza el repo de visitas (nil = cadenaVisitas en memoria).
+	visitas visitasoutbound.VisitasRepo
 }
 
 func armarCadenaVisitas(minAppVersion string, store failedintent.Store) http.Handler {
@@ -200,10 +212,18 @@ func armarCadenaVisitasCon(o opcionesCadena) http.Handler {
 	if o.imagenes != nil {
 		imagenes = o.imagenes
 	}
+	var tx visitasapp.TxRunner = cadenaTx{}
+	if o.tx != nil {
+		tx = o.tx
+	}
+	var visitas visitasoutbound.VisitasRepo = &cadenaVisitas{byID: map[uuid.UUID]*domain.Visita{}}
+	if o.visitas != nil {
+		visitas = o.visitas
+	}
 	svc := visitasapp.NewService(
-		&cadenaVisitas{byID: map[uuid.UUID]*domain.Visita{}},
+		visitas,
 		cadenaReloj{},
-		visitasapp.WithImagenes(imagenes, cadenaStorage{}, cadenaTx{}),
+		visitasapp.WithImagenes(imagenes, cadenaStorage{}, tx),
 	)
 	cfg := &config.Config{}
 	cfg.HTTP.MaxBodySizeMB = maxBodyMBPorOmision
@@ -834,6 +854,28 @@ func TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope(t *testing.T) {
 	})
 }
 
+// FindByIDs (E-VIS-050) se arma sobre FindByID de este mismo fake: los que
+// existen, una vez cada uno.
+func (r *cadenaVisitas) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error) {
+	out := []*domain.Visita{}
+	vistos := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if vistos[id] {
+			continue
+		}
+		vistos[id] = true
+		v, err := r.FindByID(ctx, id)
+		if errors.Is(err, domain.ErrVisitaNoEncontrada) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 // ─── E-VIS-051: id de imagen de otra visita ─────────────────────────────────
 
 // imagenesDeOtraVisita modela la PK de MSP_VISITAS_IMAGENES (ID sola) con el
@@ -873,4 +915,68 @@ func TestEVIS051_ImagenIDDeOtraVisitaResponde422ConLaVisitaEnLaBandeja(t *testin
 	assert.Equal(t, "visita_imagen_id_de_otra_visita", fila.ErrorCode)
 	assert.Equal(t, http.StatusUnprocessableEntity, fila.HTTPStatus)
 	assert.False(t, fila.BodyTruncated, "la visita va entera")
+}
+
+// ─── E-VIS-056: la escritura agota sus intentos ──────────────────────────────
+
+// txAgotada corre el closure (el último intento termina bien) y responde lo
+// que Repo.RunInTx responde cuando la autocomprobación de la estampa revirtió
+// los tres intentos.
+type txAgotada struct{}
+
+func (txAgotada) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	return domain.ErrVisitaEscrituraReintentosAgotados
+}
+
+// visitasAgotadas es el repo cuyo Insert propio (camino sin fotos) agota los
+// intentos.
+type visitasAgotadas struct{ *cadenaVisitas }
+
+func (visitasAgotadas) Insert(context.Context, *domain.Visita) error {
+	return domain.ErrVisitaEscrituraReintentosAgotados
+}
+
+// TestEVIS056_ReintentosAgotadosResponde503CapturadoConSuCodigo: por la
+// cadena real (captura, authn, router), con y sin fotos, agotar los intentos
+// responde 503 con el código visita_escritura_reintentos_agotados, y —
+// decisión (a) del coordinador, 2026-10-18— la petición queda entera en la
+// bandeja con X-Intent-Captured: el teléfono v3 la resguarda
+// (UploadDecision.kt:75 en 37db01f4) y la oficina la reinyecta. El código
+// propio es el filtro del runbook del canario.
+func TestEVIS056_ReintentosAgotadosResponde503CapturadoConSuCodigo(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		nombre string
+		o      opcionesCadena
+		multi  bool
+	}{
+		{"con fotos", opcionesCadena{tx: txAgotada{}}, true},
+		{"sin fotos", opcionesCadena{visitas: visitasAgotadas{&cadenaVisitas{byID: map[uuid.UUID]*domain.Visita{}}}}, false},
+	} {
+		t.Run(tc.nombre, func(t *testing.T) {
+			t.Parallel()
+			st := &cadenaStore{}
+			tc.o.store = st
+			h := armarCadenaVisitasCon(tc.o)
+			id := uuid.NewString()
+			var got respuestaCadena
+			if tc.multi {
+				body, ct, _ := multipartDeTamano(t, id, uuid.NewString(), 4096)
+				got = postCadena(t, h, id, ct, body, "")
+			} else {
+				got = postCadena(t, h, id, "application/json", []byte(visitaJSON(id)), "")
+			}
+			assert.Equal(t, http.StatusServiceUnavailable, got.code, "E-VIS-056: 503")
+			assert.Contains(t, got.cuerpo, "visita_escritura_reintentos_agotados")
+			require.Equal(t, 1, st.n(), "una fila en la bandeja")
+			fila := st.filas[0]
+			assert.Equal(t, fila.ID.String(), got.capturada, "X-Intent-Captured es el id de la fila")
+			assert.Equal(t, "visita_escritura_reintentos_agotados", fila.ErrorCode)
+			assert.Equal(t, http.StatusServiceUnavailable, fila.HTTPStatus)
+			assert.False(t, fila.BodyTruncated, "la visita va entera")
+		})
+	}
 }

@@ -305,6 +305,13 @@ func (b *baseFalsa) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([]uuid.
 	return out, nil
 }
 
+// RellenarCompromiso is the contract-3 fill (spec §5.2.3). This fake never
+// receives compromiso blocks (the simulation gains compromisos in P2 Task 12), so it fails
+// loudly instead of pretending to have filled something.
+func (*baseFalsa) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
+	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
+}
+
 // ── outbound.VisitasImagenesRepo ──
 
 // vista devuelve las filas de imagen de visitaID visibles para ctx. Con b.mu.
@@ -471,4 +478,42 @@ func (d *discoFalso) borrar(key string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.blobs, key)
+}
+
+// FindByIDs (E-VIS-050) se arma sobre FindByID de este mismo fake: los que
+// existen, una vez cada uno.
+func (b *baseFalsa) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error) {
+	out := []*domain.Visita{}
+	vistos := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if vistos[id] {
+			continue
+		}
+		vistos[id] = true
+		v, err := b.FindByID(ctx, id)
+		if errors.Is(err, domain.ErrVisitaNoEncontrada) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// ListImagenesDeVisitas (E-VIS-050) se arma sobre ListImagenes de este mismo
+// fake; una visita sin fotos no aparece en el mapa.
+func (b *baseFalsa) ListImagenesDeVisitas(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]*domain.Imagen, error) {
+	out := map[uuid.UUID][]*domain.Imagen{}
+	for _, id := range ids {
+		imgs, err := b.ListImagenes(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if len(imgs) > 0 {
+			out[id] = imgs
+		}
+	}
+	return out, nil
 }

@@ -1,0 +1,58 @@
+{
+  "nombre": "cambio-de-zona-no-toca-visit",
+  "por": "Review Focus 5 / I8: con una visita propia pendiente (commit ambiguo) que ya está en el servidor, la bajada, la subida de epoch y el cambio de zona no tocan la tabla de salida; el cambio de zona borra visita_zona y deja el cursor par nulo.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true
+    },
+    {
+      "accion": "enviar",
+      "ambiguo": true
+    },
+    {
+      "accion": "ajena",
+      "cual": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "subir_epoch"
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "cambiar_zona"
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "cambiar_zona"
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "commit=ambiguo",
+    "reinicio_por_epoch",
+    "cambiar_zona zona=8",
+    "cambiar_zona zona=7"
+  ]
+}

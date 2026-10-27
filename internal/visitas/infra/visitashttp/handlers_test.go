@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -89,6 +90,14 @@ func (r *fakeVisitasRepo) FindExistingIDs(_ context.Context, ids []uuid.UUID) ([
 		}
 	}
 	return out, nil
+}
+
+// RellenarCompromiso is the contract-3 fill (spec §5.2.3). The HTTP tests
+// that use this fake never resend a visita whose block is null on the server,
+// so the fill is never reached; it fails loudly instead of pretending to have
+// filled something.
+func (*fakeVisitasRepo) RellenarCompromiso(context.Context, uuid.UUID, *domain.Promesa, *domain.Cita) (int64, error) {
+	return 0, errors.New("RellenarCompromiso no se usa en esta prueba")
 }
 
 // ─── CurrentUser fixtures ───────────────────────────────────────────────────
@@ -653,4 +662,26 @@ func TestHTTP_CrearVisita_AceptaLiteralRetirado(t *testing.T) {
 	mountWithUser(visitaUser(), svc).ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusCreated, rec.Code, "an unupdated phone must not be rejected; body=%s", rec.Body.String())
+}
+
+// FindByIDs (E-VIS-050) se arma sobre FindByID de este mismo fake: los que
+// existen, una vez cada uno.
+func (r *fakeVisitasRepo) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error) {
+	out := []*domain.Visita{}
+	vistos := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if vistos[id] {
+			continue
+		}
+		vistos[id] = true
+		v, err := r.FindByID(ctx, id)
+		if errors.Is(err, domain.ErrVisitaNoEncontrada) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }

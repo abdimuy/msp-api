@@ -540,8 +540,14 @@ DerivarCompromisos(cuentas, visitas, pagos, tareas, ahora, zonaNegocio) -> map[v
   Kotlin `ECD`, `IndiceVisitas`). Ver DA-6.
 - **Compromiso de una visita**: su bloque promesa (si `PROMESA_FECHA` no es nula y
   `PROMESA_VENTA_ID` = V, o `PROMESA_VENTA_ID` nulo y la visita aplica a V) y/o su bloque cita.
+  **Promesa y cita en la misma visita: gana la cita** (tipo cita, con el monto de la promesa solo en
+  la venta de la promesa o, si no tiene venta, en todas las del cliente). *Decidido por el dueño el
+  2026-10-17*: la cuenta queda en "Por visitar"; es el caso compartido 050 del documento 1
+  (`testdata/estado-cuenta/050-promesa-y-cita-a-la-vez-por-visitar.json`) y su espejo
+  `testdata/compromisos/047-promesa-y-cita-a-la-vez-por-visitar-caso-050.json` (E-VIS-037).
 - **Compromiso vigente de V**: el de la **visita aplicable más reciente** a V, si esa visita trae
-  compromiso. Más reciente = mayor `FECHA`; empate ⇒ menor id en orden lexicográfico (el desempate ya
+  compromiso; si no lo trae, la cita anterior sigue vigente mientras ninguna visita posterior traiga
+  compromiso ni llegue a su inicio (*decidido por el dueño el 2026-10-18*, §5.3.2, E-VIS-038). Más reciente = mayor `FECHA`; empate ⇒ menor id en orden lexicográfico (el desempate ya
   fijado en E-INF-014, `docs/evidencia/infra.md:630-633`).
 - **Instante del compromiso** = `FECHA` de su visita (UTC). **Día del compromiso** = `PROMESA_FECHA`
   o `CITA_FECHA` (civil). **Hora de la cita** = `CITA_HORA` civil en la zona de negocio.
@@ -563,12 +569,22 @@ Para el compromiso vigente de V, en este orden (el primero que aplique gana):
 | `incumplida` | día del compromiso < hoy y hoy − día ≤ 14. |
 | `cerrada_sin_cumplir` | hoy − día > 14. No se muestra. |
 
+**Una visita posterior sin compromiso, anterior al inicio de la cita, NO la reemplaza** (E-VIS-038;
+*decidido por el dueño el 2026-10-18*). La cita sigue con su estado: `cita_cumplida` si hay pago que
+cierra (medido desde la visita de la cita) o visita aplicable con instante ≥ su inicio; si no, por día.
+Una visita intermedia **con** compromiso para V sí la reemplaza. Solo cuenta la cita más reciente. La
+regla vive en `desenlaceCitaAnterior` (`internal/visitas/domain/derivar_compromisos.go`); la otra
+lectura (un "no estaba" previo a la hora reemplaza la cita) se descartó.
+
 `reemplazada` no es un estado del vigente: es lo que le pasa a un compromiso que **dejó de ser** el
 de la visita más reciente; no se muestra.
 
 Visibilidad: lo capturado antes del inicio de semana **sigue visible** en semanas posteriores (la
 derivación no usa la ventana de la semana; hoy `ECD:105` y `deriver.go:130-136` sí la usan — por eso es
 función nueva y no un cambio a esas).
+
+Una visita con promesa **y** cita se evalúa como cita (§5.3.1; decisión del dueño 2026-10-17, caso
+050 del documento 1): su promesa a futuro no la manda a "No paga".
 
 Columnas (documento 1, `2026-10-15-desempeno-pulido-2-design.md:85-95`, alimentado aquí):
 `vigente_hoy`, `incumplida` y **toda cita no cumplida** (incluidas las futuras) ⇒ "Por visitar";
@@ -608,6 +624,10 @@ Copia **deliberada** del protocolo de pagos (`COBRANZA-SYNC.md` §2–§4), con 
 Respuesta de sync: `{items, cursor, after_id, has_more, sync_epoch, server_now}`; `after_id` es el UUID
 (string). Página vacía devuelve el **cursor recibido** y `after_id = null` = "sin posición nueva"
 (`COBRANZA-SYNC.md:61-73`).
+
+> **DECISIÓN DEL DUEÑO 2026-10-19 (opción A, definitiva):** la `NOTA` de la visita **no** viaja en la
+> bajada por zona (sync, ids, by-ids, digest) ni la agenda la usa. Ya no es provisional (E-VIS-066,
+> adenda). Revertirla exige subir el epoch `visitas`.
 
 #### 5.4.2 Predicado único
 
@@ -793,6 +813,13 @@ entonces. La poda `VisitDao.kt:298` (conserva filas con compromiso
 | `CANCELADA_AT`, `CANCELADA_BY` | | Hecho de cancelación; nulos si no. |
 
 Índices: `(ZONA_CLIENTE_ID, UPDATED_AT, ID)`, `(VENTA_ID)`. El estado **no** tiene columna.
+
+> **DECISIÓN DEL DUEÑO 2026-10-20 (opción a):** la `NOTA` de la **tarea** **sí** viaja a los
+> teléfonos de la zona, completa, hasta 500 caracteres (codepoints), por los tres canales de la
+> bajada de tareas (§6.2). La escribe la oficina a propósito como instrucción para el cobrador. No
+> cambia la decisión del 2026-10-19 sobre la `NOTA` de la **visita**, que sigue sin viajar (§5.4,
+> E-VIS-066). La guardan las pruebas del tope de 500 de las Tareas 4 y 5 del plan P3 (citadas en
+> `docs/evidencia/visitas.md`).
 
 ### 6.2 Contratos HTTP
 

@@ -528,3 +528,39 @@ func TestImagen_EVIS004_ReponerArchivoValidaComoAlAdjuntar(t *testing.T) {
 		})
 	}
 }
+
+// TestVisitaCopia_ColeccionDeImagenesIndependiente_EVIS070: lo que se adjunta
+// a la copia de un intento (E-VIS-056) no aparece en el original, y la copia
+// conserva las que ya tenía. Sin prueba propia, Copia quedaba en 0 % y el piso
+// de cobertura de domain (99 %) fallaba (medido en T12).
+func TestVisitaCopia_ColeccionDeImagenesIndependiente_EVIS070(t *testing.T) {
+	t.Parallel()
+	v := validVisitaForImagen(t)
+	adjuntar := func(x *domain.Visita, key string) {
+		_, err := x.AdjuntarImagen(domain.AdjuntarImagenParams{
+			ID: uuid.New(), Storage: validStorage(t, key), Mime: domain.MimeJPEG,
+			SizeBytes: 10, By: uuid.New(), Now: imagenNow,
+		})
+		require.NoError(t, err)
+	}
+	vacia := v.Copia()
+	adjuntar(vacia, "visitas/v/a.jpg")
+	assert.Empty(t, v.Imagenes(), "adjuntar a la copia de una visita sin fotos no toca el original")
+
+	adjuntar(v, "visitas/v/b.jpg")
+	c := v.Copia()
+	adjuntar(c, "visitas/v/c.jpg")
+	assert.Len(t, v.Imagenes(), 1)
+	assert.Len(t, c.Imagenes(), 2)
+	assert.Equal(t, v.ID(), c.ID())
+
+	// Con capacidad de sobra en el arreglo (3 fotos → cap 4), dos copias que
+	// adjuntan no se pisan: cada intento tiene su propia colección.
+	adjuntar(v, "visitas/v/d.jpg")
+	adjuntar(v, "visitas/v/e.jpg")
+	c1, c2 := v.Copia(), v.Copia()
+	adjuntar(c1, "visitas/v/uno.jpg")
+	adjuntar(c2, "visitas/v/dos.jpg")
+	assert.Equal(t, "visitas/v/uno.jpg", c1.Imagenes()[3].Storage().Key())
+	assert.Equal(t, "visitas/v/dos.jpg", c2.Imagenes()[3].Storage().Key())
+}

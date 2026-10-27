@@ -1,0 +1,49 @@
+{
+  "nombre": "reestampa-lenta-la-revierte-su-autocomprobacion",
+  "por": "Revisión de T12 (b): la transacción de la reestampa tarda 20 s (≥ N/2); su propia autocomprobación la revierte tres veces por transacción, los reintentos de fondo también, y se abandona al inventario.",
+  "semilla": 7002,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        100
+      ],
+      "aterriza_ms": 40000,
+      "reestampa_ms": 20000
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 2000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 33000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "reestampa intento=1 motivo=estampa_vieja",
+    "reestampa reintentos_agotados",
+    "reestampa_abandonada"
+  ]
+}

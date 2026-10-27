@@ -749,6 +749,14 @@ type AgendaReader interface {
 
 ### Task 9: Predicado único y marca segura por tiempo
 
+> **Anotado el 2026-10-18 (implementación de la Tarea 9):** el SQL de
+> `LeerMarcaSegura` de abajo, con `MON$STATE = 1`, está **REFUTADO**
+> (E-VIS-059: una transacción abierta e inactiva se ve con `MON$STATE = 0`,
+> E-VIS-043, E-COB-033). Tras tres compuertas ANTES el coordinador decidió un
+> retraso fijo `ahora − N` (N = 30 s) con autocomprobación de la escritura y
+> reestampa tras un COMMIT tardío; lo implementado y medido está en
+> E-VIS-056 a E-VIS-058. Lo de abajo se conserva como estaba.
+
 **Files:**
 - Create: `internal/visitas/infra/visitasfb/predicado.go`, `predicado_test.go`
 - Create: `internal/visitas/infra/visitasfb/marca_segura.go`, `marca_segura_test.go`
@@ -778,6 +786,8 @@ func LeerMarcaSegura(ctx context.Context, pool *firebird.Pool) (MarcaSegura, err
 ---
 
 ### Task 10: Canal de bajada de visitas por zona (sync, digest, ids, by-ids) + paridad + commit tardío (E-VIS-013)
+
+> **CONTRATO (E-VIS-061, MEDIDO 2026-10-18):** la marca segura se lee **antes** del `BEGIN` de la página, o la página se lee en `READ COMMITTED`. Si el lector abre un snapshot (`RunInSnapshotTx`) y lee la marca más de N/2 después, un commit de T1 posterior al `BEGIN` se pierde. Prueba: `TestIntegracion_EVIS061_LectorEnSnapshotQueLeeLaMarcaDespuesPierdeElCommit` (`3606e0f`).
 
 **Files:**
 - Create: `internal/visitas/infra/visitasfb/sync_repo.go`
