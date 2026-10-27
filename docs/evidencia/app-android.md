@@ -2594,6 +2594,163 @@ diagnóstico); van en su lugar al integrar. -->
 - 0c007e66: máx. 10 visitas reabiertas por pasada, de la más vieja a la más nueva, nada mientras haya pagos o ventas por subir. MEDIDO en la sim 2026-10-18: 3 pasadas [10,10,5] para 25; 0 con dinero pendiente.
 - INFERIDO: pagos/cobranza/visitas comparten OkHttp (V2ApiProvider.kt:27-31); el tope y la espera al dinero lo acotan.
 
+### E-APP-104 · La derivación de compromisos del teléfono da lo mismo que `DerivarCompromisos` de Go: 52 casos compartidos y 1000 historiales generados, 0 discrepancias; la agenda local une `Visit` ∪ `visita_zona` (gana `Visit`) y cuenta la captura pendiente salvo la rechazada (P2 Tarea 17, I5)
+
+- **Nivel:** MEDIDO (pruebas JVM en la Mac de desarrollo, 2026-10-20; sin aparato ni base) · **Estado:** VIGENTE
+- **Qué** (msp-app-kt `feat/visitas-p2-t17` `a5e45d1e`, sobre `feat/visitas-p2-t15` `620e69ae`; msp-api `feat/visitas-p2-t17-api` `f6d6636`):
+  - `core/common/.../visitas/domain/Compromisos.kt` copia los siete puntos de
+    `internal/visitas/domain/derivar_compromisos.go`. Los 52 `.json` de
+    `testdata/compromisos/` se copian byte a byte a
+    `core/common/src/test/resources/compromisos/` con
+    `scripts/casos-compromisos.sh copiar|verificar`; las dos copias tienen el
+    mismo `VERSION` (`c87a07c6…`) y `diff -r` entre ellas sale vacío.
+  - `app/.../core/visitas/agenda/AgendaLocal.kt` arma la entrada solo con
+    lecturas ya existentes (`SaleDao.getAll`, `VisitDao.getVisitsByDate`,
+    `VisitaZonaDao.deZona`, `PaymentDao.getAllPayments`). No escribe ninguna
+    tabla.
+  - Los ids de venta pasan por `SaleIdSpaces`: la cuenta usa
+    `forSaleRow(SaleWithProductsEntity)`, una sobrecarga nueva que es la PK con
+    la que `VisitFactory` llena `IMPTE_DOCTO_CC_ID`; el pago usa
+    `forSalePayments(PaymentEntity)`. El hook encontró las lecturas crudas con
+    `SaleIdSpacesCallSitesTest`, que se puso rojo con dos sitios de
+    `AgendaLocal.kt`.
+- **Medición de paridad:** `COMPROMISOS_GENERADOS=1 go test -race ./internal/visitas/domain/`
+  escribe 1000 historiales con el resultado de Go en
+  `testdata/compromisos-generados/` (sin versionar). Después,
+  `MSP_API_DIR=<worktree api> ./gradlew :core:common:testDebugUnitTest --tests 'com.example.msp_app.core.common.visitas.domain.*'`
+  da `generadosCoincidenConGo: 1000 historiales, 0 discrepancias`, con 124
+  testcase, 0 fallas y 0 saltadas. Go con los mismos 52 casos:
+  `TestCasosCompromisos_CadaCasoContraLaDerivacion_EVIS036` PASS.
+- **Control positivo:** con un stub (derivación vacía) salen 101 fallas de
+  124 en `:core:common` y 7 de 9 en `AgendaLocalTest`. Al quitar el desempate
+  por id, también se pone roja `generadosCoincidenConGo`, así que la paridad
+  sí detecta una divergencia.
+- **Rojo al revertir (agenda):** si se invierte el orden de la unión, falla
+  `unionGanaVisitAnteElMismoId`. Si se descartan los pagos
+  `GUARDADO_EN_MICROSIP = false`, fallan `capturaLocalPendienteCierraLaPromesa`
+  y otras 2. Si se ignora `DOCTO_CC_ID = -1`, falla `capturaRechazadaNoCierra`.
+  En todos los casos se restauró la fuente y `git diff` quedó igual.
+- **PIT** (`:core:common:pitestDebug -PpitCompromisos`, alcance
+  `visitas.domain.*`): 105 mutantes, 95 muertos, 6 vivos y 4 sin cobertura.
+  - Los 6 vivos son equivalentes: 3 son `Intrinsics.checkNotNull*` y 3 son
+    ramas de nulo de `compareValues`, inlinado desde `compareByDescending`
+    (líneas 350–356, fuera del archivo; `instante` no es nulable).
+  - Los 4 sin cobertura son getters generados de la clase privada
+    `CompromisoSinEstado` que nadie lee.
+  - PIT se midió antes de un cambio que pidió detekt (`TooManyFunctions`):
+    `esDe` e `inicioDeCita` pasaron a ser miembros de `PromesaCompromiso` y
+    `CitaCompromiso`. La regla no cambió, y después del cambio los 52 casos y
+    los 1000 generados se volvieron a correr.
+- **Sin verificar:** no se probó en un aparato ni con Room real. La agenda
+  todavía no tiene consumidor en la UI (Tarea 20).
+- **Corrección del PIT (2026-10-26, C3 de la revisión de T17).** El párrafo
+  de PIT de arriba se conserva, pero su explicación de los vivos era **falsa**
+  y su medición no era del código entregado:
+  - Se volvió a correr (`:core:common:pitestDebug -PpitCompromisos`, Mac de
+    desarrollo, 2026-10-26, sin `MSP_API_DIR`) sobre el código de
+    `feat/visitas-p2-t17` con los cambios de E-APP-112/113: **128 mutantes,
+    116 muertos, 7 vivos y 5 sin cobertura** (`Compromisos.kt` 90/6/5,
+    `MomentoDePago.kt` 23/1/0, `Comparisons.kt` 3/0/0).
+  - Las ramas de nulo de `compareValues` **no** sobreviven: son los 3
+    mutantes de `Comparisons.kt` y los tres mueren. Los 3 vivos de las líneas
+    351, 354 y 357 (fuera del archivo) son de los `any { }` inlinados de
+    `desenlaceCitaAnterior` (dos) y `hayPagoQueCierra` (uno). LEÍDO en el
+    bytecode (`javap -c -l` de `CompromisosKt.class`): la línea 351 cubre un
+    `instanceof Collection` y un `Collection.isEmpty`; en cada línea muere un
+    mutante y sobrevive el otro. El que sobrevive es la negación del
+    `instanceof`, que solo salta el atajo de la lista vacía y da el mismo
+    resultado (equivalente, INFERIDO de la lectura; PIT no dice cuál es).
+  - Los otros 4 vivos son `Intrinsics.checkNotNullExpressionValue`
+    (`Compromisos.kt:90`, `:179`, `:180`; `MomentoDePago.kt:50`):
+    equivalentes, el valor nunca es nulo.
+  - Sin cobertura: 4 getters de la clase privada `CompromisoSinEstado` que
+    nadie lee y `PromesaCompromiso.getVentaId` (`Compromisos.kt:78`; dentro de
+    la clase se lee el campo).
+  - El mutante que invierte **cumplir/reemplazar** en `desenlaceCitaAnterior`
+    no es un operador de PIT y solo moría con los historiales generados
+    (`MSP_API_DIR`): ahora lo mata un caso versionado (E-APP-113).
+  - El juego pasó de 52 a **53** casos (`VERSION b00a673a…`).
+
+### E-APP-105 · Empate de instante: gana el menor id en orden de BYTES UTF-8, como Go; `String.compareTo` de Kotlin (UTF-16) difiere
+
+- **Nivel:** MEDIDO (JVM, 2026-10-20) · **Estado:** VIGENTE
+- `compararIdsPorBytes` (`Compromisos.kt`) compara bytes UTF-8 sin signo, como
+  `a.ID < b.ID` en Go. Cuando un id trae un carácter fuera del plano básico
+  frente a uno de U+E000..U+FFFF, UTF-16 los ordena al revés.
+- **Rojo al revertir:**
+  - Sin `.thenComparator { compararIdsPorBytes }` fallan 4: el caso 021, las
+    dos pruebas `… - E-APP-105` y `generadosCoincidenConGo`.
+  - Con `a.compareTo(b)` en lugar de bytes falla
+    `ids fuera del plano basico se ordenan por bytes como Go - E-APP-105`.
+  - Los ids reales son UUID ASCII, donde los dos órdenes coinciden. La
+    diferencia es defensiva, y la prueba la fija.
+
+### E-APP-106 · El "hoy" de la agenda y el día civil de la visita se calculan en la zona del negocio, no en UTC (caso 022, visita a las 23:30 locales)
+
+- **Nivel:** MEDIDO (JVM, 2026-10-20) · **Estado:** VIGENTE
+- `hayPagoQueCierra` toma `x.instante.atZone(zona)`. `AgendaLocal.hoyDe` toma
+  `ahora.atZone(zonaNegocio)` con `BUSINESS_ZONE`.
+- **Rojo al revertir:**
+  - Con `ZoneOffset.UTC` en `hayPagoQueCierra` fallan 4: el caso 022 en sus dos
+    variantes, `visita a las 2330 locales … - E-APP-106` y
+    `generadosCoincidenConGo`.
+  - Con `ZoneOffset.UTC` en `hoyDe` falla `hoyALas2330LocalEsElDiaDelNegocio`.
+
+### E-APP-112 · El pago de oficina llega por el sync como el instante de su medianoche local; la agenda del teléfono lo leía como pago a las 00:00 y no cerraba la promesa del mismo día que el servidor sí cierra (C1 de la revisión de T17)
+
+- **Nivel:** MEDIDO (dev, 2026-10-26: base `mueblera-firebird` en solo lectura y API dev `msp-api-dev` con GET; JVM en la Mac) · **Estado:** VIGENTE
+- **Formato real del sync** (`fecha` de `GET /v2/cobranza/sync/pagos/zona/{id}`):
+  - Cadena LEÍDA: `MSP_RECOMPUTE_PAGO` (`migrations-firebird/000023_recompute_changelog.up.sql:100-109`) guarda en `MSP_PAGOS_VENTAS.FECHA` la de `MSP_PAGOS_RECIBIDOS` (por `DOCTO_CC_ID`) o, si no hay, `CAST(DOCTOS_CC.FECHA AS TIMESTAMP)` (medianoche). El sync la lee con `COALESCE(p.FECHA, CAST(dc.FECHA AS TIMESTAMP))` y `firebird.ScanUTCTime` (`internal/cobranza/infra/ventfb/pagos_repo.go:264`, `:555`) y la serializa con `.UTC().Format(time.RFC3339Nano)` (`internal/cobranza/infra/cobranzahttp/dto_pagos.go:133`).
+  - MEDIDO: el pago de oficina IMPTE 14998988 (zona 21550, `FECHA` `2026-08-24 00:00:00`, sin fila en `MSP_PAGOS_RECIBIDOS`) llega como `"2026-08-24T06:00:00Z"` con `pago_recibido_id` nulo. Control positivo: el pago de la app 15082370 (`2026-10-08 23:34:25`) llega como `"2026-10-09T05:34:25Z"` con su `pago_recibido_id`.
+  - En las dos zonas (14,074 filas del sync): 2,022 caen a medianoche local, todas sin `pago_recibido_id`; 0 traen fracción de segundo.
+  - Con el horario de verano de antes de 2022 la medianoche es `…T05:00:00Z` (caso 004; la compuerta ANTES lo midió en el IMPTE 8304946, zona 21553).
+- **El defecto (MEDIDO en JVM):** `AgendaLocal.pagoDe` solo trataba como pago sin hora la cadena de puro día; el pago de oficina quedaba como pago a las 00:00 y `hayPagoQueCierra` no cerraba la promesa de una visita del mismo día. El servidor (`visitasfb.pagoAplicadoDeFila`, `Instante = nil` sin `MSP_PAGOS_RECIBIDOS`) sí la cierra (DA-7, caso 023). Prueba roja antes del arreglo: `pago de oficina del sync cierra la promesa del mismo dia - E-APP-112` (AgendaLocalTest, 10 testcase, 1 falla).
+- **Arreglo** (msp-app-kt `feat/visitas-p2-t17` `b1027d34`; cuando se escribió esta línea aún estaba sin commit por el alto del coordinador): `momentoDePago` (`core/common/.../visitas/domain/MomentoDePago.kt`) da pago sin hora a la fila del sync (id numérico, como lo deja `PagoDto.toEntity`), sin `pago_recibido_id` y exactamente a medianoche en la zona del negocio; `AgendaLocal.pagoDe` lo usa.
+- **Caso compartido:** `testdata/fecha-pago-sync/` (5 casos, `VERSION 93828ee2…`; 001–003 son filas medidas en dev). Go (`internal/visitas/infra/visitasfb/fecha_pago_sync_test.go`) comprueba con la cadena real (`ScanUTCTime` + `RFC3339Nano`) que el servidor produce esa `fecha` y que `pagoAplicadoDeFila` la lee igual; una prueba de forma amarra las líneas de `dto_pagos.go` y `pagos_repo.go`. Kotlin (`MomentoDePagoCasosCompartidosTest`) comprueba que el teléfono la lee igual. `scripts/casos-compromisos.sh copiar|verificar` copia y verifica los dos juegos.
+- **Rojo al revertir:**
+  - Teléfono sin `momentoDePago` (código de `a5e45d1e`): falla la prueba de AgendaLocalTest (arriba).
+  - `sinHora = false`: fallan 001 y 004 del juego compartido. Sin la condición de `pago_recibido_id`: falla 005. Sin la de fila del sync: falla `captura local a medianoche conserva su hora`.
+  - Go: el caso 004 alterado a `T06:00:00Z` pone rojas la del caso y la de `VERSION`; `pagoAplicadoDeFila` dando instante al pago de oficina pone rojos 001 y 004.
+  - En todos se restauró la fuente y se comprobó con `git diff`/`cmp`.
+- **Diferencia que queda** (compuerta ANTES, P2 PARCIAL): un pago de la app ligado a `MSP_PAGOS_RECIBIDOS` solo por `DOCTO_CC_ID` (sin `pago_recibido_id`) y capturado justo a las 00:00:00 locales se lee en el teléfono como sin hora; y si en un pago de oficina el día de `MSP_PAGOS_VENTAS.FECHA` difiere de `DOCTOS_CC.FECHA`, el teléfono usa el primero y la agenda el segundo. En dev los dos son 0 (1,430,154 pagos de oficina, 348,033 capturas). **En producción no se midió**: el script de solo lectura está en `msp-gestion/visitas-desempeno/relevo6/p2-t17-medicion-prod.sql` y lo corre el dueño. Por la regla de §8, mientras no se mida, el cambio no se integra.
+- **Sin verificar:** aparato y Room real; el tzdata del teléfono para fechas de 2022; producción.
+
+### E-APP-113 · Un caso versionado mata al mutante que revisa "reemplazar" antes que "cumplir" en la cita (C2 de la revisión de T17)
+
+- **Nivel:** MEDIDO (Go y JVM, 2026-10-26) · **Estado:** VIGENTE
+- `testdata/compromisos/057-cita-cumplida-pese-a-promesa-intermedia.json` (msp-api `2079152`): cita el 14 a las 10:00, promesa intermedia el 13 y "no estaba" el 14 a las 11:00 locales → `cita_cumplida`. Es el primer caso con las dos condiciones de `desenlaceCitaAnterior` a la vez.
+- **Rojo al revertir:** con los dos bucles de `desenlaceCitaAnterior` (Go) invertidos falla solo 057 en `TestCasosCompromisos_CadaCasoContraLaDerivacion_EVIS036`; con las dos ramas del `when` de `Compromisos.kt` invertidas fallan solo las dos variantes de 057 (106 testcase, 2 fallas), sin `MSP_API_DIR`. Antes de 057 ese mutante pasaba el juego versionado.
+- Paridad: `generadosCoincidenConGo` con `MSP_API_DIR`: 1000 historiales, 0 discrepancias (138 testcase en `visitas.domain.*`, 0 fallas).
+
+### Adenda a E-APP-104 · Qué hace la sobrecarga `SaleIdSpaces.forSaleRow(SaleWithProductsEntity)` y qué la prueba (2026-10-26, OJO dinero de la revisión de T17)
+
+- **Qué hace** (LEÍDO, `app/.../features/sales/SaleIdSpaces.kt:166`): devuelve `DOCTO_CC_ACR_ID` de la fila de Room, la misma PK que las sobrecargas de `Sale` y `SaleWithProducts`. No escribe nada.
+- **Consumidores** (grep de `forSaleRow` en `app/src/main` de `feat/visitas-p2-t17`, 2026-10-26): la sobrecarga de entidad la usa solo `RoomFuenteDeAgenda.cuentasDeZona` (`AgendaLocal.kt:54` en `b1027d34`; antes decía `:53`, la línea de `a5e45d1e`). Control positivo del grep: encuentra las otras 7 llamadas de las sobrecargas de dominio (`NewForgivenessDialog`, `SaleDetailsScreen`, `DestinosDeCobranza`).
+- **Qué la prueba:** solo `SaleIdSpacesCallSitesTest.ningun call site pasa un id de venta crudo` (forma: obligó a usarla). **Ninguna prueba ejecuta la sobrecarga ni `RoomFuenteDeAgenda`**: `AgendaLocalTest` usa una fuente falsa. Queda como hueco para la re-revisión; este relevo no la amplió.
+- **Hueco cerrado (2026-10-26, mismo día, a pedido del coordinador):** la frase anterior queda como estaba cuando se escribió. `AgendaLocalRoomTest` (msp-app-kt `b1027d34`) ejecuta `RoomFuenteDeAgenda` sobre Room en memoria, con una venta de PK 91027 y cargo 48213 y una visita con `IMPTE_DOCTO_CC_ID` igual a la PK. Da 2 testcase y 0 fallas. Con `forSaleRow(SaleWithProductsEntity)` devolviendo `DOCTO_CC_ID`, falla en las dos (2/2); se restauró y `git diff` quedó limpio. El código de producción no cambió.
+- **Observación sin cambio:** `AgendaLocal` casa las cuentas por la PK y los pagos por el cargo (`forSalePayments`). Solo coinciden porque `VentaDto.toEntity` pone el mismo número en las dos columnas (`SaleIdSpaces.kt:79`, LEÍDO).
+- **Invariante fijado (2026-10-26, cambio 1 de la compuerta DESPUÉS, `relevo6/despues-t17.md`).** La compuerta midió que si la PK y el cargo se separan, el pago desaparece para la agenda y la promesa pagada sale INCUMPLIDA. También midió que ninguna prueba lo detectaba: con el mutante de `VentaDto.toEntity` que pone `DOCTO_CC_ACR_ID = docto_cc_id + 1_000_000`, quedaban 120/0.
+  - `SalesPkIgualACargoTest` (msp-app-kt) fija tres cosas:
+    - `VentaDto.toEntity` deja la PK igual al cargo;
+    - la ida y vuelta `toDomain().toEntity()` conserva las dos columnas;
+    - por forma, en producción solo hay dos constructores de `SaleEntity` (`VentaDto.kt` y `SaleMappers.kt`) y ningún `UPDATE sales … SET` mueve `DOCTO_CC_ID` ni `DOCTO_CC_ACR_ID`. El barrido tiene control positivo: ve `VentaDto.kt` y los `SET SALDO_REST`.
+  - MEDIDO (JVM, 2026-10-26), sobre `SalesPkIgualACargoTest`, `AgendaLocal*`, `SaleIdSpaces*`, `CobranzaSyncManagerTest` y `CobranzaReconcilerTest`:
+    - sin mutante: 122 testcase y 0 fallas;
+    - con el mismo mutante de la compuerta: 122 testcase y 2 fallas (las dos pruebas de comportamiento). Se restauró y `git diff` quedó limpio.
+
+### E-APP-128 · `getAllPayments` devolvía `PAGO_RECIBIDO_ID` nulo y la agenda del teléfono leía un pago de la app capturado a las 00:00:00 como pago de oficina; cerraba la promesa en falso (hallazgo de la compuerta ANTES de T18, M1 y M2)
+
+- **Nivel:** MEDIDO (JVM, Room real, 2026-10-27) · **Estado:** VIGENTE
+- **Defecto:** la regla de E-APP-112 (id numérico + sin `pago_recibido_id` + medianoche local) dependía de una columna que `PaymentDao.getAllPayments` no proyectaba (`PaymentDao.kt:342`, LEÍDO). La compuerta ANTES de T18 lo midió (M1: crudo con uuid, `getAllPayments` nulo; M2: CUMPLIDA en falso).
+- **Arreglo** (msp-app-kt `feat/visitas-p2-t17` `1e9dfa17`): `VisitDao.pagosParaLaAgenda` (solo SELECT, mismas columnas más `PAGO_RECIBIDO_ID`) y `RoomFuenteDeAgenda.pagos()` lo usa. `PaymentDao` no se toca: está vedado por la guardia y la lectura de la agenda no debe moverlo.
+- **Prueba:** `AgendaLocalRoomTest` "pago de la app a medianoche no cierra la promesa - E-APP-128" (Room real; control: el mismo pago sin `pago_recibido_id` cierra). Rojo antes del arreglo: 6 testcase, 1 falla (solo esa). Verde después: 6/0. Con la columna quitada de la consulta (mutante) vuelve a fallar; se restauró.
+- **Consumidores:** `RoomFuenteDeAgenda` (sin consumidor de producción hoy) y las pruebas; `getAllPayments` conserva sus otros usos sin cambio.
+- **Sin verificar:** producción y aparato; el servidor sigue dando VIGENTE en este caso por LEÍDO (`agenda_repo.go:233-240`), no corrido con Firebird.
+
+### Adenda a E-APP-125 · El abono no aplicado (`DOCTO_CC_ID = -2`) cumple la promesa en el teléfono (2026-10-27)
+
+- La entrada completa de E-APP-125 (límite conocido: el servidor no ve el -2) está en `docs/evidencia-captura-r6` @512035b. Decisión del coordinador del 2026-10-27, siguiendo 4b del dueño: en el teléfono el -2 SÍ cumple la promesa.
+- **Prueba** (msp-app-kt `1e9dfa17`): `AgendaLocalRoomTest` "abono no aplicado -2 cumple la promesa en el telefono - E-APP-125" (CUMPLIDA); control: `-1` no cumple. Tratar `< 0` como rechazado pone roja la del -2. Ya pasaba antes del cambio: fija la conducta.
 
 ## Compuerta previa del 2026-09-23
 
