@@ -4,6 +4,7 @@ package venthttp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -60,5 +61,19 @@ func mapAppError(err error) error {
 	detail := &huma.ErrorDetail{
 		Message: "code=" + ae.Code,
 	}
-	return huma.NewError(status, msg, detail)
+	// The line a price rule rejected travels in the body so the app and the
+	// escritorio can name it (E-VEN-008). Only these two keys: the rest of
+	// Fields is logging context. The code detail stays first — clients and
+	// the failed-intent store read errors[] for "code=".
+	details := []error{detail}
+	for _, campo := range []string{"articulo", "combo"} {
+		if v, ok := ae.Fields[campo]; ok {
+			details = append(details, &huma.ErrorDetail{
+				Message:  campo + "=" + fmt.Sprint(v),
+				Location: "linea." + campo,
+				Value:    v,
+			})
+		}
+	}
+	return huma.NewError(status, msg, details...)
 }

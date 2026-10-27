@@ -376,6 +376,12 @@ var _ outbound.MicrosipVentaWriter = (*VentaWriter)(nil)
 //
 //nolint:funlen,cyclop // recipe has many phases; split into helpers below.
 func (w *VentaWriter) Aplicar(ctx context.Context, in outbound.MicrosipVentaInput) (outbound.MicrosipVentaResult, error) {
+	// Last line of defense before anything is read or written: no priced
+	// line may go out at $0 (E-VEN-009).
+	if err := validarPreciosDeLineas(in); err != nil {
+		return outbound.MicrosipVentaResult{}, err
+	}
+
 	q := firebird.GetQuerier(ctx, w.pool.DB)
 	v := in.Venta
 	fechaVenta := v.FechaVenta()
@@ -1149,6 +1155,43 @@ func resolveAlmacenID(v *domain.Venta) (int, error) {
 		return c.AlmacenOrigen(), nil
 	}
 	return 0, errAlmacenIDMissing
+}
+
+// validarPreciosDeLineas walks the exact set of priced lines insertDetalles
+// will write — standalone productos and the combo children of combos NOT in
+// JuegosPorCombo as ROL='N', mapped combos as ROL='J' — and rejects the
+// application if any of them would carry price 0 at the venta's tier (anual
+// in CREDITO, contado in CONTADO). The domain rules (E-VEN-007/E-VEN-008)
+// only see loose lines and combos; with MICROSIP_VENTA_JUEGOS_ENABLED=false a
+// combo child is flattened to ROL='N' with its OWN price and the combo price
+// is never written, so a child at 0 would ship for free (E-VEN-009).
+func validarPreciosDeLineas(in outbound.MicrosipVentaInput) error {
+	v := in.Venta
+	tipo := v.TipoVenta()
+	for _, p := range v.ProductosForRepo() {
+		if comboID := p.ComboID(); comboID != nil {
+			if _, mapped := in.JuegosPorCombo[*comboID]; mapped {
+				continue // written as ROL='C' at price 0 by design
+			}
+		}
+		if !unitPrice(tipo, p).IsPositive() {
+			return domain.ErrLineaPrecioCeroAlAplicar.
+				WithField("articulo", p.Articulo()).
+				WithField("articulo_id", p.ArticuloID()).
+				WithField("rol", rolProductoNormal)
+		}
+	}
+	for _, c := range v.CombosForRepo() {
+		if _, mapped := in.JuegosPorCombo[c.ID()]; !mapped {
+			continue // flattened: its children were checked above
+		}
+		if !comboUnitPrice(tipo, c).IsPositive() {
+			return domain.ErrLineaPrecioCeroAlAplicar.
+				WithField("combo", c.Nombre()).
+				WithField("rol", rolJuegoPadre)
+		}
+	}
+	return nil
 }
 
 // unitPrice returns the per-product unit price (con IVA) based on tipo_venta.

@@ -266,6 +266,8 @@ linters:
           alias: microsip
         - pkg: github.com/abdimuy/msp-api/internal/microsip/app
           alias: microsipapp
+        - pkg: github.com/abdimuy/msp-api/internal/microsip/domain
+          alias: microsipdomain
         - pkg: github.com/abdimuy/msp-api/internal/microsip/ports/outbound
           alias: microsipoutbound
         - pkg: github.com/abdimuy/msp-api/internal/inventario/app

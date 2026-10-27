@@ -33,6 +33,7 @@ var (
 		"opt out of Meilisearch-backed search)")
 	errLLMBaseURLRequired       = errors.New("config: LLM_BASE_URL is required when LLM_ENABLED=true")
 	errMicrosipVentaJuegosLinea = errors.New("config: invalid MICROSIP_VENTA_JUEGOS_* configuration")
+	errMicrosipPrecioTipos      = errors.New("config: invalid MICROSIP_PRECIO_TIPO_* configuration")
 	errWhatsAppCredsRequired    = errors.New("config: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID and " +
 		"WHATSAPP_BUSINESS_ACCOUNT_ID are all required when WHATSAPP_ENABLED=true")
 )
@@ -207,6 +208,30 @@ type Microsip struct {
 	// list configurable means a future business decision to swap price
 	// lists does not require a recompile.
 	PriceListIDs []int `env:"MICROSIP_PRICE_LIST_IDS" envSeparator:"," envDefault:"42,8437,6925"`
+	// PrecioTipo* map each commercial tier to its PRECIO_EMPRESA_ID so the
+	// article prices are classified by ID (stable) and not by NOMBRE (free
+	// text): precios_ordenados goes contado → corto plazo → largo plazo, and
+	// the legacy precios string keeps contado last for the old APKs
+	// (E-INF-017). Dev names: 8437 "Precio 1 Meses", 6925 "Precio 4 Meses",
+	// 42 "Precio de lista".
+	PrecioTipoContado    int `env:"MICROSIP_PRECIO_TIPO_CONTADO"     envDefault:"8437"`
+	PrecioTipoCortoPlazo int `env:"MICROSIP_PRECIO_TIPO_CORTO_PLAZO" envDefault:"6925"`
+	PrecioTipoLargoPlazo int `env:"MICROSIP_PRECIO_TIPO_LARGO_PLAZO" envDefault:"42"`
+}
+
+// validate rejects a tier map that would misclassify prices: a non-positive
+// ID, or two tiers sharing one ID (the second would never be reported).
+func (m Microsip) validate() error {
+	ids := []int{m.PrecioTipoContado, m.PrecioTipoCortoPlazo, m.PrecioTipoLargoPlazo}
+	for _, id := range ids {
+		if id <= 0 {
+			return fmt.Errorf("%w: MICROSIP_PRECIO_TIPO_* must all be > 0 (got %v)", errMicrosipPrecioTipos, ids)
+		}
+	}
+	if ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] {
+		return fmt.Errorf("%w: MICROSIP_PRECIO_TIPO_* must be distinct (got %v)", errMicrosipPrecioTipos, ids)
+	}
+	return nil
 }
 
 // MicrosipVenta holds runtime knobs for materializing an aplicada venta into
@@ -793,6 +818,7 @@ func (c *Config) validate() error {
 		c.Storage.validate,
 		c.ImageProcessor.validate,
 		c.MicrosipVenta.validate,
+		c.Microsip.validate,
 		c.WhatsApp.validate,
 	} {
 		if err := validate(); err != nil {

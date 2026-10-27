@@ -812,8 +812,6 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   regla (entonces deja de ser divergencia y el comentario de `SegmentoDe` debe
   decirlo).
 
-<!-- E-INF-017 lo usa la rama fix/precios-orden-contado; va aquí al integrar. -->
-
 ### E-INF-018 · Tres columnas: misma lista en teléfono y escritorio
 
 - **Nivel:** MEDIDO (dev) · producción no requerida (decisión del dueño 2026-10-17: es presentación, no mueve dinero) · **Estado:** VIGENTE
@@ -1477,3 +1475,103 @@ EMPIEZA`, que se pone roja con **un solo dp** de más.
   igual: la lógica está en Go, no en el motor).
 - **Caduca si:** `runInTx` deja de mirar `txKey`, o `WithTestTransaction` deja
   de usar `InjectTx`, o se agregan SAVEPOINT a la anidación.
+
+---
+
+### E-INF-017 · Precios de `GET /almacenes/{id}/articulos` en orden fijo: arreglo nuevo contado → corto → largo; cadena vieja con contado al final
+
+- **Nivel:** MEDIDO (dev) · **Estado:** VIGENTE
+- **Pedido del dueño, 2026-10-16:** la tarjeta de producto pinta los tres
+  precios en orden fijo contado → corto plazo (4 meses) → largo plazo.
+- **Causa (MEDIDO 2026-10-16, dev `MUEBLERA.FDB`, SELECT READ ONLY):** la
+  consulta armaba `precios` con `LIST(NOMBRE || ':' || PRECIO)`; Firebird no
+  garantiza el orden de `LIST()`. En dev 5,685 artículos llegaban
+  `42,6925,8437` (al revés) y otros en orden distinto.
+- **Quién llama a este endpoint (corrección de revisión, 2026-10-16, LEÍDO):**
+  los teléfonos **no** llaman a este endpoint de Go: piden el catálogo al API
+  Node heredado, `GET /almacenes/{id}`
+  (`sys_msp_backend/src/components/almacenes/querys.ts:58`, misma
+  `LIST(NOMBRE || ':' || PRECIO)` sin orden), y el orden en que la flota pinta
+  los precios lo fija el clasificador de la app, no esta respuesta. Este cambio
+  **no** arregla lo que ve el teléfono. Los consumidores reales de la respuesta
+  de Go son el escritorio y, dentro del API, reactivación (vía
+  `microsip.Catalogo`). Una versión anterior de esta entrada y del spec
+  suponía que los APKs leían este endpoint: era falso.
+- **Arreglo:** la consulta (`microsipfb/queries.go`) ya no se usa para ordenar:
+  entrega cada precio con su `PRECIO_EMPRESA_ID` en formato de máquina
+  (separadores ASCII 30/31) y Go clasifica **por id, no por nombre**
+  (`domain.TiposPrecio`, config `MICROSIP_PRECIO_TIPO_CONTADO=8437`,
+  `..._CORTO_PLAZO=6925`, `..._LARGO_PLAZO=42`) y ordena
+  (`domain.OrdenarPrecios`). Se agrega `precios_ordenados`
+  `[{tipo, precio_empresa_id, nombre, precio}]` en orden canónico contado →
+  corto → largo (sólo los tres tipos; tipo sin precio se omite), para el APK
+  nuevo. `precio` es el texto decimal exacto de Firebird (`"3485.000000"`).
+- **La cadena `precios` NO va en orden canónico, a propósito (corrección del
+  coordinador, 2026-10-16):** los APKs 2.20.0 toman
+  `priceMap.values.lastOrNull()` como contado (`ModernProductSelector.kt:282`,
+  `SimpleProductSelector.kt:223`). Hoy no leen esta respuesta (ver arriba),
+  pero si un cliente con esa lógica llega a apuntar aquí, el orden canónico le
+  pondría el largo plazo como contado. La cadena queda en orden fijo: listas
+  configuradas fuera de los tres (por id), luego largo (42) → corto (6925) →
+  contado (8437) —el orden en que ya llegaban 5,685 artículos en dev—, con el
+  contado **siempre al final**, y entradas `NOMBRE:PRECIO` idénticas byte a byte
+  a las del `LIST()` viejo. Para el escritorio y reactivación el orden queda
+  determinista; reactivación lee por nombre y no depende de él. En dev, 7
+  artículos del catálogo (3 del almacén 19) tenían un `LIST()` que no terminaba
+  en contado (MEDIDO 2026-10-16).
+- **Avisos en el log (WARN):** al arrancar, si algún
+  `MICROSIP_PRECIO_TIPO_*` no está en `MICROSIP_PRICE_LIST_IDS`
+  (`microsip_precio_tipo_fuera_de_lista`: ese tipo nunca llegaría); y por
+  consulta, si un artículo trae precios pero `precios_ordenados` sale vacío
+  (`microsip_precios_sin_tipo`: los ids de la config no coinciden con los de la
+  base).
+  Una línea por consulta, no por artículo. **Pruebas (MEDIDO 2026-10-16,
+  dev):** `TestE_INF_017_AvisoAlArrancar_TipoFueraDeLista` (control: la config
+  por defecto no avisa) y `TestE_INF_017_AvisoPorConsulta_PreciosSinTipo`
+  (control: la config correcta no avisa; con ids que no existen, artículos con
+  `precios` y `precios_ordenados` vacío, y una sola línea). Rojas con los dos
+  avisos quitados; verdes restaurados.
+- **Prueba (MEDIDO 2026-10-16, dev):**
+  `TestE_INF_017_ListarArticulos_PreciosEnOrdenCanonico` (almacén 19: 940
+  artículos, 934 con tres precios) compara contra `PRECIOS_ARTICULOS` por
+  `(ARTICULO_ID, PRECIO_EMPRESA_ID)`: arreglo en orden canónico, ningún precio
+  perdido ni inventado, cadena = arreglo al revés, último de la cadena = precio
+  de contado en los 934 que lo tienen, y entradas idénticas a las del `LIST()`
+  viejo. **Control positivo:** la prueba exige que el `LIST()` viejo entregue
+  desordenados artículos de ese almacén (933 de 940). **Roja al revertir:**
+  (1) con el comparador de `OrdenarPrecios` anulado, cientos de aserciones
+  "no está en orden canónico" y rojas `TestE_INF_017_OrdenarPrecios_*`, la
+  propiedad `TestE_INF_017_Propiedad_OrdenIndependienteDeLaLlegada` y
+  `TestE_INF_017_ListarArticulos_JSONPreciosOrdenados`; (2) con la cadena vieja
+  en orden canónico (como en el primer commit de esta rama), 934 fallas
+  "no es el contado" en la de Firebird, más la propiedad
+  `TestE_INF_017_Propiedad_LegadoTerminaEnContado` (rapid: para cualquier orden
+  de llegada, la última entrada es el contado cuando existe, la cadena no
+  depende de la llegada y trae exactamente las entradas de la entrada), los
+  casos de dominio y la de HTTP. Restaurado: verdes.
+- **Mutaciones dirigidas (MEDIDO 2026-10-16, con `FB_DATABASE` de dev, una a
+  la vez y revertida):** 19/19 muertas sobre clasificación por id, rangos,
+  comparador, desempate por id, formato de la cadena legado, filtro del
+  arreglo, parser, DTO, validación de config y separador SQL (la de desempate
+  por id sobrevivió la primera vez; se agregó el caso que la mata); y 3/3 sobre
+  el armado de la cadena vieja (listas no clasificadas al principio, sentido
+  inverso, último elemento). gremlins
+  no se corrió: en paquetes de 0.3 s da TIMED OUT masivo.
+- **Consumidores enumerados (LEÍDO 2026-10-16, `grep -rn` de
+  `ListarArticulos|ListarEnStock|NewAlmacenRepo|\.Precios\[` en `*.go`):** el
+  handler HTTP (`microsiphttp`); `microsip.ServiceAdapter` →
+  `ArticuloCatalogoFromDomain` (`microsip_contracts_mapper.go`), que parsea la
+  cadena **por nombre** → reactivación `nbp_reader.go` lee
+  `Precios["Precio de lista"]`: no le afecta el orden
+  (`TestE_INF_017_CatalogoSigueLeyendoPorNombre`, y la smoke de reactivación
+  contra dev en verde). No hay otro consumidor Go.
+- **Lo que NO se midió:** producción (ids y nombres de `PRECIOS_EMPRESA`); el
+  escritorio con la respuesta nueva; si algún cliente además del escritorio
+  llama a este endpoint (el de los teléfonos es el de Node, LEÍDO). Con dos
+  filas de contado duplicadas para un artículo, el desempate decide cuál queda
+  última (las dos son contado). El tope `VARCHAR(2000)` no se probó con listas
+  largas.
+- **Caduca si:** cambian los `PRECIO_EMPRESA_ID` de los tres tipos sin
+  actualizar la config, o ya ningún cliente lee la cadena `precios` (entonces
+  se puede retirar), o los teléfonos pasan a leer este endpoint (entonces hay
+  que medir su clasificador contra esta respuesta).

@@ -261,3 +261,47 @@ func TestListarCiudades_RepoErrorIs500(t *testing.T) {
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ciudades", nil))
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
+
+// TestE_INF_017_ListarArticulos_JSONPreciosOrdenados: the wire carries the
+// legacy string (largo → corto → contado, contado last) AND the structured
+// array (contado → corto → largo), and
+// an article without prices serializes precios_ordenados as [] (not null).
+func TestE_INF_017_ListarArticulos_JSONPreciosOrdenados(t *testing.T) {
+	t.Parallel()
+	tipos := domain.TiposPrecio{Contado: 8437, CortoPlazo: 6925, LargoPlazo: 42}
+	srv := newServer(t, &fakeAlmacenRepo{
+		articulos: []domain.ArticuloAlmacen{
+			domain.NuevoArticuloAlmacen(1, "ROPERO", 2, 3, "MUEBLES", []domain.PrecioLista{
+				{PrecioEmpresaID: 42, Nombre: "Precio de lista", Precio: "6150.000000"},
+				{PrecioEmpresaID: 6925, Nombre: "Precio 4 Meses", Precio: "4100.000000"},
+				{PrecioEmpresaID: 8437, Nombre: "Precio 1 Meses", Precio: "3485.000000"},
+			}, tipos),
+			domain.NuevoArticuloAlmacen(2, "SIN PRECIO", 1, 3, "MUEBLES", nil, tipos),
+		},
+	}, &fakeZonaRepo{})
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/almacenes/19/articulos", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Items []struct {
+			Precios          string            `json:"precios"`
+			PreciosOrdenados []json.RawMessage `json:"precios_ordenados"`
+		} `json:"items"`
+	}
+	raw := rec.Body.String()
+	require.NoError(t, json.Unmarshal([]byte(raw), &body))
+	require.Len(t, body.Items, 2)
+	// Legacy string keeps contado LAST (old APKs: lastOrNull() = contado).
+	assert.Equal(t, "Precio de lista:6150.000000,Precio 4 Meses:4100.000000,Precio 1 Meses:3485.000000",
+		body.Items[0].Precios)
+	require.Len(t, body.Items[0].PreciosOrdenados, 3)
+	assert.JSONEq(t, `{"tipo":"contado","precio_empresa_id":8437,"nombre":"Precio 1 Meses","precio":"3485.000000"}`,
+		string(body.Items[0].PreciosOrdenados[0]))
+	assert.JSONEq(t, `{"tipo":"corto_plazo","precio_empresa_id":6925,"nombre":"Precio 4 Meses","precio":"4100.000000"}`,
+		string(body.Items[0].PreciosOrdenados[1]))
+	assert.JSONEq(t, `{"tipo":"largo_plazo","precio_empresa_id":42,"nombre":"Precio de lista","precio":"6150.000000"}`,
+		string(body.Items[0].PreciosOrdenados[2]))
+	assert.Empty(t, body.Items[1].Precios)
+	assert.Contains(t, raw, `"precios_ordenados":[]`)
+}

@@ -8,9 +8,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abdimuy/msp-api/internal/microsip/domain"
 	"github.com/abdimuy/msp-api/internal/microsip/infra/microsipfb"
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 )
+
+// tiposDev is the production/dev tier map (config defaults, E-INF-017).
+var tiposDev = domain.TiposPrecio{Contado: 8437, CortoPlazo: 6925, LargoPlazo: 42}
 
 // requireFBEnv skips when FB_DATABASE is unset (matches the gating used by
 // every other Firebird-backed test in the repo).
@@ -25,7 +29,7 @@ func TestAlmacenRepo_Listar_HitsRealRows(t *testing.T) {
 	requireFBEnv(t)
 	t.Parallel()
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925})
+	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925}, tiposDev)
 
 	rows, err := repo.Listar(context.Background())
 	require.NoError(t, err)
@@ -44,7 +48,7 @@ func TestAlmacenRepo_Obtener_NotFound(t *testing.T) {
 	requireFBEnv(t)
 	t.Parallel()
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925})
+	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925}, tiposDev)
 
 	got, err := repo.Obtener(context.Background(), -1)
 	require.NoError(t, err)
@@ -55,7 +59,7 @@ func TestAlmacenRepo_Obtener_RoundTrip(t *testing.T) {
 	requireFBEnv(t)
 	t.Parallel()
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925})
+	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925}, tiposDev)
 
 	rows, err := repo.Listar(context.Background())
 	require.NoError(t, err)
@@ -74,7 +78,7 @@ func TestAlmacenRepo_ListarArticulos_EmptySearchReturnsRows(t *testing.T) {
 	requireFBEnv(t)
 	t.Parallel()
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925})
+	repo := microsipfb.NewAlmacenRepo(pool, []int{42, 8437, 6925}, tiposDev)
 
 	almacenes, err := repo.Listar(context.Background())
 	require.NoError(t, err)
@@ -103,6 +107,6 @@ func TestAlmacenRepo_NewWithEmptyPriceListIDs_DoesNotPanic(t *testing.T) {
 	// Construction must succeed regardless of FB env — exercises the
 	// intListToInClause empty branch (NULL fallback). We do not call
 	// ListarArticulos because that would require a live FB.
-	repo := microsipfb.NewAlmacenRepo(nil, nil)
+	repo := microsipfb.NewAlmacenRepo(nil, nil, tiposDev)
 	assert.NotNil(t, repo)
 }

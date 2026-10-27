@@ -420,7 +420,9 @@ func TestCrearVenta_AceptaContadoSinEscalonesDeCredito(t *testing.T) {
 // precio de contado capturado.
 func TestCrearVenta_AceptaSoloAnual(t *testing.T) {
 	t.Parallel()
-	p := validCrearVentaParams(t)
+	// CREDITO: since E-VEN-008 a CONTADO line needs precio_contado > 0, so
+	// "only anual" is a crédito shape.
+	p := validCreditoParams(t)
 	p.Productos[0].Precios = lineasMontos(t, 1400, 0, 0)
 
 	_, err := domain.CrearVenta(p)
@@ -505,10 +507,18 @@ func TestCrearVenta_RechazaContadoMayorQueCortoConAnualAusente(t *testing.T) {
 // cero lo juzgan otras reglas, no ésta.
 func TestCrearVenta_AceptaTodosLosEscalonesEnCero(t *testing.T) {
 	t.Parallel()
+	// The tier-order rule itself accepts 0/0/0 (nothing to compare)...
+	require.True(t, domain.MontoTierOrderOKForTest(lineasMontos(t, 0, 0, 0)))
+
+	// ...but since E-VEN-007/E-VEN-008 a loose 0/0/0 line is a free article
+	// and both tipos reject it, each with its own code.
 	p := validCrearVentaParams(t)
 	p.Productos[0].Precios = lineasMontos(t, 0, 0, 0)
-
 	_, err := domain.CrearVenta(p)
+	requireCode(t, err, "precio_contado_requerido")
 
-	require.NoError(t, err)
+	pc := validCreditoParams(t)
+	pc.Productos[0].Precios = lineasMontos(t, 0, 0, 0)
+	_, err = domain.CrearVenta(pc)
+	requireCode(t, err, "precio_anual_credito_requerido")
 }

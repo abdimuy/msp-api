@@ -1078,8 +1078,14 @@ func (v *Venta) ReemplazarVendedores(p ReemplazarVendedoresParams) error {
 // non-negative line items are always ≥ 0, and large totals that legitimately
 // exceed MaxMontoVenta per-line are not expected at the aggregate level.
 func (v *Venta) recomputarMontos() {
+	v.montos = sumarMontos(v.combos, v.productos)
+}
+
+// sumarMontos is the pure form of recomputarMontos: the header totals the
+// given lines produce, without touching the aggregate.
+func sumarMontos(combos []*Combo, productos []*Producto) MontoSnapshot {
 	var anual, cortoPlazo, contado decimal.Decimal
-	for _, p := range v.productos {
+	for _, p := range productos {
 		if p.ComboID() != nil {
 			continue // combo-child: value lives in the parent combo price
 		}
@@ -1088,13 +1094,13 @@ func (v *Venta) recomputarMontos() {
 		cortoPlazo = cortoPlazo.Add(p.Precios().CortoPlazo().Mul(qty))
 		contado = contado.Add(p.Precios().Contado().Mul(qty))
 	}
-	for _, c := range v.combos {
+	for _, c := range combos {
 		qty := c.Cantidad()
 		anual = anual.Add(c.Precios().Anual().Mul(qty))
 		cortoPlazo = cortoPlazo.Add(c.Precios().CortoPlazo().Mul(qty))
 		contado = contado.Add(c.Precios().Contado().Mul(qty))
 	}
-	v.montos = HydrateMontoSnapshot(anual.Round(2), cortoPlazo.Round(2), contado.Round(2))
+	return HydrateMontoSnapshot(anual.Round(2), cortoPlazo.Round(2), contado.Round(2))
 }
 
 // instalarLineas installs both line collections, recomputes the header
@@ -1105,16 +1111,118 @@ func (v *Venta) recomputarMontos() {
 // a rejected mutation leaves the aggregate exactly as it was — the caller
 // gets an error, not a half-applied venta.
 //
-// Freshly built lines already passed the same rule in newProducto/newCombo,
-// so this fires only over lines that came from persistence unvalidated: a
-// venta captured before the rule existed and edited afterwards.
+// Every line already passed the same rule on its own in newProducto/newCombo,
+// but that does NOT make this check redundant: it fires on brand-new ventas
+// too (CrearVenta calls it once it has built the lines), because a line
+// with a zero tier is skipped in its own check yet still adds 0 to that tier's
+// total. A CONTADO venta with a combo 0/0/5000 and a producto 1600/1200/1000
+// totals contado 6000 > corto 1200 and is rejected here, at creation, with
+// monto_tier_order_invalid (E-VEN-005, measured; case 016 of
+// testdata/precios-orden/casos.json). An earlier version of this comment said
+// it fired "only over lines that came from persistence"; that was false.
 func (v *Venta) instalarLineas(combos []*Combo, productos []*Producto) error {
+	if err := lineasConPrecioDelTipo(v.tipoVenta, combos, productos); err != nil {
+		return err
+	}
 	prevCombos, prevProductos, prevMontos := v.combos, v.productos, v.montos
 	v.combos, v.productos = combos, productos
 	v.recomputarMontos()
 	if !montoTierOrderOK(v.montos) {
 		totales := v.montos
 		v.combos, v.productos, v.montos = prevCombos, prevProductos, prevMontos
+		return tierOrderFields(ErrMontoTierOrderInvalid, totales)
+	}
+	return nil
+}
+
+// lineasCreditoConAnual rejects a CREDITO venta with a loose producto or a
+// combo whose precio_anual is 0 (E-VEN-007). It runs in instalarLineas, the
+// single choke point of every path that builds or rebuilds lines: CrearVenta,
+// ReemplazarProductos, ReemplazarCombos and ReemplazarLineas. TipoVenta is
+// fixed at creation (no method changes it), so a CONTADO venta never reaches
+// this check and its behavior is unchanged. HydrateVenta does not pass here:
+// a stored venta still loads; it is rejected only if its lines are rebuilt.
+func lineasCreditoConAnual(combos []*Combo, productos []*Producto) error {
+	for _, p := range productos {
+		if p.ComboID() != nil {
+			continue // combo child: priced by the parent combo
+		}
+		if !p.Precios().Anual().IsPositive() {
+			return tierOrderFields(ErrPrecioAnualCreditoRequerido, p.Precios()).
+				WithField("articulo", p.Articulo())
+		}
+	}
+	for _, c := range combos {
+		if !c.Precios().Anual().IsPositive() {
+			return tierOrderFields(ErrPrecioAnualCreditoRequerido, c.Precios()).
+				WithField("combo", c.Nombre())
+		}
+	}
+	return nil
+}
+
+// lineasContadoConContado rejects a CONTADO venta with a loose producto or a
+// combo whose precio_contado is 0 (E-VEN-008): a contado venta is applied to
+// Microsip at the contado price, so a zero line ships the article for free.
+// Measured by the reviewer in dev, 2026-10-16: a CONTADO venta with a 0/0/0
+// line was accepted, and 102 in-stock articles of dev carry catalog 0/0/0.
+// Same structure and same choke point as lineasCreditoConAnual.
+func lineasContadoConContado(combos []*Combo, productos []*Producto) error {
+	for _, p := range productos {
+		if p.ComboID() != nil {
+			continue // combo child: priced by the parent combo
+		}
+		if !p.Precios().Contado().IsPositive() {
+			return tierOrderFields(ErrPrecioContadoRequerido, p.Precios()).
+				WithField("articulo", p.Articulo())
+		}
+	}
+	for _, c := range combos {
+		if !c.Precios().Contado().IsPositive() {
+			return tierOrderFields(ErrPrecioContadoRequerido, c.Precios()).
+				WithField("combo", c.Nombre())
+		}
+	}
+	return nil
+}
+
+// lineasConPrecioDelTipo applies the rule of the venta's tipo: CREDITO needs
+// anual > 0 (E-VEN-007), CONTADO needs contado > 0 (E-VEN-008), on every
+// loose producto and every combo. Productos are checked before combos, so
+// with several bad lines the first producto is the one reported (the phone
+// reports combos first; the shared cases only ever have one bad line).
+func lineasConPrecioDelTipo(tipo TipoVenta, combos []*Combo, productos []*Producto) error {
+	switch tipo {
+	case TipoVentaCredito:
+		return lineasCreditoConAnual(combos, productos)
+	case TipoVentaContado:
+		return lineasContadoConContado(combos, productos)
+	}
+	return nil
+}
+
+// ValidarPreciosParaAplicar re-runs, over the lines as STORED, every price
+// rule a venta must satisfy today: the tier order of each line, the price the
+// venta's tipo needs on each loose line and combo, and the tier order of the
+// totals. HydrateVenta does not validate, so a venta captured before a rule
+// existed would otherwise reach Microsip untouched — e.g. an old crédito venta
+// with a line at anual 0 would be applied at $0 (E-VEN-008). AplicarVenta
+// calls it before anything is written. Returns the same codes as creation.
+func (v *Venta) ValidarPreciosParaAplicar() error {
+	for _, p := range v.productos {
+		if !montoTierOrderOK(p.Precios()) {
+			return tierOrderFields(ErrPrecioTierOrderInvalid, p.Precios()).WithField("articulo", p.Articulo())
+		}
+	}
+	for _, c := range v.combos {
+		if !montoTierOrderOK(c.Precios()) {
+			return tierOrderFields(ErrPrecioTierOrderInvalid, c.Precios()).WithField("combo", c.Nombre())
+		}
+	}
+	if err := lineasConPrecioDelTipo(v.tipoVenta, v.combos, v.productos); err != nil {
+		return err
+	}
+	if totales := sumarMontos(v.combos, v.productos); !montoTierOrderOK(totales) {
 		return tierOrderFields(ErrMontoTierOrderInvalid, totales)
 	}
 	return nil
