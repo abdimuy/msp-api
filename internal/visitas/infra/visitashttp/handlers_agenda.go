@@ -38,7 +38,7 @@ func (h *Handlers) AgendaVisitas(ctx context.Context, in *AgendaVisitasInput) (*
 	}}, nil
 }
 
-// ConciliarAgendaVisitas handles POST /visitas/agenda/conciliacion.
+// ConciliarAgendaVisitas handles POST /agenda-compromisos/conciliacion.
 func (h *Handlers) ConciliarAgendaVisitas(ctx context.Context, in *ConciliacionAgendaInput) (*ConciliacionAgendaOutput, error) {
 	if err := autorizarAgenda(ctx); err != nil {
 		return nil, err

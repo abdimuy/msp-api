@@ -167,7 +167,7 @@ func (a *agendaE2E) conciliar(items []map[string]any) []map[string]any {
 	a.t.Helper()
 	b, err := json.Marshal(map[string]any{"zona_id": a.zona, "hoy": "2026-10-19", "items": items})
 	require.NoError(a.t, err)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v2/visitas/agenda/conciliacion", bytes.NewReader(b))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v2"+visitashttp.RutaConciliacionAgenda, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	a.router.ServeHTTP(rec, req)

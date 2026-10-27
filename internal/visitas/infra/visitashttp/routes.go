@@ -305,6 +305,16 @@ func registerOperations(api huma.API, h *Handlers) {
 	registerTareasOperations(api, h, security, tags)
 }
 
+// RutaConciliacionAgenda is the path of POST (relative to /v2) of the direct
+// reconciliation. DELIBERATELY outside the "/v2/visitas" prefix: the failed
+// intents capture is by prefix, and a daily query that answers 4xx/5xx for
+// reasons that have nothing to do with a capture (agenda not configured, more
+// than 5000 ventas, an unknown estado) must not leave a row per phone per day
+// in MSP_FAILED_INTENTS (E-VIS-116, decisión del dueño 2026-10-27). The name
+// matters: the capture matches with HasPrefix, so "/v2/visitas-agenda/..."
+// WOULD be captured (measured).
+const RutaConciliacionAgenda = "/agenda-compromisos/conciliacion"
+
 // registerAgendaOperations declares the server agenda and the direct
 // reconciliation (P2 Tarea 11, spec §5.5).
 func registerAgendaOperations(api huma.API, h *Handlers, security []map[string][]string, tags []string) {
@@ -322,7 +332,7 @@ func registerAgendaOperations(api huma.API, h *Handlers, security []map[string][
 	huma.Register(api, huma.Operation{
 		OperationID: "conciliar-agenda-visitas",
 		Method:      http.MethodPost,
-		Path:        "/visitas/agenda/conciliacion",
+		Path:        RutaConciliacionAgenda,
 		Summary:     "Conciliación de la agenda del teléfono con la del servidor",
 		Description: "El teléfono manda su derivación (venta, visita, estado) para su hoy; el servidor deriva la suya con el mismo hoy y responde las ventas que difieren. Solo lee. Permiso: desempeno:ver o cobranza:ver_pagos.",
 		Tags:        tags,

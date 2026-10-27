@@ -41,7 +41,7 @@ var ErrAgendaNoConfigurada = apperror.NewInternal(
 	"visitas_agenda_no_configurada", "la agenda de visitas no está configurada",
 )
 
-// MaxItemsConciliacion bounds the body of POST /visitas/agenda/conciliacion.
+// MaxItemsConciliacion bounds the body of POST /agenda-compromisos/conciliacion.
 // A zona has on the order of a thousand ventas; 5,000 items of ~90 bytes stay
 // well under Huma's 1 MB body limit.
 const MaxItemsConciliacion = 5000
@@ -259,7 +259,7 @@ func validarConciliacion(hoy string, items []ItemConciliacion) error {
 	return nil
 }
 
-// ConciliarAgenda serves POST /visitas/agenda/conciliacion: the server derives
+// ConciliarAgenda serves POST /agenda-compromisos/conciliacion: the server derives
 // the zona's agenda with the PHONE's hoy and answers, ordered by venta, every
 // venta where the two differ — present on one side only, another visita or
 // another state. It logs visitas.agenda.diferencias with the zona and the

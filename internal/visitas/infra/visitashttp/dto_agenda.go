@@ -70,7 +70,7 @@ type ConciliacionAgendaBody struct {
 	Items  []ItemConciliacionDTO `json:"items"   required:"false" doc:"Una entrada por venta con compromiso; máximo 5000"`
 }
 
-// ConciliacionAgendaInput wraps the body of POST /visitas/agenda/conciliacion.
+// ConciliacionAgendaInput wraps the body of POST /agenda-compromisos/conciliacion.
 type ConciliacionAgendaInput struct {
 	Body ConciliacionAgendaBody
 }

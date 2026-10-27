@@ -162,12 +162,12 @@ func TestHTTP_Agenda_Permisos_EVIS069(t *testing.T) {
 	svc := servicioAgendaHTTP(t, agendaHTTP(t))
 	body := `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`
 	assert.Equal(t, http.StatusForbidden, pedir(t, mountWithUser(noPermUser(), svc), http.MethodGet, "/visitas/agenda?zona_id=7", "").Code)
-	assert.Equal(t, http.StatusForbidden, pedir(t, mountWithUser(noPermUser(), svc), http.MethodPost, "/visitas/agenda/conciliacion", body).Code)
+	assert.Equal(t, http.StatusForbidden, pedir(t, mountWithUser(noPermUser(), svc), http.MethodPost, visitashttp.RutaConciliacionAgenda, body).Code)
 
 	r := chi.NewRouter()
 	visitashttp.MountRouter(r, svc)
 	assert.Equal(t, http.StatusUnauthorized, pedir(t, r, http.MethodGet, "/visitas/agenda?zona_id=7", "").Code)
-	assert.Equal(t, http.StatusUnauthorized, pedir(t, r, http.MethodPost, "/visitas/agenda/conciliacion", body).Code)
+	assert.Equal(t, http.StatusUnauthorized, pedir(t, r, http.MethodPost, visitashttp.RutaConciliacionAgenda, body).Code)
 }
 
 // TestHTTP_Agenda_NoLaTapaObtenerVisita_EVIS069: /visitas/agenda no cae en
@@ -189,14 +189,14 @@ func TestHTTP_Conciliacion_Contrato_EVIS069(t *testing.T) {
 		{"venta_id": 501, "visita_id": "` + idPromesaHTTP + `", "estado": "vigente_futura"},
 		{"venta_id": 503, "visita_id": "00000000-0000-4000-8000-0000000000a3", "estado": "incumplida"}
 	]}`
-	rec := pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", body)
+	rec := pedir(t, h, http.MethodPost, visitashttp.RutaConciliacionAgenda, body)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"diferencias": [
 		{"venta_id": 502, "telefono": null, "servidor": {"visita_id": "`+idCitaHTTP+`", "estado": "vigente_hoy"}},
 		{"venta_id": 503, "telefono": {"visita_id": "00000000-0000-4000-8000-0000000000a3", "estado": "incumplida"}, "servidor": null}
 	]}`, sinSchema(t, rec.Body.Bytes()))
 
-	rec = pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": [
+	rec = pedir(t, h, http.MethodPost, visitashttp.RutaConciliacionAgenda, `{"zona_id": 7, "hoy": "2026-10-18", "items": [
 		{"venta_id": 501, "visita_id": "`+idPromesaHTTP+`", "estado": "vigente_futura"},
 		{"venta_id": 502, "visita_id": "`+idCitaHTTP+`", "estado": "vigente_hoy"}]}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -214,7 +214,7 @@ func TestHTTP_Conciliacion_Errores_EVIS069(t *testing.T) {
 		{`{"zona_id": 7, "hoy": "2026-10-18", "items": [` + strings.Replace(item, "vigente_futura", "reemplazada", 1) + `]}`, "visitas_conciliacion_estado_invalido"},
 		{`{"zona_id": 7, "hoy": "2026-10-18", "items": [` + item + `,` + item + `]}`, "visitas_conciliacion_venta_repetida"},
 	} {
-		rec := pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", c.body)
+		rec := pedir(t, h, http.MethodPost, visitashttp.RutaConciliacionAgenda, c.body)
 		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, c.body)
 		assert.Contains(t, rec.Body.String(), "code="+c.codigo, c.body)
 	}
@@ -225,7 +225,7 @@ func TestHTTP_Conciliacion_Errores_EVIS069(t *testing.T) {
 func TestHTTP_Conciliacion_RespuestaSinDatosPersonales_EVIS069(t *testing.T) {
 	t.Parallel()
 	h := mountWithUser(visitaUser(), servicioAgendaHTTP(t, agendaHTTP(t)))
-	rec := pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`)
+	rec := pedir(t, h, http.MethodPost, visitashttp.RutaConciliacionAgenda, `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var got map[string][]map[string]any
 	require.NoError(t, json.Unmarshal([]byte(sinSchema(t, rec.Body.Bytes())), &got))
@@ -273,14 +273,14 @@ func TestHTTP_Agenda_PermisoDesempenoVer_EVIS069(t *testing.T) {
 	t.Parallel()
 	h := mountWithUser(usuarioCon(auth.PermDesempenoVer), servicioAgendaHTTP(t, agendaHTTP(t)))
 	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodGet, "/visitas/agenda?zona_id=7&hoy=2026-10-18", "").Code)
-	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`).Code)
+	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodPost, visitashttp.RutaConciliacionAgenda, `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`).Code)
 }
 
 func TestHTTP_Agenda_PermisoCobranzaVerPagos_EVIS069(t *testing.T) {
 	t.Parallel()
 	h := mountWithUser(usuarioCon(auth.PermCobranzaVerPagos), servicioAgendaHTTP(t, agendaHTTP(t)))
 	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodGet, "/visitas/agenda?zona_id=7&hoy=2026-10-18", "").Code)
-	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`).Code)
+	assert.Equal(t, http.StatusOK, pedir(t, h, http.MethodPost, visitashttp.RutaConciliacionAgenda, `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`).Code)
 }
 
 // TestHTTP_Agenda_SinNingunoDeLosDosEs403_EVIS069: con otro permiso cualquiera
@@ -292,6 +292,6 @@ func TestHTTP_Agenda_SinNingunoDeLosDosEs403_EVIS069(t *testing.T) {
 	h := mountWithUser(cu, servicioAgendaHTTP(t, agendaHTTP(t)))
 	rec := pedir(t, h, http.MethodGet, "/visitas/agenda?zona_id=7&hoy=2026-10-18", "")
 	assert.Equal(t, http.StatusForbidden, rec.Code)
-	rec = pedir(t, h, http.MethodPost, "/visitas/agenda/conciliacion", `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`)
+	rec = pedir(t, h, http.MethodPost, visitashttp.RutaConciliacionAgenda, `{"zona_id": 7, "hoy": "2026-10-18", "items": []}`)
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
