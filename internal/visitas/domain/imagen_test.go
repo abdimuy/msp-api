@@ -454,3 +454,77 @@ func TestRehydrateVisita_HasNoImagenes(t *testing.T) {
 	})
 	assert.Empty(t, v.Imagenes())
 }
+
+// ─── ReponerArchivo (E-VIS-004) ─────────────────────────────────────────────
+
+func reponibleImagen(t *testing.T, by uuid.UUID) *domain.Imagen {
+	t.Helper()
+	desc := "puerta"
+	return domain.HydrateImagen(domain.HydrateImagenParams{
+		ID:          uuid.New(),
+		Storage:     validStorage(t, "visitas/v/i.jpg"),
+		Mime:        domain.MimeJPEG,
+		SizeBytes:   10,
+		Descripcion: &desc,
+		CreatedAt:   imagenNow.Add(-time.Hour),
+		UpdatedAt:   imagenNow.Add(-time.Hour),
+		CreatedBy:   by,
+		UpdatedBy:   by,
+	})
+}
+
+func TestImagen_EVIS004_ReponerArchivoCambiaArchivoYConservaIdentidad(t *testing.T) {
+	t.Parallel()
+
+	creador, reponedor := uuid.New(), uuid.New()
+	img := reponibleImagen(t, creador)
+	id := img.ID()
+
+	err := img.ReponerArchivo(domain.ReponerArchivoParams{
+		Storage:   validStorage(t, "visitas/v/i-0123456789abcdef.png"),
+		Mime:      "IMAGE/PNG",
+		SizeBytes: 25,
+		By:        reponedor,
+		Now:       imagenNow,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, id, img.ID())
+	assert.Equal(t, "visitas/v/i-0123456789abcdef.png", img.Storage().Key())
+	assert.Equal(t, domain.MimePNG, img.Mime(), "minúsculas, como al adjuntar")
+	assert.Equal(t, int64(25), img.SizeBytes())
+	require.NotNil(t, img.Descripcion())
+	assert.Equal(t, "puerta", *img.Descripcion(), "la descripción es de la foto, no del archivo")
+	aud := img.Audit()
+	assert.Equal(t, creador, aud.CreatedBy())
+	assert.Equal(t, imagenNow.Add(-time.Hour), aud.CreatedAt())
+	assert.Equal(t, reponedor, aud.UpdatedBy())
+	assert.Equal(t, imagenNow, aud.UpdatedAt(), "UPDATED_AT lo pone Go (CLAUDE.md §1)")
+}
+
+func TestImagen_EVIS004_ReponerArchivoValidaComoAlAdjuntar(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		p    domain.ReponerArchivoParams
+		want error
+	}{
+		"mime fuera de la lista": {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage(domain.StorageKindFilesystem, "visitas/v/x.bmp"), Mime: "image/bmp"}, domain.ErrImagenMimeNoPermitido},
+		"tamaño negativo":        {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage(domain.StorageKindFilesystem, "visitas/v/x.jpg"), Mime: domain.MimeJPEG, SizeBytes: -1}, domain.ErrImagenSizeBytesNegativo},
+		"sin clave":              {domain.ReponerArchivoParams{Mime: domain.MimeJPEG}, domain.ErrImagenStorageKeyInvalida},
+		// E-APP-076 (gremlins INVERT_LOGICAL imagen.go:132): cada mitad del
+		// `||` por separado. HydrateImagenStorage no valida, así que un
+		// ImagenStorage con solo una mitad mala sí se puede construir.
+		"clave vacía con tipo válido": {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage(domain.StorageKindFilesystem, ""), Mime: domain.MimeJPEG}, domain.ErrImagenStorageKeyInvalida},
+		"tipo inválido con clave":     {domain.ReponerArchivoParams{Storage: domain.HydrateImagenStorage("s3", "visitas/v/x.jpg"), Mime: domain.MimeJPEG}, domain.ErrImagenStorageKeyInvalida},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			img := reponibleImagen(t, uuid.New())
+			antes := img.Storage().Key()
+			err := img.ReponerArchivo(tc.p)
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, antes, img.Storage().Key(), "un error no cambia nada")
+		})
+	}
+}

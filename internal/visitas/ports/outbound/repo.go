@@ -53,6 +53,14 @@ type VisitasImagenesRepo interface {
 	// decide which images of a retried request are genuinely new.
 	FindImagenIDs(ctx context.Context, visitaID uuid.UUID) ([]uuid.UUID, error)
 
+	// ReemplazarStorageImagen points an attached imagen at a freshly stored
+	// blob (E-VIS-004): it writes img's storage kind, key, mime, size and
+	// update audit, but ONLY while the row still points at claveAnterior and
+	// belongs to visitaID. When it no longer does — another attempt put the
+	// photo back first — it returns [domain.ErrImagenStorageCambiado] and
+	// changes nothing. Expected to run inside the caller's transaction.
+	ReemplazarStorageImagen(ctx context.Context, visitaID uuid.UUID, img *domain.Imagen, claveAnterior string) error
+
 	// ListImagenes devuelve las imágenes de la visita en orden de CREATED_AT.
 	ListImagenes(ctx context.Context, visitaID uuid.UUID) ([]*domain.Imagen, error)
 

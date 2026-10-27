@@ -1,0 +1,21 @@
+{
+  "nombre": "falla-duplicar",
+  "por": "la red manda el POST dos veces",
+  "semilla": 1011,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 2
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "duplicar"
+      ]
+    }
+  ],
+  "exige": [
+    "falla duplicar",
+    "marca_confirmada"
+  ]
+}

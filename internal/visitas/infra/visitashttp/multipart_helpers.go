@@ -3,6 +3,8 @@ package visitashttp
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime"
@@ -214,6 +216,8 @@ func parseImagenesFromForm(
 	}
 	uploads := make([]visitasapp.ImagenUploadInput, 0, len(headers))
 	opened := make([]io.Closer, 0, len(headers))
+	// One nonce per REQUEST, shared by all its photos (E-VIS-004, H11).
+	nonce := nuevoNonceDeIntento()
 
 	for i, fh := range headers {
 		// Defensive: a part with no header at all is not something Go's
@@ -247,7 +251,7 @@ func parseImagenesFromForm(
 		uploads = append(uploads, visitasapp.ImagenUploadInput{
 			ImagenID:    imagenID,
 			StorageKind: domain.StorageKindFilesystem,
-			StorageKey:  newStorageKeyVisita(visitaID, imagenID, fh.Filename, mimeType),
+			StorageKey:  newStorageKeyVisita(visitaID, imagenID, nonce, fh.Filename, mimeType),
 			Mime:        mimeType,
 			SizeBytes:   fh.Size,
 			Descripcion: descPtr,
@@ -330,20 +334,38 @@ func positionalFormValue(form *multipart.Form, prefix string, index int) string 
 }
 
 // newStorageKeyVisita builds the traversal-safe storage key for one photo:
-// "visitas/<visita_id>/<imagen_id><ext>", mirroring cobranza's
-// "pagos/<pago_id>/<imagen_id><ext>". The extension comes from the uploaded
-// filename, lower-cased, falling back to the MIME's canonical extension when
-// the client sent no filename.
+// "visitas/<visita_id>/<imagen_id>-<nonce><ext>". The extension comes from the
+// uploaded filename, lower-cased, falling back to the MIME's canonical
+// extension when the client sent no filename.
 //
-// Both segments are UUIDs rendered by uuid.UUID.String(), so the key cannot
-// contain a traversal sequence no matter what the client sent; the domain
-// validates it again in NewImagenStorage regardless.
-func newStorageKeyVisita(visitaID, imagenID uuid.UUID, filename, mimeType string) string {
+// The nonce is per REQUEST (E-VIS-004, H11). Two attempts of the same visita
+// and the same photo used to write the SAME deterministic key, so the cleanup
+// of a failed attempt (cleanupBlobs) — or a Store whose .meta failed — deleted
+// the file a committed row of the OTHER attempt pointed at. Measured in dev on
+// 2026-10-17 against the real API and Firebird (docs/evidencia/visitas.md,
+// E-VIS-004). With a key per attempt, every delete only reaches keys that
+// attempt wrote; the committed row always points at its own attempt's key.
+//
+// The visita and imagen segments are UUIDs rendered by uuid.UUID.String() and
+// the nonce is hex, so the key cannot contain a traversal sequence no matter
+// what the client sent; the domain validates it again in NewImagenStorage
+// regardless.
+func newStorageKeyVisita(visitaID, imagenID uuid.UUID, nonce, filename, mimeType string) string {
 	ext := strings.ToLower(path.Ext(filename))
 	if ext == "" {
 		ext = canonicalExtVisita(mimeType)
 	}
-	return "visitas/" + visitaID.String() + "/" + imagenID.String() + ext
+	return "visitas/" + visitaID.String() + "/" + imagenID.String() + "-" + nonce + ext
+}
+
+// nuevoNonceDeIntento returns 16 random hex characters. crypto/rand.Read never
+// returns an error since Go 1.24 (it crashes the program instead), so there
+// is no fallback branch — and in particular never a fallback to a
+// deterministic key.
+func nuevoNonceDeIntento() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
 // canonicalExtVisita maps an allowed MIME to its canonical extension. An

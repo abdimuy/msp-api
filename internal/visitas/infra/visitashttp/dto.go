@@ -7,6 +7,8 @@ package visitashttp
 import (
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
@@ -136,13 +138,40 @@ type ObtenerVisitaInput struct {
 	ID string `path:"id" format:"uuid"`
 }
 
-// ObtenerVisitaOutput wraps a single VisitaDTO for GET /visitas/{id}.
+// VisitaDetalleDTO es la respuesta de GET /visitas/{id}: VisitaDTO + imagen_ids.
+//
+// imagen_ids es la mitad servidor de la prueba de EXISTENCIA COMPLETA (spec
+// visitas §4.2-3, §4.3-4): los ids de las fotos confirmadas en
+// MSP_VISITAS_IMAGENES cuyo archivo está en disco al momento del GET
+// (E-VIS-022), ordenados como texto. Va SIEMPRE, `[]` cuando no hay
+// fotos y nunca `null` (sin omitempty, y armado con idsComoTexto): el teléfono
+// distingue así "servidor viejo, omite el campo" de "no hay fotos".
+//
+// Aditivo: VisitaDTO va embebido, sus campos quedan en el mismo nivel del
+// JSON y un teléfono viejo ignora el campo extra (Gson, V2VisitsApi.kt).
+type VisitaDetalleDTO struct {
+	VisitaDTO
+
+	ImagenIDs []string `json:"imagen_ids" doc:"IDs de las fotos confirmadas de la visita con archivo en disco, ordenados; [] si no tiene"`
+}
+
+// idsComoTexto convierte los ids a texto conservando el orden. Devuelve un
+// slice vacío, nunca nil, para que el JSON diga `[]` y no `null`.
+func idsComoTexto(ids []uuid.UUID) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, id.String())
+	}
+	return out
+}
+
+// ObtenerVisitaOutput wraps a single VisitaDetalleDTO for GET /visitas/{id}.
 //
 // The tipo_visita it carries is whatever the row holds — including a retired
 // literal or the empty string on the oldest rows. The closed catalogue is a
 // write-path rule; see domain.RehydrateVisita.
 type ObtenerVisitaOutput struct {
-	Body VisitaDTO
+	Body VisitaDetalleDTO
 }
 
 // VisitasExistentesPorIDsInput is the query parameter for

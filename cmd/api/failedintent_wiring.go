@@ -25,6 +25,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/platform/lifecycle"
 	"github.com/abdimuy/msp-api/internal/platform/response"
 	ventasfailedintents "github.com/abdimuy/msp-api/internal/ventas/infra/failedintents"
+	visitasfailedintents "github.com/abdimuy/msp-api/internal/visitas/infra/failedintents"
 )
 
 // SettableReplayDispatcher wraps the root chi router but allows the router to
@@ -146,7 +147,8 @@ func provideFailedIntentBlobStorageInterface(s *failedintentblobfs.Store) failed
 func provideFailedIntentResumenExtractor() failedintent.ResumenExtractor {
 	return failedintent.NewRegistroExtractores().
 		Registrar("/v2/ventas", "ventas", ventasfailedintents.NewResumenExtractor()).
-		Registrar("/v2/cobranza/pagos", "pagos", cobranzafailedintents.NewResumenExtractor())
+		Registrar("/v2/cobranza/pagos", "pagos", cobranzafailedintents.NewResumenExtractor()).
+		Registrar("/v2/visitas", "visitas", visitasfailedintents.NewResumenExtractor())
 }
 
 // failedIntentCapturas es el único sitio donde se declara qué prefijo captura

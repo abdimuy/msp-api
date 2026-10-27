@@ -1,0 +1,30 @@
+{
+  "nombre": "falla-proceso-muerto",
+  "por": "el proceso muere entre el 2xx y la marca: la visita sigue pendiente y el reenvío es replay",
+  "semilla": 1019,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "matar"
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "proceso_muerto_antes_de_marcar",
+    "marca_confirmada"
+  ]
+}

@@ -211,3 +211,49 @@ func TestCaptureMiddleware_NoIntentCapturedHeaderWhenNotEligible(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, rw.Code)
 	assert.JSONEq(t, problemBody422, rw.Body.String())
 }
+
+// ---------------------------------------------------------------------------
+// E-VIS-024 (a): the header means COMPLETE custody. A row whose body is not
+// whole is still saved, but never confirmed: the client keeps its copy.
+// ---------------------------------------------------------------------------
+
+func TestCaptureMiddleware_EVIS024_OmitsIntentCapturedHeaderWhenJSONBodyTruncated(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeStore{}
+	mw := failedintent.CaptureMiddleware(newTestConfig(store, 1024))
+
+	body := `{"precio":0,"nota":"` + strings.Repeat("a", 2048) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/v2/ventas", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rw := httptest.NewRecorder()
+
+	mw(handler422()).ServeHTTP(rw, req)
+
+	require.Equal(t, 1, store.count(), "the truncated intent is still saved")
+	assert.True(t, store.first().BodyTruncated)
+	assert.Empty(t, rw.Header().Get(failedintent.HeaderIntentCaptured),
+		"a truncated row must not be confirmed")
+	assert.Equal(t, http.StatusUnprocessableEntity, rw.Code)
+}
+
+func TestCaptureMiddleware_EVIS024_OmitsIntentCapturedHeaderWhenBlobSaveFails(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeStore{}
+	blob := newFakeBlobStore()
+	blob.saveErr = errors.New("disco lleno")
+	cfg := newTestConfig(store, 1024)
+	cfg.Blob = blob
+	mw := failedintent.CaptureMiddleware(cfg)
+
+	req := buildMultipartRequest(t, []byte("fake-image-bytes"))
+	rw := httptest.NewRecorder()
+
+	mw(handler422()).ServeHTTP(rw, req)
+
+	require.Equal(t, 1, store.count(), "the intent is still saved without its body")
+	assert.True(t, store.first().BodyTruncated)
+	assert.Empty(t, rw.Header().Get(failedintent.HeaderIntentCaptured),
+		"a row without its body must not be confirmed")
+}

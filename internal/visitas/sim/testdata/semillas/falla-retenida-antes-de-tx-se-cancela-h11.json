@@ -1,0 +1,31 @@
+{
+  "nombre": "falla-retenida-antes-de-tx-se-cancela-h11",
+  "por": "H11 (E-VIS-004): A guarda su foto y espera el pool; B entra entero y confirma; A se cancela y limpia. Sin nonce la limpieza de A borra el archivo de B",
+  "semilla": 1021,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "retener:antes_de_tx:cancela"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    },
+    {
+      "accion": "liberar"
+    }
+  ],
+  "exige": [
+    "retener:antes_de_tx",
+    "retenida_resuelta sigue=0",
+    "marca_confirmada"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "nombre": "foto-sin-archivo-tras-error-exige-todas",
+  "por": "tras un error la existencia exige TODAS las pendientes, también la que no tiene archivo: el GET no confirma y la visita espera al 2xx (trasError en 06f2d937)",
+  "semilla": 2003,
+  "acciones": [
+    {"accion": "capturar", "m": 1, "k": 1},
+    {"accion": "intentar", "fallas": ["perder_respuesta"]},
+    {"accion": "intentar", "fallas": ["status_503"]}
+  ],
+  "exige": ["http=503", "imagen_ids="],
+  "pendientes_antes_de_drenar": 1
+}

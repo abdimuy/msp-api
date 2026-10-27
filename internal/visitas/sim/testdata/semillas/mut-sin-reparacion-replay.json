@@ -1,0 +1,27 @@
+{
+  "nombre": "mut-sin-reparacion-replay",
+  "por": "contraejemplo al quitar la reparación del replay en planImagenes (E-VIS-004): la visita queda pendiente para siempre",
+  "semilla": 9,
+  "prob": {
+    "perder_respuesta": 0.03
+  },
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar"
+    },
+    {
+      "accion": "borrar_archivo"
+    },
+    {
+      "accion": "reconciliacion_inversa"
+    }
+  ],
+  "exige": [
+    "archivo_borrado",
+    "marca_confirmada"
+  ]
+}

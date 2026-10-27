@@ -25,3 +25,10 @@ internal/visitas/infra/visitashttp   70
 # le puso su test (`clock_test.go`) y el piso es 100 porque es UNA sentencia:
 # cualquier cosa por debajo significa que volvió a quedar sin cubrir.
 internal/visitas/ports/outbound      100
+
+# `sim` es un paquete SOLO de pruebas (simulación del envío de visitas, P1):
+# todos sus .go son `*_test.go` y `testdata/` son JSON de semillas. No tiene
+# una sola sentencia de producción que contar, así que el perfil sale vacío y
+# el DEFAULT de 70 lo marcaba rojo. Si algún día gana un .go que no sea de
+# prueba, la compuerta lo delata ("declarado NOSTMT pero tiene N sentencias").
+internal/visitas/sim                 NOSTMT

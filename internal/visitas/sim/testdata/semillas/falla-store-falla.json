@@ -1,0 +1,21 @@
+{
+  "nombre": "falla-store-falla",
+  "por": "el disco falla al guardar la foto: 500 con resguardo",
+  "semilla": 1023,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 2
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "store_falla"
+      ]
+    }
+  ],
+  "exige": [
+    "falla store_falla",
+    "marca_resguardada"
+  ]
+}

@@ -62,7 +62,8 @@ func IsAllowedMime(m string) bool {
 
 // ImagenStorage couples a StorageKind with its storage-specific key. For
 // FILESYSTEM the key is a path relative to STORAGE_DIR, by convention
-// "visitas/<visita_id>/<imagen_id><ext>".
+// "visitas/<visita_id>/<imagen_id>-<nonce><ext>" with a per-request nonce
+// (E-VIS-004); rows written before that keep "visitas/<visita_id>/<imagen_id><ext>".
 type ImagenStorage struct {
 	kind StorageKind
 	key  string
@@ -104,6 +105,23 @@ func (s ImagenStorage) Key() string { return s.key }
 // Equals reports whether two ImagenStorage values are identical.
 func (s ImagenStorage) Equals(other ImagenStorage) bool {
 	return s.kind == other.kind && s.key == other.key
+}
+
+// IsSafeStorageKey exposes the key check to the read path: before
+// ObtenerVisitaConImagenIDs stats a stored key on disk it re-validates it,
+// because a row is trusted on read (HydrateImagenStorage does not validate)
+// and a key must never reach the filesystem unchecked (E-VIS-022).
+//
+// It applies the same rules as NewImagenStorage: non-empty (after trimming),
+// within the column width, and structurally safe.
+func IsSafeStorageKey(key string) bool {
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	if len(key) > maxStorageKeyLength {
+		return false
+	}
+	return isSafeStorageKey(key)
 }
 
 // isSafeStorageKey rejects the structural patterns that make a key unsafe to

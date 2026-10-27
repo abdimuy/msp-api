@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-orden-c-h11-a-confirma",
+  "por": "orden (c) con A que sí confirma: B recibe duplicado y absorbe",
+  "semilla": 1015,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 2
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "retener:en_tx:sigue"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "retenida_resuelta_por_candado sigue=1",
+    "marca_confirmada"
+  ]
+}
