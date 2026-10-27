@@ -685,3 +685,8 @@ func (r *fakeVisitasRepo) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*do
 	}
 	return out, nil
 }
+
+// AplicarUbicacion is not exercised through this fake.
+func (r *fakeVisitasRepo) AplicarUbicacion(context.Context, uuid.UUID, float64, float64) (bool, error) {
+	return false, nil
+}

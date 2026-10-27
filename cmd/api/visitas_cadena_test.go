@@ -980,3 +980,8 @@ func TestEVIS056_ReintentosAgotadosResponde503CapturadoConSuCodigo(t *testing.T)
 		})
 	}
 }
+
+// AplicarUbicacion is not exercised through this fake.
+func (r *cadenaVisitas) AplicarUbicacion(context.Context, uuid.UUID, float64, float64) (bool, error) {
+	return false, nil
+}

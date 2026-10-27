@@ -52,6 +52,11 @@ type VisitasRepo interface {
 	// SELECT ... WHERE ID IN (...) per batch of up to 100 ids (E-VIS-050). An
 	// empty ids answers an empty slice without a query.
 	FindByIDs(ctx context.Context, ids []uuid.UUID) ([]*domain.Visita, error)
+
+	// AplicarUbicacion sets LAT/LNG of a visita that is still stored at 0,0 and
+	// reports whether it did. A visita that already has a location is left
+	// untouched (false, nil). domain.ErrVisitaNoEncontrada if the id is unknown.
+	AplicarUbicacion(ctx context.Context, id uuid.UUID, lat, lng float64) (bool, error)
 }
 
 // VisitasImagenesRepo is the write side of MSP_VISITAS_IMAGENES (migration

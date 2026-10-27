@@ -777,3 +777,9 @@ const (
 	evBajadaInventario = "inventario"
 	evBajadaRelleno    = "relleno_bloques"
 )
+
+// AplicarUbicacion no se ejerce en esta simulación (E-VIS-113): el PATCH de
+// ubicación tardía no entra en la bajada.
+func (r *repoB) AplicarUbicacion(context.Context, uuid.UUID, float64, float64) (bool, error) {
+	return false, nil
+}

@@ -4449,3 +4449,25 @@ sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.
   entregadas: hoy esa mitad se mide con el depurador remoto.
 - La lectura de `config/visitas_envio` con las reglas de producción, el formato
   del log de producción y la reversa del binario en dev: sin medir.
+
+### E-VIS-113 · Reenviar el mismo UUID de una visita con otra ubicación devuelve la original sin tocarla
+
+- **Nivel:** MEDIDO · **Fecha:** 2026-10-27 · **Dónde:** dev (Firebird real, `WithTestTransaction`, rollback)
+- **Medido:** `POST /v2/visitas` con `lat=0,lng=0` y luego el mismo UUID con `19.432608,-99.133209`: ambos responden **201**; el segundo devuelve `lat:0,lng:0`; la fila queda en 0,0 y hay 1 fila. No actualiza, no da 409 ni 422. Control positivo: el primer POST sí escribe (201 y fila creada), y `TestE2E_Visitas_EVIS113_ReenvioMismoUUIDNoCambiaLaUbicacion` pasa a rojo si el reenvío cambiara la fila.
+- **Consecuencia:** el reenvío idempotente NO puede llevar una ubicación tardía; se usa E-VIS-114.
+
+### E-VIS-114 · Ubicación tardía de una visita: `PATCH /v2/visitas/{id}/ubicacion`
+
+- **Nivel:** MEDIDO (dev) · **Fecha:** 2026-10-27 · **Estado:** ABIERTA hasta desplegar
+- **Problema:** el teléfono sube la visita en 0,0 cuando no tiene ubicación al capturarla; si la obtiene después, el servidor se quedaba en 0,0 y el mapa de desempeño no la usaba.
+- **Arreglo** (`feat/visitas-ubicacion-tardia`): `UPDATE MSP_VISITAS SET LAT=?,LNG=? WHERE ID=? AND LAT=0 AND LNG=0`. Solo cambia una visita que sigue en 0,0; nunca mueve una ubicación puesta, nunca inserta (id desconocido: 404) y rechaza 0,0, NaN/Inf y fuera de rango (422). Idempotente. La tabla no tiene columnas de auditoría: no hay marca de tiempo que ligar. No toca tablas de dinero.
+- **Medido:** mutantes rojos al revertir: sin la guarda `LAT=0 AND LNG=0` (1 E2E), sin validación (3), sin la regla 0,0 (3), sin la ruta (2). Un mutante (quitar el chequeo de campo ausente en el handler) sobrevive porque Huma ya exige los campos: equivalente.
+- **Sin verificar:** despliegue; contra Firebird de producción.
+
+### E-VIS-115 · LÍMITE CONOCIDO: el PATCH de ubicación tardía no verifica que la visita sea del cobrador autenticado
+
+- **Nivel:** LEÍDO · **Fecha:** 2026-10-27 · **Estado:** ABIERTA (límite conocido, sin migración por ahora)
+- **Límite:** `PATCH /visitas/{id}/ubicacion` (E-VIS-114) no comprueba que la visita pertenezca al cobrador autenticado. `MSP_VISITAS` no guarda `CREATED_BY`, `CurrentUser` no trae `cobrador_id` y los GET de visitas tampoco filtran por dueño. Otro cobrador con el permiso de escritura y el UUID podría fijar la ubicación de una visita ajena.
+- **Alcance del daño:** una sola vez y solo si la fila sigue en 0,0 (`WHERE ... AND LAT=0 AND LNG=0`); nunca sobrescribe una ubicación puesta. No toca tablas de dinero.
+- **Resolución:** junto con E-VIS-068 (autorización por zona/usuario, pendiente del dueño). No hay migración ahora (decisión del coordinador, 2026-10-27).
+- **Qué lo volvería MEDIDO:** una prueba E2E con dos cobradores que muestre el PATCH ajeno aceptado; no se ejecutó.
