@@ -3442,6 +3442,17 @@ reservado a ese dominio sin usarse. `E-VIS-040` y `E-VIS-041` son de
 
 ---
 
+### E-VIS-116 · La conciliación directa de la agenda deja fila en la bandeja de dinero si responde >= 400; sale del prefijo capturado (T18, decisión del dueño 2026-10-27)
+
+- **Nivel:** MEDIDO (Go, cadena real de visitas, 2026-10-27) · **Estado:** VIGENTE · **ID PROVISIONAL** (el coordinador lo registra o reasigna).
+- **Defecto** (hallazgo de la compuerta ANTES de T18, `antes-t18-conciliacion.md`): la captura de intentos fallidos de visitas es por prefijo (`/v2/visitas`, POST, estado >= 400; `cmd/api/failedintent_wiring.go:255-256`, `internal/platform/failedintent/failedintent.go:1279`, `strings.HasPrefix`). `POST /v2/visitas/agenda/conciliacion` cae bajo ese prefijo: cada 4xx/5xx (agenda no configurada, más de 5000 ventas, un estado inválido, un 401/403 de fuera de la cadena) dejaría una fila en `MSP_FAILED_INTENTS`, que es la bandeja de dinero (`reglas-agentes.md` §1), por teléfono y por día. Decisión del dueño (2026-10-27): la conciliación de visitas no escribe en la bandeja de dinero.
+- **Arreglo** (rama `feat/visitas-p2-t18c-api`): la ruta pasa a `POST /v2/agenda-compromisos/conciliacion` (`visitashttp.RutaConciliacionAgenda`), fuera del prefijo. No toca ningún archivo vedado: ni `failedintent/**` ni `cmd/api/failedintent_wiring.go`. El nombre importa: la primera versión, `/v2/visitas-agenda/conciliacion`, **seguía capturada** (el prefijo `/v2/visitas` es de texto, no de segmento); lo midió esta misma prueba antes de corregirlo (500 con `X-Intent-Captured` y 1 fila).
+- **Prueba:** `TestEVIS116_ConciliacionDeAgendaNoDejaFilaEnLaBandeja` (`cmd/api/visitas_conciliacion_bandeja_test.go`): monta la cadena real (`armarCadenaVisitasCon`: `provideFailedIntentCapturas`, `captureAroundAuth`, authn, `MountRouter`), POST de la conciliación que responde 500 (agenda no configurada): 0 filas y sin `X-Intent-Captured`. **Control positivo** en la misma prueba: un `POST /v2/visitas` que responde 422 deja 1 fila.
+- **Rojo al revertir:** con la ruta en `/visitas/agenda/conciliacion` (la de antes) o en `/visitas-agenda/conciliacion`, la prueba falla (`filas=1`, cabecera presente); con `/agenda-compromisos/conciliacion` pasa.
+- **Consumidores de la ruta** (grep en el repo, 2026-10-27): `visitashttp` (registro, `agenda_test.go`, `agenda_e2e_test.go`) y el cliente del teléfono (T18, `VisitasAgendaApi`). El escritorio no la llama. Control positivo del grep: encuentra la ruta vieja en `docs/evidencia/visitas.md` (E-VIS-069) y en el plan.
+- **Sin verificar:** que `server.go` monte el grupo exactamente como la réplica de la prueba (la cadena es una réplica del orden de `provideRootHandler`, no el constructor); la conducta en producción; 401/403 de la conciliación quedan fuera de la captura por la misma razón (no medido aparte).
+- **Nota sobre E-VIS-069:** su texto nombra la ruta anterior; se deja como estaba cuando se escribió.
+
 ## Compuerta antes P1 (2026-10-17)
 
 Verificador: agente independiente (no el autor de estas entradas), que
