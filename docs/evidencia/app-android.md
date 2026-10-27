@@ -2972,3 +2972,11 @@ E-APP-063..066; lo de arriba se conserva tal cual.
   probó `forkEvery` ni aislar `navigation.*` en su propio proceso. Riesgo
   abierto: la próxima prueba Compose que se agregue a :app puede volver a
   tumbar la suite (y el pre-commit) sin que el código esté mal.
+
+### E-APP-129 · La ubicación que el teléfono obtiene después de subir una visita en 0,0 llega al servidor
+
+- **Nivel:** MEDIDO en JVM/Robolectric (ver conteos en el commit de msp-app-kt) · **Fecha:** 2026-10-27 · **Estado:** ABIERTA hasta desplegar API y app
+- **Problema:** desde E-APP-127 la visita se encola en 0,0 y la ubicación se parcha después solo en Room (`VisitDao.updateLocation`); si el envío ya salió, el servidor se quedaba en 0,0 y el mapa de desempeño de la oficina no la veía.
+- **Medido en el servidor (E-VIS-113):** reenviar el mismo UUID con otra ubicación devuelve 201 con la fila original, sin actualizar: el reenvío idempotente no sirve. Se añadió `PATCH /v2/visitas/{id}/ubicacion` (E-VIS-114).
+- **Arreglo** (msp-app-kt `fix/captura-visita-ubicacion`): `anotarUbicacion` encola `UbicacionTardiaDeVisitaWorker` por visita (único por id, con red); el worker lee la fila de Room y, solo si LAT/LNG no son 0,0, manda el PATCH. 404 reintenta hasta 8 veces y suelta (el envío sale con la ubicación de Room); 422/4xx sueltan; red/5xx/429/401/403 reintentan. `PendingVisitsWorker` también lo pide cuando una visita salió en 0,0 (carrera: la ubicación llegó mientras viajaba). No toca `GUARDADO_EN_MICROSIP`, `sales` ni el marcador; sin ubicación no se manda nada.
+- **Sin verificar:** emulador/teléfono real y red real; el despliegue del PATCH (la app contra un servidor sin la ruta recibe 404/405: el 404 reintenta 8 veces y suelta, el 405 se suelta).
