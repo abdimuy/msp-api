@@ -2564,7 +2564,7 @@ solo aparece como este mismo apuntador).
   - En las dos zonas (14,074 filas del sync): 2,022 caen a medianoche local, todas sin `pago_recibido_id`; 0 traen fracción de segundo.
   - Con el horario de verano de antes de 2022 la medianoche es `…T05:00:00Z` (caso 004; la compuerta ANTES lo midió en el IMPTE 8304946, zona 21553).
 - **El defecto (MEDIDO en JVM):** `AgendaLocal.pagoDe` solo trataba como pago sin hora la cadena de puro día; el pago de oficina quedaba como pago a las 00:00 y `hayPagoQueCierra` no cerraba la promesa de una visita del mismo día. El servidor (`visitasfb.pagoAplicadoDeFila`, `Instante = nil` sin `MSP_PAGOS_RECIBIDOS`) sí la cierra (DA-7, caso 023). Prueba roja antes del arreglo: `pago de oficina del sync cierra la promesa del mismo dia - E-APP-112` (AgendaLocalTest, 10 testcase, 1 falla).
-- **Arreglo** (msp-app-kt `feat/visitas-p2-t17`, sin commit por el alto del coordinador): `momentoDePago` (`core/common/.../visitas/domain/MomentoDePago.kt`) da pago sin hora a la fila del sync (id numérico, como lo deja `PagoDto.toEntity`), sin `pago_recibido_id` y exactamente a medianoche en la zona del negocio; `AgendaLocal.pagoDe` lo usa.
+- **Arreglo** (msp-app-kt `feat/visitas-p2-t17` `b1027d34`; cuando se escribió esta línea aún estaba sin commit por el alto del coordinador): `momentoDePago` (`core/common/.../visitas/domain/MomentoDePago.kt`) da pago sin hora a la fila del sync (id numérico, como lo deja `PagoDto.toEntity`), sin `pago_recibido_id` y exactamente a medianoche en la zona del negocio; `AgendaLocal.pagoDe` lo usa.
 - **Caso compartido:** `testdata/fecha-pago-sync/` (5 casos, `VERSION 93828ee2…`; 001–003 son filas medidas en dev). Go (`internal/visitas/infra/visitasfb/fecha_pago_sync_test.go`) comprueba con la cadena real (`ScanUTCTime` + `RFC3339Nano`) que el servidor produce esa `fecha` y que `pagoAplicadoDeFila` la lee igual; una prueba de forma amarra las líneas de `dto_pagos.go` y `pagos_repo.go`. Kotlin (`MomentoDePagoCasosCompartidosTest`) comprueba que el teléfono la lee igual. `scripts/casos-compromisos.sh copiar|verificar` copia y verifica los dos juegos.
 - **Rojo al revertir:**
   - Teléfono sin `momentoDePago` (código de `a5e45d1e`): falla la prueba de AgendaLocalTest (arriba).
@@ -2584,10 +2584,18 @@ solo aparece como este mismo apuntador).
 ### Adenda a E-APP-104 · Qué hace la sobrecarga `SaleIdSpaces.forSaleRow(SaleWithProductsEntity)` y qué la prueba (2026-10-26, OJO dinero de la revisión de T17)
 
 - **Qué hace** (LEÍDO, `app/.../features/sales/SaleIdSpaces.kt:166`): devuelve `DOCTO_CC_ACR_ID` de la fila de Room, la misma PK que las sobrecargas de `Sale` y `SaleWithProducts`. No escribe nada.
-- **Consumidores** (grep de `forSaleRow` en `app/src/main` de `feat/visitas-p2-t17`, 2026-10-26): la sobrecarga de entidad la usa solo `RoomFuenteDeAgenda.cuentasDeZona` (`AgendaLocal.kt:53`). Control positivo del grep: encuentra las otras 7 llamadas de las sobrecargas de dominio (`NewForgivenessDialog`, `SaleDetailsScreen`, `DestinosDeCobranza`).
+- **Consumidores** (grep de `forSaleRow` en `app/src/main` de `feat/visitas-p2-t17`, 2026-10-26): la sobrecarga de entidad la usa solo `RoomFuenteDeAgenda.cuentasDeZona` (`AgendaLocal.kt:54` en `b1027d34`; antes decía `:53`, la línea de `a5e45d1e`). Control positivo del grep: encuentra las otras 7 llamadas de las sobrecargas de dominio (`NewForgivenessDialog`, `SaleDetailsScreen`, `DestinosDeCobranza`).
 - **Qué la prueba:** solo `SaleIdSpacesCallSitesTest.ningun call site pasa un id de venta crudo` (forma: obligó a usarla). **Ninguna prueba ejecuta la sobrecarga ni `RoomFuenteDeAgenda`**: `AgendaLocalTest` usa una fuente falsa. Queda como hueco para la re-revisión; este relevo no la amplió.
 - **Hueco cerrado (2026-10-26, mismo día, a pedido del coordinador):** la frase anterior queda como estaba cuando se escribió. `AgendaLocalRoomTest` (msp-app-kt `b1027d34`) ejecuta `RoomFuenteDeAgenda` sobre Room en memoria, con una venta de PK 91027 y cargo 48213 y una visita con `IMPTE_DOCTO_CC_ID` igual a la PK. Da 2 testcase y 0 fallas. Con `forSaleRow(SaleWithProductsEntity)` devolviendo `DOCTO_CC_ID`, falla en las dos (2/2); se restauró y `git diff` quedó limpio. El código de producción no cambió.
 - **Observación sin cambio:** `AgendaLocal` casa las cuentas por la PK y los pagos por el cargo (`forSalePayments`). Solo coinciden porque `VentaDto.toEntity` pone el mismo número en las dos columnas (`SaleIdSpaces.kt:79`, LEÍDO).
+- **Invariante fijado (2026-10-26, cambio 1 de la compuerta DESPUÉS, `relevo6/despues-t17.md`).** La compuerta midió que si la PK y el cargo se separan, el pago desaparece para la agenda y la promesa pagada sale INCUMPLIDA. También midió que ninguna prueba lo detectaba: con el mutante de `VentaDto.toEntity` que pone `DOCTO_CC_ACR_ID = docto_cc_id + 1_000_000`, quedaban 120/0.
+  - `SalesPkIgualACargoTest` (msp-app-kt) fija tres cosas:
+    - `VentaDto.toEntity` deja la PK igual al cargo;
+    - la ida y vuelta `toDomain().toEntity()` conserva las dos columnas;
+    - por forma, en producción solo hay dos constructores de `SaleEntity` (`VentaDto.kt` y `SaleMappers.kt`) y ningún `UPDATE sales … SET` mueve `DOCTO_CC_ID` ni `DOCTO_CC_ACR_ID`. El barrido tiene control positivo: ve `VentaDto.kt` y los `SET SALDO_REST`.
+  - MEDIDO (JVM, 2026-10-26), sobre `SalesPkIgualACargoTest`, `AgendaLocal*`, `SaleIdSpaces*`, `CobranzaSyncManagerTest` y `CobranzaReconcilerTest`:
+    - sin mutante: 122 testcase y 0 fallas;
+    - con el mismo mutante de la compuerta: 122 testcase y 2 fallas (las dos pruebas de comportamiento). Se restauró y `git diff` quedó limpio.
 
 ## Compuerta previa del 2026-09-23
 
