@@ -214,24 +214,37 @@ func (r *Repo) leerPagosAplicados(ctx context.Context, q string, args []any, loc
 		if err := rows.Scan(&venta, &dia, &capturado); err != nil {
 			return nil, firebird.MapError(err)
 		}
-		p := domain.PagoCompromiso{VentaID: venta}
-		if capturado != nil {
-			instante, err := firebird.ScanUTCTime(capturado)
-			if err != nil {
-				return nil, err
-			}
-			p.Instante = &instante
-			p.Fecha = domain.FechaCivilDe(instante, loc)
-		} else {
-			d, err := firebird.ScanUTCTime(dia)
-			if err != nil {
-				return nil, err
-			}
-			p.Fecha = domain.FechaCivilDe(d, loc)
+		p, err := pagoAplicadoDeFila(venta, dia, capturado, loc)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, firebird.MapError(rows.Err())
+}
+
+// pagoAplicadoDeFila is the server's reading of an applied payment (DA-7):
+// with a MSP_PAGOS_RECIBIDOS row (capturado != nil) it has an instant; without
+// one it is an office payment with only its civil day. The phone cannot see
+// MSP_PAGOS_RECIBIDOS and reads the same fact from the sync wire format; the
+// shared cases in testdata/fecha-pago-sync tie both readings (E-APP-112).
+func pagoAplicadoDeFila(venta int, dia, capturado any, loc *time.Location) (domain.PagoCompromiso, error) {
+	p := domain.PagoCompromiso{VentaID: venta}
+	if capturado != nil {
+		instante, err := firebird.ScanUTCTime(capturado)
+		if err != nil {
+			return domain.PagoCompromiso{}, err
+		}
+		p.Instante = &instante
+		p.Fecha = domain.FechaCivilDe(instante, loc)
+		return p, nil
+	}
+	d, err := firebird.ScanUTCTime(dia)
+	if err != nil {
+		return domain.PagoCompromiso{}, err
+	}
+	p.Fecha = domain.FechaCivilDe(d, loc)
+	return p, nil
 }
 
 func (r *Repo) leerPagosPendientes(ctx context.Context, q string, args []any, loc *time.Location) ([]domain.PagoCompromiso, error) {
