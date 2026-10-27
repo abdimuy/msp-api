@@ -2586,6 +2586,8 @@ solo aparece como este mismo apuntador).
 - **Qué hace** (LEÍDO, `app/.../features/sales/SaleIdSpaces.kt:166`): devuelve `DOCTO_CC_ACR_ID` de la fila de Room, la misma PK que las sobrecargas de `Sale` y `SaleWithProducts`. No escribe nada.
 - **Consumidores** (grep de `forSaleRow` en `app/src/main` de `feat/visitas-p2-t17`, 2026-10-26): la sobrecarga de entidad la usa solo `RoomFuenteDeAgenda.cuentasDeZona` (`AgendaLocal.kt:53`). Control positivo del grep: encuentra las otras 7 llamadas de las sobrecargas de dominio (`NewForgivenessDialog`, `SaleDetailsScreen`, `DestinosDeCobranza`).
 - **Qué la prueba:** solo `SaleIdSpacesCallSitesTest.ningun call site pasa un id de venta crudo` (forma: obligó a usarla). **Ninguna prueba ejecuta la sobrecarga ni `RoomFuenteDeAgenda`**: `AgendaLocalTest` usa una fuente falsa. Queda como hueco para la re-revisión; este relevo no la amplió.
+- **Hueco cerrado (2026-10-26, mismo día, a pedido del coordinador):** la frase anterior queda como estaba cuando se escribió. `AgendaLocalRoomTest` (msp-app-kt `b1027d34`) ejecuta `RoomFuenteDeAgenda` sobre Room en memoria, con una venta de PK 91027 y cargo 48213 y una visita con `IMPTE_DOCTO_CC_ID` igual a la PK. Da 2 testcase y 0 fallas. Con `forSaleRow(SaleWithProductsEntity)` devolviendo `DOCTO_CC_ID`, falla en las dos (2/2); se restauró y `git diff` quedó limpio. El código de producción no cambió.
+- **Observación sin cambio:** `AgendaLocal` casa las cuentas por la PK y los pagos por el cargo (`forSalePayments`). Solo coinciden porque `VentaDto.toEntity` pone el mismo número en las dos columnas (`SaleIdSpaces.kt:79`, LEÍDO).
 
 ## Compuerta previa del 2026-09-23
 
