@@ -462,9 +462,10 @@ func seedVisita(t *testing.T, svc *app.Service, repo *fakeVisitasRepo) uuid.UUID
 func TestHTTP_ObtenerVisita_HappyPath(t *testing.T) {
 	t.Parallel()
 
-	repo := newFakeVisitasRepo()
-	svc := app.NewService(repo, &fakeClock{t: fixedNow})
-	id := seedVisita(t, svc, repo)
+	// GET necesita el lado imágenes: imagen_ids es parte de la respuesta.
+	f := newMultipartFixture(t)
+	svc := f.svc
+	id := seedVisita(t, svc, f.repo)
 
 	rec := httptest.NewRecorder()
 	mountWithUser(visitaUser(), svc).ServeHTTP(rec, obtenerVisitaRequest(id.String()))
@@ -585,7 +586,8 @@ func TestHTTP_ObtenerVisita_DevuelveTipoLegacySinValidar(t *testing.T) {
 				ZonaClienteID: 7,
 				ClienteID:     11486,
 			})
-			svc := app.NewService(repo, &fakeClock{t: fixedNow})
+			svc := app.NewService(repo, &fakeClock{t: fixedNow},
+				app.WithImagenes(newHTTPFakeImagenesRepo(), newHTTPFakeStorage(), &httpFakeTx{}))
 
 			rec := httptest.NewRecorder()
 			mountWithUser(visitaUser(), svc).ServeHTTP(rec, obtenerVisitaRequest(id.String()))

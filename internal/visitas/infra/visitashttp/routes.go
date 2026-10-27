@@ -34,6 +34,8 @@ type mountConfig struct {
 	bus    *eventbus.Bus
 	sseCfg config.Visitas
 	logger *slog.Logger
+	// maxBodyBytes is the POST /visitas body limit (WithMaxBodyBytes); 0 = none.
+	maxBodyBytes int64
 }
 
 // WithSSE mounts the visitas SSE stream at
@@ -90,7 +92,13 @@ func MountRouter(r chi.Router, svc *visitasapp.Service, opts ...MountOption) hum
 		humaCfg.Servers = append(humaCfg.Servers, &huma.Server{URL: "/v2"})
 	}
 
-	api := humachi.New(r, humaCfg)
+	// The body limit wraps only the Huma operations (POST /visitas is the only
+	// write among them; limitBody ignores the GETs). E-VIS-020.
+	humaRouter := r
+	if mc.maxBodyBytes > 0 {
+		humaRouter = r.With(limitBody(mc.maxBodyBytes))
+	}
+	api := humachi.New(humaRouter, humaCfg)
 	handlers := NewHandlers(svc)
 	registerOperations(api, handlers)
 	mountImagenesVisita(r, handlers)

@@ -1,0 +1,28 @@
+{
+  "nombre": "falla-commit-fallido-sin-captura",
+  "por": "commit fallido y la captura también: reintenta y entrega",
+  "semilla": 1008,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "commit_fallido",
+        "captura_falla"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla commit_fallido",
+    "marca_confirmada"
+  ]
+}

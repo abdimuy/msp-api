@@ -190,6 +190,11 @@ func provideRootHandler(
 ) RootHandler {
 	r := chi.NewRouter()
 
+	// Body limits of POST /v2/visitas (E-VIS-020): the root limit, a guard
+	// before the capture and the route's own limit inside it come from one
+	// place so they cannot disagree. See visitas_tope.go.
+	visitasTopes := topesDeVisitas(cfg, fiCapturas.Visitas)
+
 	// Middleware applied to every request. otelMiddleware sits outermost so
 	// every other middleware runs inside a server span; RequestID then adds
 	// the request_id attribute the access log correlates against.
@@ -200,7 +205,9 @@ func provideRootHandler(
 		middleware.AccessLog,
 		middleware.SecurityHeaders,
 		middleware.CORS(cfg.HTTP.CORSOrigins),
-		middleware.BodyLimit(int64(cfg.HTTP.MaxBodySizeMB)*1024*1024),
+		// HTTP_MAX_BODY_SIZE_MB for every route except POST /v2/visitas,
+		// which needs room to read an oversized visita whole (E-VIS-020).
+		limiteDeCuerpoRaiz(cfg, visitasTopes),
 		middleware.Timeout(cfg.HTTP.WriteTimeout),
 		// Version gate sits in the ROOT chain, which puts it ahead of every
 		// per-module failed-intent capture — otherwise a fleet of outdated
@@ -361,6 +368,10 @@ func provideRootHandler(
 			// Same split as ventas and cobranza: one instance outside
 			// authn, one inside it. Kept from main — it is what production
 			// runs, and it is what makes a 401 leave a captured intent.
+			//
+			// Before the pair: what the capture could not store whole is
+			// rejected with 413 and no row, so the phone keeps it (E-VIS-020).
+			r.Use(visitasTopes.fueraDeLaCaptura())
 			r.Use(visitasCapture.OutsideAuth, authn.Handler, visitasCapture.InsideAuth)
 			// WithSSE also mounts GET
 			// /v2/visitas/sync/visitas/zona/{zona_id}/stream — a route of its
@@ -369,8 +380,11 @@ func provideRootHandler(
 			// arrived on and ignores the event name, so multiplexing would
 			// make every old phone re-sync cobranza on every visit; a separate
 			// path they never open makes their exposure zero by construction.
+			// The route's own limit sits INSIDE the capture: over it, 413 with
+			// the whole visita in MSP_FAILED_INTENTS (E-VIS-020).
 			visitashttp.MountRouter(r, visitasSvc,
-				visitashttp.WithSSE(eventBus, cfg.Visitas, logger))
+				visitashttp.WithSSE(eventBus, cfg.Visitas, logger),
+				visitasTopes.opcionDeMontaje())
 		})
 
 		// Desempeño de cobradores — solo lectura, authn únicamente (sin

@@ -1,0 +1,30 @@
+{
+  "nombre": "falla-archivo-borrado-entre-intentos",
+  "por": "el archivo de una visita sin confirmar desaparece; el reenvío lo repara",
+  "semilla": 1000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "perder_respuesta"
+      ]
+    },
+    {
+      "accion": "borrar_archivo"
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "archivo_borrado",
+    "marca_confirmada"
+  ]
+}

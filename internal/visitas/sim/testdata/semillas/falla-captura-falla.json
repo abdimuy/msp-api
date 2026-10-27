@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-captura-falla",
+  "por": "Store.Save de la bandeja falla a la vez que el 422: sin cabecera, se reintenta",
+  "semilla": 1003,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "si": true
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "captura_falla"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla captura_falla",
+    "marca_resguardada"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "nombre": "rechazo-422-con-resguardo",
+  "por": "422 real del dominio con resguardo",
+  "semilla": 1025,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1,
+      "si": true
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "http=422",
+    "marca_resguardada"
+  ]
+}

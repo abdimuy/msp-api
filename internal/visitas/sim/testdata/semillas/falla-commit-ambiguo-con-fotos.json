@@ -1,0 +1,21 @@
+{
+  "nombre": "falla-commit-ambiguo-con-fotos",
+  "por": "commit ambiguo: la fila queda confirmada; con T4b (E-VIS-027) la limpieza conserva su archivo, el GET la da por completa y la visita se confirma",
+  "semilla": 1004,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "commit_ambiguo"
+      ]
+    }
+  ],
+  "exige": [
+    "falla commit_ambiguo",
+    "marca_confirmada"
+  ]
+}

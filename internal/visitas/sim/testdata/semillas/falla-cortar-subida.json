@@ -1,0 +1,35 @@
+{
+  "nombre": "falla-cortar-subida",
+  "por": "corte a media subida: fila cortada en la bandeja SIN cabecera (E-VIS-024); el teléfono no la suelta",
+  "semilla": 1009,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "cortar_subida"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "cortar_subida"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla cortar_subida",
+    "entera=0",
+    "marca_confirmada"
+  ],
+  "pendientes_antes_de_drenar": 0
+}

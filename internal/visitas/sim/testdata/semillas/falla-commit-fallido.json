@@ -1,0 +1,21 @@
+{
+  "nombre": "falla-commit-fallido",
+  "por": "commit fallido con resguardo: la bandeja tiene la visita entera",
+  "semilla": 1007,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "commit_fallido"
+      ]
+    }
+  ],
+  "exige": [
+    "falla commit_fallido",
+    "marca_resguardada"
+  ]
+}

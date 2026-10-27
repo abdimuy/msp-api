@@ -104,6 +104,41 @@ func newImagen(p AdjuntarImagenParams) (*Imagen, error) {
 	}, nil
 }
 
+// ReponerArchivoParams carries the new blob of an attached Imagen whose file
+// went missing from disk (E-VIS-004).
+type ReponerArchivoParams struct {
+	Storage   ImagenStorage
+	Mime      string
+	SizeBytes int64
+	By        uuid.UUID
+	Now       time.Time
+}
+
+// ReponerArchivo points an already attached Imagen at a freshly stored blob.
+// It exists for E-VIS-004: a committed row can end up pointing at a file that
+// is no longer on disk, and a retry of the same request carries the bytes to
+// put it back. The identity (id), the descripcion and the creation audit stay;
+// what describes the FILE (storage, mime, size) is replaced, and the update
+// audit is stamped from Go (CLAUDE.md §1). It validates exactly as
+// AdjuntarImagen does, and an error leaves the Imagen unchanged.
+func (i *Imagen) ReponerArchivo(p ReponerArchivoParams) error {
+	mime := strings.ToLower(p.Mime)
+	if !IsAllowedMime(mime) {
+		return ErrImagenMimeNoPermitido
+	}
+	if p.SizeBytes < 0 {
+		return ErrImagenSizeBytesNegativo
+	}
+	if p.Storage.Key() == "" || !p.Storage.Kind().IsValid() {
+		return ErrImagenStorageKeyInvalida
+	}
+	i.storage = p.Storage
+	i.mime = mime
+	i.sizeBytes = p.SizeBytes
+	i.audit.MarkUpdatedAt(p.Now, p.By)
+	return nil
+}
+
 // HydrateImagenParams carries the persisted shape of an Imagen.
 type HydrateImagenParams struct {
 	ID          uuid.UUID

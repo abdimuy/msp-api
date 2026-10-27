@@ -286,9 +286,30 @@ visita lleva datos (compromiso, fotos) que pueden faltar en una fila que sí exi
    oficina la resuelva y el servidor la tenga, o pasen 90 días (y entonces se reporta antes de podar).
 9. **Auto Backup** (cierra H15): excluir el dominio `database` en `<cloud-backup>` y
    `<device-transfer>` de `data_extraction_rules.xml`, y en `backup_rules.xml` (API < 31).
+
+    > **Decisión del dueño (2026-10-18): opción A.** La base de Room queda fuera del respaldo en la
+    > nube **y** de la transferencia entre teléfonos (msp-app-kt `3848a53f`, E-APP-073 MEDIDO en
+    > emulador con control positivo). **Riesgo inverso:** sin la base en `<device-transfer>`, las
+    > visitas y fotos pendientes **se pierden** al cambiar de teléfono o reiniciarlo de fábrica. Se
+    > controla por procedimiento: runbook canario P1 (`docs/evidencia/visitas.md`, paso 2.1,
+    > "pendientes en cero"): no se retira, reemplaza ni reinicia un teléfono hasta que la pantalla
+    > de pendientes (T14) muestre cero visitas y cero fotos pendientes. La app todavía no lo avisa
+    > (ranura `aviso` de la pantalla, vacía).
 10. **Telemetría** (cierra H14), sin datos personales (mismo criterio que `COBRANZA-SYNC.md:506-511`):
     por corrida, `visitas.pendientes` (conteo), `visitas.pendiente_mas_vieja_min`,
     `visitas.resguardadas`, `visitas.confirmadas_24h`, versión de app, y los cuatro permisos de §6.6.
+
+    > **Desviación (2026-10-17, decisión del coordinador, informada al dueño, que puede
+    > cambiarla):** la lista blanca cerrada rige el contenido del evento (`data`), pero el
+    > sobre de `RemoteLogger`, igual para todos los eventos de la app, sí manda el **uid del
+    > empleado como seudónimo** y el **correo del empleado**. El motivo del correo: hoy es la
+    > única medida de adopción del canario (runbook P1, paso 3, "versión por correo").
+    > `deviceInfo` (fabricante, modelo, marca, versión de Android) **se quitó** del sobre
+    > (msp-app-kt `1c62689b`). `visitas_estado` se manda solo si cambia o como latido de una
+    > hora (E-VIS-029).
+    >
+    > Nota, no tarea: en P3 se reconsidera quitar el correo junto con un tablero de adopción
+    > por uid.
 
 ### 4.3 Servidor
 
@@ -367,6 +388,15 @@ Diseño:
 - Riesgo: el interceptor está en el camino de pagos → cambio de dinero (§8): dos compuertas, entrada
   E-APP, prueba de que una excepción dentro del interceptor no cambia la decisión del worker, y prueba
   MockWebServer de que `X-Intent-Captured` sigue legible tras `peekBody`.
+
+> **Nota 2026-10-18 (cierre del hallazgo de E-APP-076, E-APP-079).** La foto
+> que entra a una visita ya confirmada (por otro camino o por el propio
+> worker, porque `RegistroDeVisitaAdapter.guardar` inserta las fotos después
+> de la visita) se rescata en P1 con la **opción A**: un barrido en la
+> reconciliación inversa diaria devuelve la visita a pendiente, acotado a
+> 7 días por foto. La **variante B** —insertar las fotos en la misma
+> transacción que la visita, para que la carrera no exista— se reconsidera
+> en P3. Es una nota, no una tarea.
 
 ## 5. Parte 2 — promesas y citas como hechos de la visita
 
@@ -833,11 +863,13 @@ notifica dos veces, aunque llegue por push, por periódico y por resync.
 
 ### 7.1 Lista de archivos vedados y el chequeo automático
 
-Script nuevo `scripts/guardia-aislamiento.sh` en cada repo, con su lista en
-`scripts/guardia-aislamiento.lista`. Corre en `lefthook` pre-commit y en CI sobre
-`git diff --name-only origin/main...HEAD`; sale con código distinto de cero si el diff toca un patrón de
-la lista. **No hay bandera para saltarlo**: quitar una línea de la lista es un PR aparte que aprueba el
-dueño.
+Script nuevo `scripts/guardia-aislamiento.sh` en cada repo (idéntico byte a byte), con su lista en
+`scripts/guardia-aislamiento.lista`. Corre en pre-commit (`--staged`, contra HEAD), en pre-push
+(`--pre-push`, cada ref empujado contra su merge-base con `main` local) y en CI (`--rango
+origin/main...HEAD`, con el script de la base); sale con código distinto de cero si el diff toca un patrón
+de la lista o falla la revisión por contenido de abajo. **No hay bandera para saltarlo**: quitar una línea
+de la lista es un PR aparte que aprueba el dueño. La lista y el script se leen de la base, y se protegen a
+sí mismos junto con los ganchos y los workflows (patrones `@base`).
 
 `msp-api`:
 ```
@@ -854,9 +886,14 @@ migrations-firebird/*pagos*  migrations-firebird/*saldos*  migrations-firebird/*
 docs/COBRANZA-SYNC.md
 ```
 Excepciones enumeradas, con verificación de contenido del diff (el script compara el hunk):
-- `cmd/api/failedintent_wiring.go`: solo se permite **agregar** la línea `.Registrar("/v2/visitas", …)`.
-- Una migración nueva que inserta filas `'visitas'`/`'tareas'` en `MSP_CFG_SYNC_EPOCH`: se permite si no
-  contiene `UPDATE` ni filas `'pagos'`/`'ventas'`.
+- `cmd/api/failedintent_wiring.go`: solo se permite **agregar** la línea
+  `.Registrar("/v2/visitas", "visitas", visitasfailedintents.NewResumenExtractor())` y su import
+  `visitasfailedintents "github.com/abdimuy/msp-api/internal/visitas/infra/failedintents"` dentro del
+  bloque `import (…)`; quitando esas dos líneas el archivo queda idéntico al de la base.
+- Una migración **nueva** `*sync_epoch*` que inserta filas `'visitas'`/`'tareas'` en `MSP_CFG_SYNC_EPOCH`
+  (columna y valor emparejados: `RECURSO` una sola vez y con ese valor, valores literales), y su `.down`
+  que borra solo esas filas; se admite la convención del repo (`COMMIT;` y el registro en
+  `MSP_MIGRATIONS` con el id y el nombre del archivo). Nada más.
 
 `msp-app-kt`:
 ```
@@ -882,6 +919,85 @@ accesores de DAO nuevos, más sus `import` y el registro de la migración nueva 
 
 Prueba del chequeo: un commit de prueba que toca `PendingPaymentsWorker.kt` debe ser rechazado
 (control positivo), y uno que solo toca `PendingVisitsWorker.kt` debe pasar.
+
+**Enmienda del 2026-10-17 (decidido por el dueño).**
+
+1. **Revisión por contenido de toda migración nueva**, además de la lista por ruta. Se revisan: toda
+   migración Firebird nueva (`migrations-firebird/*.sql` que no existe en la base), todo `Migration*.kt`
+   nuevo, todo `.kt` nuevo o cambiado bajo `core/database/**/migrations/`, y todo `.kt` nuevo que agregue
+   `execSQL`. Ninguna línea agregada puede nombrar una tabla de dinero, sin distinguir mayúsculas y con o
+   sin comillas, ni crear un `TRIGGER` o un `PROCEDURE` (sin lógica en la base):
+   - Firebird: `MSP_PAGOS*`, `MSP_VENTAS*`, `MSP_SALDOS*`, `MSP_CFG_SYNC_EPOCH` (salvo la excepción de
+     arriba), y de Microsip `DOCTOS_CC*`, `IMPORTES_DOCTOS_CC*`, `DOCTOS_PV*`, `DOCTOS_ENTRE_SIS*`,
+     `SALDOS_CC*`, `FORMAS_COBRO*`, `CONCEPTOS_CC*`, `LIBRES_CARGOS_CC*`, `CARGOS_CXC*`.
+   - Room: `Payment` (y `payments`), `pago_imagenes`, `sales`, `sale_image`, `local_sale`,
+     `local_sale_combos`, `local_sale_products`, `cobranza_sync_state`.
+   Una línea que es solo comentario y no trae ninguna palabra SQL no cuenta (un KDoc puede decir «no toca
+   `Payment`»). Las fuentes de prueba (`src/test`, `src/androidTest`) no se revisan.
+2. **KDoc en `AppDatabase.kt`**: además de lo enumerado, se permite **agregar** un comentario KDoc de una
+   sola línea (`/** … */` solo en su renglón). Quitar o cambiar un comentario, `//`, comentarios de varias
+   líneas o código detrás del comentario siguen vedados.
+3. **Base**: en local, el merge-base de cada ref empujado con `main`; en CI, `origin/main`. Con `main` local
+   adelantado a `origin/main` (85 commits al 2026-10-17), comparar contra `origin/main` en local daba
+   vedados de commits que ya están en `main`.
+4. **Hueco aceptado del CI**: el paso de la guardia corre con el `ci.yml` del propio PR, así que un PR que
+   edita su `ci.yml` puede quitarlo; en msp-api el CI solo corre en PRs contra `main` (y un push directo a
+   `main` no tiene diff contra `origin/main`). Pendiente para cuando se configure GitHub: un check
+   obligatorio con `pull_request_target`.
+5. `LEFTHOOK=0` (o `LEFTHOOK_EXCLUDE=guardia-aislamiento`) salta la guardia local igual que
+   `--no-verify`; por eso también corre en CI, y usarlo sin aprobación del dueño es el mismo error.
+6. **Enmienda puntual `@permitir` (E-VIS-024, aprobada por el dueño el 2026-10-17)** para el PR acotado
+   de `internal/platform/failedintent/**` que cierra el falso resguardo de filas truncadas. La lista
+   admite líneas `@permitir <ruta exacta> # <motivo>` (ruta ASCII, sin comodines, distinguiendo
+   mayúsculas, motivo obligatorio; si no, la lista se rechaza con código 2). Una ruta así se puede
+   **modificar**; crearla, borrarla o renombrarla sigue vedado. Cubre exactamente:
+   `internal/platform/failedintent/failedintent.go`, `status_filter_test.go`, `capture_confirm_test.go`,
+   `multipart_test.go` (los tres en ese directorio). `cmd/api/failedintent_wiring.go` salió de la lista
+   por la compuerta del PR de failedintent (ya no hace falta); el script conserva el modo «solo
+   comentarios `//`» para el wiring si un `@permitir` futuro lo nombra, y en ese modo las directivas de Go
+   (`//go:`, `//line`, `//export`, `// +build`) cuentan como código. Ningún otro archivo de `failedintent/`
+   queda permitido. Un archivo permitido que en la punta es un enlace simbólico se veda. La enmienda **vence al fusionarse
+   ese PR**: las líneas `@permitir` se quitan, y volver a vedar o permitir otra ruta requiere otro PR
+   que aprueba el dueño (la lista está protegida por `@base`).
+7. **Qué es la guardia y qué no (criterio del dueño, 2026-10-17).** Es una heurística de defensa en
+   profundidad, no un analizador de SQL ni de Kotlin; la red real son el revisor independiente de cada
+   tarea y las pruebas de migración fila por fila. Se arregla lo que permite esconder con poco esfuerzo
+   una escritura a tablas de dinero (diferencias de parser: comentarios, literales, mayúsculas; y escapes
+   de `@permitir`), cada arreglo con su prueba roja. **Ante la duda, falla cerrada**: un archivo de la
+   revisión por contenido con caracteres de control, con `/*` y `*/` sin pareja, o (en SQL de Firebird)
+   con una línea de comillas impares, o con un retorno de carro dentro de una línea (isql lo toma como fin
+   de línea: medido por el revisor, un `-- c\r` escondía un `DELETE`), se rechaza con «no puedo verificar
+   este archivo: revisión humana». Un CRLF normal al final de la línea no cuenta.
+   La excepción `*sync_epoch*` rechaza además todo literal que cruce líneas (medido por el revisor: un
+   renglón `--` dentro de un literal coló un `DELETE FROM MSP_PAGOS_RECIBIDOS`). Antes de decidir si una
+   línea es comentario se quitan los bloques `/*…*/`, y `RE_LOGICA` cubre `TRIGGER`, `PROCEDURE`,
+   `FUNCTION` y `PACKAGE` aunque vayan partidos por un comentario. Todo enlace simbólico en el diff se
+   veda. Un error inesperado del script sale con código distinto de cero (falla cerrada; no se promete
+   cuál).
+8. **Hueco de arranque aceptado (opción B, decidido por el dueño).** Mientras `main` no tenga la guardia,
+   una rama que agregue una lista débil y luego reciba por merge la de la guardia la engaña (AM2, medido
+   por el revisor): el «commit que introduce la lista» es el de la lista débil. No se toca `main` para
+   cerrarlo. **Regla de orden:** cuando P1 vaya a `main`, la Tarea 1 aplastada entra **primero y sola** en
+   los dos repos, antes que cualquier otro commit de visitas. Esa fusión la decide el dueño.
+9. **Límites conocidos** (lo que exigiría interpretar SQL o Kotlin completos; la guardia no los ve):
+   - DAO nuevo o cambiado con `@Query` de escritura sobre tablas de dinero.
+   - `db.delete` / `db.update` / `db.insert` y demás API de Room o SQLite sin SQL literal.
+   - `execSQL` en un `.kt` existente fuera de `core/database/**/migrations/`.
+   - SQL en Go fuera de `migrations-firebird/` (repositorios `*fb` de módulos no vedados).
+   - Nombres de tabla armados por partes (`"Pay" + "ment"`) o tomados de constantes de otro archivo.
+   - Una migración Firebird **existente** modificada que no está en la lista (solo se revisan las nuevas).
+   - Identificadores con homoglifos o no ASCII dentro de una migración (no nombran la tabla real; hoy 3
+     migraciones Firebird y 1 de Room tienen texto no ASCII legítimo fuera de comentarios).
+   - Una línea que es solo comentario y no trae palabra SQL no cuenta para las tablas de dinero.
+   - `EXECUTE BLOCK` no se veda (lo usan migraciones existentes para DDL condicional).
+   - En `*.gradle.kts`, `.git/hooks`, `hooksPath` o `Git…Hook` armados por partes.
+   - `--no-verify`, `LEFTHOOK=0`, `LEFTHOOK_EXCLUDE` o `GIT_DIR` saltan la guardia local; el push directo a
+     `main` no tiene diff que revisar; el CI corre con el `ci.yml` del PR (punto 4).
+   - Tablas que se propusieron y no se agregaron: `MSP_FAILED_INTENTS`, `MSP_IDEMPOTENCY_KEYS`,
+     `MSP_OUTBOX_EVENTS`, `MSP_CFG_FRECUENCIA_FORMA_PAGO`, `MSP_CFG_PLAZO_CREDITO`, `MSP_CFG_APLICAR`,
+     `MSP_CFG_ZONA_CAJA`, `CLIENTES` / `LIBRES_CLIENTES`.
+   **Mitigación:** el revisor independiente de cada tarea de P1, P2 y P3 busca estos casos con `grep` y
+   control positivo.
 
 ### 7.2 ¿Visitas y compromisos mueven dinero? Verificación
 

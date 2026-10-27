@@ -1,0 +1,2291 @@
+# Evidencia — visitas, compromisos y avisos
+
+Registro de hechos y su prueba sobre las visitas de cobranza: el envío desde el
+teléfono (`PendingVisitsWorker`), el contrato `POST/GET /v2/visitas`, la tabla
+`MSP_VISITAS` y sus fotos, y lo que construyen encima los planes de visitas
+P1 (envío blindado), P2 (compromisos) y P3 (tareas y avisos). Hechos solo del
+teléfono van en [`app-android.md`](app-android.md) y se citan desde aquí.
+
+El diseño y las reglas viven en
+[`../registro-de-evidencia.md`](../registro-de-evidencia.md). El spec que
+origina estas entradas es
+[`../superpowers/specs/2026-10-15-visitas-compromisos-avisos-design.md`](../superpowers/specs/2026-10-15-visitas-compromisos-avisos-design.md)
+(§3.2 huecos, §9.2 entradas, §10 consultas).
+
+## Los cuatro niveles
+
+| Nivel | Qué significa | Qué tiene que enseñar |
+|---|---|---|
+| **MEDIDO** | Se ejecutó y hay salida | La salida, el comando o la consulta, la fecha, **dónde** (dev / producción / prueba) y un **control positivo** |
+| **LEÍDO** | Está escrito en el código | `archivo:línea`. No se ejecutó |
+| **INFERIDO** | Se deduce de lo leído | De qué se deduce, y **qué lo volvería MEDIDO** |
+| **SUPUESTO** | Nadie lo revisó | Nada. Es una creencia, y se marca como tal |
+
+Las visitas no mueven dinero (spec §7.2), pero P1 decide cuándo el teléfono
+**suelta** una visita, y una visita soltada sin prueba se pierde en silencio.
+Por eso aquí rige la regla de dinero de `CLAUDE.md` §8: **nada por debajo de
+MEDIDO justifica un cambio**, y **una ausencia no es un hallazgo** hasta enseñar
+el control positivo que demuestre que la búsqueda habría encontrado el caso.
+
+## Cómo se cita desde el código
+
+El identificador (`E-VIS-003`) se cita desde el comentario que explica por qué
+el código o la prueba es así, desde el nombre de la prueba o desde el mensaje
+del commit:
+
+```go
+// E-VIS-003: POST /visitas no tiene el tope de 1 MiB de Huma (RawBody).
+func TestE2E_EVIS003_PostVisitasNoTieneElTopeDeHumaDeUnMiB(t *testing.T) {
+```
+
+Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
+refutado **no se borra**: cambia de estado a REFUTADA y se queda.
+
+Alias de rutas (`PVW`, `VUC`, `RTS`, `HUMA`, …): los de spec §0.3.
+
+**Siguiente identificador libre: `E-VIS-056`.** (`E-VIS-052`…`E-VIS-055` son
+de la tercera ronda del adversario sobre E-VIS-051, 2026-10-18: verificado con
+`git grep` en todas las `refs/heads` de msp-api y msp-app-kt, sin
+coincidencias; control positivo, el mismo grep sí encuentra `E-VIS-051` en
+msp-api y `E-VIS-033` en msp-app-kt. `E-VIS-030`…`E-VIS-033`,
+`E-VIS-042` y `E-VIS-051` son de la Tarea 19 y del arreglo de E-VIS-030, 2026-10-18;
+`E-VIS-034`…`E-VIS-050` viven en las ramas de P2 —dominio, `t01`, `t06`, `t07`
+y `t08`, que usa hasta `E-VIS-050`— y entran con ellas. `E-VIS-029` es de la
+revisión de la Tarea 14. `E-VIS-018` lo reserva el plan P1 para el caos y
+`E-VIS-019` el plan P2 para `MON$TIMESTAMP`; `E-VIS-020` y `E-VIS-024` son de
+la rama de la Tarea 6b, `E-VIS-022` de la Tarea 5, `E-VIS-023` sin asignar por
+el coordinador, `E-VIS-027` de la Tarea 16, `E-VIS-028` de la Tarea 13.
+Verificado con `git grep` en todas las `refs/heads` y en los worktrees el
+2026-10-18: el máximo usado es `E-VIS-050` (`feat/visitas-p2-t08`) y
+`E-VIS-051` solo aparecía como "siguiente libre" y lo toma esta rama; al
+integrar, `feat/visitas-p2-t08` debe mover su "siguiente libre" a `E-VIS-052`.)
+
+---
+
+### E-VIS-001 · El teléfono marca enviada una visita sin prueba del servidor (H1)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Leído:** 2026-10-15 (spec §3.2) y re-leído 2026-10-17 en `msp-app-kt`
+  `feat/diagnostico-envio` (`eaa87e5c`): `VUC:66-100` (409 → DONE en :86,
+  5xx → RETRY_THEN_DONE en :92, 4xx → DONE en :95); el camino v2 del worker
+  está en `PVW:113-195` (antes citado como `:116-147`, se movió);
+  `DEFAULT_MAX_ATTEMPTS = 10` en `PVW:362` (antes `:297`). Pruebas que fijan
+  el defecto: `PendingVisitsWorkerV2Test`
+  `v2_422_validation_marks_done_because_captured_server_side`,
+  `v2_403_marks_done`, `v2_5xx_at_cap_marks_done`.
+- **Qué marca y en qué intento** (LEÍDO en `VUC:66-100` y `PVW:113-195`; la
+  fila del 500 está MEDIDA abajo):
+
+  | Respuesta | Marca `GUARDADO_EN_MICROSIP = 1` | Cuándo |
+  |---|---|---|
+  | 2xx | sí | intento 1 |
+  | 409 | sí | intento 1 |
+  | 4xx salvo 401/408/425/429 | sí | intento 1 |
+  | 5xx | sí | intento 10 (`DEFAULT_MAX_ATTEMPTS`); antes, `retry` |
+  | 401, 408, 425, 429 | nunca | `retry` y, en el tope, `failure` (la visita sigue pendiente) |
+  | `IOException` / otra excepción | nunca | `retry` |
+
+  El worker no mira `X-Intent-Captured` ni hace GET de existencia en ninguna
+  fila.
+- **Medido:** 2026-10-17, Robolectric en la Mac del desarrollador, `msp-app-kt`
+  rama `feat/visitas-p1-t02` (base `feat/diagnostico-envio` `eaa87e5c`),
+  `MedicionesEnvioVisitasTest` › `E-VIS-001 un 500 sin cabecera en el intento 10 marca la visita enviada`
+  (worker real, API falso que lanza HTTP 500 sin `X-Intent-Captured`,
+  `maxAttempts = 10`):
+  - `MEDICION E-VIS-001 500 intento 1 -> Retry GUARDADO=0`
+  - `MEDICION E-VIS-001 500 intento 10 -> Success {mOutputData=Data {}} GUARDADO=1`
+- **Control positivo:** el mismo 500 en el intento 1 no marca (arriba), y un
+  2xx sí marca: `MEDICION E-VIS-001 control 2xx -> Success … GUARDADO=1`.
+- **Dos caminos en que el servidor rechaza y no deja fila** (MEDIDO
+  2026-10-17, en proceso, sin base, `cmd/api/visitas_cadena_test.go`, cadena
+  `BodyLimit → MinAppVersion → captura afuera → authn → captura adentro →
+  router de visitas` con la config real de captura de visitas, ver E-VIS-003):
+  - **(a) `MinAppVersion`.** Va en la cadena raíz, antes de la captura
+    (`internal/platform/middleware/appversion.go:50`; montado en
+    `cmd/api/server.go:210`, la captura de visitas en `:364`; el verificador citó `:211`). Con
+    `MIN_APP_VERSION=9.0.0` y `X-App-Version: 2.20.0`:
+    `HTTP 409 X-Intent-Captured="" {… "code":"app_version_no_soportada"}` y
+    **0 llamadas** a `Store.Save`
+    (`TestEVIS001_MinAppVersionRechazaConConflictoSinFilaEnLaBandeja`).
+    Controles en la misma prueba: con `MIN_APP_VERSION` vacío la visita da
+    201; y la misma cadena **sí** captura un 422 (`visita_tipo_invalido`,
+    1 fila, `X-Intent-Captured` con el id de la fila). Rojo comprobado: con
+    `MinAppVersion` movido detrás de la captura, la prueba falla ("el 409 de
+    versión no pasa por la captura"). El teléfono de hoy marca ese 409 en el
+    intento 1 (tabla de arriba): la visita se pierde sin fila.
+  - **(b) `Store.Save` falla.** `saveIntent` registra el error y devuelve
+    `false` (`internal/platform/failedintent/failedintent.go:1092-1106`); la
+    respuesta sale igual. Con un `Store` que falla:
+    `HTTP 422 X-Intent-Captured=""`, `Save` llamado, **0 filas**
+    (`TestEVIS001_StoreQueFallaDejaElRechazoSinFila`). Control: con `Store`
+    sano el mismo cuerpo da 422 con 1 fila y `X-Intent-Captured` lleno. El
+    teléfono marca ese 4xx en el intento 1.
+- **Corrige un comentario:** `VUC:76` dice "POST /v2/visitas cannot currently
+  return HTTP 409 at all". Es falso: `MinAppVersion` lo devuelve (camino (a)).
+- **Sin verificar:** el valor de `MIN_APP_VERSION` en producción es
+  **SUPUESTO** (vacío desactiva el filtro, `appversion.go:40-44`). Lo lee
+  `visitas-p1-prod.bat` (`findstr /i MIN_APP_VERSION C:\msp-api\run.bat`).
+- **Lo usa:** P1 (quitar `VisitUploadClassifier` del modo v3; Tareas 9 y 11).
+  El tiempo hasta el décimo intento es E-APP-071 (≥ 4.26 h).
+
+### E-VIS-002 · Reenvío del mismo id con datos distintos devuelve 201 con la fila vieja y descarta lo nuevo (H6)
+
+- **Nivel:** LEÍDO · **Estado:** VIGENTE
+- **Leído:** 2026-10-15, `REG:44-54`.
+- **Qué lo vuelve MEDIDO:** prueba e2e en dev: dos `POST` con el mismo id y
+  `nota` distinta; el segundo da 201 y la fila conserva la primera nota.
+  Control positivo: un id nuevo sí guarda su nota.
+- **Lo usa:** P2 (contrato de visitas 3, §5.2.3).
+
+### E-VIS-003 · `POST /visitas` responde 413 desde 1 MiB (H7)
+
+- **Nivel:** MEDIDO · **Estado:** REFUTADA
+- **Afirmación original (spec §3.2 H7):** Huma pone `MaxBodyBytes = 1 MiB` por
+  omisión (`HUMA:1378-1382`) y responde 413 al alcanzarlo (`HUMA:2127-2128`),
+  así que una visita con fotos ≥ 1 MiB recibe 413.
+- **Por qué es falsa (LEÍDO 2026-10-17):** Huma solo llama a
+  `ensureMaxBodyBytes` cuando el input tiene un campo `Body`
+  (`HUMA:1318-1325`; es la única llamada, `HUMA:1324`). `CrearVisitaInput`
+  declara `RawBody []byte` y no `Body` (`internal/visitas/infra/visitashttp/dto.go:119-123`),
+  así que `op.MaxBodyBytes` queda en 0 y `readBody` no aplica tope
+  (`HUMA:2124-2130`). El propio `dto.go:106-108` lo dice: el cuerpo queda
+  "bounded by the global BodyLimit".
+- **Medido:** 2026-10-17, dev, router en proceso (`httptest`, sin base), rama
+  `feat/visitas-p1-t02` sobre `f42d9ac`,
+  `go test ./internal/visitas/infra/visitashttp/ -run TestE2E_EVIS003 -v -count=1`
+  tras `go clean -testcache` → `PASS` (2 pruebas):
+  - `TestE2E_EVIS003_PostVisitasNoTieneElTopeDeHumaDeUnMiB`:
+    `/visitas: cuerpo de 1048575 bytes -> HTTP 422`,
+    `1048576 -> HTTP 422`, `2097152 -> HTTP 422`; los tres 422 son
+    `"fecha no es una fecha-hora RFC3339 válida"`: el cuerpo se leyó entero y
+    llegó al decodificador.
+  - **Control positivo** (misma prueba): una operación Huma con `Body`
+    tipado y el mismo cuerpo da `/control: 1048575 bytes -> HTTP 204` y
+    `1048576 bytes -> HTTP 413 … "request body is too large limit=1048576 bytes"`.
+    La medición sí ve el 413 de Huma cuando existe.
+- **Lo que sí rige, sin la captura (MEDIDO, misma corrida):**
+  `TestE2E_EVIS003_PostVisitasSobreElBodyLimitGlobal`, con
+  `middleware.BodyLimit(10 MiB)` delante del router solo (el de
+  `cmd/api/server.go:203`, `HTTP_MAX_BODY_SIZE_MB` = 10 por omisión,
+  `config.go:428`): `10485760 bytes -> HTTP 422` (control: cabe) y
+  `10485761 bytes -> HTTP 500 … "cannot read request body"`. **No es 413**:
+  `http.MaxBytesReader` corta y Huma convierte el error en 500
+  (`HUMA:2131-2137`), aunque el comentario de `middleware.go:170-171` promete
+  413.
+- **Lo que sí rige en la cadena de `server.go`, por formato (MEDIDO
+  2026-10-17, en proceso, sin base):** `cmd/api/visitas_cadena_test.go`
+  arma `BodyLimit(10 MiB) → MinAppVersion → captura afuera → authn (usuario
+  plantado) → captura adentro → visitashttp.MountRouter` con lo real de
+  `cmd/api`: `provideFailedIntentCapturas(...).Visitas` (con
+  `FAILEDINTENT_MAX_MULTIPART_BYTES` = 50 MiB por omisión, `config.go:191`),
+  `captureAroundAuth`, `authhttp.NewAuthnMiddleware`, `MinAppVersion` y
+  `BodyLimit`; `Store`, `Blob` y repos de visitas son falsos en memoria.
+  **No monta `provideRootHandler`** (pide 25 dependencias de todos los
+  módulos): replica su orden de montaje para visitas (`server.go:196-211`
+  y `:364-378`); si ese orden cambia, la réplica no se entera.
+  `go test ./cmd/api/ -run TestEVIS00 -v -count=1` → 4 pruebas PASS.
+  - **JSON** (`TestEVIS003_CadenaJSONSeRompeEnLos256KiBDeLaCaptura`): la
+    captura lee el cuerpo con tope de 256 KiB (`DefaultBodyCapBytes`,
+    `failedintent.go:79`) y **le pasa al handler el cuerpo ya truncado**
+    (`failedintent.go:664-676`, `:1220-1235`). `204800 B -> HTTP 201`, sin
+    fila (control); `262208 B -> HTTP 422 visita_body_json_invalido`, con
+    `X-Intent-Captured` y **1 fila con `BodyTruncated=true`** cuyo cuerpo
+    guardado son 256 KiB exactos (`normaliseBody` lo envuelve como cadena,
+    `failedintent.go:1382-1397`). Con la tabla de E-VIS-001, el teléfono
+    marca ese 422 en el intento 1, y la fila no basta para reenviar la
+    visita (le falta el final del cuerpo). Coincide con lo que midió el
+    verificador independiente en su copia (`verif_cadena_test.go`).
+  - **Multipart** (`TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit`):
+    la captura no trunca (va a blob). `10482452 B -> HTTP 201`, sin fila
+    (control); `10487572 B -> HTTP 500 "cannot read request body"
+    ("http: request body too large")`, con `X-Intent-Captured` y **1 fila**.
+    El teléfono reintenta el 500 y lo suelta en el intento 10.
+- **Sin verificar:** cuánto pesa hoy la visita más grande en producción (Q4,
+  E-VIS-008), y si algún teléfono manda JSON de más de 256 KiB (una visita
+  JSON sin fotos con `NOTA` ≤ 10,000 caracteres no llega ahí: INFERIDO).
+- **Qué la volvería cierta:** declarar `MaxBodyBytes` en la operación
+  `crear-visita` (`RTS:194-207`).
+- **Lo usa:** P1 Tarea 6 (`MaxBodyBytes` explícito, condicionado a esta
+  entrada): el supuesto que la justificaba no se sostiene. La reemplaza la
+  Tarea 6b (E-VIS-020). Las dos pruebas `TestEVIS003_Cadena*` siguen midiendo
+  la cadena de antes (`opcionesCadena{sinTope: true}`).
+
+### E-VIS-004 · `cleanupBlobs` puede borrar el archivo de una fila confirmada por otro intento (H11)
+
+- **Nivel:** MEDIDO (dev: en proceso con fallas inyectadas y contra el API dev
+  real con Firebird dev, medición d) · **Estado:** VIGENTE (cerrado en código
+  por la P1 Tarea 4; lo que sigue sin medir está abajo). Compuerta "antes"
+  2026-10-17: PARCIAL con el mecanismo solo, SOSTIENE tras la medición (d).
+- **Leído:** 2026-10-15, clave determinista `RCI:72-77`; limpieza
+  `RCI:126-128`, `:245-250`. Releído 2026-10-17 sobre `ba4d6cb`: la clave la
+  arma la capa HTTP sin nada por intento
+  (`internal/visitas/infra/visitashttp/multipart_helpers.go:341-346`,
+  `"visitas/<visita_id>/<imagen_id><ext>"`); la lectura previa no toma candado
+  (`RCI:106`, `:139-167`); la limpieza borra **todas** las claves que el
+  intento escribió (`RCI:121`, `:127`, `:245-250`).
+- **La colisión sola NO lo produce (LEÍDO 2026-10-17):** la transacción es
+  READ COMMITTED **WAIT** (`internal/platform/firebird/transaction.go:67` →
+  `sql.LevelReadCommitted` → `isc_tpb_wait` en
+  `nakagami/firebirdsql@v0.9.19/transaction.go:44-51`), así que el segundo
+  intento espera al primero; el PK duplicado vuelve `ErrVisitaYaExiste`
+  (`visitasfb/repo.go:91-96`) y se recarga la fila (`RCI:292-295`), y
+  `ErrImagenYaExiste` se absorbe (`RCI:320-323`). Para borrar el archivo del
+  otro, el intento tiene que fallar por **otra** causa después de escribir su
+  blob. `TestRegistrarVisitaConImagenes_CarreraConcurrenteSeAbsorbe` solo
+  cubre la colisión.
+- **Medido:** 2026-10-17, Mac del desarrollador, sin base (fakes en proceso),
+  rama `feat/visitas-p1-t04` sobre `ba4d6cb`, tras `go clean -testcache`:
+  `go test ./internal/visitas/app/ ./internal/visitas/infra/visitashttp/ ./cmd/api/ -run EVIS004 -count=1 -v`
+  → `PASS`. Interleaving: el intento A guarda su foto en la clave K; dentro de
+  la ventana de A (antes de su transacción, o en el `Store` de una foto
+  posterior) corre completo el intento B —misma visita, misma foto—, cuya
+  lectura previa no ve nada, guarda en la **misma** K y confirma su fila; luego
+  A falla y su limpieza borra K.
+  - Capa HTTP, con la clave determinista de entonces
+    (`TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoBorraElBlobConfirmado`,
+    renombrada en el arreglo a `…IntentoFallidoNoBorraElBlobConfirmado`):
+    - `A vence esperando conexión del pool`: `A=500 B=201 claveConfirmada=visitas/<v>/<i>.jpg blobsEnDisco=[] deletes=1 blobDeBSigue=false`
+    - `A falla al guardar una foto posterior` (`io.ErrShortWrite` en el 2.º
+      `Store`): `A=500 B=201 … blobsEnDisco=[] deletes=1 blobDeBSigue=false`
+  - Servicio
+    (`TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado`),
+    misma clave: `ctx` vencido esperando conexión del pool, error de Firebird
+    antes del insert y `Store` fallido en la 2.ª foto → las tres con
+    `borradas=[K] blobDeBSigue=false`.
+  - **Rótulos corregidos (2026-10-17, verificador):** la primera versión decía
+    "A se corta esperando el candado" y "lock conflict". En el orden simulado B
+    ya confirmó antes de que A abra su transacción, y la transacción es WAIT:
+    A no tiene candado que esperar. Lo que sí tiene esa forma es el contexto
+    vencido esperando conexión del pool o un error de Firebird antes del
+    INSERT. Los datos medidos no cambian; cambian los nombres.
+  En todos los casos con falla, la única fila de imagen es la de B y apunta a
+  K, y K ya no está.
+- **Control positivo (misma corrida):** sin falla inyectada, el mismo
+  interleaving deja `A=201 B=201 blobsEnDisco=[K] deletes=0 blobDeBSigue=true`
+  (HTTP) y `borradas=[] blobDeBSigue=true` (servicio): la prueba sí ve el
+  archivo cuando está. Y con una clave distinta para A (`…-0123456789abcdef.jpg`)
+  y la misma falla, el servicio borra solo la de A (`borradas=[claveA]`) y el
+  archivo de B sigue (`blobDeBSigue=true`): el servicio ya borra solo lo que
+  el intento escribió; el defecto es que la clave sea compartida.
+- **Control del arreglo (experimento, no versionado):** con un sufijo
+  aleatorio puesto a mano en `newStorageKeyVisita` las dos filas con falla de
+  la prueba HTTP salen `blobDeBSigue=true` (la prueba FALLA, como debe al
+  afirmar hoy el defecto); revertido con `git checkout`, `git diff` limpio.
+- **Variante en el propio `Store` (MEDIDO 2026-10-17, misma corrida):**
+  `FilesystemProvider.Store` reemplaza el archivo de la clave con `rename` y,
+  si después falla el `.meta`, hace `os.Remove(target)`
+  (`internal/ventas/infra/storage/filesystem.go:119-126`, el proveedor que usa
+  visitas por `cmd/api/visitas_wiring.go:42-44`). Si la clave ya era la de una
+  fila confirmada, ese `Remove` borra el archivo de esa fila sin pasar por
+  `cleanupBlobs`.
+  `TestFilesystemProvider_EVIS004_SidecarFallidoBorraElBlobQueYaEstabaEnLaClave`
+  (proveedor real sobre `t.TempDir()`, falla del `.meta` por un directorio en
+  su ruta, EISDIR). Esa prueba vivía en `internal/ventas/infra/storage`, que
+  la guardia de aislamiento veda: se movió a
+  `cmd/api/visitas_wiring_test.go` como
+  `TestVisitasStorageAdapter_EVIS004_SidecarFallidoBorraElBlobQueYaEstabaEnLaClave`
+  (el adaptador de producción sobre el mismo proveedor) con la misma salida:
+  - `fallaElMeta=true errA=storage_meta_write_failed: … is a directory blobSigue=false`
+  - **Control:** `fallaElMeta=false errA=<nil> blobSigue=true`.
+  En producción la causa del `.meta` fallido sería otra (disco lleno,
+  permisos); no se midió. Con una clave por intento, el `Remove` solo afecta a
+  la del intento.
+- **Orden (c) MEDIDO contra el API dev real (medición d, 2026-10-17):** la
+  corrió el coordinador con `h11-medir.sh` (scratchpad de la sesión), respaldo
+  previo `antes-visitas-p1-a-h11`, ids de prueba con prefijo
+  `e7c40004-0000-4000-8000-`, retenedor isql con el PK de la foto sin
+  confirmar.
+  - **Defecto** (A cortado por `curl --max-time 5`): `12:56:15 A retenido`,
+    `K EXISTE bytes=14` (bytes de A) y `MON$STATEMENTS` con el
+    `INSERT INTO MSP_VISITAS_IMAGENES` de A en espera; `12:56:18 B esperando a
+    A`, `K EXISTE bytes=24` (B sobrescribió) y el `INSERT INTO MSP_VISITAS` de
+    B en espera; luego `A curl_exit=28`, `B http=201`, **`12:56:20 K NO
+    EXISTE`**, y en la base la fila de la foto con
+    `STORAGE_KEY=visitas/…d001/…d0a1.jpg SIZE_BYTES 24`: la fila confirmada
+    apunta a un archivo que no existe. A dejó además una fila
+    `MSP_FAILED_INTENTS` (`HTTP_STATUS 500`).
+  - **Control** (A no se corta): `A http=201`, `B http=201`, `K EXISTE bytes=24
+    md5=4a12…` (el de B).
+  - **Medido de paso:** en el control la fila confirmada es la de A y dice
+    `SIZE_BYTES 14`, pero el archivo en K es el de B (24 B). Una fila
+    confirmada puede apuntar a bytes de otro intento **aunque nada falle**. La
+    clave por intento también cierra eso.
+  - **Texto original de este punto (era INFERIDO, se conserva):** A está dentro de su transacción con
+  el INSERT de la visita hecho y sin confirmar; la lectura previa de B (READ
+  COMMITTED) no lo ve; B guarda K encima del archivo de A y espera el candado
+  de A; A se cancela, revierte y su limpieza borra K; B confirma una fila que
+  apunta a nada. LEÍDO para diseñar su medición en dev (medición d): el driver
+  no ve la cancelación (`internal/platform/firebird/driverwrap.go:370`, `:383`,
+  `:403`), así que la sentencia de A sigue esperando hasta que el candado se
+  suelte, y luego `database/sql` rechaza el `Commit` con el `ctx` cancelado.
+  INFERIDO (Go 1.25, `net/http/server.go:701-734`): el `ctx` de una petición
+  también se cancela al cerrar el cliente y al vencer `HTTP_READ_TIMEOUT`
+  (10 s en dev), porque la lectura de fondo falla por el plazo de lectura. Lo
+  volvería MEDIDO la medición (d) del coordinador.
+- **Hallazgo de la revisión de la Tarea 5 (MEDIDO por ese revisor,
+  2026-10-17, copia contra Firebird dev):** POST con 2 fotos, se borra a mano
+  el archivo de una, se repite el POST: el servidor contestaba 201 por replay
+  puro (`existing != nil && len(pendientes) == 0`) sin reponer nada y el GET
+  listaba 1 id. El teléfono v3 suelta con cualquier 2xx de ese id (spec
+  §4.2-2): la foto se perdía. Es lo que H11 deja en disco.
+- **El arreglo (P1 Tarea 4, 2026-10-17):**
+  1. **Clave por petición:** `newStorageKeyVisita` arma
+     `visitas/<visita_id>/<imagen_id>-<nonce><ext>` con 16 hex de
+     `crypto/rand`, uno por petición (`multipart_helpers.go`). Guardas:
+     `TestHTTP_CrearVisita_Multipart_EVIS004_IntentoFallidoNoBorraElBlobConfirmado`
+     (las filas con falla pasan a `wantBlobDeB: true`) y
+     `…_EVIS004_ClaveDeBlobLlevaNoncePorIntento`. Rojo al revertir el sufijo:
+     las dos, más las cuatro que afirmaban la clave (reescritas con regex).
+  2. **Reparación en el reenvío:** `planImagenes` lee `ListImagenes` y mira
+     `Exists` de cada foto ya adjunta; sin archivo, la foto cuenta como
+     pendiente, se guarda con la clave nueva y la fila se actualiza en la
+     misma transacción con `ReemplazarStorageImagen` (UPDATE condicionado a la
+     clave vieja; 0 filas = `ErrImagenStorageCambiado`, se absorbe). Un error
+     de `Exists` aborta antes de escribir. `UPDATED_AT/UPDATED_BY` vienen de
+     `Imagen.ReponerArchivo` (Go). Guardas:
+     `TestE2E_VisitasMultipart_E_VIS_004_ReenvioReponeArchivoFaltante` (roja
+     antes del arreglo: la fila seguía en la clave vieja y no había archivo),
+     `TestE2E_VisitasImagenes_EVIS004_ReemplazarStorageEsCondicionalALaClaveVieja`
+     y las pruebas de servicio `…_EVIS004_*`.
+  3. **Huérfanos:** después del commit, con `context.WithoutCancel`, se borran
+     la clave propia de una foto que ganó otro intento y la clave vieja de una
+     reparación, **solo si la fila ya no la nombra** (se relee la fila antes de
+     borrar). Guarda:
+     `TestRegistrarVisitaConImagenes_EVIS004_DosIntentosConcurrentesDejanUnSoloArchivo`.
+- **Sin verificar:** la frecuencia en producción (cuánto tiempo queda A
+  retenido y de dónde sale B); cuántas filas de `MSP_VISITAS_IMAGENES` apuntan
+  hoy a un archivo inexistente (Q4c, E-VIS-008); la cancelación por
+  `HTTP_READ_TIMEOUT` (INFERIDO arriba); qué hace Firebird con dos
+  reparaciones concurrentes de la misma foto (con READ CONSISTENCY el UPDATE
+  perdedor debería reevaluar y dar 0 filas; si en cambio diera un conflicto de
+  actualización, la petición sería 5xx y el teléfono reintentaría: no medido);
+  y si el teléfono reenvía bytes idénticos (la reparación toma tamaño y MIME
+  del archivo nuevo).
+- **Qué la refutaría:** que con la clave determinista la prueba HTTP deje
+  `blobDeBSigue=true` en las filas con falla, o que la medición (d) repetida
+  deje K en disco con A cortado.
+- **Lo usa:** P1 Tarea 4 (cerrada en código). Las filas con falla de la prueba
+  HTTP son la prueba roja al revertir el nonce.
+
+### E-VIS-005 · Cuántas visitas rechazadas hay en la bandeja, por código, y cuántas no están en `MSP_VISITAS` (Q1)
+
+- **Nivel:** LEÍDO (consulta lista) · **Estado:** PENDIENTE de control positivo en dev y de producción
+- **Consulta:** Q1a/Q1b/Q1c de `scripts/medicion/visitas-p1-prod.sql`
+  (copiadas de spec §10).
+- **Corrida en dev (sin control positivo, no es hallazgo):** 2026-10-17
+  17:16 UTC, contenedor `mueblera-firebird`, `scripts/medicion/visitas-p1-dev.sql`,
+  sin ningún `SQLSTATE`: Q1a sin filas; Q1b `FILAS 0`, `LLAVES 0`; Q1c
+  `PERDIDAS_EN_BANDEJA 0`. Un cero sin control no prueba nada.
+- **Control A no se pudo correr (2026-10-17):** el API dev no arranca
+  (`fb-event-listener`, timeout en `MaxSeqID`); se diagnostica aparte. Sigue
+  pendiente.
+- **Control positivo pendiente (escribe en dev):** provocar
+  un 422 de visita contra el API dev con `Idempotency-Key`
+  `11111111-1111-4111-8111-111111111111` y ver que aparece en Q1a, sube Q1b y
+  Q1c en 1; luego borrar la fila con
+  `scripts/medicion/visitas-p1-dev-control-a-limpieza.sql` (previo
+  `visitas-p1-dev-control-a-ver.sql` para descartar conexiones zombi).
+- **Control estructural de apoyo (MEDIDO por el verificador, dev,
+  2026-10-17 17:35 UTC):** el mismo predicado de Q1b sobre
+  `PATH STARTING WITH '/v2/cobranza/pagos'` da 6 filas con 3 llaves: la
+  consulta sí cuenta filas y llaves cuando existen. **No reemplaza** al
+  control A, que es el único que prueba el camino de visitas de punta a
+  punta.
+- **Q1c es una COTA INFERIOR.** Solo ve los rechazos que dejaron fila. Los
+  dos caminos sin fila de E-VIS-001 (409 de `MinAppVersion` y `Store.Save`
+  que falla) no aparecen aquí aunque el teléfono haya soltado la visita.
+- **Producción:** pendiente (dueño), `scripts/medicion/visitas-p1-prod.bat`.
+- **Lo usa:** P1 (cuántas visitas soltó H1 sin que nadie las tenga).
+
+### E-VIS-006 · Duplicados lógicos desde 2026-08-13 (Q2)
+
+- **Nivel:** LEÍDO · **Estado:** VIGENTE
+- **Leído:** REPORTADO 15,022 filas duplicadas en dev; `infra.md:641-644`
+  (dentro de E-INF-014): tres pares en dev, zona 2990693.
+- **Qué lo vuelve MEDIDO:** Q2 de spec §10 en producción, con los tres pares
+  de E-INF-014 como control positivo en dev.
+- **Lo usa:** P2.
+
+### E-VIS-007 · Versión de UUID de `MSP_VISITAS.ID` por mes (Q3)
+
+- **Nivel:** LEÍDO · **Estado:** VIGENTE
+- **Leído:** el teléfono genera UUID v3 determinista (`IDV:66-67`); el servidor
+  `uuid.New` (v4).
+- **Qué lo vuelve MEDIDO:** Q3 de spec §10 en producción; control positivo: un
+  id v3 y uno v4 insertados en dev salen con `3` y `4`.
+- **Lo usa:** P2.
+
+### E-VIS-008 · Fotos con fila y sin archivo; tamaño máximo por visita (Q4)
+
+- **Nivel:** LEÍDO (consulta lista) · **Estado:** PENDIENTE de producción
+- **Consultas:** Q4a/Q4b en `scripts/medicion/visitas-p1-prod.sql`; Q4c en
+  `scripts/medicion/visitas-p1-prod-claves.sql`, comparada contra el disco
+  por `visitas-p1-prod.bat` con una clave inventada
+  (`visitas/00000000-0000-0000-0000-000000000000/x.jpg`) como control positivo
+  (tiene que salir `SIN ARCHIVO`).
+- **Corrida en dev:** 2026-10-17 17:16 UTC, sin `SQLSTATE`: `FOTOS 0`,
+  `MAX_FOTO <null>`, `MAX_POR_VISITA <null>`; Q4c sin claves. Dev no tiene
+  fotos de visitas: no hay nada que medir ahí. La comparación con disco del
+  `.bat` es PowerShell y **no se corrió** (no hay Windows en dev).
+- **Lo usa:** P1 (Tarea 6 junto con E-VIS-003; Tarea 4).
+
+### E-VIS-009 · Visitas `GUARDADO_EN_MICROSIP = 1` en teléfonos que el servidor no tiene (Q5, Q5b)
+
+- **Nivel:** SUPUESTO · **Estado:** PENDIENTE (depurador remoto, con autorización del dueño)
+- **Qué lo vuelve MEDIDO:** Q5 en el teléfono (`SELECT ID FROM Visit WHERE
+  GUARDADO_EN_MICROSIP = 1`) y Q5b en producción en tandas de ≤ 120 ids, con un
+  id que sí existe como control positivo (plan P1 Tarea 2, paso 9).
+- **Lo usa:** P1 (reconciliación inversa, Tarea 13).
+
+### E-VIS-010 · Promesas y citas que solo existen en el teléfono, por teléfono (Q5, H4)
+
+- **Nivel:** LEÍDO · **Estado:** PENDIENTE de medición en aparato
+- **Leído:** 2026-10-15, columnas en `VDAO:27-31`; `CrearVisitaBody` sin ellas
+  (`V2API:126-140`); `MSP_VISITAS` sin ellas
+  (`000047_create_msp_visitas.up.sql:70-84`).
+- **Qué lo vuelve MEDIDO:** Q5 (`PROMESA_FECHA IS NOT NULL OR CITA_FECHA IS NOT
+  NULL`) por depurador remoto.
+- **Lo usa:** P2.
+
+### E-VIS-011 · Nadie más que este API escribe en `MSP_VISITAS` (Q6)
+
+- **Nivel:** MEDIDO en dev (controles B y C con control positivo; sensibilidad de Q6c) · **Estado:** PENDIENTE de producción
+- **Afirmación, acotada:** "en producción no se detectó otro escritor de
+  `MSP_VISITAS`, con una sensibilidad de ~91 % por fila (Q6c) y una ventana
+  de muestreo de ~5 min (Q6f)". **No** "nadie más escribe": eso no lo puede
+  probar ninguna de estas consultas (ver falsos negativos abajo).
+- **Por qué Q6a no basta:** Q6a busca ids que no sean versión 3 ni 4. Las
+  filas que escribió Node también son UUID v4 (medido en dev por el
+  verificador; consulta suelta de este autor, 2026-10-17: `MSP_VISITAS` dev
+  tiene 226,759 filas, versión `4` = 226,753 y `3` = 6). Un Node escribiendo
+  hoy pasaría Q6a en limpio. Q6a se queda como control barato, no como
+  prueba.
+- **Huella del API por cada POST (LEÍDO 2026-10-17):** no hay. El grupo de
+  visitas monta solo captura y authn, sin el middleware de idempotencia
+  (`cmd/api/server.go:364-378`), así que `MSP_IDEMPOTENCY_KEYS` no registra
+  visitas; el módulo no tiene outbox (`grep` de `outbox|Enqueue|idempotency`
+  en `internal/visitas` sin código que escriba). La única escritura es el
+  `INSERT INTO MSP_VISITAS` (`visitasfb/repo.go:56-63`, y
+  `MSP_VISITAS_IMAGENES` con fotos). El discriminador tiene que salir de la
+  fila misma o del motor.
+- **Discriminador 1, la forma de la fila (Q6c):** el API Go no puede escribir
+  `COBRADOR`/`TIPO_VISITA`/`NOTA` con espacios al inicio o al final, ni `NOTA`
+  vacía (la escribe `NULL`), ni `CLIENTE_ID <= 0`
+  (`domain/safe_string.go:64-90`, `domain/visita.go:98-130`,
+  `visitasfb/repo.go:255-260`; igual en `f7765c7`, el binario de agosto, y
+  desde que nació el módulo el 2026-07-29). Se compara con `CHAR_LENGTH`
+  porque Firebird ignora los espacios finales en `<>`.
+  - **Sensibilidad MEDIDA en dev, solo lectura**, 2026-10-17 17:49 UTC,
+    filas con `FECHA` anterior al cutover (2024-09-12 … 2026-02-19, era de
+    Node): **206,501 de 226,746 (91.1 %)** tienen una forma que Go no
+    produce; solo 2026: 27,120 de 29,929 (90.6 %). Lo que más pesa es
+    `NOTA = ''` (172,030) y `NOTA` con espacios (34,380); `COBRADOR` con
+    espacios 4,970; `TIPO_VISITA` con espacios 0. Que esas filas sean de Node
+    es INFERIDO (son anteriores al primer despliegue de Go). Desde el cutover,
+    en dev: 13 filas, **0** con forma imposible para Go.
+  - Node nunca escribió `NOTA` nula: 0 de 226,746 filas de la era Node en
+    dev (medido por el verificador de la compuerta, 2026-10-17). Go escribe
+    `NULL` cuando no hay nota; es la diferencia que más pesa.
+  - Lectura: un Node que escriba unas pocas visitas tiene ~90 % de
+    probabilidad por fila de salir aquí.
+- **Discriminador 2, el motor (Q6b, Q6e, Q6f):** Q6b agrupa conexiones por
+  `MON$REMOTE_PROCESS`, `MON$REMOTE_ADDRESS` y `MON$REMOTE_PID`; Q6e lista,
+  por proceso, las sentencias de otras conexiones cuyo texto contiene
+  `MSP_VISITAS`. `visitas-p1-prod.bat` corre las dos **en cada una de las 30
+  muestras** (`visitas-p1-prod-muestreo.sql`, una cada ~10 s).
+  - **Hay que correrlo como SYSDBA o con `MONITOR_ANY_ATTACHMENT`.** Sin eso
+    MON$ solo ve las conexiones propias y todo sale limpio por ceguera. Cada
+    muestra imprime `CURRENT_USER`.
+  - **Control positivo dentro de producción:** cada muestra cuenta
+    `CONEXIONES_DEL_API` (conexiones con `MON$REMOTE_PROCESS CONTAINING
+    'msp-api'`). El driver manda como proceso la ruta del ejecutable
+    (`firebirdsql@v0.9.19/wireprotocol.go:965-985`) y el API vive en
+    `C:\msp-api\`. **Una muestra sin el API (`CONEXIONES_DEL_API = 0`) es
+    inválida**: o no se ven conexiones ajenas, o el API no estaba
+    conectado. En dev, 2026-10-17 17:59 UTC, la muestra dio 0, como debe
+    con el API dev apagado; que el marcador cuente 1 con el API arriba no se
+    midió (requiere levantar el API dev).
+  - **Control positivo MEDIDO en dev, solo lectura**, 2026-10-17 17:50 UTC:
+    sin carga, Q6f sin filas; con otra conexión TCP corriendo un `SELECT` de
+    solo lectura sobre `MSP_VISITAS`, Q6f devolvió
+    `MON$REMOTE_PROCESS /usr/local/firebird/bin/isql`,
+    `MON$REMOTE_ADDRESS 127.0.0.1/44276`, `MON$STATE 1`, `N 1`; al terminar,
+    sin filas de nuevo. El muestreo sí ve a otro proceso tocando la tabla.
+  - Solo ve lo que ocurre durante las ~5 min de muestreo, más las
+    sentencias preparadas que un pool mantenga abiertas.
+- **Falsos negativos conocidos** (enumerados por el verificador; ninguno
+  medido):
+  1. El 8.9 % de las filas de Node tiene forma limpia: Q6c no las ve.
+  2. La mezcla de teléfonos (versiones, notas vacías o no) que mandaría un
+     Node hoy no se midió; el 91 % es de la era Node, no de la flota actual.
+  3. Q6c filtra por `FECHA` de negocio (la del teléfono), no por el momento
+     de escritura: una fila escrita hoy con una fecha anterior al cutover no
+     entra.
+  4. Un escritor que normalice como Go (recorte, `NOTA` nula) es invisible
+     a Q6c.
+  5. La fecha de Q6d (2026-09-22) es REPORTADA, no verificada.
+  6. Q6f solo ve ~5 min.
+  7. Una conexión que escribe y cierra entre muestras no deja sentencia
+     ociosa que ver.
+  8. `MON$REMOTE_PROCESS` puede llegar nulo (en dev las conexiones internas
+     del motor lo dan nulo); en ese caso hay que mirar `MON$REMOTE_ADDRESS`
+     y `MON$REMOTE_PID`, por eso Q6b los trae.
+- **Discriminador auxiliar (Q6d):** `TIPO_VISITA` fuera del catálogo cerrado
+  desde el 2026-09-25. El catálogo cerrado entró con `677618a` y está en
+  `92acc4a`, desplegado el 2026-09-22 según la bitácora del dueño (fecha
+  **REPORTADA**, no verificada en el servidor). Va agrupado por valor para
+  descartar falsos positivos por acentos o charset.
+- **Corrida en dev de `visitas-p1-dev.sql` (solo lectura, sin `SQLSTATE`),**
+  2026-10-17 17:50 UTC: Q6a `N 0`; Q6b `<null>`/`<null>` `N 3` (conexiones
+  internas del motor); Q6c `NO_GO 0`; Q6d y Q6e sin filas.
+- **Control positivo de Q6c, MEDIDO en dev:** 2026-10-17, lo corrió el
+  coordinador de la Tarea 2 con autorización del dueño, después del respaldo
+  `antes-visitas-p1-controles-abc` (2.7 GB, terminado sin error).
+  `scripts/medicion/visitas-p1-dev-control-c.sql` (versión 1: fila "como
+  Node" con `NOTA = ''` y `COBRADOR` con espacio final, insert directo sin el
+  API, en una transacción que se revierte): **`NO_GO 1` dentro de la
+  transacción** (la línea base era 0) y **`CONTROL 0` tras el `ROLLBACK`**.
+  Q6c sí ve una fila escrita fuera del API.
+- **Controles B y C versión 2, MEDIDOS en dev:** 2026-10-17, los corrió el
+  coordinador de la Tarea 2 con autorización del dueño, sobre el mismo
+  respaldo `antes-visitas-p1-controles-abc` (sin escrituras entre medio):
+  - **B v2 (Q6a, id versión 1):** dentro de la transacción
+    `CONTROL_DENTRO_OK 1` y **`N 1`** (`DESDE`/`HASTA` 2026-10-17 12:00:00,
+    la fila de control); tras el `ROLLBACK`, `CONTROL 0` y `N 0`. Sin
+    `EL_CONTROL_NO_ENTRO`. Q6a sí ve un id que no es v3 ni v4.
+  - **C v2 (Q6c, fila "como Node"):** dentro `CONTROL_DENTRO_OK 1` y
+    **`NO_GO 1`**; después `CONTROL 0`. Repite el resultado de C v1 con la
+    fila completa.
+- **Control positivo de Q6a, versión 1: INVÁLIDO (se queda como registro).** La misma
+  corrida de `visitas-p1-dev-control-b.sql` (versión 1) falló en el INSERT con
+  `SQLSTATE 23000 validation error for column "MSP_VISITAS"."LAT", value
+  null`: `N` quedó en 0 dentro de la transacción y no probó nada; `CONTROL` 0,
+  no se escribió nada. Causa (LEÍDO 2026-10-17 en `RDB$RELATION_FIELDS` de
+  dev, solo lectura): en dev `MSP_VISITAS` es la tabla heredada, con
+  `COBRADOR_ID`, `FORMA_COBRO_ID`, `LAT`, `LNG` y `ZONA_CLIENTE_ID` **NOT
+  NULL**, no la de `000047_create_msp_visitas.up.sql:70-84` (que solo crea la
+  tabla si no existe). El esquema real de producción no se leyó.
+  - **Versión 2** de `control-b` y `control-c`: la fila de control copia
+    todas las columnas de la visita más reciente escrita por el API desde el
+    cutover y solo cambia `ID` y `FECHA` (y, en `c`, `COBRADOR` y `NOTA`).
+    Traen un chequeo visible: `CONTROL_DENTRO_OK` truena con
+    `conversion error from string "EL_CONTROL_NO_ENTRO"` si el INSERT no
+    entró. Verificado en solo lectura, 2026-10-17 18:15 UTC: la fila fuente
+    no tiene nulos en las columnas NOT NULL, y el chequeo truena con 0 filas
+    y da 1 con una fila existente.
+- **Producción:** pendiente (dueño). Un `NO_GO` > 0 desde el cutover, o un
+  proceso que no sea el API en Q6e/Q6f, es señal de alerta.
+- **Lo usa:** P1 (confía en que solo este API escribe) y P2.
+
+### E-VIS-012 · Desfase de reloj Go↔Firebird en el servidor de producción
+
+- **Nivel:** SUPUESTO · **Estado:** PENDIENTE
+- **Qué lo vuelve MEDIDO:** comparar en el servidor de producción la hora de Go
+  y `CURRENT_TIMESTAMP` de Firebird (solo lectura).
+- **Lo usa:** P2 (marca segura por tiempo, spec §5.4.4).
+
+### E-VIS-013 · La marca segura por tiempo entrega el commit tardío; sin ella no
+
+- **Nivel:** INFERIDO · **Estado:** VIGENTE
+- **Leído:** spec §5.4.4.
+- **Qué lo vuelve MEDIDO:** prueba de dos transacciones en dev.
+- **Lo usa:** P2.
+
+### E-VIS-014 · `DATE` ida y vuelta sin corrimiento
+
+- **Nivel:** INFERIDO · **Estado:** VIGENTE
+- **Leído:** spec §5.1.1.
+- **Qué lo vuelve MEDIDO:** prueba en dev con dos `TZ`.
+- **Lo usa:** P2 (decisión `DATE` vs `CHAR(10)`).
+
+### E-VIS-015 · `PLAN` del predicado de bajada y su costo por zona
+
+- **Nivel:** SUPUESTO · **Estado:** PENDIENTE
+- **Qué lo vuelve MEDIDO:** `SET PLANONLY` en dev y producción (spec §5.4.2).
+- **Lo usa:** P2.
+
+### E-VIS-016 · El orden de `ID` es igual en `CHARACTER SET NONE` (prod) y `ASCII` (dev)
+
+- **Nivel:** INFERIDO · **Estado:** VIGENTE (premisa corregida)
+- **Leído:** la migración crea `CHAR(36) CHARACTER SET ASCII`
+  (`000047_create_msp_visitas.up.sql:71`); producción `NONE` según spec §9.2
+  y `000063_create_msp_visitas_imagenes.up.sql:33-40`.
+- **Corrección (MEDIDO 2026-10-17, ver E-VIS-021):** en dev `MSP_VISITAS.ID`
+  **también es `NONE`**, no `ASCII`: dev tiene la tabla heredada. Comparar
+  el orden en dev no prueba la diferencia NONE/ASCII; haría falta una base
+  recién sembrada por la migración.
+- **Qué lo vuelve MEDIDO:** consulta de orden en ambos.
+- **Lo usa:** P2 (cursor par).
+
+### E-VIS-017 · Hueco de commit tardío en el sync de pagos (hallazgo lateral, DA-17)
+
+- **Nivel:** INFERIDO · **Estado:** VIGENTE
+- **Leído:** spec §5.4.4.
+- **Qué lo vuelve MEDIDO:** prueba de dos transacciones contra el sync de pagos
+  en dev. Solo se registra; no se arregla aquí.
+- **Cruce:** se registra también como E-COB-031 en cobranza.md cuando se mida; no se arregla en este trabajo
+- **Lo usa:** nadie en visitas; aviso para cobranza.
+
+
+### E-VIS-021 · El `MSP_VISITAS` real de dev no es el de la migración 000047: es la tabla heredada de Node
+
+- **Nivel:** MEDIDO (dev) · **Estado:** VIGENTE · producción PENDIENTE
+- **Por qué importa:** `000047_create_msp_visitas.up.sql:60-84` solo crea la
+  tabla **si no existe**. Donde ya existía (la creó Node) quedó la heredada,
+  y la migración no la toca. P2 hace `ALTER TABLE` sobre `MSP_VISITAS`: tiene
+  que partir del esquema real de cada base, no del texto de la migración.
+- **Medido:** 2026-10-17 18:17 UTC, dev (`mueblera-firebird`), Q-ESQ1…5 al
+  final de `scripts/medicion/visitas-p1-dev.sql` (solo lectura, sin
+  `SQLSTATE`). Diferencias contra 000047 / 000065:
+
+  | Columna u objeto | 000047 | Dev real |
+  |---|---|---|
+  | `ID` | `CHAR(36) CHARACTER SET ASCII` | `CHAR(36)` charset **NONE** |
+  | `COBRADOR` | `VARCHAR(150) UTF8 NOT NULL` | `VARCHAR(150)` **NONE** `NOT NULL` **`DEFAULT ''`** |
+  | `COBRADOR_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `FORMA_COBRO_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `LAT`, `LNG` | `DOUBLE PRECISION` nulables | **`NOT NULL`** |
+  | `NOTA` | `VARCHAR(10000) UTF8` | `VARCHAR(10000)` **NONE** |
+  | `TIPO_VISITA` | `VARCHAR(100) UTF8 NOT NULL` | `VARCHAR(100)` **NONE** `NOT NULL` |
+  | `ZONA_CLIENTE_ID` | `INTEGER` nulable | **`NOT NULL`** |
+  | `FECHA`, `CLIENTE_ID`, `IMPTE_DOCTO_CC_ID` | igual | igual |
+  | Índices | PK (+ `IDX_MSP_VISITAS_ZONA_FECHA` de 000065) | PK, `IDX_MSP_VISITAS_ZONA_FECHA` **y `IDX_MSP_VISITAS (FECHA, ZONA_CLIENTE_ID, ID, CLIENTE_ID)`** heredado |
+  | Triggers | ninguno | solo `CHECK_1130`, de sistema: el de la FK `FK_MSP_VISITAS_IMG_VISITA` (borrado en cascada desde `MSP_VISITAS_IMAGENES`) |
+  | Charset de la base | — | `NONE` |
+
+  `MSP_VISITAS_IMAGENES` en dev **sí coincide** con
+  `000063_create_msp_visitas_imagenes.up.sql:64-76`: columnas, charsets
+  ASCII/UTF8, NOT NULL, PK y FK `ON DELETE CASCADE` a `PK_MSP_VISITAS`.
+- **Control positivo:** la misma lectura sí ve diferencias cuando las hay
+  (las de arriba) e igualdades cuando no (`MSP_VISITAS_IMAGENES`); y el
+  `NOT NULL` de `LAT` es el que tumbó el control B v1 (E-VIS-011,
+  `SQLSTATE 23000`), que es la otra cara de la misma medición.
+- **Consecuencias para P2 (INFERIDO):** una columna nueva `NOT NULL` sin
+  default fallaría sobre filas existentes; las columnas de texto nuevas
+  serían `NONE` si no se declara el charset, porque la base es `NONE`
+  (`ENCODING_HANDLING.md` pide UTF8 explícito en `MSP_*`); y las
+  comparaciones de `ID` con tablas `ASCII` cruzan charsets (000063 ya lo
+  probó para la FK).
+- **Producción:** pendiente; Q-ESQ1…5 van al final de
+  `scripts/medicion/visitas-p1-prod.sql`. La comparación dev contra
+  producción es la que decide P2.
+- **Lo usa:** P2 (migraciones sobre `MSP_VISITAS`), E-VIS-016.
+
+
+### E-VIS-025 · ¿Las filas 401 sin usuario de pagos y ventas sirvieron para recuperar algo? (antes de quitar esa captura, Tarea 6b)
+
+- **Nivel:** LEÍDO (consulta lista; cruce con control en dev) · **Estado:** PENDIENTE de producción
+- **Pregunta:** antes de dejar de capturar los 401, cuántas filas 401 sin
+  usuario de `/v2/cobranza/pagos` y `/v2/ventas` hay, por `STATUS` y mes, y
+  en cuál de tres grupos cae cada una: (a) el pago o la venta llegó después
+  por otro camino; (b) la oficina la trabajó desde la bandeja; (c) nunca
+  llegó.
+- **Leído 2026-10-17, lo que decide cómo leer la salida:**
+  - **Un 401 sin usuario no se puede reprocesar desde la bandeja.** Los tres
+    caminos de replay rechazan `intent_has_no_usuario`
+    (`internal/platform/failedintent/http/handlers.go:469-475`, `:542-548`;
+    `replay_with_multipart_handler.go:173-178`; el porqué en
+    `failedintent.go:721-730`). Por eso `retried_ok` debe dar 0 en esas filas,
+    y una (b) solo puede ser que una persona la cerró a mano (`RESOLVED_BY`
+    no nulo; `UpdateStatus`, `failedintent.go:305-320`).
+  - **El cierre automático no deja autor.** Un 2xx posterior con la misma
+    llave cierra el intento como `resolved_manual` con `RESOLVED_BY` nulo
+    (`failedintent/firebird/store.go:708-741`, llamado desde
+    `cerrarPorExito`, `failedintent.go:1142-1160`); para ventas, además, el
+    janitor con `ResolutionChecker` (`cmd/api/failedintent_wiring.go:350-352`).
+    Pagos no tiene `ResolutionChecker`.
+  - **La huella del UUID:** pagos guarda el UUID del teléfono como
+    `MSP_PAGOS_RECIBIDOS.ID` (`Idempotency-Key` = `datos.id`,
+    `cobranzahttp/handlers_pago_recibido.go:70`;
+    `ventfb/pagos_recibidos_repo.go:93-110`); ventas como `MSP_VENTAS.ID`
+    (`ventas/infra/failedintents/resolution_checker.go:36-40`).
+  - **El janitor borra.** Los intentos cerrados se borran 7 días después de
+    `RECEIVED_AT` y todos a los 90 días (`failedintent/janitor.go:14-31`,
+    `:408-416`, `PurgeOlderThan` por `RECEIVED_AT`). La medición ve solo lo
+    que sobrevive: una muestra reciente. **Un (b) histórico pudo existir y ya
+    no estar.**
+  - Estados reales: `new`, `retried_ok`, `retried_fail`, `ignored`,
+    `resolved_manual` (`failedintent.go:101-110`). Columnas de la resolución:
+    `RESOLVED_AT`, `RESOLVED_BY`, `NOTES` (no hay `RESOLUTION_NOTE`). La
+    consulta no imprime `NOTES` (pueden traer datos personales); solo cuenta
+    cuántas la tienen.
+- **Consulta:** `scripts/medicion/visitas-p1-prod-401.sql`, llamada desde
+  `visitas-p1-prod.bat` con su propio `.out`. Por ruta: Q401-*-1 (por
+  `STATUS` y mes, con llave, cerradas por persona, con nota, con blob),
+  Q401-*-2 (grupos `a_llego_por_otro_camino`, `b_bandeja_y_existe`,
+  `b_bandeja_sin_fila_con_ese_id`, `c_nunca_llego`, `z_sin_llave`), Q401-*-3
+  (FIRST 20 de (b) y (c), solo ids, fecha y estado) y Q401-*-ctl.
+- **Corrida en dev, solo lectura,** 2026-10-17 18:36 UTC, sin `SQLSTATE`,
+  `ATORADAS 0`: **dev no tiene ninguna fila 401** (ni 403) en
+  `MSP_FAILED_INTENTS`: Q401-*-1/2/3 vacías. No hay fila real para el control
+  positivo de ningún grupo de 401; no se escribió nada para fabricarla.
+- **Control del cruce (Q401-*-ctl, misma clasificación sobre todas las filas
+  de la ruta):** pagos en dev, 422: `a_llego_por_otro_camino 1`,
+  `c_nunca_llego 2`, `z_sin_llave 1`. El cruce con `MSP_PAGOS_RECIBIDOS.ID`
+  distingue. Ventas en dev: solo `c_nunca_llego 1` (422): con una fila no se
+  prueba que el cruce de ventas distinga; el `ResolutionChecker` de ventas lo
+  midió antes con 4 de 12 (`resolution_checker.go:36-40`, LEÍDO).
+- **Corrida en dev de la medición de la Tarea 6b** (`visitas-p1-t06b-prod.sql`,
+  E-VIS-024, copiada a esta rama): 0 filas 401/403 sin usuario; 0 truncadas
+  (`BODY_TRUNCATED`: `N` 6, ninguna `S`); por código: 409 → 1, 422 → 5. **El
+  original de la Tarea 6b tenía un error:** compara `BODY_TRUNCATED = 1` y la
+  columna es `CHAR(1)` `'S'`/`'N'`
+  (`000031_create_msp_failed_intents.up.sql:55,71`); en dev esa sentencia
+  abortó con `SQLSTATE 22018 conversion error from string "N"`. La copia de
+  esta rama usa `= 'S'`; el original de la rama 6b sigue con el error.
+- **Producción:** pendiente (dueño). Lo que importa es `b_*`: si hay filas
+  ahí, esas capturas sirvieron para que la oficina actuara.
+- **Lo usa:** Tarea 6b (quitar la captura de los 401).
+
+
+### E-VIS-026 · ¿Hay en producción pagos, ventas o visitas con `X-Intent-Captured` y un cuerpo que no se puede reconstruir?
+
+- **Nivel:** LEÍDO (consulta y clasificador listos; clasificador con controles en dev) · **Estado:** PENDIENTE de producción · **URGENTE**
+- **Por qué (MEDIDO en proceso por otros, no por este autor):** la bandeja
+  emite `X-Intent-Captured` sobre filas con el cuerpo incompleto: multipart
+  cortado por el límite raíz (blob corto con `BODY_TRUNCATED = 'N'`), handler
+  que rechaza sin leer (blob de 0 B), `Blob.Save` que falla, `Content-Length`
+  mentido o `ReadTimeout`. Con esa cabecera el teléfono suelta: pagos
+  `markDone`, ventas `PERMANENT`. Si pasó en producción, hay pagos que solo
+  existen en una fila que no se puede reconstruir.
+- **Leído 2026-10-17, lo que decide cómo se mide:**
+  - `BODY_BLOB_PATH` guarda la **ruta absoluta** del archivo
+    (`failedintent/blobfs/store.go:94`, `<FAILEDINTENT_BLOB_DIR o
+    STORAGE_DIR\failed-intents>\<intento>.bin`, `config.go:194-201`).
+  - **La tabla no guarda `Content-Length` ni cabeceras** (columnas en
+    `000031_create_msp_failed_intents.up.sql`): no hay tamaño esperado contra
+    qué comparar. El clasificador usa el tamaño real y, en multipart, si el
+    archivo termina con el cierre `--<boundary>--` (el boundary sale de
+    `BODY_CONTENT_TYPE`).
+  - Si `Blob.Save` falla, la fila queda sin blob y con `BODY_TRUNCATED = 'S'`
+    (`failedintent.go:1057-1058`).
+  - El resumen de la fila (`RESUMEN`, JSON `titulo/monto/referencia/cliente_id`,
+    `firebird/resumen_codec.go:28-34`) se extrae al capturar, del cuerpo o del
+    `datos` del multipart (`resumen.go:201-251`): con blob de 0 B no hay
+    resumen.
+  - Huella de "llegó por otro camino": pagos `MSP_PAGOS_RECIBIDOS.ID` y, si el
+    pago existe, su `DOCTO_CC_ID` en `DOCTOS_CC` (lo escribe
+    `cobranza/infra/microsip/pago_writer.go:118-122`; enlace en
+    `ventfb/pagos_recibidos_repo.go:119`); ventas `MSP_VENTAS.ID` (solo la ruta
+    exacta `/v2/ventas`); visitas `MSP_VISITAS.ID`.
+  - Para un pago que no aparece con su UUID se buscan **capturas del mismo
+    importe** (pudo recapturarse con otro UUID o en Microsip directo): en
+    `MSP_PAGOS_RECIBIDOS` por cargo o por cliente, y en `IMPORTES_DOCTOS_CC`
+    (`TIPO_IMPTE = 'R'`, no cancelado) por cargo o por cliente del
+    `DOCTOS_CC`, de 7 días antes a 30 después. Es indicio, no prueba.
+  - El janitor borra intentos cerrados a los 7 días y todos a los 90
+    (`janitor.go:14-31`, `:408-416`): lo anterior ya no se ve. La línea va fija
+    en la salida.
+- **Cómo se corre (producción):** `visitas-p1-prod.bat` ejecuta
+  `visitas-p1-prod-blobs.sql` (lista las filas a `…-blobs-filas.out`), luego
+  `visitas-p1-prod-blobs.ps1` (Windows PowerShell 5.1: clasifica con
+  `Get-Item` y lectura del archivo, lee `datos` del blob o los fragmentos del
+  cuerpo en línea, y escribe los conteos), y por último las consultas de
+  apoyo que genera el `.ps1` (nombre del cliente, folio del cargo, capturas del
+  mismo importe), solo con enteros y decimales validados.
+  - `visitas-p1-prod-blobs.out`: **conteos sin datos personales** por base ×
+    clase × en negocio × en Microsip × estado. Es lo único que va a
+    evidencia.
+  - `visitas-p1-prod-pagos-perdidos.out`: **lista con datos personales** de
+    pagos y ventas con cuerpo incompleto (`SIN_CIERRE`, `CERO_BYTES`,
+    `SIN_ARCHIVO`, `SIN_BLOB_TRUNCADA`, `JSON_TRUNCADO`) que no llegaron con
+    su UUID: fecha de captura, intento, llave, estado, clase, bytes, fecha del
+    teléfono, cliente, cargo, cobrador e importe ("no legible" si no se
+    puede), más las consultas de apoyo. Por instrucción del dueño, para
+    recuperar pagos con la nota física. **No se versiona ni se pega aquí.**
+- **Versión dev (MEDIDA 2026-10-17, solo lectura):**
+  `visitas-p1-prod-blobs.sql` corre limpio en dev (sin `SQLSTATE`; un primer
+  intento falló porque `BLOB` es palabra reservada como alias, corregido a
+  `BLOB_RUTA`). No hay PowerShell en la Mac: `visitas-p1-dev-blobs.py` es la
+  misma lógica en Python, línea por línea.
+  - **Filas reales de dev:** 4. `pagos | SIN_ARCHIVO | N` 2, `pagos |
+    SIN_ARCHIVO | S (en Microsip S)` 1, `ventas | COMPLETO | N` 1. Los
+    `SIN_ARCHIVO` de dev son residuo del entorno (los blobs se escribieron en
+    otro checkout y ya no están), no el defecto; sirven de control real de esa
+    clase y del cruce `EN_NEGOCIO`/`EN_MICROSIP` (uno sí llegó, dos no).
+  - **Controles del clasificador** (filas sintéticas en el scratchpad,
+    apuntando a archivos de prueba; nada en la base): un multipart completo
+    → `COMPLETO`; el mismo cortado a la mitad → `SIN_CIERRE` y aun así lee
+    `datos` (cliente, cargo, cobrador con coma, importe 150.00); archivo de 0 B
+    → `CERO_BYTES`; ruta inexistente → `SIN_ARCHIVO`; sin blob, JSON en línea
+    truncado con comillas escapadas → `JSON_TRUNCADO` con los cinco campos
+    leídos; sin blob multipart con `BODY_TRUNCATED = 'S'` → `SIN_BLOB_TRUNCADA`.
+    Las seis clases salen; `ERRORES_AL_LEER 0`.
+  - **Control de las consultas de apoyo** en dev: con el cargo, cliente e
+    importe de un pago real aplicado (150.00), las cuatro búsquedas del mismo
+    importe dan 1 y el folio del cargo sale; con el importe cambiado a 151.37
+    dan 0.
+- **Sin verificar:** el `.ps1` **nunca corrió en Windows PowerShell**; su
+  lógica es la del `.py` probado, pero un error de sintaxis o de 5.1 aparece
+  en `visitas-p1-prod-blobs-ps.log` y deja sin conteos. Si `datos` no es la
+  primera parte del multipart y el corte cae antes, el importe sale "no
+  legible". Las capturas "del mismo importe" pueden ser otro pago legítimo
+  del mismo cliente.
+- **Lo usa:** Tarea 6b y la decisión de recuperar pagos; P1 (qué hace el
+  teléfono con `X-Intent-Captured`).
+
+---
+
+### E-VIS-022 · `imagen_ids` de `GET /v2/visitas/{id}` exige fila Y archivo en disco al momento del GET
+
+- **Nivel:** MEDIDO (dev, prueba) · **Estado:** VIGENTE
+- **Qué:** `ObtenerVisitaConImagenIDs` (`internal/visitas/app/obtener_visita.go`)
+  lista una foto sólo si su fila está en `MSP_VISITAS_IMAGENES` **y** su
+  archivo está en disco (`StorageProvider.Exists`). Una fila sin archivo no se
+  lista y deja un `warn` `visitas.imagen_sin_archivo` con `visita_id` e
+  `imagen_id`, sin datos personales. Un fallo de disco distinto de "no existe",
+  una clave insegura (`domain.IsSafeStorageKey`, validada antes del disco) o
+  un error al leer las filas dan 5xx, nunca una lista corta. `IsSafeStorageKey`
+  aplica las mismas reglas que `NewImagenStorage`: rechaza la clave vacía (o
+  sólo espacios), la de más de 500 caracteres y los patrones estructurales
+  (`TestIsSafeStorageKey_E_VIS_022`).
+- **Medido:** 2026-10-17, Firebird dev (`mueblera-firebird`) con
+  `fbtestutil.WithTestTransaction` y el `FilesystemProvider` real sobre
+  `t.TempDir()`:
+  `TestE2E_ObtenerVisita_FullChain_E_VIS_022_FotoSinArchivoNoSeLista`
+  (`internal/visitas/infra/visitashttp/obtener_visita_e2e_test.go`). Hace un POST
+  multipart con 2 fotos, borra a mano el archivo de una, comprueba que la tabla
+  sigue con 2 filas y hace el GET: `imagen_ids` = sólo la foto que tiene archivo.
+- **Control positivo:** en la misma prueba, **antes** de borrar, el GET lista las
+  dos. Rojo al revertir, comprobado 2026-10-17:
+  - listar aunque `Exists` diga falso pone rojas la prueba E2E, la HTTP y la de
+    servicio;
+  - tratar un error de disco como "falta" pone rojas `…ErrorDeDisco…`
+    (servicio y HTTP);
+  - quitar la validación de la clave pone roja `…ClaveInsegura…`;
+  - quitar el `warn` pone roja `…FilaSinArchivoNoSeListaYSeRegistra`;
+  - en el adaptador, convertir "no existe" en error pone roja
+    `…ExistsSinArchivoEsFalseSinError`, y convertir todo error en falso pone
+    rojas `…SinPermiso…`, `…MetaMalformado…` y `…ClaveInsegura…`
+    (`cmd/api/visitas_wiring_test.go`).
+- **Cómo se verifica el disco (LEÍDO):** `internal/ventas/**` está vedado por la
+  guardia (`scripts/guardia-aislamiento.lista`) y el `FilesystemProvider` de
+  ventas no tiene `Exists`. Por eso `Exists` se construye sobre `Get`, en
+  `visitasstorage.ExistsViaGet` (`internal/visitas/infra/visitasstorage`). Esa
+  función es la única implementación y la llaman los dos adaptadores: el de
+  producción (`cmd/api/visitas_wiring.go`) y el de la prueba E2E, así que no
+  pueden divergir. La función cierra el cuerpo de
+  inmediato, `storage_object_not_found` → falso, cualquier otro error → error.
+  Tiene dos costos: **dos aperturas por foto** (blob y `.meta`) en lugar de un
+  stat, y un **`.meta` malformado o ilegible da 5xx** aunque el archivo esté.
+  Es más estricto, nunca un falso positivo. Los dos están MEDIDOS en las pruebas
+  del adaptador de producción contra el `FilesystemProvider` real
+  (`cmd/api/visitas_wiring_test.go`), y la traducción de errores también en
+  `TestExistsViaGet_E_VIS_022`.
+- **Límite:** prueba fila y archivo **en el momento del GET**, no después.
+  Mientras la clave del blob sea determinista, el archivo puede borrarse
+  después del GET (E-VIS-004/H11, y la variante de
+  `internal/ventas/infra/storage/filesystem.go:121-126`). Eso lo cierra la
+  Tarea 4. Ningún teléfono debe soltar visitas con este campo hasta que la
+  Tarea 4 esté en el mismo binario de servidor y E-VIS-008 esté medido en
+  producción.
+- **Consecuencia abierta: reenviar no repara, y la foto se PIERDE.** MEDIDO por
+  el revisor independiente el 2026-10-17, en una copia de la rama, contra
+  Firebird dev. Hizo un POST con 2 fotos, borró a mano el archivo de una y
+  repitió el mismo POST: contestó **201 con el mismo id** (replay), el archivo
+  siguió sin existir y el GET devolvió 1 id. La causa (LEÍDO) es `planImagenes`
+  (`internal/visitas/app/registrar_visita_con_imagenes.go:139`): compara por
+  `imagen_id`, ve la foto ya adjunta y no reescribe el blob. Con spec §4.2-2,
+  el teléfono v3 suelta la visita con un 2xx que trae el mismo id, así que **la
+  foto se pierde**. Este GET sólo evita que se suelte por existencia; el replay
+  del POST la suelta igual. *(Corrige la versión anterior de esta viñeta, que
+  decía, como INFERIDO, que la visita "queda atascada del lado seguro". Era
+  falso.)* El arreglo va con la Tarea 4, en `registrar_visita_con_imagenes.go`.
+- **Telemetría:** no hay contador de métricas en el API (`git grep` de
+  `Int64Counter|otel/metric|Meter(`: 0 resultados; control positivo: la
+  búsqueda sí encuentra `go.opentelemetry.io/otel` en `go.mod` y en
+  `internal/platform/firebird/firebird.go`). Sólo queda el `warn`.
+- **Lo usa:** Tarea 9 (existencia completa en el teléfono), E-VIS-004, E-VIS-008.
+
+---
+
+### E-VIS-020 · Por encima del tope, `POST /v2/visitas` responde 413 con la visita entera en la bandeja (Tarea 6b)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Decisión del dueño (2026-10-17):** una visita por encima del tope recibe
+  **413 con resguardo** (fila en `MSP_FAILED_INTENTS` + `X-Intent-Captured`),
+  para que el teléfono la suelte con prueba. Reemplaza a la Tarea 6.
+- **Lo que había antes (MEDIDO, cadena sin tope):** el 500 de multipart sobre
+  10 MiB deja una fila **más corta que lo enviado que no dice estar
+  truncada**, con cabecera: `enviado=10487572 B blob=10485760 B
+  BodyTruncated=false` y `X-Intent-Captured` lleno
+  (`TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit`). Mecanismo
+  (LEÍDO): la captura copia al blob solo lo que el handler lee (`teeReadCloser`,
+  `failedintent.go:748-811`) y al cerrar la tubería con `Close` el blob se
+  guarda como completo (`:1023-1035`, `buildMultipartIntent` solo marca
+  truncado si `Blob.Save` falla, `:1041-1090`); `confirmationFor` emite la
+  cabecera con solo haber guardado, sin mirar `BodyTruncated` (`:732-740`).
+  **Consecuencia:** un tope de ruta que corte la lectura (p. ej. el
+  `MaxBodyBytes` de Huma de la Tarea 6) produciría un 413 con fila corta y
+  cabecera — el teléfono la soltaría y la oficina no podría reconstruirla.
+- **Diseño (sin tocar vedados):**
+  1. `limiteDeCuerpoRaiz` (`cmd/api/visitas_tope.go`): todas las rutas
+     conservan `HTTP_MAX_BODY_SIZE_MB`; solo `POST /v2/visitas` con
+     `Authorization: Bearer <token>` sube al techo exacto (antes techo + 1;
+     el requisito del token es la decisión B, ver E-VIS-024). El techo es **20 MiB** (`techoVisitasMultipart`, decisión del
+     dueño 2026-10-17, para acotar lo que una petición escribe a disco), o el
+     tope de blob de la bandeja si es menor. Antes de esa decisión era el tope
+     de blob, 50 MiB.
+  2. `visitashttp.RejectUncapturableBody`, **antes** de la captura: con
+     `Content-Length` mayor que lo que la bandeja guarda entero (JSON:
+     `BodyCapBytes` de la captura de visitas = 256 KiB; multipart: el techo de
+     20 MiB) responde 413 `visita_body_too_large_to_capture`, **sin fila y sin
+     cabecera**: el teléfono la conserva.
+  3. `visitashttp.WithMaxBodyBytes(HTTP_MAX_BODY_SIZE_MB)`, **dentro** de la
+     captura: por encima, **lee el cuerpo hasta el final** y responde 413
+     `visita_body_too_large`. Leerlo es lo que hace que el blob sea la
+     petición entera.
+  Los topes salen de la config de captura de visitas
+  (`topesDeVisitas`), así que no pueden divergir de ella.
+- **Medido:** 2026-10-17 18:20 UTC, Mac del desarrollador, en proceso sin base
+  (`cmd/api/visitas_cadena_test.go`, cadena con el orden de `server.go`, Blob
+  real `blobfs` en directorio temporal), tras `go clean -testcache`:
+  `go test ./cmd/api/ -run TestEVIS0 -count=1 -v` → PASS (4 pruebas nuevas
+  E-VIS-020 con 12 subcasos, más las 4 de E-VIS-001/003).
+  - Multipart `10485761 B` (tope + 1) y `20971520 B` (exactamente el techo): **413**
+    `visita_body_too_large`, 1 fila, `X-Intent-Captured` = id de la fila,
+    `HTTP_STATUS=413`, `ERROR_CODE=visita_body_too_large`,
+    `BodyTruncated=false`, **blob byte por byte igual a lo enviado**; al
+    abrirlo salen el JSON de la visita (`JSONEq`), la foto y su `id_0`
+    enteros. Igual sin `Content-Length`.
+  - Multipart exactamente `12582912 B` con techo de bandeja 12 MiB: 413 con
+    resguardo entero. Un byte más: 413 `visita_body_too_large_to_capture`, 0
+    llamadas a `Store.Save`, sin cabecera. Igual con el techo por omisión
+    (`20 MiB + 1`, 2026-10-17 tras la decisión del dueño;
+    `TestEVIS020_TechoDeVisitasEsVeinteMiB` fija 20 MiB y que una bandeja más
+    chica manda; rojo comprobado quitando el `min`: fallan esa prueba y el
+    subcaso 20 MiB + 1).
+  - JSON `262145 B` (256 KiB + 1): 413 `visita_body_too_large_to_capture`, sin
+    fila, sin cabecera (antes: 422 con fila truncada y cabecera).
+  - `TestEVIS020_LimiteRaizSoloSeAbreParaCrearVisita`: el límite raíz solo se
+    abre para `POST /v2/visitas`; `POST /v2/ventas`, `PUT /v2/visitas` y
+    `POST /v2/visitas/by-ids` conservan el global.
+- **Control positivo:** exactamente 10 MiB multipart → 201 sin fila (con y sin
+  `Content-Length`); exactamente 256 KiB JSON → 201 sin fila; la cadena sin
+  tope (`sinTope`) reproduce los 500/422 de E-VIS-003.
+- **Rojo al revertir (comprobado 2026-10-17):** (a) quitar el drenado →
+  falla "el blob mide lo enviado" en tope+1, 20 MiB y techo exacto; (b) quitar
+  `RejectUncapturableBody` → fallan JSON 256 KiB+1 y los dos multipart sobre
+  el techo; (c) dejar el límite raíz global para visitas → fallan 5 subcasos
+  más la prueba del límite raíz; (d) `WithMaxBodyBytes(0)` → fallan tope+1,
+  20 MiB, sin `Content-Length` y techo exacto.
+- **Replay con `ContentLength` 0 (hallado por la revisión independiente de
+  `8d53d97`, NO APTO):** el replay en proceso de la bandeja arma la petición
+  con `http.NewRequestWithContext` y un `io.Reader` cualquiera
+  (`failedintent/http/handlers.go:584`), así que sale con `ContentLength=0` y
+  cuerpo; `limitBody` lo tomaba como largo conocido y se saltaba el tope.
+  MEDIDO 2026-10-17 por el autor, en proceso:
+  `replay ContentLength=0 cuerpo=20971520 B -> HTTP 201` antes del arreglo;
+  después `-> HTTP 413` con resguardo entero
+  (`TestEVIS020_ReplayConContentLengthCeroNoSeSaltaElTope`; controles: el tope
+  exacto y un JSON chico por replay dan 201). Arreglo: `ContentLength <= 0`
+  con cuerpo se trata como desconocido.
+- **El teléfono** (LEÍDO 2026-10-17, `msp-app-kt` `feat/diagnostico-envio`
+  `eaa87e5c`, `core/upload/.../UploadDecision.kt` `classifyUpload`, igual en
+  `feat/visitas-envio-blindado` `511d0e67`): 413 **con** `X-Intent-Captured` →
+  `RELEASE` (fila "4xx o 5xx con cabecera"), que `salidaTrasError` (Tarea 9)
+  convierte en `RESGUARDADA`; 413 **sin** cabecera → `RETRY`. El 413 no está
+  en `ALWAYS_RETRY` (401/408/409/425/429). El clasificador de hoy
+  (`VisitUploadClassifier`, E-VIS-001) marca cualquier 413 en el intento 1,
+  con o sin cabecera. El teléfono manda `Content-Length` siempre: JSON por
+  `toRequestBody`, fotos por `File.asRequestBody` (largo conocido,
+  `ComprobantesDeLaVisita.kt:91-94`), y `MultipartBody` lo suma (LEÍDO; no
+  medido en cable).
+- **Residuo que este cambio NO cierra (MEDIDO, fijado por
+  `TestEVIS020_ResiduoSinContentLength…`):** sin `Content-Length` el rechazo
+  previo no ve el tamaño. JSON > 256 KiB: 422 con fila truncada **y
+  cabecera**; multipart sobre el techo: 413 con fila `BodyTruncated=true`,
+  sin blob **y con cabecera**. Cerrarlo pide que la captura (vedada) no emita
+  `X-Intent-Captured` cuando `BodyTruncated` — decisión del dueño, PR aparte.
+- **Sin verificar:** el cableado de `server.go` mismo (ninguna prueba arma
+  `provideRootHandler`; la cadena replica su orden, LEÍDO
+  `server.go:191-218`, `:366-388`). La exposición antes de autenticar (hasta
+  20 MiB por petición a `POST /v2/visitas`, contra 10 MiB antes) está medida
+  en E-VIS-024;
+  el peso real de las visitas en producción (E-VIS-008).
+- **Lo usa:** P1 Tarea 11 (el 413 con cabecera es `RESGUARDADA`; sin cabecera,
+  `REINTENTA`).
+
+### E-VIS-024 · La bandeja guarda en disco peticiones sin autenticación, y confirma filas con el cuerpo cortado
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE. Lo de abajo hasta "Prototipo" es
+  el estado ANTES del arreglo. Las partes (a) y (b) están **aplicadas**
+  (2026-10-17, ver "Arreglo (a)+(b) aplicado"); la (c), quitar el 401, espera
+  la medición de producción de los 401 de pagos.
+- **Regla del dueño (2026-10-17):** ninguna petición sin autenticación válida
+  se guarda en disco, ni blob ni fila, de ningún tamaño y en ninguna ruta.
+- **Medido 1 · un 401 deja fila y, en multipart, el cuerpo entero en disco:**
+  2026-10-17 18:28 UTC, Mac del desarrollador, en proceso sin base,
+  `go test ./cmd/api/ -run TestEVIS024 -count=1 -v` tras `go clean -testcache`
+  → PASS. Cadena por módulo con lo real de `cmd/api`: `limiteDeCuerpoRaiz`,
+  `provideFailedIntentCapturas`, `captureAroundAuth`, `authn` (sin
+  `Authorization` → 401), `skipAuthForPublicDocs` en ventas, el rechazo previo
+  de visitas, y `blobfs` en un directorio temporal recorrido para contar
+  archivos y bytes. El `Store` es falso (memoria). Ventas no lleva el
+  middleware de idempotencia: va después de `InsideAuth` y un 401 no llega a él
+  (`server.go:261-266`).
+
+  | Ruta | Formato | Cuerpo | HTTP | Filas | Archivos | Bytes en disco | Cabecera |
+  |---|---|---|---|---|---|---|---|
+  | `/v2/visitas` | multipart | 15,729,041 B | 401 | 1 (sin usuario) | 1 | 15,729,041 | no |
+  | `/v2/cobranza/pagos` | multipart | 5,243,281 B | 401 | 1 | 1 | 5,243,281 | no |
+  | `/v2/ventas` | multipart | 5,243,281 B | 401 | 1 | 1 | 5,243,281 | no |
+  | `/v2/cobranza/pagos` | JSON | 5,242,932 B | 401 | 1, truncada, 262,153 B en la fila | 0 | 0 | no |
+  | `/v2/ventas` | JSON | 5,242,932 B | 401 | 1, truncada, 262,153 B en la fila | 0 | 0 | no |
+  | `/v2/visitas` | JSON | 204,852 B | 401 | 1, 204,852 B en la fila | 0 | 0 | no |
+
+  Mecanismo (LEÍDO): la instancia de afuera, `captureAroundAuth`
+  (`cmd/api/failedintent_wiring.go:287-295`) con
+  `StatusesOutsideAuth = {401, 403}` (`failedintent.go:574`), lee el cuerpo
+  después del 401 y lo escribe al blob (`handleMultipartDeferred`,
+  `failedintent.go:836-866`, `saveUnreadBody` `:947-965`) o a la fila
+  (`handleJSONDeferred`, `:895-914`). Tope por petición: el límite raíz
+  (10 MiB; 20 MiB + 1 en `POST /v2/visitas` desde E-VIS-020).
+- **Control positivo** (misma corrida, `TestEVIS024_ControlesDeLaMedicion`):
+  autenticado y aceptado (201) en las tres rutas → 0 filas, 0 archivos (el
+  blob del éxito se borra); autenticado y rechazado (422) → 1 fila con usuario,
+  `X-Intent-Captured`, 1 archivo de 5,243,281 B. El instrumento ve lo que guarda.
+- **Medido 2 · fila confirmada con el cuerpo cortado:**
+  - Antes de E-VIS-020, el 500 de multipart sobre 10 MiB: `enviado=10487572 B
+    blob=10485760 B BodyTruncated=false`, con cabecera (ver E-VIS-020).
+  - Hoy, con el techo de 20 MiB, sin `Content-Length`:
+    `enviado=22020096 B blob=20971521 B BodyTruncated=false`, 413 con
+    cabecera (`TestEVIS020_ResiduoSinContentLength…` › "sobre el techo por
+    omision (20 MiB)").
+  - **Conexión real, cliente que se corta o se cuelga** (MEDIDO por el
+    verificador independiente el 2026-10-17, no reproducido por el autor):
+    `Content-Length` 11,534,336, se mandan 11,010,048 B y luego medio cierre,
+    o el cliente se cuelga hasta el `ReadTimeout` del servidor → 413 con
+    `X-Intent-Captured` **que el cliente recibe** y blob de 11,010,048 B con
+    `BodyTruncated=false`. Basta una red lenta. Mismo mecanismo para el 500 de
+    ≤ 10 MiB anterior a E-VIS-020.
+  - JSON sin `Content-Length` sobre 256 KiB: 422, `BodyTruncated=true`, con
+    cabecera; multipart sobre un techo igual al tope de blob: 413,
+    `BodyTruncated=true`, sin blob, con cabecera (misma prueba).
+  Mecanismo (LEÍDO): el tee copia solo lo que el handler lee; ante un error de
+  lectura que no es EOF no cierra la tubería con error, y al final la cierra
+  limpia con `Close` (`failedintent.go:1005-1035`, `:781`), así que el blob
+  queda "completo" aunque falte el final; `confirmationFor` emite la cabecera
+  con solo haber guardado (`:732-740`).
+- **Medido 3 · 403 `user_inactive` (instancia de afuera), máximos y caminos con
+  cabecera** (2026-10-17, en proceso, portado de la verificación independiente
+  `TestVerifQ2`/`TestVerif403Inactivo` a `cmd/api/captura_caminos_test.go`;
+  coincide con lo que midió el verificador):
+  - **403 de cobrador dado de baja** (`authn` real con Firebase y repo falsos,
+    usuario `Activo=false`), en visitas, pagos y ventas: multipart 5,243,281 B
+    → 403, 1 fila sin usuario, 1 archivo de 5,243,281 B, **sin cabecera**;
+    JSON 204,810 B → 1 fila con 204,810 B en línea, sin archivo, sin cabecera.
+    La instancia de afuera nunca confirma (`confirmationFor`,
+    `failedintent.go:736-738`): el invariante "cuerpo completo o sin cabecera"
+    ya se cumple ahí.
+  - **Caminos con cabecera y fila incompleta, hoy:**
+
+    | Camino | Enviado | HTTP | En disco | `BodyTruncated` | Cabecera |
+    |---|---|---|---|---|---|
+    | pagos 11 MiB, cortado por el límite raíz | 11,534,737 B | 422 | 10,485,760 B | false | sí |
+    | ventas 11 MiB, cortado por el límite raíz | 11,534,737 B | 422 | 10,485,760 B | false | sí |
+    | pagos 1 MiB, 403 de permisos sin leer el cuerpo | 1,048,977 B | 403 | 0 B (archivo vacío) | false | sí |
+    | ventas 1 MiB, 403 sin leer | 1,048,977 B | 403 | 0 B | false | sí |
+    | visitas 1 MiB, 403 sin leer | 1,048,977 B | 403 | 0 B | false | sí |
+    | pagos 1 MiB, `Blob.Save` falla | 1,048,977 B | 422 | sin archivo | true | sí |
+
+  - **Máximo en disco de un 401, por ruta** (`TestEVIS024_MaximoEnDisco…`):
+    visitas 20,971,520 B (con `Content-Length` exacto; el rechazo previo
+    corta lo que declara más), pagos y ventas 10,485,760 B; un byte más sin
+    `Content-Length` → la lectura falla y no queda archivo (fila sí). JSON:
+    hasta 256 KiB en la fila.
+  - **Cable real** (`TestRevisorCable` del verificador, corrido por el autor
+    sobre una copia de la rama): `Content-Length` 11,534,336, se mandan
+    11,010,048 B y medio cierre, o el cliente se cuelga con `ReadTimeout` 3 s →
+    `HTTP/1.1 413` con `X-Intent-Captured` recibido por el cliente.
+- **403 de baja con el cuerpo cortado** (decisión C del dueño: se captura,
+  pero "fila completa o sin cabecera";
+  `TestEVIS024_CobradorDadoDeBajaConCuerpoCortado`, 2026-10-17, en proceso):
+  sin `Content-Length` y más allá del límite raíz → hoy 403, fila
+  `BodyTruncated=true` **sin archivo** (blobfs borra lo parcial al fallar la
+  lectura), sin cabecera; con el cuerpo completo (5,242,880 B) → fila completa,
+  archivo entero, sin cabecera. Con el prototipo: cortado → fila `true` con lo
+  que llegó conservado (10,485,760 B en pagos/ventas, 20,971,521 B en
+  visitas), sin cabecera; completo → igual que hoy.
+- **Prototipo del PR, en una COPIA (no en la rama), con "blob parcial
+  conservado"** (2026-10-17): `StatusesOutsideAuth = {403}`; `confirmationFor`
+  no confirma si `BodyTruncated`; `handleMultipart` lee lo que el handler dejó
+  sin leer cuando la fila se va a guardar, y si el cuerpo no llega a EOF
+  conserva lo que llegó y marca truncado; `saveUnreadBody` igual en la
+  instancia de afuera. Resultado medido:
+  - 401 en las tres rutas, JSON y multipart, 1/10/15/20 MiB: **0 filas, 0
+    archivos, 0 B**.
+  - 403 de baja: igual que hoy (fila + cuerpo entero, sin cabecera).
+  - 403 de permisos sin leer: **blob de 1,048,977 B = lo enviado**, con
+    cabecera (la fila quedó completa).
+  - Cortado por el límite raíz: 10,485,760 B conservados, `true`, **sin
+    cabecera**. `Blob.Save` falla: `true`, sin cabecera.
+  - Cable real, medio cierre y `ReadTimeout`: 413 **sin** cabecera, blob de
+    11,010,048 B conservado, `true`. Control (cuerpo entero): con cabecera.
+  - Integraciones con base (abajo): solo se ponen rojas las pruebas que fijan
+    el estado de hoy.
+- **Integraciones con base** (2026-10-17, dev `mueblera-firebird`, todas
+  `WithTestTransaction`; se excluyó `TestSave_Dedup_Concurrente…`, que
+  confirma, y de `cobranzahttp` solo se corrió
+  `capture_replay_lifecycle_e2e_test.go`, porque
+  `handlers_sync_by_ids_integration_test.go` confirma en `MSP_PAGOS_VENTAS`):
+  `cmd/api`, `internal/platform/failedintent/...`, las 5 pruebas de
+  `capture_replay_lifecycle_e2e_test.go` y
+  `TestE2E_CapturaDeVentaMultipart_DejaModuloYResumenEnLaFila`.
+  - **Rama (hoy):** todo verde salvo `TestList_FiltraPorModuloEnSQL`
+    (`failedintent/firebird`), que falla igual con el prototipo: espera 2
+    filas de ventas y lee 4 porque en dev hay filas sueltas de otros worktrees
+    (`.wt-visitas-api`). Ajeno a este cambio: el código de failedintent de la
+    rama es el de la base.
+  - **Copia con prototipo:** se ponen rojas exactamente
+    `status_filter_test.go` › `TestCaptureMiddleware_CaptureStatuses_CapturesOnlyTheListedStatus/401_is_captured`;
+    `cmd/api` › `TestCapture_PagoWithExpiredSession_LeavesEvidence` (con base),
+    `TestEVIS003_CadenaMultipartSeRompeEnLos10MiBDelBodyLimit` (la fila sin
+    tope ahora sale `true`), `TestEVIS024_UnCuatrocientosUnoHoyDejaFilaYArchivo`,
+    `TestEVIS024_MaximoEnDisco…`, `TestEVIS024_CaminosQueHoyConfirman…` y
+    `TestEVIS020_Residuo…` (3 subcasos). Todas fijan el estado de hoy y se
+    invierten a propósito. Siguen verdes las e2e de pagos y ventas con base y
+    el resto de `failedintent`.
+- **Arreglo (a)+(b) aplicado** (2026-10-17, compuerta "antes" SOSTIENE en
+  las preguntas 2-4; la 5 la resolvió el coordinador: lo parcial se conserva
+  solo para el 403 de la instancia de afuera):
+  - (a) `confirmationFor` no emite `X-Intent-Captured` si `BodyTruncated`.
+  - (b) `handleMultipart` lee lo que el handler dejó sin leer cuando la fila
+    se va a guardar; si el cuerpo no llega a EOF conserva lo que llegó y marca
+    truncado (`teeReadCloser.sawEOF/failed`, `multipartSaveResult.incomplete`).
+    En la instancia de afuera, `saveUnreadBody` conserva lo parcial solo en el
+    403 (`stopAtReadError`); el 401 sigue sin dejar nada en disco.
+  - Pruebas nuevas en `failedintent` (`capture_confirm_test.go`,
+    `multipart_test.go`): rojas antes del arreglo (6 pruebas, 12 casos). Rojo
+    al revertir cada pieza, comprobado: sin (a) → JSON truncado, `Blob.Save`
+    que falla, lectura fallida y 2 casos del invariante; sin el drenado →
+    handler que no lee (ventas y pagos) y 2 casos del invariante; sin la marca
+    de incompleto → lectura fallida y "403 sin leer, cuerpo corto"; sin lo
+    parcial en el 403 → instancia de afuera 403; con lo parcial también en el
+    401 → instancia de afuera 401.
+  - `cmd/api`, invertidas a propósito y rojas con el `failedintent.go` de la
+    base: `TestEVIS003_CadenaMultipart…`, `TestEVIS024_SinContentLength…` (3),
+    `TestEVIS024_LaCabeceraSoloSaleConLaFilaCompleta` (6),
+    `TestEVIS024_CobradorDadoDeBajaConCuerpoCortado` (3 cortados) y la nueva
+    `TestEVIS024_CableRealCuerpoIncompletoNoSeConfirma`: medio cierre y
+    `ReadTimeout` 2 s → `HTTP/1.1 413` **sin** cabecera, blob de 11,010,048 B
+    conservado, `truncada=true`; control con el cuerpo entero → con cabecera.
+    `TestEVIS024_MaximoEnDisco…` "más sin largo" sigue en 0 B.
+  - Corridas: `go test -race -short ./...` sin `FB_DATABASE` → 116 paquetes
+    ok; integraciones con base (mismo conjunto que arriba) → verde salvo
+    `TestList_FiltraPorModuloEnSQL`, el residuo de dev ya descrito;
+    `golangci-lint run ./...` → 0 issues.
+- **Ajustes tras la revisión de `c13ce47` (APTO CON CAMBIOS) y decisión B del
+  dueño** (2026-10-17):
+  - **Mutante que sobrevivía:** quitar `t.failed.Store(true)` no ponía roja
+    ninguna prueba. El flag no es redundante: tras un error de lectura el
+    flujo no es confiable y la captura no debe seguir drenándolo y presentar
+    el resultado como entero. Prueba nueva
+    `TestMultipart_EVIS024_TrasUnErrorDeLecturaNoSigueLeyendo` (un lector que
+    falla una vez y luego daría el resto): con el flag, fila truncada con solo
+    lo que llegó antes del error y sin cabecera; sin él, roja (comprobado).
+  - **Borde sin `Content-Length`:** el límite raíz de `POST /v2/visitas` era
+    techo + 1, así que 20,971,521 B sin `Content-Length` se aceptaban con
+    custodia. Ahora es el techo exacto: 20,971,520 B se resguardan enteros y
+    20,971,521 B quedan truncados y sin cabecera (subcasos nuevos en
+    `TestEVIS020_LoQueLaBandejaNoGuardaEnteroDa413SinFila`; rojo con `+ 1`).
+  - **Decisión B, el 401 de visitas:** hasta que entre (c), el límite de
+    20 MiB de `POST /v2/visitas` solo aplica con una cabecera `Authorization`
+    con la forma que `authn` lee antes de preguntar a Firebase
+    (`authhttp.extractBearer`): empieza con `Bearer ` (mayúsculas exactas, un
+    espacio) y lo que sigue no está en blanco (`traeBearer`). Sin cabecera,
+    `Bearer` vacío o en blanco, `Basic …`, `bearer …`, `BEARER …` → el límite
+    global de 10 MiB, como antes de E-VIS-020. Medido
+    (`TestEVIS024_MaximoEnDisco…`, `TestEVIS024_ElLimiteDeVisitasSoloSubeConBearer`):
+    401 anónimo de 15 MiB → 0 B en disco, fila sin archivo, sin cabecera
+    (`TestEVIS024_VisitaAnonimaDeQuinceMiBNoQuedaEnDisco`; control: autenticado,
+    413 con la fila completa); el máximo anónimo vuelve a 10,485,760 B.
+    **Límite conocido hasta (c): un token basura (`Bearer x`) todavía puede
+    subir 20 MiB**, y su 401 guarda hasta 20,971,520 B en disco (medido). El
+    replay en proceso de la bandeja va sin `Authorization`, así que tiene el
+    límite global; un replay de más de 10 MiB no entra (tampoco podía
+    aplicarse: lo aceptado es 10 MiB).
+  - Rojo al revertir, comprobado: siempre 20 MiB → fallan la tabla de
+    cabeceras, la visita anónima de 15 MiB y el caso de `captura_preauth`;
+    nunca 20 MiB → fallan los casos con `Bearer`; sin distinguir mayúsculas →
+    fallan `bearer`/`BEARER`; aceptar `Bearer` vacío → fallan `Bearer ` y
+    `Bearer    `.
+- **Producción:** sin medir. `scripts/medicion/visitas-p1-t06b-prod.sql`
+  (solo lectura) cuenta filas 401/403 sin usuario con y sin blob, y filas
+  truncadas, por ruta. No se corrió en ningún lado.
+- **Lo usa:** el PR acotado en `internal/platform/failedintent/**`
+  (autorizado por el dueño el 2026-10-17, pendiente de la compuerta "antes").
+
+---
+
+### E-VIS-027 · Simulación determinista del envío (P1 Tarea 16): I1–I3 e I3-foto se sostienen con el servidor de hoy, y un commit ambiguo deja una fila sin su archivo
+
+- **Nivel:** MEDIDO (simulación en proceso con el router y el servicio
+  reales sobre fakes; subconjunto contra Firebird dev revertido) · **Estado:**
+  VIGENTE
+- **Qué se corre:** `internal/visitas/sim/` (solo `_test.go`). El servidor es
+  `visitashttp.MountRouter` + `app.Service` reales: la clave con nonce, la
+  reparación del reenvío (E-VIS-004) e `imagen_ids` con fila Y archivo
+  (E-VIS-022) son código de producción. Modelado: la base (con transacciones,
+  aislamiento READ COMMITTED, candados con espera, rollback y commit fallido
+  o ambiguo), la bandeja (`Save` que puede fallar; `X-Intent-Captured` solo con
+  fila entera, E-VIS-024 de la rama 6b, aún sin integrar), el 413 con y sin
+  resguardo (E-VIS-020, sin integrar) y el teléfono (worker v3 de la Tarea 11
+  con la opción A; la tabla de decisión replica `DecisionDeEnvio.kt` y
+  `ExistenciaCompleta.kt` caso por caso, 52 casos en
+  `internal/visitas/sim/testdata/casos-decision-envio.json` para la Tarea 17).
+  Invariantes: I1–I3 del spec §2.3 e **I3-foto** del dueño ("nunca
+  CONFIRMADA con una foto local que el servidor no tiene en disco";
+  renombrado: el I4 del spec es otra cosa), verificados después de cada
+  acción por `Verificar`, que lee solo el historial JSONL y además exige
+  historial no vacío, `Paso` estrictamente creciente y un final por captura.
+  **No se modelan:** el I4 del spec (sync, digest y by-ids idénticos),
+  I5–I10, ni "con sus campos de compromiso" del I3 del spec (P2). **El I2 de
+  la simulación no se puede alcanzar en Go:** `estadoDe` devuelve un bool (la
+  base falsa es un mapa por PK) y no se modela "una captura con dos UUID";
+  la comprobación de "filas > 1" solo protege los historiales de Kotlin.
+- **Medido:** 2026-10-17, Mac del desarrollador, tras `go clean -testcache`:
+  `FB_* go test ./internal/visitas/sim/ -race -p 1 -count=1 -rapid.checks=2000`
+  → PASS (rapid 2,000 corridas con todas las fallas; 400 guiones
+  deterministas; 33 semillas congeladas; 20 guiones y 22 semillas contra
+  Firebird dev dentro de `WithTestTransaction`). Residuo en dev:
+  `SELECT COUNT(*) FROM MSP_VISITAS WHERE COBRADOR LIKE '%SIM_VISITAS_T16%'`
+  → 0.
+- **Control positivo:** (a) quince historiales malos hechos a mano ponen rojo a
+  `Verificar` con el invariante esperado (los cuatro de formato —vacío,
+  captura sin ningún final, pasos desordenados y repetidos— pasaban con la
+  primera versión de `Verificar`; comprobado rojo contra ella); (b) la simulación se pone roja con
+  el clasificador de hoy (E-VIS-001, I3), sin la opción A (I3-foto) y con la
+  cabecera sobre una fila cortada (I3); (c) cobertura exigida: cada falla del
+  catálogo, la retenida resuelta por candado (orden (c) de H11), la foto
+  repuesta en una fila existente y la confirmación con fotos.
+- **Rojo al revertir (mutaciones dirigidas al código real, 2026-10-17, cada
+  una revertida con `git checkout` y `git diff` vacío):**
+  | Mutación | Qué la caza |
+  |---|---|
+  | quitar el nonce de `newStorageKeyVisita` | I3-foto: A retenida antes de su transacción, B confirma, A se cancela y su limpieza borra el archivo de B (`mut-sin-nonce-h11`, `falla-retenida-antes-de-tx-se-cancela-h11`, guion 47, rapid) |
+  | quitar la reparación del reenvío (`planImagenes`) | vivacidad: la visita queda pendiente para siempre con la red reparada (6 semillas, guion 2, rapid; también la versión Firebird) |
+  | listar `imagen_ids` sin mirar el disco | I3-foto: confirma una visita sin su archivo (5 semillas, guion 3, rapid; también la versión Firebird con `falla-get-sin-post-tras-archivo-borrado`) |
+  | quitar la opción A del teléfono | I3-foto y los 8 casos E-VIS-022 de la tabla |
+  | quitar la relectura de `borrarClavesSinReferencia` | **la simulación no la caza** (equivalente en la simulación mientras haya nonce, porque `RunInTx` no reintenta el closure: la clave candidata nunca es la que nombra una fila confirmada); la caza la prueba de app `TestRegistrarVisitaConImagenes_EVIS004_CleanupDeOtroIntentoBorraElBlobConfirmado` (MEDIDO por el revisor independiente) |
+- **Hallazgo (MEDIDO en la simulación, INFERIDO para Firebird real):** si el
+  COMMIT confirma y el cliente recibe error, `RegistrarVisitaConImagenes`
+  trata el error como fallo y `cleanupBlobs` borra el archivo de una fila ya
+  confirmada. El GET no lista la foto y el teléfono no la confirma (MEDIDO).
+  Que no se pierda depende de la rama:
+  - **Sin resguardo:** el teléfono reintenta y el reenvío repara el archivo
+    (MEDIDO, control positivo de la misma prueba).
+  - **Con resguardo:** queda RESGUARDADA con la visita entera en la bandeja y
+    la fila de `MSP_VISITAS` sin su archivo. La recuperación depende de que la
+    oficina reaplique y de que ese replay pase por la reparación (INFERIDO,
+    no modelado). **Riesgo:** la oficina ve la visita "ya aplicada" en
+    `MSP_VISITAS`, descarta el intento y la foto se pierde. Tampoco está
+    verificado que el teléfono conserve la foto local tras RESGUARDADA
+    (Tarea 11).
+  - **Pendiente:** se pidió al autor de la Tarea 4 que `cleanupBlobs` relea
+    la fila antes de borrar; si entra, esta rama con resguardo se cierra y
+    esta entrada se actualiza (la prueba de abajo debe cambiar de esperado).
+  Fijado por
+  `TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda`. Lo volvería
+  MEDIDO en Firebird cortar la conexión a la base justo después del COMMIT
+  (Toxiproxy, Tarea 18).
+- **Alineado con el worker real de la Tarea 11 (msp-app-kt `06f2d937`,
+  LEÍDO en `PendingVisitsWorker.enviarV3/tras2xx/trasError`, 2026-10-17):**
+  las pendientes se leen una vez; viajan solo las que tienen archivo local;
+  tras un 2xx con eco `imagen_ids` debe traer las que VIAJARON y solo esas se
+  estampan (una sin archivo se queda pendiente y no bloquea); tras un error o
+  un 2xx sin eco la existencia exige TODAS las pendientes. I3-foto cuenta solo
+  las fotos que tuvieron archivo local: una sin archivo no la puede entregar
+  ningún reenvío. Una marca de 0 filas reintenta en el worker; en el modelo
+  no ocurre. Semillas: `foto-sin-archivo-no-bloquea` y
+  `foto-sin-archivo-tras-error-exige-todas`; mutaciones de modelo cazadas:
+  exigir todas las pendientes tras el 2xx (vivacidad) y solo las que viajaron
+  tras el error (la semilla de "exige todas").
+- **Carrera de la foto tardía (MEDIDO en la simulación, 2026-10-17):** una
+  foto con archivo insertada después de que el worker leyó las pendientes y
+  antes de la marca. Con el worker de `06f2d937` la visita se confirma sin
+  esa foto y la foto no se manda nunca: viola I3-foto
+  (`testdata/semillas-pendientes/foto-tardia-antes-de-la-marca.json`,
+  `TestSim_FotoTardia_SemillaPendiente`, que exige el rojo hoy). Con la
+  relectura de pendientes antes de confirmar (arreglo pendiente de entrar)
+  queda verde; cuando entre, `releerAntesDeConfirmar` pasa a true y la
+  semilla a `testdata/semillas`. Que la carrera ocurra en el teléfono real
+  (que se pueda insertar una foto en una visita mientras el worker la envía)
+  es INFERIDO.
+- **Nota 2026-10-17 (rama `feat/visitas-p1-t16b`): la foto que pierde su
+  archivo local después de capturada.** Es la acción `perder_foto_local`. Se
+  distingue de la foto capturada sin archivo porque pudo haber viajado ya en
+  un intento que no confirmó. El historial la registra como
+  `falla foto_sin_archivo_local foto=<id>` y la marca dice qué estampó
+  (`marca_confirmada estampadas=a,b`). Si la pérdida ocurre antes de la marca
+  y la foto no se estampa, I3-foto deja de exigirla, igual que a la capturada
+  sin archivo. La que se estampa (y por lo tanto se borra del teléfono) se
+  sigue exigiendo siempre, y una pérdida después de confirmar no cambia lo
+  que la marca exigió.
+  - **Lo que fija, MEDIDO en la simulación:** con el verificador de `9aac4ad`,
+    el guion "viaja, el servidor pierde el archivo tras el commit, el teléfono
+    pierde el archivo local, el reenvío confirma sin fotos" sale I3-foto. Con
+    el de esta nota sale verde
+    (`TestSim_EVIS027_FotoQuePierdeSuArchivoTrasViajarNoSeCuentaComoPerdidaPorElEnvio`).
+  - **Ojo: la foto SÍ se pierde.** No está en el servidor ni en el teléfono.
+    El verificador solo deja de atribuírsela al envío. La fila local se queda
+    con `SUBIDA_EN` nulo.
+  - **Controles positivos:** la foto que viaja en el envío que confirma y no
+    queda en el servidor sigue saliendo I3-foto
+    (`TestSim_EVIS027_ControlPositivo_FotoQueViajaEnElEnvioQueConfirmaYNoQuedaSeCaza`),
+    y lo mismo la estampada sin servidor y la pérdida tras confirmar (tres
+    historiales a mano).
+  - **Rojo al revertir:** sin la exención se ponen rojos el guion fijo y su
+    historial bueno. Sin exigir `estampadas=`, el historial "estampada y
+    borrada sin estar en el servidor" deja de salir I3-foto.
+  - **INFERIDO:** que un teléfono de la flota pierda el archivo de una foto
+    pendiente entre dos intentos. Lo volvería MEDIDO contar en Room las filas
+    de `visita_imagenes` con `SUBIDA_EN` nulo cuyo `URI` no existe.
+  - **Tarea 17:** el historial Kotlin debe emitir esa falla y `estampadas=`.
+    Si no lo hace, el verificador sigue exigiendo toda foto que tuvo archivo.
+  - **Nota 2026-10-17 (Tarea 17, E-APP-076):** el historial Kotlin emite la
+    falla desde el inyector y `estampadas=` en cada marca, y
+    `TestVerificarHistorialesEnDisco` verifica todo historial de simulación
+    con `VerificarEstricto`, que rechaza (`formato`) una `marca_confirmada`
+    sin `estampadas=`. Rojo comprobado quitando la exigencia.
+- **Nota 2026-10-17, segunda (rama `feat/visitas-p1-t16b`): las dos defensas
+  contra la foto tardía.** Esta nota no borra la de la carrera de arriba; la
+  actualiza.
+  - **Relectura (LEÍDO en msp-app-kt `52625e4d`, `apareceFotoNueva`):** antes
+    de confirmar, en las dos ramas (2xx y existencia COMPLETA), el worker
+    relee las pendientes y reintenta si aparece una que no estaba en la
+    lectura inicial. En el modelo, `releerAntesDeConfirmar` vale true por
+    omisión. La semilla `foto-tardia-antes-de-la-marca` pasó a
+    `testdata/semillas` y exige `falla relectura_foto_nueva`.
+  - **Marca condicional (modelada, NO LEÍDA: la Tarea 11 aún no la tiene):**
+    el UPDATE de confirmación lleva `WHERE NOT EXISTS` (foto pendiente de la
+    visita fuera de las conocidas al empezar). Con 0 filas, el worker
+    reintenta. Cierra la ventana entre la relectura y el UPDATE (acción
+    `foto_tardia_tras_relectura`), que la relectura sola no cubre.
+  - **Controles, MEDIDOS en la simulación:**
+    - Sin las dos defensas, la semilla congelada rompe I3-foto, como pasaba
+      en `06f2d937`.
+    - Sin relectura, la cierra la marca condicional.
+    - Sin la condición, la foto tardía tras la relectura rompe I3-foto
+      (`TestSim_EVIS027_FotoTardiaTrasRelecturaLaCierraLaMarcaCondicional`).
+  - **Hallazgo (MEDIDO en la simulación, INFERIDO para el teléfono): el orden
+    importa.** Rapid encontró este contraejemplo, congelado como
+    `foto-tardia-tras-relectura-servidor-pierde-archivo`:
+    - una foto tardía hace que el UPDATE condicional dé 0 filas y la visita
+      sigue pendiente;
+    - después el servidor pierde el archivo de la foto que sí viajó;
+    - si el teléfono ya había estampado y borrado esa foto ANTES del UPDATE
+      (como hoy `markUploaded` antes de `confirmarTrasSubida`), ya no la
+      puede reenviar, y el siguiente envío confirma sin ella: I3-foto
+      (`TestSim_ControlPositivo_EstamparAntesDeLaMarcaCondicionalEsCazado`).
+
+    El modelo estampa solo si el UPDATE confirmó, y así queda verde.
+    **Pedido para la Tarea 11:** estampar y borrar las fotos solo después de
+    que la marca condicional cambie la fila, o en la misma transacción.
+  - **Rojo al revertir, comprobado:**
+    - quitar la condición pone rojos el caso fijo, el control y la semilla
+      congelada;
+    - apagar la relectura en `aplicar` deja la semilla sin
+      `relectura_foto_nueva`;
+    - estampar antes del UPDATE pone roja la semilla nueva.
+  - **Rapid:** la máquina de estados tiene `FotoTardia` y
+    `FotoTardiaTrasRelectura`. Los guiones deterministas las intercalan con
+    su propio RNG y la cobertura exige `relectura_foto_nueva` y
+    `marca_condicional_sin_filas`.
+- **Nota 2026-10-17, tercera: la marca condicional ya es LEÍDA, y queda fuera
+  de P1 una carrera de origen.**
+  - **Marca condicional (LEÍDO en msp-app-kt `fd582172`):**
+    `VisitDao.confirmarTrasSubidaSiNoHayFotosNuevas`
+    (`VisitDao.kt:295-305`, `UPDATE ... WHERE ID = :id AND NOT EXISTS (foto
+    pendiente con ID NOT IN (:conocidas))`, devuelve las filas cambiadas) y
+    `PendingVisitsWorker.confirmarConFotos` (`PendingVisitsWorker.kt:321-348`):
+    estampa y borra las fotos solo si `marcadas > 0` (`:337`); con 0 filas y
+    sin estar ya confirmada anota y reintenta (`Result.retry()`). Cumple el
+    pedido para la Tarea 11 de la nota anterior. Que corra así en un teléfono
+    es INFERIDO.
+  - **Fuera de P1 (LEÍDO):** queda la carrera de origen en
+    `RegistroDeVisitaAdapter.guardar`: las fotos se insertan **después** de
+    que la transacción de la `Visit` hace commit. Cuando otro camino ya
+    confirmó la visita, el worker reporta
+    `visita_confirmada_por_otro_camino_con_foto_nueva` (msp-app-kt `385ff57c`,
+    `PendingVisitsWorker.kt:701`). Arreglarla requiere al dueño y su propia
+    compuerta; no se toca aquí.
+  - **Consulta de solo lectura pendiente en producción, para el dueño:**
+    `SELECT COUNT(*) FROM MSP_VISITAS WHERE ID <> LOWER(ID);`. En dev da 0 de
+    226,759 filas (MEDIDO en dev). Producción: sin medir.
+- **Sin verificar:** el middleware real de captura y el tope de 413 (son las
+  ramas 6b sin integrar; aquí van modelados); el worker Kotlin real (Tarea
+  17); en la versión Firebird no hay retenidas, candados ni commits que
+  fallen (dentro de la transacción de prueba `RunInTx` es reentrante); el
+  tiempo virtual con `testing/synctest` del spec §8.1 no se usó (la
+  simulación no depende del reloj); reloj adelantado/atrasado y fallas de
+  Android del catálogo §8.1 no se modelan.
+- **Nota 2026-10-18: arreglo T4b integrado (aprobado por el dueño el
+  2026-10-18; texto del autor de T4b, rama `feat/visitas-p1-t04b`).**
+  - **Medido en el servicio (2026-10-17, dev, en proceso, `6bf352a` en
+    `feat/visitas-p1-t04`):** `go test ./internal/visitas/app/ -run EVIS027 -v`,
+    con un falso cuyo COMMIT queda y devuelve error: `modo=ambiguo
+    err=firebird: commit: conexión cortada antes de la respuesta fila=true
+    archivo=false borradas=[visitas/…/…-aaaaaaaaaaaaaaaa.jpg]`. La única fila
+    nombra esa clave y la clave ya no existe. Controles: `confirmado` →
+    `fila=true archivo=true borradas=[]`; `revertido` → `fila=false
+    archivo=false`.
+  - **Arreglo (`eaceb92` + `7bdd3f1`):** solo un error posterior a un closure
+    exitoso se trata como commit incierto (`*commitInciertoError`,
+    `Service.runInTx`). Se relee fuera de la transacción y se borra solo si la
+    visita nueva no existe o si la fila de la foto nombra otra clave; un error
+    o una lectura vacía conserva el archivo. Un error de `fn` limpia como
+    antes. El criterio es el mismo del barrido posterior al commit (E-VIS-004).
+    Guardas: las pruebas `…EVIS027_*` y `FalloAlHacerCommitLimpiaLosBlobs` con
+    reversión real; rojo comprobado con M1 a M5 por el autor.
+  - **Residuo que el autor dejó escrito:**
+    - **Commit en vuelo:** un COMMIT todavía en vuelo durante la relectura no
+      se ve con READ COMMITTED. Una visita nueva se lee como ausente y sus
+      archivos se borran.
+    - **Reparación en vuelo:** la relectura todavía ve la fila de la foto con
+      la clave vieja; el archivo nuevo de este intento sale como huérfano y se
+      borra; el COMMIT aterriza después y la fila apunta a la clave recién
+      borrada.
+  - **Ese residuo lo MIDIÓ la compuerta antes de E-VIS-030 (2026-10-19, FB4 y
+    FB 5.0.3 desechables):** un commit que llega 2 s tarde deja la relectura
+    ausente y T4b borra el archivo de una fila que aparece después. Por eso
+    T4b sola no basta y entra con la regla de **E-VIS-030**: con error de
+    commit no se borra nada.
+  - **Simulación:** con T4b el commit ambiguo conserva el archivo y el
+    teléfono confirma por el GET. La prueba
+    `TestSim_EVIS027_CommitAmbiguoDejaFilaSinArchivoYSeResguarda` cambió de
+    esperado y de nombre, como pedía el hallazgo de arriba:
+    `TestSim_EVIS027_CommitAmbiguoConservaElArchivoYConfirma`; la semilla
+    `falla-commit-ambiguo-con-fotos` exige ahora `marca_confirmada` en lugar
+    de `marca_resguardada`. La rama "con resguardo" del hallazgo queda
+    cerrada para el commit ambiguo que la simulación modela (instantáneo).
+- **Lo usa:** P1 Tareas 17 (casos compartidos y formato de historial), 18 y
+  21.
+
+### E-VIS-028 · La reconciliación inversa no rejuvenece `CONFIRMADA_EN`: la visita confirmada se poda a los 30 días (P1 Tarea 13)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (arreglado en msp-app-kt `30ef3c57`)
+- **Defecto, MEDIDO por el revisor independiente el 2026-10-17** (Robolectric +
+  Room en memoria): con 101 corridas diarias de la reconciliación inversa, una
+  visita confirmada el 2026-09-20 seguía viva el 2026-12-31. La inversa
+  reconfirmaba las visitas de su ventana con `VisitDao.confirmar` y reescribía
+  `CONFIRMADA_EN` con la fecha de hoy, así que la poda de 30 días nunca la
+  alcanzaba.
+- **Control positivo:** sin la inversa, la poda sí borra la visita (la prueba
+  `control positivo la poda respeta la ventana de 30 dias`); el defecto no es
+  que la poda esté rota.
+- **Arreglo (msp-app-kt `30ef3c57`):** `VisitDao.confirmar` usa
+  `CONFIRMADA_EN = COALESCE(CONFIRMADA_EN, :ahora)` (`VisitDao.kt:278`): una
+  ya confirmada conserva su fecha.
+- **Pruebas que lo guardan:** `InversaNoRejuveneceLaConfirmadaTest` (D+31 se
+  poda, D+29 no) y `VisitDaoEntregaTest` "E-VIS-028 confirmar no reescribe
+  CONFIRMADA_EN de una ya confirmada". Las dos se ponen rojas al revertir el
+  arreglo.
+- **Sin verificar:** en un teléfono.
+- **Lo usa:** P1 Tarea 13.
+
+---
+
+### E-VIS-029 · Sin límite, `visitas_estado` serían ~5,500 escrituras diarias a Firestore en la flota; con el límite, a lo más 24 por teléfono más los cambios (P1 Tarea 14)
+
+- **Nivel:** INFERIDO · **Estado:** VIGENTE (límite en msp-app-kt `556d7751`, rama `feat/visitas-p1-t14`)
+- **Leído (2026-10-17, msp-app-kt `feat/visitas-p1-t14`):** `VisitsReconcileWorker`
+  corre cada 15 min (`VISITS_RECONCILE_PERIOD_MINUTES = 15L`,
+  `WorkManagerUtils.kt:314`) y, desde la Tarea 14, manda `visitas_estado` por
+  `RemoteLogger.logEvent`, que hace un `add` en `app_events` por evento.
+- **Cuenta (INFERIDO):** 96 corridas al día por teléfono × 57 teléfonos
+  (flota de la 2.17.2, "37 de 57", memoria del despliegue del 2026-08-16) =
+  **5,472 escrituras al día** sin límite. Contra el plan gratuito de Firestore
+  (20,000 escrituras al día) son ~27 %, de un solo evento.
+- **Comparación (LEÍDO, grep 2026-10-17):** el resto de los emisores de
+  `RemoteLogger` en `app/src/main` escribe ante eventos (inicio de sesión de
+  sync, acciones de venta, errores, sync terminado, gemelos colapsados,
+  instantánea del reporte al abrirlo); ninguno escribe por reloj. Control
+  positivo: el mismo grep encuentra `TelemetriaDeVisitas.emitir` como el único
+  emisor periódico.
+- **Límite puesto:** `LimitadorDeEstadoDeVisitas` manda `visitas_estado` solo si
+  cambia el contenido (sin contar `visitas.pendiente_mas_vieja_min`) o, sin
+  cambio, como latido cada hora: techo de **24 al día por teléfono** más los
+  cambios reales (≤ 1,368 latidos al día en 57 teléfonos). La alerta §12-5
+  ("teléfono sin reporte > 24 h") sigue sirviendo. La memoria vive en
+  `SharedPreferences` `visitas_telemetria`, fuera del respaldo.
+- **Pruebas que lo guardan:** `LimitadorDeEstadoDeVisitasTest` "un dia sin
+  cambios manda a lo mas un latido por hora" (96 corridas → 24 envíos) y
+  `EstadoDeEnvioDeVisitasTest` "sin cambios no se vuelve a mandar en la
+  siguiente corrida"; las dos se ponen rojas al quitar el límite o el latido.
+- **Qué lo volvería MEDIDO:** el conteo diario de `app_events` con
+  `eventName = visitas_estado` en la consola de Firestore (uso por colección)
+  durante la primera semana del canario, comparado con el número de teléfonos
+  activos.
+- **Lo usa:** P1 Tarea 14; spec §12-5.
+
+### E-VIS-030 · Con error de COMMIT no se borra ningún archivo: el COMMIT puede quedar, o llegar 2 s tarde, y no se distingue (agente adversario T19 + compuerta antes)
+
+- **Nivel:** MEDIDO (compuerta antes, Firebird 4 y 5.0.3 desechables;
+  simulación; prueba de integración propia en Firebird 5.0.3 desechable) ·
+  **Estado:** VIGENTE (arreglado en `feat/visitas-p1-e030`)
+- **Origen (agente adversario, Tarea 19, `7e7a395`, 2026-10-18, MEDIDO en la
+  simulación):** A sube la visita con su foto; el COMMIT queda pero la llamada
+  de commit no regresa. El teléfono reintenta: B hace replay, el GET lista la
+  foto y el teléfono confirma y **borra su archivo local**. Después el commit
+  de A regresa con error y su `cleanupBlobs` borra la clave que la fila
+  confirmada nombra. by-ids no mira fotos y el barrido E-APP-079 exige
+  `SUBIDA_EN IS NULL`: **pérdida permanente** (I3-foto). Corrige a E-VIS-027:
+  su rama "sin resguardo, el reenvío repara" no vale con un reintento
+  concurrente.
+- **Compuerta antes del adversario (verificador independiente, 2026-10-18):**
+  PARCIAL. El defecto existe; la variante por **cancelación** del contexto
+  quedó **REFUTADA** (MEDIDO: cancelar durante el commit da `nil` a los
+  806 ms; cancelar antes da `ErrTxDone` sin confirmar,
+  `database/sql/sql.go:2287-2320`). Su semilla
+  `cancelacion-tras-commit-con-replay-concurrente` **no se integró** (nota en
+  `internal/visitas/sim/adversario_test.go`).
+- **Compuerta antes del arreglo (verificador independiente, 2026-10-19,
+  MEDIDO en `verif-commit-fb4-desechable` y `verif-commit-fb5-desechable`, con
+  el código real de `94e3b7d` y `7bdd3f1`, proxy TCP sobre el paquete
+  `op_commit` (`0000001e`), `wire_crypt=false`):**
+  1. `tx.Commit()` devuelve `firebird: commit: EOF` con la fila ya
+     confirmada (control: otra conexión ve `visita=1 imagen=1`; control
+     negativo descartando antes de reenviar: `0 0`). Con `94e3b7d`:
+     `archivo=false` sobre una fila confirmada.
+  2. "Commit perdido" y "commit hecho" dan el mismo texto, tipo y
+     `Is(io.EOF)=true`, `Is(ErrBadConn)=false`: **no se distinguen**. Sí se
+     distingue error de `fn` contra error de commit
+     (`internal/platform/firebird/transaction.go:127-131`; `fnOK` en
+     `internal/visitas/app/service.go`, `*commitInciertoError`).
+  3. **La relectura de T4b tiene ventana:** con el `op_commit` reenviado 2 s
+     después y la conexión muerta sacada del pool por un Ping, `7bdd3f1`
+     relee "ausente", borra, y "tras 2s: visita=1 imagen=1 archivo=false"
+     (FB4 y FB5). La misma ventana en la reparación (la relectura ve la clave
+     vieja y toma la nueva por huérfana) era LEÍDO; aquí queda MEDIDO en
+     proceso (abajo).
+  4. No hay conserje de blobs de visitas (`failedintentblobfs.SweepOrphans`
+     solo recorre `FailedIntentBlobDir`).
+  5. Hallazgo aparte: ver "Conexión muerta" abajo.
+  Salidas: `scratchpad/verif-commit/salida.txt` y `salida-drain.txt` de la
+  sesión del coordinador (fuera de git).
+- **Arreglo (opción (b) del coordinador, sobre T4b ya aprobada):** cuando el
+  error viene del COMMIT (`*commitInciertoError`) **no se borra ningún
+  archivo**, ni en el camino normal ni en la reparación, y no se relee.
+  `conservarTrasCommitIncierto`
+  (`internal/visitas/app/registrar_visita_con_imagenes.go`) emite un WARN
+  `visitas.blob_conservado_commit_incierto` por clave con `evidencia`,
+  `visita_id`, `imagen_id`, `storage_key`, `conservados_total` (contador
+  acumulado del proceso) y `error`; el mismo contador se lee con
+  `Service.BlobsConservadosPorCommitIncierto`. **No hay telemetría de
+  servidor:** no hay `MeterProvider` configurado (búsqueda de
+  `MeterProvider|otel.Meter|prometheus|expvar` en el repo, 2026-10-18: solo
+  el comentario de `internal/platform/firebird/firebird.go:91`, que cuenta con
+  el meter noop cuando no hay `MeterProvider`; control positivo: la misma
+  búsqueda sí encuentra ese comentario). El log estructurado es la única
+  medida de huérfanos. Con error de `fn` la transacción se revirtió con
+  certeza y `cleanupBlobs` borra como antes. El barrido posterior a un COMMIT
+  exitoso (E-VIS-004) no cambia.
+- **Pruebas que lo guardan:**
+  - app: `TestRegistrarVisitaConImagenes_EVIS030_CommitTardioNoBorraElArchivo`
+    (visita nueva y reparación en vuelo, con un falso cuyo COMMIT aterriza
+    después de la relectura),
+    `…EVIS030_CommitInciertoAvisaCadaClaveConservada` (3 WARN, contador
+    1-2-3), `…EVIS030_FalloAlHacerCommitConservaLosBlobs` (antes
+    `FalloAlHacerCommitLimpiaLosBlobs`), y cambian de esperado la fila
+    "revertido" de `…EVIS027_CommitAmbiguoNoBorraElArchivoDeLaFilaConfirmada`
+    y `…EVIS004_ReparacionConTxFallidaSoloBorraLoSuyo`. Se conserva
+    `…EVIS027_FalloDeFnConFirebirdCaidoNoDejaHuerfanos` (error de `fn`
+    borra).
+  - simulación: semilla nueva `testdata/semillas/commit-tardio-con-fotos`
+    (falla forzada `commit_ambiguo:tardio`: el COMMIT devuelve error y las
+    filas aterrizan al terminar la petición) y
+    `TestSim_EVIS030_CommitTardioConservaElArchivo`; la semilla del
+    adversario pasó a `testdata/semillas/adversario-commit-ambiguo-con-replay-concurrente`
+    y `TestSim_Adversario_CommitAmbiguoConReplayNoLoRecuperaNadie` se
+    invirtió en `TestSim_EVIS030_CommitAmbiguoConReplayConservaLaFoto`.
+  - integración (Firebird real):
+    `internal/visitas/infra/visitasfb/commit_tardio_integration_test.go`,
+    `TestIntegracion_EVIS030_CommitTardioDosSegundosConservaElArchivo`: proxy
+    TCP que corta al cliente en el `op_commit` y lo reenvía 2 s después.
+    Controles en la misma prueba: el proxy retuvo un `op_commit`, el error
+    vuelve (`firebird: commit: EOF`), la fila **no** se ve justo después y
+    **sí** aparece después. `TestIntegracion_EVIS030_ControlSinRetencionConfirmaConArchivo`
+    es el control con el proxy transparente. **Confirma filas:** exige
+    `VISITAS_FB_DESECHABLE=1` además de `FB_DATABASE`, y se salta antes de
+    abrir el pool si `FB_PORT` está vacío o es 3050, o si `FB_DATABASE`
+    contiene `MUEBLERA.FDB` sin distinguir mayúsculas
+    (`motivoParaNoConfirmarFilas`, compuerta después, 2026-10-18). La guarda
+    la prueba `TestMotivoParaNoConfirmarFilas_EVIS030_SeNiegaALaBaseDeDev` sin
+    conectarse a nada; cada condición quitada pone rojos sus casos, y sin la
+    llamada la prueba intenta conectarse (MEDIDO con `FB_HOST=192.0.2.1`,
+    inalcanzable: `dial tcp 192.0.2.1:3050: operation timed out`). El
+    desechable se restaura como `E030-DESECHABLE.FDB`. Borra en `t.Cleanup`
+    (imágenes antes que visita, sin descartar el error).
+- **Medido (2026-10-18, Mac del desarrollador, contenedor
+  `msp-vis-p1-e030-desechable`, Firebird 5.0.3, puerto 3063, restaurado de
+  `msp-test-db.fbk.gz` + migraciones 47, 50, 52-65 de la rama; borrado al
+  terminar):** `go test -race -run TestIntegracion_EVIS030
+  ./internal/visitas/infra/visitasfb/` → 2 PASS. Control positivo de la
+  conexión: con el contenedor detenido la prueba falla con `dial tcp
+  127.0.0.1:3063: connection refused`. Residuo tras cada corrida:
+  `COUNT(*)` de `MSP_VISITAS` y `MSP_VISITAS_IMAGENES` → 0 y 0.
+- **Rojo al revertir (2026-10-18, cada uno restaurado y `git diff` limpio):**
+  | Revertido | Rojas |
+  |---|---|
+  | solo la regla nueva (T4b queda) | integración `CommitTardioDosSegundos…` ("la fila confirmada tarde conserva su archivo"), app `CommitTardio…` (las dos variantes), `CommitInciertoAvisa…`, `FalloAlHacerCommitConserva…`, `ReparacionConTxFallida…`, fila "revertido"; sim `TestSim_EVIS030_CommitTardio…` (`fotosEnDisco=0 estado=resguardada`) y la semilla `commit-tardio-con-fotos` |
+  | T4b y la regla (código de `fc965d4`) | lo anterior más la semilla del adversario (I3-foto, paso 12), `TestSim_EVIS030_CommitAmbiguoConReplay…`, `TestSim_EVIS027_CommitAmbiguoConserva…` y `falla-commit-ambiguo-con-fotos` |
+- **Prueba estabilizada (2026-10-18, `6789905`):** con el paquete completo
+  `TestIntegracion_EVIS030_CommitTardioDosSegundosConservaElArchivo` fallaba
+  2 de 10 (MEDIDO por el revisor de la compuerta después de T9 de P2; ya
+  fallaba en `b212c91`): compartía el pool de `fbtestutil` y la relectura de
+  control podía llegar después del COMMIT retenido de 2 s. Ahora el escenario
+  abre su pool directo y el intermediario retiene el COMMIT hasta que la
+  prueba lo suelta, después de la relectura (barrera). Medido en un
+  desechable nuevo (FB 5.0.3, puerto 3069, `E030B-DESECHABLE.FDB`, artefacto
+  + migraciones 47, 50, 52-65 de esta rama; borrado al terminar): `go test
+  -race -count=1 ./internal/visitas/infra/visitasfb/` completo 10 veces → las
+  de E-VIS-030 y T19r2 en verde 10 de 10 (la única roja de cada corrida,
+  `TestE2E_VisitasImagenes_TablaExisteYNoTocoLasVisitasLegacy`, exige más de
+  200,000 filas que el artefacto no tiene). Rojo al quitar la barrera: el
+  control "justo después del error la fila todavía no se ve" sale `{1, 1}`.
+- **Lo que deja:** cuando el COMMIT de verdad no llegó, los archivos quedan
+  sin fila, uno por foto y por intento (clave con nonce), **sin tope y sin
+  conserje**. Solo los delatan los WARN `visitas.blob_conservado_commit_incierto`
+  (y los de T4b que siguen en el barrido post-commit,
+  `visitas.huerfano_no_verificado`). Un conserje futuro toma las claves de
+  esos WARN y borra las que `MSP_VISITAS_IMAGENES` no nombre tras un retraso
+  seguro. También caen aquí, como huérfanos, los rollbacks reales con error
+  de commit (p. ej. Firebird caído justo en el COMMIT).
+- **Conexión muerta (hallazgo, NO se arregla aquí: plataforma y dinero):**
+  después del EOF la conexión vuelve al pool y envenena al siguiente que la
+  tome (MEDIDO por la compuerta: la relectura de T4b falla con
+  `firebird: begin read tx: EOF`). Por LECTURA:
+  `firebirdsql@v0.9.19/transaction.go:120-128` (`Commit` devuelve el error
+  crudo de `opResponse`) y `wireprotocol.go:249-258` (`recvPackets` devuelve
+  `io.EOF` tal cual; solo `sendPackets`, `:220-229`, lo traduce a
+  `driver.ErrBadConn`); `database/sql` solo descarta la conexión con
+  `ErrBadConn` o `IsValid()==false`, y
+  `internal/platform/firebird/driverwrap.go:293` (`IsValid`) y `:301-311`
+  (`ResetSession`) solo miran `broken`, que marca la restauración del
+  statement timeout, no un EOF. Afecta a todo módulo que use el pool,
+  pagos y ventas incluidos. Al dueño.
+- **Sin verificar:** que el retraso de 2 s (o cualquier COMMIT perdido)
+  ocurra en la red de producción; con `wire_crypt=true` (producción) el proxy
+  no puede leer el opcode, así que la medición es con `false`. Cuántos
+  huérfanos deja en producción: se mide contando los WARN.
+- **Lo usa:** P1 Tarea 22 (runbook, condición 3); T18 (caos).
+
+### E-VIS-031 · Una visita legada con foto sin enviar se retenía para siempre (agente adversario T19)
+
+- **Nivel:** MEDIDO (simulación Kotlin) · **Estado:** VIGENTE (arreglado en
+  msp-app-kt `0b351bf4`, rama `feat/visitas-p1-t19fix`, sin integrar)
+- **Defecto (adversario, msp-app-kt `25a43fb0`, `AdversarioEnvioVisitasTest`;
+  compuerta antes: SOSTIENE, LEÍDO):** una legada (`GUARDADO_EN_MICROSIP=1`,
+  sin marcas) con foto sin `SUBIDA_EN` y con archivo: `VisitDao.confirmar`
+  (`:276-284`) la retiene por la foto, el barrido exige
+  `CONFIRMADA_EN IS NOT NULL` (`VisitImageDao.kt:69-74`), el worker solo lee
+  `GUARDADO_EN_MICROSIP=0` y la poda no se la lleva. Nadie la reencola.
+- **Arreglo (decisión del coordinador, opción (a)):**
+  `VisitImageDao.pendientesDeEntregadas` (antes `…DeConfirmadas`, solo
+  lectura) filtra `GUARDADO_EN_MICROSIP = 1 AND RESGUARDADA_EN IS NULL`:
+  entran confirmadas y legadas. Un id no canónico no se decide.
+- **Pruebas:** la ESPERADA-ROJA del adversario, invertida, y
+  `RoomDeliveredVisitsStoreTest` E-VIS-031; rojo al revertir: 2 rojas
+  (autor). `prePushCheck --rerun-tasks`: 6,302 testcase, 0 fallas.
+- **Sin verificar:** si hay en la flota legadas con foto pendiente
+  (consulta para el depurador remoto: `SELECT COUNT(*) FROM visita_imagenes i
+  JOIN Visit v ON v.ID=i.VISITA_ID WHERE i.SUBIDA_EN IS NULL AND
+  v.GUARDADO_EN_MICROSIP=1 AND v.CONFIRMADA_EN IS NULL`). Una legada con foto
+  **sin archivo** sigue retenida (no se pierde nada). El revisor
+  (2026-10-18) pidió cambios aún abiertos: que el barrido y la inversa no
+  corran con `!useV2`, y que la poda nunca borre una visita con foto
+  pendiente con archivo.
+
+### E-VIS-032 · Con el reloj atrasado y luego corregido, el barrido abandonaba la foto (agente adversario T19)
+
+- **Nivel:** MEDIDO (simulación Kotlin) · **Estado:** VIGENTE (arreglado en
+  msp-app-kt `0b351bf4`, sin integrar)
+- **Defecto (adversario; compuerta antes: SOSTIENE, LEÍDO):** la ventana del
+  barrido compara `CREADA_EN` (`AppClock.System`, `Instant.now()`,
+  `RegistroDeVisitaAdapter.kt:254`) contra `AppClock.System.now()`
+  (`VisitsReconcileModule.kt:79`, `ReglaDePoda.kt:47`): el mismo reloj de
+  pared. Un atraso corregido hace que la foto parezca de más de 7 días y se
+  abandone aunque la inversa corra ese día (residuo R1 de E-APP-079).
+  Control del verificador: con `FOTOS_SIN_ENVIAR_DIAS=30` la prueba se pone
+  roja.
+- **Arreglo (decisión del coordinador, (a): nunca abandonar, solo
+  telemetría):** el barrido devuelve toda foto que pueda viajar, tenga la
+  edad que tenga. Telemetría de enteros: `fotos_sin_enviar`,
+  `fotos_sin_enviar_viejas` (más de 7 días o fecha ilegible; alerta si > 0;
+  sustituye a `fotos_abandonadas`) y `foto_sin_enviar_mas_vieja_min`.
+- **Pruebas:** rojo al revertir, 5 rojas (4 de
+  `ReconcileDeliveredVisitsBarridoTest` y la del adversario); nuevas: reloj
+  adelantado/atrasado, 1,500 viejas sin tope, id no canónico.
+- **Sin verificar:** tableros de Firestore fuera de git que lean
+  `fotos_abandonadas`. Una foto que nunca se estampa reabre su visita en cada
+  corrida (POST idempotente). Residuo R2 (la poda de `syncSales` sin inversa)
+  sigue en pie.
+
+### E-VIS-033 · Un 200 que refleja el cuerpo de la petición confirma sin GET una visita sin fotos (agente adversario T19, "033a")
+
+- **Nivel:** MEDIDO (simulación) en el mecanismo · plausibilidad SUPUESTO ·
+  **Estado:** VIGENTE, documentado **sin cambio** (decisión del coordinador)
+- **Qué pasa:** sin fotos basta el eco del id (`DecisionDeEnvio.salidaTras2xx`)
+  y el id viaja en la propia petición: un intermediario que conteste 200 con
+  el cuerpo recibido hace confirmar una visita que el servidor nunca vio (I3
+  en la marca). La reconciliación inversa la devuelve a pendiente y el
+  reenvío la entrega: el daño es transitorio.
+- **Pruebas:** semilla ESPERADA-ROJA
+  `internal/visitas/sim/testdata/semillas-adversario-rojas/proxy-refleja-la-peticion-sin-fotos.json`
+  (la corre `TestSim_Adversario_EsperadasRojas`) y
+  `TestSim_Adversario_ProxyReflejaLaInversaLaDevuelve` (verde: la inversa la
+  recupera).
+- **Plausibilidad (compuerta antes):** la URL v2 es HTTPS
+  (`build.gradle.kts:168`); `loclx.io` admite texto plano por el kill-switch.
+  Nadie ha visto un intermediario así en la flota.
+- **Arreglo posible, no hecho:** exigir en el 2xx un campo que solo emita el
+  servidor (`created_at` o una cabecera).
+- **Ojo:** el número lo comparte hoy en msp-app-kt la prueba del kill-switch
+  (`AdversarioEnvioVisitasTest` "E-VIS-033 volver de v2_actual a v3…"); ese
+  escenario es **E-VIS-042** y la prueba debe renombrarse allá.
+
+### E-VIS-042 · El kill-switch de `v2_actual` a `v3` recupera lo que `v2_actual` soltó sin prueba (agente adversario T19, "033b")
+
+- **Nivel:** MEDIDO (simulación Kotlin) · **Estado:** VIGENTE — el código
+  **resiste** (verde)
+- **Qué se prueba:** ida y vuelta del kill-switch `config/visitas_envio`:
+  con `v2_actual` el teléfono suelta visitas sin prueba del servidor; al
+  volver a `v3`, la reconciliación las recupera y I1/I3 se sostienen.
+- **Prueba:** msp-app-kt `feat/visitas-p1-t19` (`25a43fb0`) y
+  `feat/visitas-p1-t19fix`, `AdversarioEnvioVisitasTest`, hoy nombrada
+  "E-VIS-033 volver de v2_actual a v3 recupera lo que v2_actual solto sin
+  prueba". El número se reservó para este escenario al separar 033a y 033b
+  (el bloque 030-033 del adversario era de cuatro). **Pendiente:** renombrarla
+  a E-VIS-042 en msp-app-kt.
+- **Sin verificar:** que las reglas de Firestore de producción dejen leer
+  `config/visitas_envio` (runbook, condición 6): sin eso el kill-switch no
+  existe en la flota.
+
+### E-VIS-051 · Un id de imagen que ya es foto de OTRA visita respondía éxito sin la foto (agente adversario T19, segunda ronda)
+
+- **Nivel:** MEDIDO (Firebird 5.0.3 desechable) · **Estado:** VIGENTE
+  (arreglado en `feat/visitas-p1-e030`)
+- **Defecto (adversario, `feat/visitas-p1-t19r2` @ `b0b2cfe`,
+  `TestIntegracion_T19R2_DefectoEVIS051_ImagenIDDeOtraVisitaResponde2xxSinAdjuntarla`,
+  invertida):** `MSP_VISITAS_IMAGENES` tiene la PK en `ID` sola (migración
+  000063). Si una petición de V2 trae un `id_<n>` que ya es foto de V1,
+  `InsertImagen` choca con la PK y devuelve `domain.ErrImagenYaExiste`;
+  `attachAllImagenes` lo absorbía como "otro intento ganó", el barrido no
+  encontraba la fila en V2 (`FindImagenDeVisita` filtra por `VISITA_ID`) y la
+  conservaba con un WARN. La petición respondía éxito y V2 quedaba **sin la
+  foto**; el teléfono la suelta con cualquier 2xx (spec §4.2-2).
+- **Medido:** 2026-10-18, contenedor `msp-vis-p1-e030-desechable` (FB 5.0.3,
+  puerto 3063, `E030-DESECHABLE.FDB` del artefacto + migraciones 47, 50,
+  52-65), dentro de `WithTestTransaction`: `E-VIS-051 V2: err=<nil> fotos=0`.
+  Control positivo de la misma prueba: la foto sí quedó en V1. Por la cadena
+  HTTP real (`cmd/api`, captura + authn + router): `HTTP 201`, sin
+  `X-Intent-Captured`.
+- **SUPUESTO:** que un cliente reutilice el UUID de una imagen en otra visita
+  (el teléfono lo genera por foto en `VisitImageEntity.ID`).
+- **Arreglo (decisión del coordinador):** ante `ErrImagenYaExiste`,
+  `exigirImagenDeEstaVisita` (`internal/visitas/app/registrar_visita_con_imagenes.go`)
+  relee la fila en ESA visita dentro de la transacción (READ COMMITTED). Si
+  está, se absorbe como antes: el reintento idempotente de la misma visita
+  sigue siendo 2xx. Si no está, la petición falla con
+  `domain.ErrImagenIDDeOtraVisita` (**422**, código
+  `visita_imagen_id_de_otra_visita`, "el id de la foto ya pertenece a otra
+  visita"). La captura de visitas guarda todo ≥ 400
+  (`cmd/api/failedintent_wiring.go`, `CaptureStatuses` vacío), así que la
+  petición queda entera en la bandeja con `X-Intent-Captured`.
+  - **Corrección (re-revisión, 2026-10-18):** la primera versión respondía
+    **409**, y este texto decía que "el teléfono la custodia". Era falso: el
+    teléfono v3 **reintenta todo 409 para siempre** sin mirar la custodia.
+    LEÍDO en msp-app-kt `feat/visitas-envio-blindado` @ `37db01f4`:
+    `core/upload/.../UploadDecision.kt:36` (`ALWAYS_RETRY` incluye 409), que
+    se evalúa en `:72` antes de `captureConfirmed` en `:75`;
+    `DecisionDeEnvio.kt:59-73` (`salidaTrasError`) lo vuelve `REINTENTA`. Por
+    eso el status pasó a 422, como `visita_compromiso_distinto`.
+  - **Con 422 + `X-Intent-Captured` el teléfono v3 la resguarda y no la
+    reintenta (LEÍDO, misma rama y commit):** `PendingVisitsWorker.kt:192`
+    lee la cabecera; `trasError` (`:262-272`) consulta el GET, que da 404
+    porque V2 se revirtió, así que la existencia no es COMPLETA; 422 no está
+    en `ALWAYS_RETRY` (`UploadDecision.kt:36`) y con custodia sale `RELEASE`
+    (`:75`), que `DecisionDeEnvio.kt:70` convierte en `RESGUARDADA`;
+    `PendingVisitsWorker.kt:291-296` marca `RESGUARDADA_EN` y devuelve
+    `success`, y `:177-180` no vuelve a mandar una resguardada. Las fotos
+    locales no se tocan (`:87-89`). Que corra así en un teléfono es
+    INFERIDO. **Blobs:** es un error de `fn`, la transacción se revirtió
+  con certeza y `cleanupBlobs` borra solo las claves de este intento; un
+  error de COMMIT sigue cayendo en la regla de E-VIS-030 (no se borra nada).
+  La foto de V1 y su archivo no se tocan.
+- **Pruebas:**
+  `TestIntegracion_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito` (la del
+  adversario, invertida), app
+  `TestRegistrarVisitaConImagenes_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito`
+  y su control `…EVIS051_MismoIDEnLaMismaVisitaSigueSiendoExito`,
+  `…EVIS051_RelecturaFallidaTrasElChoqueNoRespondeExito` (la relectura falla:
+  la petición falla con ese error, no 2xx; mata al mutante "el error de la
+  relectura se absorbe", comprobado), y
+  `cmd/api` `TestEVIS051_ImagenIDDeOtraVisitaResponde422ConLaVisitaEnLaBandeja`
+  (422, código, una fila entera con status 422, `X-Intent-Captured` = id de
+  la fila; volver a `NewConflict` la pone roja con `HTTP 409`). El
+  falso de app pasó a modelar la PK global de la tabla.
+- **Rojo al revertir (2026-10-18):** con el servicio de antes del arreglo se
+  ponen rojas las tres (app: `got nil`; integración: `err=<nil> fotos=0`;
+  cadena: `HTTP 201`); el control de la misma visita sigue verde. Restaurado,
+  `git diff` limpio.
+- **Sin verificar:** el worker legado de v2 trata cualquier 4xx como hecho
+  (E-VIS-001, `VUC:95`): con ese worker el 409 también suelta la visita; la
+  custodia depende de v3 y de `X-Intent-Captured`. La recuperación desde la
+  bandeja exige que la oficina cambie el id de la foto antes de reinyectar.
+- **Escritorio (LEÍDO, sin verificar en la pantalla):** en
+  sistema-cobro-web `main` @ `fb8dad4`,
+  `src/modules/failedIntents/domain/entities/Causa.ts:57` pone 422 en
+  `STATUS_DE_CUERPO`, y `visita_imagen_id_de_otra_visita` no está en ninguna
+  lista de códigos (`:34-51`): la fila se clasifica como `cuerpo_ilegible`.
+  Reinyectarla tal cual vuelve a dar el mismo 422 mientras la oficina no
+  cambie el id de la foto, y nada en la pantalla se lo dice. SIN VERIFICAR:
+  cómo se ve esa fila en el escritorio y si la oficina puede cambiar el id.
+
+### E-VIS-052 · En un interbloqueo por orden cruzado, Firebird reporta violación de PK contra una fila SIN confirmar (adversario T19, tercera ronda)
+
+- **Nivel:** MEDIDO (Firebird 5.0.3 desechable) · **Fecha:** 2026-10-18 ·
+  **Estado:** VIGENTE
+- **Afirmación:** con V1 `{P, Q}` y V2 `{Q, P}` en dos transacciones READ
+  COMMITTED vivas, cada INSERT espera al de la otra; Firebird resuelve el
+  interbloqueo a los ~10 s (`DeadlockTimeout`) haciendo fallar el INSERT de la
+  víctima con **violación de PK** (`firebird_unique_violation` tras
+  `firebird.MapError`), no con "deadlock", contra una fila que la otra
+  transacción **no ha confirmado**. Control positivo de la misma prueba: la
+  transacción sobreviviente sigue y su INSERT vuelve sin error.
+- **REFUTA** el comentario original de `exigirImagenDeEstaVisita`
+  (`internal/visitas/app/registrar_visita_con_imagenes.go`): "READ
+  COMMITTED: the colliding row is committed, or the INSERT would have waited
+  for it". El comentario se corrigió para decir lo medido y citar E-VIS-052.
+- **Inocuo por la custodia:** la víctima relee, no encuentra la fila en su
+  visita y responde `ErrImagenIDDeOtraVisita` (422, la petición queda en la
+  bandeja); la ganadora confirma sus dos fotos y la perdedora se revierte
+  entera, sin blobs propios en disco. Nadie responde 2xx sin su foto; sin el
+  arreglo de E-VIS-051 las dos responden 2xx (MEDIDO al revertir, commit
+  `f53a7df`).
+- **Pruebas** (`internal/visitas/infra/visitasfb/adversario_r3_integration_test.go`,
+  rama `feat/visitas-p1-t19r3` @ `f53a7df`):
+  `TestIntegracion_T19R3_EVIS051_OrdenCruzadoLaVictimaRecibe422SinFilaConfirmada`
+  y `TestIntegracion_T19R3_EVIS051_InterbloqueoSeReportaComoViolacionDePK`
+  (SQL crudo, dos transacciones).
+
+### E-VIS-053 · Una foto ajena tumba toda la visita e impide reparar la foto legítima (adversario T19, tercera ronda)
+
+- **Nivel:** MEDIDO (prueba de app con el falso que modela la PK global) ·
+  **Fecha:** 2026-10-18 · **Estado:** ABIERTO
+- **Afirmación:** si el reintento de V2 trae su foto legítima Q y una P que ya
+  es de V1, la petición entera falla con `ErrImagenIDDeOtraVisita`: Q no
+  llega. Si además el archivo de Q se había perdido (E-VIS-004), la
+  reparación de Q se revierte con P y la fila de Q sigue nombrando una clave
+  **sin archivo** mientras P no cambie de id. Control positivo de la misma
+  prueba: la misma reparación sin P sí repara.
+- **Prueba invertida (verde mientras exista el defecto):**
+  `TestRegistrarVisitaConImagenes_T19R3_DefectoEVIS051_FotoAjenaImpideRepararLaLegitima`
+  (`internal/visitas/app/adversario_r3_test.go`).
+- **Cierre:** el arreglo en el servidor (opción B) quedó para después de P1,
+  por decisión del coordinador principal. En P1 se cierra al quitar al
+  productor (E-VIS-055).
+
+- **Adenda 2026-10-19 (de a3a0763):** con el arreglo de E-VIS-055 (la foto ya
+  no cambia de visita) este defecto es **inalcanzable desde un teléfono v3**.
+  Sigue **ABIERTO** para v2 y para la reinyección desde el escritorio; la
+  opción B (arreglo en el servidor) queda después de P1.
+
+### E-VIS-054 · Reinyección con id nuevo más reenvío del teléfono duplica la foto (adversario T19, tercera ronda)
+
+- **Nivel:** INFERIDO (depende del escritorio) · **Fecha:** 2026-10-18 ·
+  **Estado:** ABIERTO
+- **Afirmación:** si la oficina reinyecta la petición de E-VIS-051 con un id
+  de foto nuevo y el teléfono vuelve a mandar V2 con el id original (recibe
+  otra vez 422 y deja otra fila en la bandeja), una segunda reinyección con
+  otro id deja **dos filas de la misma foto** en V2. Nada se pierde; la foto
+  se duplica. La secuencia en el servicio está medida por la prueba; que el
+  escritorio permita reinyectar cambiando el id, no (lo volvería MEDIDO
+  hacerlo en la pantalla del escritorio contra dev).
+- **Prueba invertida (verde mientras exista el defecto):**
+  `TestRegistrarVisitaConImagenes_T19R3_DefectoEVIS051_ReinyeccionConIDNuevoMasReintentoDuplica`
+  (`internal/visitas/app/adversario_r3_test.go`).
+- **Cierre:** el mismo que E-VIS-053, por E-VIS-055.
+
+- **Adenda 2026-10-19 (de a3a0763):** igual que E-VIS-053: inalcanzable desde
+  un teléfono v3 con el arreglo de E-VIS-055; sigue **ABIERTO** para v2 y la
+  reinyección desde el escritorio; opción B del servidor después de P1.
+
+### E-VIS-055 · El teléfono puede mover el id de una foto a otra visita: productor real de E-VIS-051
+
+- **Nivel:** LEÍDO · **Fecha:** 2026-10-18 · **Estado:** EN CURSO
+- **Leído** en msp-app-kt `feat/visitas-envio-blindado` @ `37db01f4`:
+  `VisitImageDao.kt:43` usa `insertAll` con `REPLACE`. Si en el reintento
+  posterior a un fallo parcial cambia el ancla (`RegistrarVisita.kt` ~250;
+  `IdsDeLaVisita.paraCuentas` toma la cuenta mínima), la fila de la foto se
+  reemplaza con el mismo id bajo otra visita: el id de la foto pasa a otra
+  visita. Es el productor real de E-VIS-051 (y por él, de E-VIS-053 y
+  E-VIS-054).
+- **INFERIDO:** que la pantalla permita cambiar las cuentas entre el fallo
+  parcial y el reintento. Lo mide una compuerta ANTES en curso.
+- **Arreglo en P1:** una foto nunca cambia de visita.
+- **Prueba:** pendiente con el arreglo en msp-app-kt.
+
+- **Adenda 2026-10-19 (de a3a0763) · Estado: CERRADA · Nivel: MEDIDO**
+  (Robolectric, 2026-10-19). Arreglo en msp-app-kt
+  `feat/visitas-p1-e055` @ `458bdd50`: congela el desenlace, la etiqueta y las
+  cuentas en `SavedStateHandle` antes de escribir, y las descongela sólo si el
+  guardado sabe que no escribió nada. Pruebas
+  `RegistrarVisitaSeleccionCongeladaTest` (9) + `VisitaSeVeYSeTocaTest`; rojo
+  al revertir 8/8. **Sin verificar:** teléfono real, Room real.
+  E-VIS-053 y E-VIS-054 quedan inalcanzables desde un teléfono v3 con este
+  arreglo; siguen ABIERTAS para v2 y la reinyección desde el escritorio.
+
+### E-VIS-071 · Tras el commit de Room, el adaptador podía contestar FALLO_EL_GUARDADO y la foto mudaba de visita
+
+- **Nivel:** MEDIDO (Robolectric; adversario r4 sobre `6ba0e77a`) ·
+  **Fecha:** 2026-10-19 (de aca5c79) · **Estado:** CERRADA
+- **Afirmación:** después de confirmar la transacción de Room, si encolar
+  fallaba y además la telemetría lanzaba, el adaptador contestaba
+  `FALLO_EL_GUARDADO`; el ViewModel descongelaba la selección y la foto
+  cambiaba de visita (el productor de E-VIS-051 reabierto).
+- **Arreglo** (msp-app-kt): el adaptador contesta siempre `REGISTRADA` tras el
+  commit (`22b4684c`); el ViewModel descongela sólo con una lista de
+  permitidos, `CLIENTE_NO_ESTA_EN_EL_TELEFONO` y `SIN_COBRADOR` (`2af527f5`).
+  Rojo al revertir 1/1 y 2/2.
+
+### E-VIS-072 · Con la selección congelada, quitar una foto ya escrita borraba el archivo y dejaba la fila pendiente para siempre
+
+- **Nivel:** MEDIDO (`4f150ab4`) · **Fecha:** 2026-10-19 (de aca5c79) ·
+  **Estado:** CERRADA en ViewModel y pantalla
+- **Afirmación:** con la selección congelada, quitar una foto que un guardado
+  ya había escrito borraba el archivo y dejaba la fila pendiente eterna. Ahora
+  las fotos que un guardado se pudo llevar quedan fijas, también tras la
+  muerte del proceso. Rojo al revertir 3/3.
+- **ABIERTO:** a nivel adaptador/Room sigue siendo posible; es inalcanzable
+  desde el ViewModel.
+
+### E-VIS-073 · El texto "Ya se guardó en estas cuentas" era falso tras un guardado parcial o una muerte sin escribir
+
+- **Nivel:** MEDIDO (`af7b1fe2`) · **Fecha:** 2026-10-19 (de aca5c79) ·
+  **Estado:** CERRADA
+- **Afirmación:** tras un parcial o una muerte del proceso sin escribir, la
+  pantalla decía "Ya se guardó en estas cuentas". Ahora dice "Estas cuentas ya
+  no se pueden cambiar". Goldens regenerados. Rojo al revertir 1/1.
+- **Decididos en la misma ronda:** H-r4-5 (el dueño: dejar tal cual) con el
+  contador de telemetría `visitas.guardado.cuenta_ausente_al_reintentar`, sólo
+  conteo (`1e566de1`); H-r4-2, la etiqueta pasa a `sostiene` (`7cee3942`).
+
+### E-VIS-074 · Si la telemetría lanzaba al guardar una visita, la excepción escapaba de viewModelScope (adversario r5, H-r5-1)
+
+- **Nivel:** MEDIDO (Robolectric) · **Fecha:** 2026-10-19 (adversario r5,
+  `29a2cdb6`) · **Estado:** CERRADA para visitas; **ABIERTO** en el abono
+- **Problema:** si `DurableTelemetry.error` lanzaba en el camino de guardar una
+  visita, la excepción escapaba de `viewModelScope`: la pantalla se quedaba en
+  "guardando", la app podía tronar y el reintento podía duplicar la visita. En
+  `RegistroDeVisitaAdapter`, la llamada va dentro de la transacción: revertía
+  la escritura y la visita se perdía.
+- **Arreglo** (msp-app-kt `feat/visitas-p1-e055` @ `57c0d33d`): las 16
+  llamadas de telemetría del camino de visita pasan por un `try` total, el
+  mismo de `reportarTrasElCommit`.
+- **Medido:** TDD rojo 15/22 (`:feature:visitas`) y 3/10 (`:app`); verde; rojo
+  al revertir, igual. Regresión `:feature:visitas` 402/0 y `:app` 2108/0.
+  Revisor independiente: APTO; 3 mutantes propios rojos; el `try` envuelve sólo
+  `telemetry.error`.
+- **Sin verificar:** que la cancelación siga propagándose cuando la telemetría
+  lanza (INFERIDO); `screenView`/`tap` y el dictado (`core/speech`) siguen sin
+  guarda, fuera del guardado, tarea aparte.
+- **ABIERTO, carril de dinero:** el abono tiene unas 18 llamadas de telemetría
+  sin guarda (`RegistroDeAbonoAdapter` 181, 247, 301, 330, 351;
+  `ComprobantesDeAbonoAdapter` 294, 310; `RegistrarAbono:53`;
+  `RegistrarAbonoViewModel`, 10 llamadas). **INFERIDO:** el pago puede quedar
+  escrito y aun así la app contesta `FALLO_EL_GUARDADO`. Lo volvería MEDIDO una
+  prueba que haga lanzar la telemetría en cada punto y cuente el pago escrito.
+  Pendiente de decisión del dueño.
+
+---
+
+## Compuerta antes P1 (2026-10-17)
+
+Verificador: agente independiente (no el autor de estas entradas), que
+recibió las nueve preguntas del plan P1 (Tarea 2, paso 10) sin las
+conclusiones, el 2026-10-17. Resultado final, después de dos rondas de
+corrección:
+
+| Pregunta | Entrada | Resultado | Qué lo volvería SOSTIENE |
+|---|---|---|---|
+| Q1 · ¿El worker marca sin prueba? ¿En qué códigos e intento? | E-VIS-001 | SOSTIENE | — |
+| Q2 · Retraso acumulado hasta el intento 10 | E-APP-071 | SOSTIENE | — |
+| Q3 · Tope de cuerpo de `POST /v2/visitas` y su respuesta | E-VIS-003 | SOSTIENE | — |
+| Q4 · ¿La limpieza de blobs puede borrar el archivo de otra fila? | E-VIS-004 | PARCIAL | Mecanismo MEDIDO; alcance real INFERIDO. Medir en dev con dos HTTP reales (espera el permiso (d) del dueño). Además, el arreglo con nonce deja huérfanos (`huerfanos=1`, medido) y el conserje que los barrería no existe: hay que resolverlo en la Tarea 4. |
+| Q5 · Visitas rechazadas en la bandeja que no están en `MSP_VISITAS` | E-VIS-005 | FALTA EVIDENCIA | Correr Q1 en producción y el control A en dev (no se pudo el 2026-10-17: el API dev no arranca). |
+| Q6 · ¿El reencolado tiene tope y orden? | E-APP-072 | SOSTIENE | — |
+| Q7 · ¿La base de Room entra en Auto Backup? | E-APP-073 | SOSTIENE | — (2026-10-18: MEDIDO en emulador con control positivo, msp-app-kt `3848a53f`, según el revisor independiente de T15. Decisión del dueño: opción A, la base fuera de la nube y de la transferencia. El riesgo inverso va en el runbook, regla "pendientes en cero".) |
+| Q8 · ¿OkHttp reintenta el POST por su cuenta? | E-APP-075 | SOSTIENE | — |
+| Q9 · ¿Escribe alguien más en `MSP_VISITAS`? | E-VIS-011 | FALTA EVIDENCIA | Controles B y C MEDIDOS en dev (2026-10-17). Solo falta producción: Q6 y el muestreo como SYSDBA, con todas las muestras válidas (`CONEXIONES_DEL_API` > 0). |
+
+Mientras Q4, Q5 o Q9 no lleguen a SOSTIENE, la compuerta sigue
+**DETENIDA** para lo que dependa de esas entradas (`CLAUDE.md` §8).
+
+---
+
+## Runbook canario P1
+
+Redactado el 2026-10-17 (plan P1, Tarea 22). **Es un plan, no un registro:**
+ningún paso de aquí se ha corrido en producción. Lo ejecuta o autoriza el
+dueño; producción es solo lectura para cualquier agente. Pasos del spec §11
+(1–3) con los comandos concretos; los generales de despliegue del API son los de
+[`../ops/despliegue-produccion.md`](../ops/despliegue-produccion.md) (§2–§7 y
+§10 reversión) y no se repiten. P1 **no lleva migración**: binario y APK son los
+únicos cambios.
+
+Rótulos: **MEDIDO** / **LEÍDO** / **INFERIDO** / **SUPUESTO** como arriba;
+**SIN MEDIR** = condición que el runbook exige y nadie ha comprobado;
+**POR PREPARAR** = script o comando que todavía no existe en el repo.
+
+### Condiciones bloqueantes (todas antes del paso 1, salvo donde se dice)
+
+Mientras una de estas no esté cumplida, **no se avanza**. No son hechos: son
+requisitos.
+
+1. **Orden de entrada a `main`.** La Tarea 1 (guardia de aislamiento),
+   aplastada en un solo commit, entra **primero y sola** a `main` en los dos
+   repos (msp-api y msp-app-kt). Nada de P1 entra antes. El dueño decide
+   cuándo.
+2. **Excepciones de la guardia.** Las cuatro líneas `@permitir
+   internal/platform/failedintent/...` de `scripts/guardia-aislamiento.lista:29-32`
+   (LEÍDO, 2026-10-17) se quitan **después** de que entre a `main` el PR
+   failedintent del dueño (E-VIS-024). Si siguen ahí, la guardia deja pasar
+   cambios a `failedintent` que ya no tienen aprobación.
+3. **Ningún teléfono en modo v3** —ni el canario— mientras el binario del
+   servidor no tenga **T4 completo**: nonce por intento en la clave de la foto
+   y reparación del archivo en el reenvío (`29302c3`, `890b9a5`, integrados en
+   `feat/visitas-p1-envio`) **más la rama `feat/visitas-p1-t04b`** (relee la
+   fila antes de borrar tras un error de commit: `6bf352a`, `eaceb92`,
+   `7bdd3f1`) **más la regla de E-VIS-030** (con error de COMMIT no se borra
+   ningún archivo; rama `feat/visitas-p1-e030`). La T4b la **aprobó el dueño
+   el 2026-10-18** (E-VIS-027) y entra junto con E-VIS-030: T4b sola deja la
+   ventana del COMMIT tardío (MEDIDO, E-VIS-030). Sin las dos en el binario, el
+   canario v3 no arranca.
+4. **E-VIS-008 MEDIDO en producción** (fotos con fila y sin archivo; tamaño
+   máximo por visita). Hoy está PENDIENTE: en dev no hay fotos de visitas y la
+   comparación con disco del `.bat` no se ha corrido nunca (no hay Windows en
+   dev). Se mide con `scripts/medicion/visitas-p1-prod.bat "<STORAGE_DIR>"`
+   (existe). **Todo el `.bat` es de solo lectura**, no solo Q4c (LEÍDO,
+   2026-10-17): cada `.sql` que corre abre `SET TRANSACTION READ ONLY` y solo
+   hace `SELECT` (incluido `visitas-p1-prod-pagos-perdidos-gen.sql`, que no
+   está en el repo porque lo genera `visitas-p1-prod-blobs.ps1:31,190` al
+   correr); fuera de la base solo lee el disco y `run.bat`, y lo único que
+   escribe son sus salidas junto a él (los `.out`, el `.log` de PowerShell y
+   ese `.sql` generado). Q4c tiene como control positivo es la clave inventada
+   `visitas/00000000-0000-0000-0000-000000000000/x.jpg` → tiene que salir
+   `SIN ARCHIVO`; si no sale, la corrida no vale.
+5. **`FIREBASE_DEV_MODE=true` solo en dev.** Quedó en el `.env` de dev con
+   autorización del dueño. En producción **no**. El binario se niega a
+   arrancar con `FIREBASE_DEV_MODE=true` fuera de `APP_ENV=development`
+   (`internal/platform/config/config.go:27-28`, `:789`, LEÍDO; no se ejecutó en
+   producción). Comprobación de solo lectura en el servidor, antes del paso 1:
+   `findstr /I "FIREBASE_DEV_MODE APP_ENV" C:\msp-api\run.bat` → no debe
+   aparecer `FIREBASE_DEV_MODE=true`. Control positivo: la misma orden con
+   `"STORAGE_DIR"` tiene que devolver una línea (si no, se está leyendo otro
+   archivo). SIN MEDIR.
+6. **Las reglas de Firestore de producción dejan leer `config/visitas_envio`.**
+   Si no, el teléfono nunca ve el cambio a `v2_actual` y **la reversa por
+   kill-switch no existe**: con error de lectura el modo se queda en el
+   vigente (`FirestoreModoEnvioVisitas.alFallar`, msp-app-kt rama
+   `feat/visitas-envio-blindado`, LEÍDO) y por omisión es `V3`. Ningún repo
+   versiona las reglas de producción (búsqueda de `*.rules` en
+   `/Volumes/M2-1TB/Developer`, 2026-10-17: solo aparece el proyecto `tempo`).
+   Una nota de memoria dice que las reglas de `msp-db-1c2ce` son de fecha fija
+   (caducan el 2030-07-22): SUPUESTO, no revisado hoy. Se mide en el teléfono
+   del dueño **antes del canario**, ver paso 2.0.
+7. **Reversa del servidor probada en dev el mismo día** del paso 1: el binario
+   anterior (el `.exe` que hoy corre en producción, con el hash que da
+   `GET /version`) arranca contra dev y responde `POST /v2/visitas` y
+   `GET /v2/visitas/{id}`. SIN MEDIR (se hace ese día).
+8. **Lo del teléfono que el canario necesita y aún no está integrado** en
+   `feat/visitas-envio-blindado` (2026-10-17, `git log main..`, HEAD
+   `d34c09af`: integra las Tareas 1, 2, 8, 9 y 10): faltan worker v3 (T11), reencolado y poda (T12), reconciliación inversa (T13) y
+   telemetría (T14). Sin T13 y T14 no existen las señales de las que dependen
+   los criterios y las alertas de abajo.
+
+### Paso 1 — servidor P1 (compatible, sin migración)
+
+1. Snapshot de la base de **dev** antes de probar la reversa:
+   `make fb-snapshot NAME=antes-visitas-p1` (`Makefile:208`; solo dev, usa el
+   contenedor). En producción P1 no migra, así que no hay `gbak` que tomar; si
+   el dueño lo quiere de todos modos, el comando es **POR PREPARAR** (tamaño sin
+   medir, fuera de horario).
+2. Compilar desde un árbol limpio en la rama que vaya a producción (con T4b,
+   condición 3):
+   `git rev-parse --short HEAD` (anotar) y `make build-windows` (`Makefile:73-74`:
+   `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ... -o bin/api.exe
+   ./cmd/api`). Anotar `wc -c bin/api.exe`.
+3. Subir, verificar bytes y versión, respaldar `api.log`, intercambiar con
+   respaldo `msp-api.bak-<HASH_SALIENTE>.exe` y arrancar con `run.bat` en la
+   consola: `despliegue-produccion.md` §3–§6. El arranque no se hace por SSH.
+4. Verificar: `despliegue-produccion.md` §7 (`listening`, 401 desde fuera,
+   `/version` con el hash del paso 2, PID dueño del 3011).
+5. Línea base de 5xx en `/v2/visitas` (para "sin aumento"): sobre el log
+   respaldado **antes** del cambio (`run.bat` trunca `api.log` en cada arranque,
+   `despliegue-produccion.md` §4), y luego sobre el nuevo cada 24 h:
+   ```
+   powershell -NoProfile -Command "(Select-String -Path C:\msp-api\api.log.antes-<motivo> -Pattern 'http request' | Select-String -Pattern '/v2/visitas' | Select-String -Pattern 'status[=\":]+5\d\d').Count"
+   ```
+   Control positivo: el mismo comando con `2\d\d` en lugar de `5\d\d` tiene que
+   dar > 0; si da 0, el patrón no corresponde al formato del log de producción.
+   Los campos `path` y `status` salen de `internal/platform/middleware/middleware.go:126-130`
+   (LEÍDO); el formato de producción (text o json) no se ha leído: comando
+   **sin probar** contra el log real. La ventana de la línea base y la del
+   canario deben cubrir el mismo número de horas.
+6. Bandeja legible: en el escritorio, las filas nuevas de `MSP_FAILED_INTENTS`
+   de visitas muestran el resumen (extractor H10, Tarea 3). Consulta de
+   conteo por ruta: **POR PREPARAR** (no hay un `.sql` de solo lectura para
+   esto; `visitas-p1-t06b-prod.sql` mide otra cosa).
+
+**Avanza si:** 48 h sin aumento de 5xx en `/v2/visitas` contra la línea base, y
+la bandeja legible.
+**Reversa:** binario anterior (`despliegue-produccion.md` §10), el mismo que se
+probó en dev el mismo día (condición 7).
+
+### Paso 2 — app P1 canario (solo el teléfono del dueño, DA-5)
+
+**2.0 Antes de instalar: el kill-switch funciona en ese teléfono (condición 6).**
+En el teléfono del dueño, con un APK que traiga la Tarea 10, y
+`adb logcat -s ModoEnvioVisitas`:
+- Con el documento `config/visitas_envio` creado por el dueño con
+  `modo: "v3"`: no debe salir `config/visitas_envio ilegible`.
+- El dueño cambia `modo` a `"v2_actual"`: tiene que salir
+  `modo de envío de visitas: V3 -> V2_ACTUAL`. Este es el control positivo:
+  sin esa línea, la lectura no está probada aunque no haya error.
+- Lo regresa a `"v3"`: tiene que salir `V2_ACTUAL -> V3`.
+- Si sale `ilegible` (permiso denegado), se corrigen las reglas antes de
+  seguir. Las reglas no se tocan desde aquí.
+**Escritura en producción (excepción explícita a "producción es solo
+lectura", como el despliegue del binario y del APK):** el dueño crea en el
+Firestore de producción el documento nuevo `config/visitas_envio`
+(`modo: "v3"`) y lo cambia a `"v2_actual"` y de vuelta a `"v3"` para esta
+prueba. Solo ese documento; nunca `config/api_settings`. La hace el dueño, no un
+agente.
+SIN MEDIR. Sin medir: si `Log.w` sobrevive en el APK de release (si R8 lo
+quita, esta prueba se hace con el APK `devlocal` apuntando al Firestore de
+producción, decisión del dueño).
+
+**2.1 Instalar** el APK canario solo en el teléfono del dueño
+(`release_apk.py` **no**: eso publica a la flota; instalación directa con
+`adb install -r`). Nunca tocar `config/api_settings`
+(`COBRANZA-SYNC.md` §9 "Reglas de seguridad" 1).
+
+**T12 y T13 van juntas, en el mismo APK; nunca T12 sin T13.** T12 (reencolado
+ordenado sin tope y poda segura) deja de podar la visita legada con
+`GUARDADO_EN_MICROSIP = 1` y `CONFIRMADA_EN` nulo hasta que la reconciliación
+inversa (T13) la confirme (plan
+`docs/superpowers/plans/2026-10-16-visitas-p1-envio-blindado.md:44`, LEÍDO):
+sin T13, la tabla `Visit` crece sin poda confirmada. Fuente de la regla:
+revisor independiente de T12 (2026-10-17), recomendación 2 ("no desplegar T12
+sin T13"). Verificación antes de compilar el APK canario, en el árbol de
+msp-app-kt del que sale (el `versionName` no sirve: en
+`feat/visitas-envio-blindado` sigue en `2.20.0` y el flavor `prod` no lleva el
+commit en el nombre, `app/build.gradle.kts:83,159-176`, LEÍDO 2026-10-18):
+```
+git rev-parse --short HEAD   # anotar aquí junto a la fecha de instalación
+git merge-base --is-ancestor 48d1144b HEAD && echo T12_OK   # T12, E-APP-072
+git merge-base --is-ancestor 952a83aa HEAD && echo T13_OK   # T13, E-VIS-009, E-VIS-028
+```
+Tienen que salir las dos líneas; si falta una, no se compila. Control
+positivo: el mismo comando con `d34c09af` (ya integrado) tiene que imprimir.
+Los dos hashes están en `feat/visitas-envio-blindado` (LEÍDO 2026-10-18,
+`git branch --contains`). El APK ya instalado no se distingue por versión,
+solo por el commit anotado. SIN MEDIR.
+
+**Pendientes en cero antes de soltar un teléfono (canario y flota, desde el
+APK con T15).** No retirar, reemplazar ni reiniciar de fábrica un teléfono
+hasta que la pantalla de pendientes (T14) muestre cero visitas y cero fotos
+pendientes. Por qué: con la decisión A de T15 (E-APP-073, dueño 2026-10-18) la
+base de Room no viaja en la transferencia entre teléfonos ni en el respaldo,
+así que lo pendiente del teléfono viejo se pierde (riesgo inverso de T15).
+Cómo verificarlo:
+1. Con red, abrir la pantalla de pendientes, tocar "enviar ahora" si aparece y
+   esperar. Tiene que decir **"no hay visitas pendientes"**. "cargando visitas"
+   o "no se pudieron leer las visitas" **no** cuentan como cero. Esa pantalla
+   lista también las "en revisión de oficina": con una de esas tampoco se
+   suelta el teléfono.
+2. Las fotos: la pantalla **no** las muestra cuando la visita ya se entregó
+   (lista solo `GUARDADO_EN_MICROSIP = 0` y resguardadas sin confirmar,
+   `VisitDao.paraPantallaDeEnvio`; msp-app-kt `feat/visitas-envio-blindado`,
+   LEÍDO 2026-10-18). Hasta que la pantalla cuente las fotos, se mide con el
+   depurador remoto (autorización del dueño, solo `SELECT`, `COBRANZA-SYNC.md`
+   §9): `SELECT COUNT(*) FROM visita_imagenes WHERE SUBIDA_EN IS NULL` tiene
+   que dar 0. Control positivo: `SELECT COUNT(*) FROM visita_imagenes` en la
+   misma sesión da > 0 si el teléfono tiene fotos de visitas; si da 0, la
+   consulta no prueba nada y se repite con un teléfono que sí tenga.
+3. Anotar aquí la fecha, el teléfono y los dos resultados antes de soltarlo.
+
+Si no llega a cero: el teléfono **no se suelta** (ni se borra la app ni se
+limpian sus datos). Se deja con red y cargando unas horas y se repite. Si sigue
+igual, se anota el motivo y los intentos que muestra la pantalla y se lleva al
+dueño. La oficina resuelve cada visita con el servidor (bandeja de
+`MSP_FAILED_INTENTS` o reaplicando) y no se suelta el teléfono hasta que el
+servidor tenga todo y la pantalla diga cero. SIN MEDIR: no se ha hecho nunca un
+cambio de teléfono con este procedimiento.
+
+**2.2 A diario, mientras dure el canario:** reconciliación inversa (Tarea 13)
+sobre ese teléfono y registro del resultado aquí (fecha, devueltas a
+pendiente, confirmadas, tandas fallidas). Requiere T13; el comando de lectura
+del resultado depende de la telemetría de T14: **POR PREPARAR**.
+
+**2.3 Pendientes del canario** (se miden en el teléfono del dueño con el
+depurador remoto, autorización del dueño, solo `SELECT`, `COBRANZA-SYNC.md`
+§9):
+- **E-VIS-009** (SUPUESTO): `SELECT ID FROM Visit WHERE GUARDADO_EN_MICROSIP =
+  1` en el teléfono y luego Q5b en producción en tandas de ≤ 120 ids con un id
+  existente como control positivo. El `.sql` de Q5b
+  (`visitas-p1-prod-q5b.sql`, plan Tarea 2 paso 9) es **POR PREPARAR**: no
+  existe en `scripts/medicion/`.
+- **E-VIS-010** (LEÍDO): `PROMESA_FECHA IS NOT NULL OR CITA_FECHA IS NOT NULL`
+  en el teléfono. Lo usa P2, pero se mide en la misma sesión.
+Las dos siguen **sin medir**.
+
+**Avanza si** (spec §11 paso 2), durante varios días:
+- cero visitas pendientes > 30 min con el teléfono con red;
+- reconciliación inversa sin faltantes, todos los días;
+- cero diferencias teléfono↔servidor en el periodo.
+
+**Alertas el mismo día al dueño** (spec §12, las que aplican a P1; fuente:
+telemetría de T14, aún sin integrar):
+1. cualquier `visitas.reconcilia.devuelta_a_pendiente` > 0;
+3. visita pendiente más vieja > 2 h con el teléfono reportando red (DA-18);
+5. teléfono sin reporte > 24 h.
+Una alerta detiene el avance hasta explicarla con evidencia.
+
+**Reversa:** `config/visitas_envio` → `modo: "v2_actual"` (el envío de hoy
+sigue en el APK durante P1; solo vale si 2.0 se midió), o el APK anterior.
+
+### Paso 3 — app P1 a la flota
+
+- Publicar con `release_apk.py --prod` (simulacro primero; el payload trae solo
+  `LATEST_VERSION` y `APK_URL`, nunca `baseURL`). **Escritura en producción
+  (excepción explícita a "producción es solo lectura"):** `--apply` escribe
+  `LATEST_VERSION` y `APK_URL` en el Firestore de producción. La corre el dueño. Versión mínima con
+  `:core:appgate` cuando el dueño decida forzar.
+- **Avanza si:** adopción ≥ 95 % y las mismas métricas del paso 2 durante
+  7 días. La adopción se lee de `app_logs`/`app_events` (versión por correo,
+  UTC), no de `collect`. Comando: POR PREPARAR.
+- **Reversa:** igual que el paso 2.
+- **Pendientes en cero** (regla del paso 2.1) rige para cada teléfono de la
+  flota que se retire, se reemplace o se reinicie de fábrica.
+- **Tarea 20** (retiro de `VisitUploadClassifier` y del modo `v2_actual`):
+  solo después de **7 días estables en v3** en la flota. Antes de eso, el modo
+  `v2_actual` es la reversa y no se borra.
+
+### Lo que este runbook no verifica
+
+- Ningún comando de producción de aquí se ha corrido. Las únicas escrituras
+  en producción que prevé el runbook son las del dueño: el binario (paso 1),
+  `config/visitas_envio` (paso 2.0 y reversa) y `release_apk.py --prod`
+  (paso 3). Los que existen en el
+  repo: `scripts/medicion/visitas-p1-prod.bat` y sus `.sql`. Los marcados POR
+  PREPARAR no existen.
+- E-VIS-008, E-VIS-009 y E-VIS-010 siguen sin medir; E-VIS-005 y E-VIS-011
+  siguen en FALTA EVIDENCIA en la compuerta antes de P1.
+- La regla "pendientes en cero" (paso 2.1) no se ha ejercido en un cambio de
+  teléfono real, y la pantalla de pendientes no cuenta las fotos de visitas ya
+  entregadas: hoy esa mitad se mide con el depurador remoto.
+- La lectura de `config/visitas_envio` con las reglas de producción, el formato
+  del log de producción y la reversa del binario en dev: sin medir.

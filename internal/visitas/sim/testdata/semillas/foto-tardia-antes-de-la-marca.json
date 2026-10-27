@@ -1,0 +1,11 @@
+{
+  "nombre": "foto-tardia-antes-de-la-marca",
+  "por": "carrera: una foto con archivo se inserta en la visita después de que el worker leyó sus pendientes y antes de confirmar. Con msp-app-kt 06f2d937 la visita se confirmaba sin esa foto y la foto no se mandaba nunca (I3-foto). msp-app-kt 52625e4d relee las pendientes antes de confirmar (apareceFotoNueva) y reintenta: la semilla queda verde por omisión. TestSim_ControlPositivo_FotoTardiaSinDefensasEsCazada la corre sin relectura ni marca condicional y exige el rojo (E-VIS-027).",
+  "semilla": 2001,
+  "acciones": [
+    {"accion": "capturar", "m": 1},
+    {"accion": "foto_tardia"},
+    {"accion": "intentar", "fallas": ["ninguna"]}
+  ],
+  "exige": ["falla foto_tardia", "foto_agregada", "falla relectura_foto_nueva", "marca_confirmada"]
+}

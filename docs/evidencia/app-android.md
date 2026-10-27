@@ -47,7 +47,14 @@ refutado **no se borra**: cambia de estado a REFUTADA y se queda.
 > checkout principal. Varias corrigen por unas líneas lo que decía
 > `msp-app-kt/docs/inicializar-semana.md`; donde eso pasa, se anota.
 
-**Siguiente identificador libre: `E-APP-058`.**
+**Siguiente identificador libre: `E-APP-080`** (`E-APP-077` lo citan los
+planes de P2, `E-APP-078` la rama `feat/visitas-p1-salir` y `E-APP-079` el
+cierre del hallazgo de E-APP-076 en `feat/visitas-p1-hallazgo-api`;
+`E-APP-076` lo tomó la Tarea 17 del plan de visitas P1; `E-APP-058 … E-APP-070`
+ya están tomados por trabajo sin fusionar aquí —precios, diagnóstico de envío,
+desempeño— en ramas de `msp-app-kt` y en los planes; `git grep` en todas las
+ramas de los dos repos y en los árboles de trabajo, 2026-10-18: `E-APP-080`
+solo aparece como este mismo apuntador).
 
 > **Tercera tanda (2026-09-24).** `E-APP-029 … E-APP-047`. Es la primera tanda
 > con **mediciones en un aparato**: el teléfono de `javier.gil.perez@msp.com`
@@ -1978,7 +1985,615 @@ diagnóstico); van en su lugar al integrar. -->
 - **Caduca si:** el dueño cambia D18, o `ColumnaDe` de msp-api y `columnaDe`
   del teléfono dejan de leer el mismo juego de casos.
 
+> **Tanda visitas P1 (2026-10-17).** `E-APP-071 … E-APP-075`, del plan
+> `docs/superpowers/plans/2026-10-16-visitas-p1-envio-blindado.md` (Tarea 2),
+> renumerados desde el spec de visitas (§9.2: E-APP-058…062 ya estaban
+> ocupados). Mediciones en JVM: `MedicionesEnvioVisitasTest` de `msp-app-kt`,
+> rama `feat/visitas-p1-t02` sobre `feat/diagnostico-envio` (`eaa87e5c`),
+> Robolectric en la Mac del desarrollador, `./gradlew --no-parallel
+> :app:testDevlocalDebugUnitTest --tests '*MedicionesEnvioVisitasTest*'
+> --rerun-tasks` → XML con **5 `testcase`, 0 fallas, 0 omitidas**. Las líneas
+> `MEDICION …` citadas abajo son el `system-out` de ese XML. Hechos de servidor
+> de la misma tanda en `visitas.md` (E-VIS-*).
+
+### E-APP-071 · El worker de visitas se encola sin `setBackoffCriteria`: backoff exponencial de 30 s, ~4.26 h hasta el intento 10 (H1b)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-17, Robolectric (Mac del desarrollador), prueba
+  `E-APP-071 el worker de visitas usa backoff exponencial de 30 s por omision`.
+  Encola con la función real `enqueuePendingVisitsWorker`
+  (`WorkManagerUtils.kt:147-162`) y lee el `WorkSpec` persistido de WorkManager
+  2.10.2:
+  `MEDICION E-APP-071 enqueuePendingVisitsWorker -> EXPONENTIAL 30000 ms; acumulado hasta el intento 10 = 15330 s`.
+  Acumulado = 30 s × (2⁰+…+2⁸) = 15,330 s ≈ 4.26 h antes del décimo intento
+  (sin contar la espera por la restricción de red).
+- **Control positivo:** un request con `setBackoffCriteria(LINEAR, 60 s)` leído
+  por el mismo camino da `MEDICION E-APP-071 control -> LINEAR 60000 ms`: la
+  lectura distingue.
+- **Respaldo independiente (MEDIDO por el verificador de la compuerta "antes",
+  2026-10-17):** con `WorkSpec.calculateNextRunTime` de work-runtime 2.10.2
+  el acumulado antes del intento 10 sale 15,330 s; controles: LINEAR con
+  k = 3 → 180 s, y con k = 12 el tope de WorkManager → 18,000 s.
+- **Es un MÍNIMO:** las 4.26 h no cuentan la espera por la restricción de
+  red, Doze ni la planificación de JobScheduler; en un teléfono real el
+  décimo intento llega igual o más tarde.
+- **Lo usa:** P1 (spec H1b: con el tope de 10 intentos, una caída de > 4.3 h
+  del servidor suelta visitas; ver E-VIS-001).
+
+### E-APP-072 · El reencolado de sesión encola 50 de 60 pendientes y no ordena: sale el orden de inserción, no `FECHA ASC` (H3)
+
+- **Nivel:** MEDIDO · **Estado:** CERRADA (2026-10-17, P1 Tarea 12); la medición de abajo es la del defecto
+- **Medido:** 2026-10-17, Robolectric + Room en memoria, prueba
+  `E-APP-072 el reencolado de sesion toma 50 sin orden`. 60 visitas pendientes
+  sembradas con `FECHA` descendente; `VisitsPendingSynchronizer`
+  (`VisitsPendingSynchronizer.kt:23`, `take(MAX_ITEMS_PER_SYNC)`) con el mismo
+  `fetchPending` que cablea `PendingWorkSyncFactory.kt:99-102`
+  (`getPendingVisits`, sin `ORDER BY`, `VisitDao.kt:83-108`) y un encolador
+  que anota:
+  `MEDICION E-APP-072 resultado=Enqueued(itemCount=50, workRequestCount=50) encolados=50`;
+  `MEDICION E-APP-072 orden == FECHA ASC: false; orden == orden de inserción: true`.
+- **Control positivo:** la prueba compara contra dos órdenes calculados; con
+  60 filas en orden de inserción descendente las dos listas candidatas son
+  distintas, así que "coincide con una y no con la otra" no es vacío.
+- **Política de encolado (LEÍDO 2026-10-17):** el encolador real usa
+  `ExistingWorkPolicy.KEEP` (`WorkManagerUtils.kt:161`), no `REPLACE` como
+  dice el KDoc de `VisitUploadClassifier.kt:49`.
+- **Riesgo (INFERIDO):** si el orden es estable, en cada sesión salen las
+  mismas 50 pendientes y de la 51 en adelante nunca se encolan; lo volvería
+  MEDIDO correr dos sesiones seguidas sobre las mismas 60 y comparar los
+  ids encolados.
+- **Sin verificar:** el orden sin `ORDER BY` depende del plan de SQLite; que en
+  un teléfono con la tabla grande también salga el orden de inserción es
+  INFERIDO. Para P1 basta que no sea `FECHA ASC`.
+- **Lo usa:** P1 Tarea 12 (reencolado ordenado sin tope; la prueba se ajusta a
+  esperar 60 y debe ponerse roja al volver a `take(50)`).
+- **Nota 2026-10-17: cerrada por la Tarea 12 (msp-app-kt `0fc6241f` y
+  `b2c9fcdc`).** El reencolado toma las 60 sin tope y en orden `FECHA, ID`.
+  Pruebas que lo guardan:
+  - `E-APP-072 el reencolado de sesion toma las 60 en orden FECHA ASC`
+  - `E-APP-072 encola las 60 sin tope y en el orden recibido`
+  - `E-APP-072 el reconciliador reencola las 60 pendientes en orden FECHA ID`
+  - las 2 de `VisitasParaElBarridoTest` (`el barrido de sesion lee las 60
+    pendientes en orden FECHA ID` y `el reconciliador lee por omision las 60
+    pendientes en orden FECHA ID`).
+  - **Mutante equivalente, MEDIDO:** quitar solo `CONFIRMADA_EN IS NOT NULL AND`
+    de la sentencia de la poda (`VisitDao.kt:403`) deja todo en verde, porque `NULL < x` es `NULL`
+    y la condición ya excluye esas filas. Va a la lista de equivalentes de la
+    Tarea 17 (`E-APP-076`).
+
+### E-APP-073 · Auto Backup respalda la base de Room con reglas de ejemplo (H15)
+
+- **Nivel:** MEDIDO · **Estado:** CERRADA (2026-10-17, P1 Tarea 15, msp-app-kt
+  `3848a53f` en `feat/visitas-p1-t15`); la medición de abajo es la del defecto
+  y la del arreglo
+- **Leído:** 2026-10-15 (spec visitas §3.2 H15), `AndroidManifest.xml:30-32`
+  (`allowBackup="true"`); `res/xml/data_extraction_rules.xml` y
+  `backup_rules.xml` solo traían el ejemplo comentado.
+- **Medido:** 2026-10-17, dev (emulador API 36 con `LocalTransport`, no un
+  teléfono de la flota), por el autor de T15; fuente: mensaje del commit
+  `3848a53f` (LEÍDO 2026-10-18 con `git show`). Respaldo, desinstalación y
+  restauración:
+  - con las reglas de ejemplo, `databases/` y `visitas_poda.xml` **volvían**
+    tras desinstalar y restaurar: el defecto es real;
+  - con las reglas de `3848a53f` **no vuelven**.
+- **Control positivo:** en la misma medición, `shared_prefs` no excluidas
+  **sí** vuelven: la restauración funcionaba, y la ausencia de la base no se
+  explica por un respaldo que no corrió.
+- **El arreglo:** `data_extraction_rules.xml` (API 31+, `<cloud-backup>` y
+  `<device-transfer>`) y `backup_rules.xml` (API 24-30) excluyen
+  `database:.` (todo `databases/`) y las preferencias `visitas_poda.xml` y
+  `visitas_conciliacion_ultima.xml`, que solo valen junto a la base que las
+  escribió. Lo guarda `ReglasDeRespaldoTest` (cuatro pruebas `E-APP-073 …`:
+  las dos secciones de API 31+, API < 31, las dos marcas y que el manifest use
+  estas reglas). La prueba quita los comentarios antes de buscar, así que las
+  reglas de ejemplo (exclusiones comentadas) la ponen roja (LEÍDO; el rojo al
+  revertir no se corrió en este registro).
+- **Decisión del dueño (2026-10-18): opción A.** La base queda fuera del
+  respaldo en la nube **y** de la transferencia entre teléfonos. Revisor
+  independiente de T15: APTO CON CAMBIOS (este registro, Q7 y el riesgo
+  inverso en runbook y spec).
+- **Riesgo inverso (consecuencia de A; INFERIDO de las reglas, no medido en un
+  cambio de teléfono real):** como la base no va en `<device-transfer>`, las
+  visitas y fotos que sigan pendientes en el teléfono viejo **se pierden** al
+  pasar a uno nuevo o al reiniciarlo de fábrica. Se controla por
+  procedimiento: runbook canario P1, regla "pendientes en cero"
+  (`visitas.md`). La ranura `aviso` de `VisitasSinEnviar` (T14) sigue vacía:
+  la app no avisa.
+- **Sin verificar:** teléfono real con Google Backup (no `LocalTransport`) y
+  transferencia real entre dos teléfonos. La rama T14 también toca estos dos
+  XML (`8388d33a`, excluye `visitas_telemetria`): al integrar T15 en
+  `feat/visitas-envio-blindado` tienen que quedar `database:.` y las tres
+  exclusiones de preferencias.
+- **Lo usa:** P1 Tarea 15; Q7 de la compuerta de evidencia (`visitas.md`).
+
+#### Adenda 2026-10-18 (respaldo2)
+
+- MEDIDO (dev, emulador API 36, LocalTransport cloud y d2d, sonda de control): con 37db01f4 se restauraban la sesión de Firebase Auth (la app abría con el usuario anterior) y el borrador de venta (lo ofrecía para "continuar"). msp-app-kt a4ec3b44 los excluye y ya no se restauran; control_positivo sí. Se quedan reparaciones, sync_prefs y cliente_sync, que no hacen daño sobre una base vacía. Guarda: ReglasDeRespaldoTest.
+- device_protection.xml se excluyó de forma conservadora (f9b7cf3a; MEDIDO que ya no se restaura en cloud ni en d2d). El salto del bloqueo de dispositivo quedó sin medir.
+- Sin verificar: API < 31, Google Backup real, nombre de sesión prod medido.
+- (2026-10-19) Válvula f4e0becf: tras 3 corridas pospuestas por dinero, la 4ª corre con tope 2; contador en SharedPreferences visitas_barrido_pospuesto; telemetría barrido_pospuesto_seguidas y barrido_por_valvula. MEDIDO en unitarias.
+- Predicado único 0feb72da: FotoQueViaja.viaja (tipo permitido Y archivo) en poda y barrido; visitas.poda.fotos_con_archivo_que_no_viajan.
+- Poda pospuesta 597117de: >900 protegidas -> visitas.poda.pospuesta_protegidas.
+
+
+### E-APP-074 · `SALDO_REST = SALDO_REST - 0.0` deja el saldo idéntico bit a bit, salvo `-0.0`, que ya entra a Room como `0.0` (H17, §7.2)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-17, Robolectric + Room en memoria, prueba
+  `E-APP-074 SALDO_REST menos cero no cambia el saldo`. Inserta ventas y llama
+  `SaleDao.updateTotal(id, 0.0, VISITADO)` (`SaleDao.kt:279-289`, la llamada
+  de `VisitsLocalDataSource.kt:99`); lee `SALDO_REST` crudo antes y después:
+  - `original=0.0 antes=0.0 despues=0.0 bits 0 / 0 / 0`
+  - `original=-150.5 … bits c062d00000000000 / c062d00000000000 / c062d00000000000`
+  - `original=1234.56 … bits 40934a3d70a3d70a / 40934a3d70a3d70a / 40934a3d70a3d70a`
+  - `original=-0.0 antes=0.0 despues=0.0 bits 8000000000000000 / 0 / 0`
+  - `SALDO_REST notnull=1` (`PRAGMA table_info`): la columna es `NOT NULL`, no
+    hay fila `NULL` que probar.
+- **Control positivo:** el valor `-0.0` sí cambia de bits (`8000…` → `0`) y la
+  lectura lo detecta: la comparación bit a bit no es ciega. Ese cambio ocurre
+  **al insertar** (antes del `UPDATE`), no por la resta.
+- **Sin verificar:** es el SQLite de Robolectric en la Mac, no el del
+  teléfono. **No se modificó `SaleDao`** (vedado).
+- **Lo usa:** P1 (spec §7.2, la visita no mueve dinero).
+
+### E-APP-075 · El cliente v2 deja `retryOnConnectionFailure = true` y OkHttp reenvía solo el POST de visitas cuando el host tiene otra ruta (H18)
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Medido:** 2026-10-17, JVM, prueba
+  `E-APP-075 el cliente v2 reintenta el POST al cortarse la conexion`.
+  `RetrofitClientFactory(...).v2()` real (`RetrofitClientFactory.kt:79-89`,
+  OkHttp 4.12.0) + `V2VisitsApi.crearVisita` contra `MockWebServer` con
+  `DISCONNECT_AFTER_REQUEST` y luego 201:
+  - `MEDICION E-APP-075 cliente v2: retryOnConnectionFailure=true`
+  - `… tal cual, dos rutas -> requestCount=2 ok id=visita-075` (`localhost`
+    → 127.0.0.1 y ::1, servidor en `::`)
+  - `… control retry=false, dos rutas -> requestCount=1 IOException: unexpected end of stream`
+  - `… tal cual, una ruta -> requestCount=1 IOException: unexpected end of stream` (127.0.0.1)
+- **Control positivo:** con `retryOnConnectionFailure(false)` el mismo corte da
+  1 petición y excepción: la medición distingue el reenvío.
+- **Lo que esto dice:** la búsqueda del spec (H18, "sin resultados") era
+  INFERIDO; ahora es MEDIDO que OkHttp **sí** reenvía el POST ya enviado,
+  pero solo con otra ruta disponible. Con una sola ruta y conexión nueva no
+  reenvía. Inofensivo para el servidor por idempotencia (id de la visita).
+- **Tercera capa (LEÍDO 2026-10-17):** `BearerAuthInterceptor.kt:41-53`
+  reenvía el POST una vez ante un 401 cuando había token (fuerza la
+  renovación y repite la petición).
+- **Sin verificar:** el caso de una conexión del pool que el servidor cerró
+  (keep-alive vencido), que OkHttp también reintenta, no se midió; tampoco
+  cuántas direcciones resuelve el host de producción.
+- **Lo usa:** P1 (dos capas que reintentan; conteo de intentos y bandeja).
+
+### E-APP-076 · Simulación Kotlin del worker real de visitas y mutación dirigida: I1–I3 e I3-foto se sostienen; los mutantes vivos que quedan son equivalentes o van del lado seguro, y la simulación encontró una foto que nadie reenvía
+
+- **Nivel:** MEDIDO (Robolectric + Room en memoria en la Mac del
+  desarrollador; servidor y red falsos) · **Estado:** VIGENTE
+- **Qué corre (P1 Tarea 17):** msp-app-kt rama `feat/visitas-p1-t17` (base
+  `feat/visitas-envio-blindado` `a70f1f58`, con T11–T13 integradas),
+  `app/src/test/java/com/example/msp_app/visitas/envio/simulacion/`. Código de
+  producción: `PendingVisitsWorker` vía `TestListenableWorkerBuilder` con sus
+  DAO reales de Room, `ReconcileVisitsUseCase` + `RoomPendingVisitsStore`,
+  `ReconcileDeliveredVisitsUseCase` + `RoomDeliveredVisitsStore`,
+  `V2VisitCustodyRegistry` y la poda real (`VisitsLocalDataSource
+  .deleteUploadedVisits`) con `FakeClock`. Falso: el servidor (mapa con la
+  semántica medida en la Tarea 16: reenvío idempotente que repara fotos,
+  `imagen_ids` = fila Y archivo, 422 con o sin `X-Intent-Captured`), la red
+  (perder petición, perder respuesta tras el commit, duplicar, 200 sin cuerpo,
+  200 ajeno, 503, GET perdido/503, by-ids que falla) y dos costuras que
+  delegan en el DAO real y solo agregan los ganchos de las carreras.
+- **Historial:** mismo JSONL que la Tarea 16 (E-VIS-027). Las marcas se
+  deducen mirando Room después de cada acción; `estampadas=` va SIEMPRE en
+  cada `marca_confirmada` (con las fotos que pasaron a `SUBIDA_EN` desde la
+  observación anterior, aunque la visita no se hubiera confirmado todavía); la
+  falla `foto_sin_archivo_local` la emite el inyector en el mismo paso en que
+  borra el archivo. El verificador Kotlin es una traducción del de Go con
+  `estampadas=` obligatorio, y en Go se agregó `VerificarEstricto`, que es el
+  que aplica `TestVerificarHistorialesEnDisco` a todo historial de
+  simulación (msp-api rama `feat/visitas-p1-t17-api`).
+- **Medido (2026-10-17):**
+  `./gradlew --no-parallel :app:testDevlocalDebugUnitTest --tests 'com.example.msp_app.visitas.envio.simulacion.*' --rerun-tasks`
+  → 15 casos en los XML, 0 fallas; y dentro de
+  `rm -rf app/build && ./gradlew --no-parallel prePushCheck --rerun-tasks`
+  (BUILD SUCCESSFUL, 6,213 casos en los XML de todos los módulos, 0 fallas) (`SimulacionEnvioVisitasTest` 11,
+  `VerificadorDeHistorialTest` 3, `CasosCompartidosDeDecisionTest` 1):
+  - 500 semillas × 200 acciones, I1/I2/I3/I3-foto verificados tras CADA
+    acción, y luego red reparada + drenado: ninguna pendiente salvo las
+    rechazables sin captura posible. Cobertura exigida por la propia prueba
+    (cuenta de la corrida): `marca_confirmada=15422`, `marca_resguardada=1095`,
+    `devuelta=1475`, `diag=visita_foto_nueva=1699` (la relectura cazó una
+    foto), `marca_condicional_sin_filas=2130` (el `NOT EXISTS` dio 0 filas y
+    se reintentó), `otro_camino_confirma=1003` con
+    `diag=visita_confirmada_por_otro_camino_con_foto_nueva=161` (ojo: la
+    familia aleatoria arma "otro camino" SOLO con fotos sin archivo,
+    `MundoSimulado.kt:475`; esos 161 son todos de fotos sin archivo y nunca
+    llegan al HALLAZGO de abajo, que solo lo ejerce su prueba dedicada),
+    `proceso_muerto_antes_de_marcar=2415`, `foto_sin_archivo_local=3070`,
+    `reloj_avanza=3985` (poda) y cada falla de red.
+  - Verificación fuera de línea de los 500 historiales con el verificador Go
+    ESTRICTO (`SIM_HISTORIAL_DIR=…/msp-app-kt-vis-p1-t17/app/build/sim-historial
+    go test ./internal/visitas/sim/ -run TestVerificarHistorialesEnDisco`,
+    tras `go clean -testcache`): `historiales verificados=500 … buenos=500`,
+    PASS. Control: la misma corrida sobre una copia de `1.jsonl` con el
+    `estampadas=` de su primera marca borrado da `formato (paso 47 …):
+    marca_confirmada sin estampadas=` y FAIL.
+  - Los 52 casos de `casos-decision-envio.json` (sha256 `cfd4bbf4…a3e`) dan lo
+    mismo con `salidaTras2xx`, `salidaTrasError` y `existenciaCompleta` reales.
+- **Control positivo:** (a) los 20 historiales malos de Go fallan en el
+  verificador Kotlin con el mismo invariante; (b) un historial con
+  `foto_sin_archivo_local` y una marca sin `estampadas=` pasa en el modo laxo
+  y es `formato` en el estricto (Kotlin y Go; rojo comprobado en Go quitando
+  la exigencia: `TestVerificarEstricto_EAPP076_ExigeEstampadas` y el control
+  en disco fallan); (c) con el modo `v2_actual` (el envío de hoy) 163 de 200
+  semillas violan I3/I3-foto.
+- **Rojo al revertir (cada cambio revertido con `git checkout`, `git status`
+  limpio):**
+
+  | Mutación (código real) | Resultado |
+  |---|---|
+  | quitar el `NOT EXISTS` de `confirmarTrasSubidaSiNoHayFotosNuevas` | ROJO: semillas (I3-foto) y 3 guiones |
+  | estampar las fotos antes del UPDATE condicional (`confirmarConFotos`) | ROJO: semillas (I3-foto) y 2 guiones |
+  | quitar la relectura (`apareceFotoNueva` devuelve `false`) | ROJO solo por cobertura: el guion de la foto tardía y la cobertura `diag=visita_foto_nueva`. **Las invariantes se sostienen sin ella**: el `NOT EXISTS` cierra la misma carrera (equivalente para I1–I3; es defensa doble) |
+  | poda que también borra legadas (`CONFIRMADA_EN` y `RESGUARDADA_EN` nulas) | ROJO: I3 "estado final perdida" y el guion de poda |
+  | `entregadasDesde` sin `CONFIRMADA_EN IS NULL OR` (no revisa legadas) | ROJO: vivacidad (legadas sin decidir) y el guion |
+  | `confirmar` (by-ids) sin la retención por foto | ROJO: semillas (I3-foto) |
+  | poda sin `CONFIRMADA_EN IS NOT NULL AND` | VERDE: **equivalente** (`NULL < x` es NULL en SQLite); confirma la medición previa |
+  | `resguardar` sin `CONFIRMADA_EN IS NULL` | VERDE en la simulación: inalcanzable en el modelo (ninguna visita que el servidor tiene recibe un 4xx con captura mientras otro camino la confirma). La caza `VisitDaoEntregaTest` (`assertEquals(0, dao.resguardar("a", T2))`, :170): con la mutación, `resguardar marca la pendiente y no pisa una confirmada FAILED` (14 casos, 1 falla) |
+
+- **PIT (`pl.droidsonroids.pitest` 0.3.0; la 0.2.19 del plan no configura con
+  AGP 8.10: "Configuration with name 'releaseUnitTestRuntimeClasspath' not
+  found").** `:core:common:pitestDebug` sobre `visitas.envio.*` y
+  `ReconcileDeliveredVisitsUseCase*`: 112 mutantes, 80 muertos + 11 por tiempo,
+  0 sin cobertura, 21 vivos. Antes de esta tarea: 22 sin cobertura y 12 vivos;
+  `ReconcileDeliveredVisitsUseCaseMutantesTest` (puertos que suspenden de
+  verdad y la cuenta de `retenidas`) mató los que no eran equivalentes.
+  **Equivalentes (los 21):**
+  - 19 × `removed call to kotlin/ResultKt::throwOnFailure` en las máquinas de
+    estado de `execute`, `attempt`, `confirmar`, `devolver` y sus lambdas: en
+    la entrada (etiqueta 0) el `$result` siempre es éxito; en la reanudación,
+    `Result` es una clase de valor y un `Result.Failure` devuelto como valor es
+    indistinguible de una reanudación fallida, así que el siguiente marco lo
+    vuelve a lanzar. Comprobado que corren (cobertura 0 → completa) y que la
+    falla tras suspender sigue reportándose igual.
+  - 2 × `checkNotNullExpressionValue` (`ReconcileDeliveredVisitsUseCase:95`,
+    `ReglaDePoda:31,35`): el chequeo de nulidad que Kotlin pone sobre un
+    tipo de plataforma de `java.time`; `Instant.minus` nunca devuelve null.
+  - **PIT sobre el worker** (`:app:pitestDevlocalDebug`, `targetClasses`
+    `PendingVisitsWorker*`; pruebas `PendingVisitsWorker*`,
+    `ConsultaDeVisitaEnServidorTest` y la simulación con
+    `-Dsim.semillas=60`; 1 h 29 min): 267 mutantes, 180 muertos + 10 por
+    tiempo, 67 vivos, 10 sin cobertura. Revisados uno por uno; la
+    compuerta "después" corrigió dos puntos (abajo, "Corrección del
+    revisor"):
+    - de los 59 vivos de tipo "removed call", 43 son `throwOnFailure`, 12
+      `Intrinsics.checkNotNull*` y 4 `anotar` (conteo exacto MEDIDO por el
+      revisor independiente con `-Dsim.semillas=10`; el del autor se perdió al
+      borrar `app/build` y daba 68 en total). Los `throwOnFailure` y los
+      `checkNotNull*` son equivalentes por las razones de arriba, con dos
+      excepciones que siguen;
+    - 4 × quitar una llamada a `anotar` (`enviarV3:178`, `tras2xx:247`,
+      lambda de `tras2xx` `:234`, `uploadLegacy:642`): solo
+      diagnóstico (E-APP-065: nunca cambia la salida). Equivale para la
+      entrega; las pruebas de diagnóstico no fijan esos códigos;
+    - 6 × `NullReturnVals` sobre lambdas `{ anotar… }` y funciones `suspend`
+      que devuelven `Unit` (`marcarSubidas`, `markDone`): el valor no se usa;
+    - 4 × solo cambian el texto de un `Log`: `comprobantesDe:594`
+      (`omitidas > 0` → `>= 0`), `tras2xx:248` (`get?.codigo`),
+      `trasError:307` (el `Boolean` de `custodia` en la cadena, leído en el
+      bytecode) y `uploadV2:449` (`runAttemptCount + 1` en el mensaje);
+    - `apareceFotoNueva` (línea 760, `any` en línea): el vivo es negar el
+      `is Collection` del atajo de `any`, que con una `List` recorre igual; la
+      otra negación de esa línea (`isEmpty`) la mata el guion de la foto
+      tardía.
+    Sin cobertura: el camino legado (`uploadLegacy`, fuera de P1), los
+    `getters` de `useV2`/`maxAttempts` que nadie llama y una reanudación de
+    `tras2xx` que ninguna prueba suspende. Equivalentes o fuera de alcance.
+  - **Corrección del revisor (compuerta "después", 2026-10-18):**
+    - **No era equivalente:** quitar el `throwOnFailure` de la reanudación de
+      `imagenes.marcarSubida` en `marcarSubidas` (cerca de
+      `PendingVisitsWorker.kt:623`). Si Room suspende y luego falla, el
+      mutante se traga el error y BORRA el archivo con `SUBIDA_EN` nulo: una
+      foto pendiente que ya no se puede reenviar. El revisor emuló el mutante
+      y las 245 pruebas de `workers.*` y `visitas.*` siguieron verdes. **Ya
+      está muerto:** `PendingVisitsWorkerMarcarSubidasTest` (un
+      `VisitImageDao` cuyo `marcarSubida` hace `yield()` y luego lanza) exige
+      que el archivo siga y que la foto siga sin estampar. Verde con el código
+      real; con el mutante emulado (`runCatching` alrededor de
+      `marcarSubida`) sale ROJO: `el archivo NO se borra si no se pudo
+      estampar`. PIT de confirmación (2026-10-18,
+      `targetClasses` = solo `PendingVisitsWorker`, pruebas
+      `PendingVisitsWorker*` y `ConsultaDeVisitaEnServidorTest`, sin la
+      simulación, 31 min): 231 mutantes, 146 muertos + 13 por tiempo, 62
+      vivos, 10 sin cobertura. En `marcarSubidas:623` el `throwOnFailure` de
+      la reanudación sale **KILLED por
+      `PendingVisitsWorkerMarcarSubidasTest`**; el que sigue vivo en esa línea
+      es el de la entrada (etiqueta 0, siempre éxito: equivalente). Esa
+      configuración acotada fue solo para la corrida y no se commiteó.
+    - **No son equivalentes, pero van del lado seguro:** las supervivencias de
+      `uploadV2` sobre `markDone` y `markUploaded` (modo `v2_actual`). Si la
+      escritura falla tras suspender, el mutante no marca y la visita se queda
+      PENDIENTE: se reenvía, y el servidor la deduplica por UUID. No se suelta
+      nada sin prueba.
+  - **DAO:** PIT no muta SQL (es una cadena). Los DAO de visitas se mutaron a
+    mano en la tabla de rojo al revertir de arriba.
+- **gremlins (msp-api `feat/visitas-p1-t17-api`, `TMPDIR=/Volumes/M2-1TB/.go-cache/tmp`):**
+  `make test-mutation-visitas-domain` 59 mutantes, 58 muertos, 0 vivos, 1 sin
+  cobertura; `make test-mutation-visitas-app` 59, 58 muertos, 1 vivo. Antes:
+  domain 1 vivo, app 3 vivos + 1 sin cobertura. Las pruebas nuevas
+  (`imagen_test.go`, `mutantes_eapp076_test.go`) matan los que no eran
+  equivalentes: `ReponerArchivo` con clave vacía y tipo válido (y al revés),
+  los guardas de `ObtenerImagenVisita` y `ObtenerVisitaConImagenIDs` con
+  imágenes pero sin storage (con `&&` entraban en pánico), y el camino de
+  error del blob. **Equivalentes:**
+  - `registrar_visita_con_imagenes.go:316` (`err != nil` → `== nil` en el
+    `Delete` de `borrarClavesSinReferencia`): solo cambia si se escribe un
+    `WarnContext`; el borrado es el mismo.
+  - `visita.go:25` (`48 * time.Hour`, sin cobertura para gremlins porque es
+    una constante): no es equivalente y SÍ está guardado; mutado a mano a
+    `48 / time.Hour` lo caza `TestNewVisita_FechaDentroDeTolerancia_Aceptada`.
+  - Corrida extra fuera del plan (sin triar, para el dueño):
+    `infra/visitashttp` 169 mutantes, 11 vivos, 29 sin cobertura (todo
+    `tope_cuerpo.go`, cuyas pruebas viven en `cmd/api`), 5 por tiempo (SSE);
+    `infra/failedintents` 25, 1 vivo (`resumen.go:82`, `||` → `&&`:
+    equivalente, con frontera vacía o cuerpo vacío las dos ramas devuelven
+    nil).
+- **CERRADO el 2026-10-18 por E-APP-079** (se conserva tal cual se midió):
+  **HALLAZGO (MEDIDO en la simulación, INFERIDO para la flota):** la rama "ya
+  confirmada por otro camino" del worker (`confirmarConFotos`, 0 filas y
+  `yaConfirmada`) deja la foto nueva pendiente y CON archivo, y nadie la
+  vuelve a mandar: la visita ya no está en la cola, la inversa la confirma por
+  by-ids y `confirmar` la retiene sin reenviarla. El verificador lo marca
+  I3-foto. Fijado por
+  `E-APP-076 hallazgo foto con archivo tras confirmar por otro camino queda sin enviar`
+  (cuando se cierre, la prueba debe cambiar de esperado). Hoy el worker solo
+  lo anota (`visita_confirmada_por_otro_camino_con_foto_nueva`). Para que
+  pase en un teléfono hace falta que la reconciliación de pendientes confirme
+  la visita entre la relectura y el UPDATE Y que `RegistroDeVisitaAdapter`
+  inserte la foto justo después; lo volvería MEDIDO contar en Room las fotos
+  con `SUBIDA_EN` nulo de visitas con `CONFIRMADA_EN` lleno.
+- **Sin verificar:** el reloj de Android, la muerte real del proceso (aquí es
+  `Job.cancel()` justo después de que el servidor aplicó), WorkManager real
+  (el worker se llama directo, sin backoff ni restricciones), los DAO con el
+  SQLite de Android (Robolectric usa el de escritorio), legadas con fotos (las
+  legadas de la simulación no traen fotos), y el servidor real (eso lo cubre
+  la Tarea 16 en Go). Tampoco está modelada la variante general de la
+  carrera de origen: `agregarFoto` solo agrega a visitas PENDIENTES
+  (`MundoSimulado.kt:337-343`), así que nunca se da el caso en que el propio
+  worker confirma con 0 fotos conocidas y DESPUÉS `RegistroDeVisitaAdapter`
+  hace el `insertAll` (la foto llegaría a una visita ya confirmada).
+- **Lo usa:** P1 Tareas 18, 19 y 21.
+
+### E-APP-078 · Salir de la pantalla mientras se guarda una visita la pierde (9 de 9) y no dejaba rastro; ahora deja `visita_guardado_cancelado`
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE (la pérdida sigue; solo se volvió visible)
+- **Medido:** 2026-10-18, emulador `Pixel_9_Pro` arrancado con
+  `-read-only -no-snapshot-load -dns-server 127.0.0.1` y en modo avión (ping a
+  8.8.8.8: red inalcanzable), APK devlocal `2.20.0-local+a70f1f58`, alcance
+  CLIENTE ("No estaba"). Room leído con `run-as` 25 s después de cada caso.
+  - Control positivo, sin tocar Atrás: **3 de 3** guardadas. La ubicación sin
+    fix devuelve null a 29.6–30.1 s del toque (telemetría
+    `visita_ubicacion_denegada`); la escritura (`Visit.FECHA`) cae 48–58 ms
+    después. Toda la espera es la ubicación (`RegistrarVisita.kt:109` →
+    `UbicacionDeVisitaAdapter.kt:45-47`).
+  - Atrás a 1, 3 y 6 s, tres veces cada uno: **9 de 9 perdidas**, sin
+    `Visit` y **sin ningún evento** (ni `visita_ubicacion_denegada` ni
+    `visita_no_se_guardo`). Control de la ausencia: las 6 corridas que sí
+    escribieron emitieron su evento.
+  - Atrás a ~30 s, en el borde de la escritura: 3 de 3 guardadas.
+  - Tiempos de las esperas (2026-10-18, misma configuración, prueba
+    instrumentada temporal ya borrada): `traerUsuario()` sin red sale de la
+    caché de Firestore con el documento en 18 de 18 llamadas (DEFAULT y
+    CACHE), la primera del proceso hasta 2.7 s y las demás < 0.4 s;
+    `getCurrentLocation` sin fix, null a ~30 s (34.0 s en la prueba), nunca
+    colgada; con fix, 0.04–11.1 s; con la app en fondo, null en < 0.2 s
+    (permiso solo de primer plano).
+- **Mecanismo (LEÍDO; líneas en msp-app-kt 3b8dea08):** el guardado corre en
+  `viewModelScope` (`RegistrarVisitaViewModel.kt:955-972`); la cancelación llega mientras se
+  espera la ubicación, ANTES de la escritura. La escritura misma ya va en
+  `withContext(NonCancellable)` (`RegistroDeVisitaAdapter.kt:174-186`) y toca
+  `Visit`, `sales` (`updateTotal` con 0.0, `ESTADO_COBRANZA`,
+  `DIA_TEMPORAL_COBRANZA`), `visita_recomendaciones`, `visita_imagenes` y el
+  encolado.
+- **Lo que cambió (msp-app-kt `feat/visitas-p1-salir`):** la conducta **no**
+  cambia. `RegistrarVisita` atrapa la `CancellationException`, anota
+  `visita_guardado_cancelado` (`escritas`, `cuentas`, `fase` =
+  `ubicacion`|`cuentas`), emite `visita_parcial_por_cuenta` con
+  `resultado=CANCELADO` si se cortó entre cuentas, y relanza **la misma
+  instancia**. Como el puerto `Telemetry` termina en `StubTelemetrySink` y no
+  sale del teléfono, el aviso va también por `TelemetriaDeVisitas`
+  (`RemoteLogger`): evento `visitas_guardado_cancelado` con
+  `visitas.guardado_cancelado.{escritas,cuentas,en_ubicacion}`, solo conteos.
+- **Pruebas (JVM, MEDIDO 2026-10-18):** `RegistrarVisitaTest` (5 casos
+  `E-APP-078 …`) y, sobre Room real, `GuardadoDeVisitaCanceladoTest` (4) y
+  `GuardadoDeVisitaFilasIdenticasTest` (1). Rojas al revertir: quitar el
+  reporte (6 rojas), quitar el parcial (3), relanzar otra instancia (3),
+  anular el cableado (1). La de filas idénticas compara todas las columnas de
+  `Visit` y `sales` contra la salida de la misma prueba con el código de la
+  base 3b8dea08; control positivo: alterar un carácter de la foto la pone
+  roja. Medido además en JVM: una cancelación dentro del bloque
+  `NonCancellable` de la primera cuenta deja esa cuenta completa y encolada, y
+  se observa al empezar la segunda (k=1 de 2).
+- **C1 de la compuerta DESPUÉS (MEDIDO por el revisor, 2026-10-18):** en el
+  primer commit, el `reportarParcial` del `catch` de la cancelación en
+  `registrarUnaPorCuenta` iba sin `try`; si la telemetría lanzaba
+  (`DurableTelemetry.error` inserta en Room de forma síncrona), su excepción
+  reemplazaba a la cancelación y se saltaba el aviso. Corregido en un commit
+  aparte: va envuelto como `reportarCancelado`. Prueba
+  `E-APP-078 telemetria rota con parcial entre cuentas relanza la misma
+  instancia`, roja al revertir el `try` (29 pruebas, 1 falla) y verde con él.
+- **Volumen:** el evento **no tiene tope**. Lo acota la mano del cobrador
+  (uno por guardado abandonado). INFERIDO: decenas al día en la flota; se
+  vuelve MEDIDO contando `visitas_guardado_cancelado` en Firestore la primera
+  semana.
+- **Fuera de alcance:** matar la app, quitarla de recientes, `DeviceBlocked`
+  y `VersionBlocked` (`popUpTo(0)`). Ahí no corre ningún `catch`; solo la
+  telemetría de cancelación cubre el caso de Atrás.
+- **El arreglo completo** va en la tarea aparte de abono y venta local, con
+  el diseño v3 (D1–D10: usuario leído una vez con tope y caché, tope de
+  ubicación, Atrás bloqueado mientras se guarda, `finally` que suelta el
+  guard) y los dos ajustes de la tercera compuerta: la consulta a la caché
+  dentro del presupuesto o con un tope total, y el tope de ubicación en
+  12–15 s.
+- **Notas para esa tarea:** con un scope de aplicación, el
+  `UPDATE sales SET ESTADO_COBRANZA` de una visita que termina tarde puede
+  pisar a otro escritor que ya cambió la fila; y al reingresar a la pantalla
+  con un guardado en vuelo puede quedar una doble visita.
+- **Mismo patrón (solo nota):** garantías (`CreateGuaranteeViewModel.kt:82`
+  y `GuaranteesViewModel.kt:162/175`) escriben en `viewModelScope` sin
+  protección. El abono (`RegistroDeAbonoAdapter.kt:160-161`, Firestore antes
+  del `NonCancellable` de :203) y la venta local
+  (`NewLocalSaleViewModel.kt:237`, cuatro tablas sin transacción) van en la
+  tarea aparte. LEÍDO por un subagente, no reverificado línea por línea.
+- **Sin verificar:** por qué T18 midió ~9 s de guardado y aquí ~30 s; la
+  ubicación con red y sin GPS; `traerUsuario()` con red degradada (con red,
+  la variante devlocal alcanza el API de dev en `10.0.2.2` y podría escribir).
+- **Lo usa:** P1 (visitas); tarea aparte de abono y venta local.
+
+#### Adenda 2026-10-18 (corrección)
+
+- Corrección (msp-app-kt feat/visitas-p1-078b 9163baac): la prueba "cancelada dentro del bloque protegido" falló 1 de 2855. Causa MEDIDA (revisor confirmó leyendo room-ktx 2.6.1 RoomDatabaseExt.kt:99-104 y kotlinx-coroutines 1.8.1): withTransaction corre en un runBlocking hijo del bloque NonCancellable y reanuda antes de terminar; si el bloque acaba primero, withContext vuelve por resumeCancellableWith y lanza la cancelación con la visita ya escrita; el conteo sale 0. Reproducido determinista con UnconfinedTestDispatcher 2/2 rojas (CUENTAS,0,2). Arreglo: guardar ignora sólo la cancelación posterior al fin del bloque; escrituras sin cambio. Prueba "...con la transaccion aun abierta...", roja al revertir.
+- Prueba de la otra cara (86d803f0): una cancelación lanzada dentro del bloque antes de su última línea se propaga y deja 0 de 2; mata los mutantes 'tragar toda cancelación' y 'bandera al inicio del bloque' (1 de 7 roja cada uno).
+- LEÍDO (sin arreglar, dinero, tarea aparte): mismo patrón en RegistroDeAbonoAdapter.kt:203/205 y RegistroDeCondonacion.kt:90-92.
+
+
+### E-APP-079 · El barrido de la conciliación inversa rescata la foto que entra a una visita ya confirmada (cierra el hallazgo de E-APP-076)
+
+- **Nivel:** MEDIDO (simulación Kotlin con el worker real y Room en memoria; pruebas de unidad y de adaptador) · **Estado:** VIGENTE
+- **Qué cambia** (msp-app-kt `feat/visitas-p1-hallazgo`, `c6aa44c3`, base `feat/visitas-envio-blindado` `a5da1027`):
+  - `ReconcileDeliveredVisitsUseCase` barre, ANTES de la parte by-ids, las
+    fotos sin `SUBIDA_EN` de visitas confirmadas
+    (`DeliveredVisitsStore.fotosSinEnviarDeConfirmadas`). Si la foto es
+    vigente, devuelve la visita a pendiente con `devolverAPendiente`. El
+    reenvío es idempotente por UUID y el servidor guarda la foto que le falta
+    (`planImagenes`, E-VIS-004). No le pregunta al servidor: es un hecho local.
+  - El adaptador (`RoomDeliveredVisitsStore`) solo pasa fotos que de verdad
+    viajarían: archivo presente y tipo permitido, con el mismo criterio que
+    `partesDeComprobantesDeVisita`. La consulta nueva es de solo lectura
+    (`VisitImageDao.pendientesDeConfirmadas`).
+  - `VisitsDailyReconcileWorker` reencola también cuando `devueltasPorFoto > 0`.
+  - Hay telemetría con claves de la lista blanca:
+    `visitas.conciliacion.devueltas_por_foto` y
+    `visitas.conciliacion.fotos_abandonadas`. Los códigos de
+    `SyncErrorReporter` son `visitas_reconcilia_devuelta_por_foto`,
+    `visitas_reconcilia_foto_abandonada` y `visitas_reconcilia_barrido_ilegible`.
+- **Por qué en la inversa y no en la rama `yaConfirmada` del worker:**
+  - La inversa ve el estado de Room, venga de donde venga la foto. Cubre la
+    rama "otro camino" y también la variante general que la simulación de la
+    Tarea 17 no modelaba: el propio worker confirma con 0 fotos conocidas y
+    después `RegistroDeVisitaAdapter` hace el `insertAll`. Esa foto llega
+    cuando ya no hay ningún worker corriendo para esa visita.
+  - En el worker solo cubriría la carrera dentro de su ventana, y además le
+    agregaría una escritura a un camino de dinero que ya está medido.
+- **Tope contra el bucle:** se devuelve solo si la foto se creó hace
+  `ReglaDePoda.FOTOS_SIN_ENVIAR_DIAS` = 7 días o menos. Es la misma semana en
+  que `VisitsLocalDataSource.RETENCION_DE_COMPROBANTES` bloquea la poda
+  (desde la corrección del revisor, esa constante se DERIVA de
+  `FOTOS_SIN_ENVIAR_DIAS`: no pueden divergir).
+  - El tope es de TIEMPO, no de veces: la inversa puede correr varias veces
+    al día (el trabajo periódico y la apertura de la app) y la ventana es
+    inclusiva (una foto creada justo hace 7 días todavía devuelve). Una foto
+    que nunca se estampa puede reabrir su visita en cada corrida dentro de
+    esa semana; después se cuenta como abandonada y se reporta en cada
+    corrida, hasta que la poda se lleva la visita. (Corrige la versión
+    anterior de esta entrada, que decía "a lo sumo una vez por día".)
+  - Una `CREADA_EN` ilegible también se abandona: sin fecha no hay tope.
+  - Un tipo que nunca viaja o una foto sin archivo ni siquiera entran al
+    barrido.
+  - Un 413: si hay custodia, la visita queda RESGUARDADA y deja de estar
+    confirmada; sin custodia, queda pendiente y se reintenta sin tope. En
+    ninguno de los dos casos hay devolución diaria. **Pero** (INFERIDO,
+    corrección del revisor): el 413 con custodia deja RESGUARDADA una visita
+    que el servidor YA tiene en `MSP_VISITAS`, y a los 90 días dispara una
+    alarma `resguardadas_por_podar` falsa. Lo volvería MEDIDO un guion con un
+    servidor que conteste 413 con cabecera a una visita existente.
+- **El verificador (Kotlin y Go, msp-api `feat/visitas-p1-hallazgo-api`):**
+  una foto con archivo agregada a una visita YA confirmada deja de ser
+  violación en el acto y pasa a ser **deuda**. La deuda se cobra en el evento
+  final: si la visita sigue confirmada sin esa foto, es I3-foto. Una
+  `devuelta` convierte la deuda en una foto exigida normal, y una deuda que
+  pierde su archivo deja de exigirse. A media corrida, Kotlin permite la deuda
+  (`permitirDeuda`); en el final y en disco no la permite. Controles: los
+  historiales malos y buenos nuevos de Go y Kotlin, y
+  `E-APP-079 la foto agregada tras confirmar es deuda que se cobra al final`.
+- **Medido (2026-10-18, Mac del desarrollador):**
+  - `prePushCheck` completo con todos los `build/` borrados → BUILD
+    SUCCESSFUL; los XML suman 6,283 casos y 0 fallas.
+  - Simulación: 500 semillas × 200 acciones, con `armarOtroCamino` sorteando
+    con y sin archivo (`otro_camino_confirma_con_archivo=499`,
+    `barrido_devuelve=59` corridas del barrido que devolvieron algo). Verde, y
+    con drenado y verificación final estricta.
+  - Verificador Go ESTRICTO sobre los 500 historiales Kotlin:
+    `historiales verificados=500 … buenos=500`. **Corrección del revisor:**
+    la cifra de "305 historiales con la foto con archivo tras confirmar" que
+    daba esta entrada contaba el evento `otro_camino_confirma_con_archivo`,
+    no la deuda real. El revisor independiente la midió sobre los mismos
+    historiales con `scratchpad/rev079/deuda.py`: **69 historiales y 74 fotos
+    con deuda real**; 61 se cobran por `devuelta`, 13 se perdonan porque la
+    foto perdió su archivo y **0 quedan vivas** al final.
+  - Control positivo: con `v2_actual`, 154 de 200 semillas violan I3/I3-foto.
+  - El salto de reloj de la simulación ahora avanza de a 3 días y en cada
+    salto corre la inversa y la poda (el trabajo diario de un teléfono en
+    uso). Sin eso, una foto envejecería más allá de la ventana sin que nadie
+    la mirara.
+- **Rojo al revertir (cada cambio revertido y restaurado):**
+  - Sin el barrido: rojos 5 de las 6 pruebas de `ReconcileDeliveredVisitsBarridoTest`, la prueba del hallazgo
+    (`E-APP-076 E-APP-079 hallazgo … se envia tras el barrido`: "el barrido
+    la devolvió") y las semillas (semilla 2: "foto con archivo agregada
+    después de confirmar y nunca enviada").
+  - Sin el tope de edad: rojos "más vieja que la ventana" y "el límite de la
+    ventana es exacto".
+  - Con el filtro del adaptador a medias (`||` en lugar de `&&`): rojo
+    `E-APP-079 fotos sin enviar de confirmadas con archivo y tipo permitido`.
+  - Sin reencolar en el worker diario: rojo
+    `E-APP-079 devueltas por foto reencolan las pendientes`.
+- **Residuo MEDIDO (pruebas R1 y R2 del revisor independiente,
+  `scratchpad/rev079/RevisorEapp079DesechableTest.kt`, desechables):** un
+  teléfono que no corre la inversa durante más de 7 días (sin red,
+  WorkManager diferido o el modo `v2_actual`, en el que la inversa no corre)
+  **abandona una foto que todavía tiene archivo**: R1, 8 días sin inversa y
+  luego drenar → la foto nunca viaja, I3-foto; R2, 31 días sin inversa y la
+  poda se lleva la visita con la foto sin enviar, I3-foto. Control R3: con 6
+  días se cobra. La alerta `visitas.conciliacion.fotos_abandonadas` solo
+  aparece cuando la inversa vuelve a correr: mientras el teléfono no la
+  corre, nadie se entera. Es el precio del tope; el dueño decide si lo
+  acepta.
+- **INFERIDO, anterior a este arreglo y fuera de su alcance:** una legada
+  (`GUARDADO_EN_MICROSIP = 1`, `CONFIRMADA_EN` nulo) con una foto sin enviar
+  que tiene archivo no entra al barrido (no está confirmada). La inversa la
+  pregunta, el servidor la nombra y `confirmar` la RETIENE por la foto para
+  siempre, sin reenviarla. Lo volvería MEDIDO un guion con una legada con
+  foto (la simulación no las trae).
+- **Correcciones del revisor (2026-10-18, compuerta "después"):**
+  - Vuelve el guion "poda sin inversa en medio no borra legadas ni
+    pendientes" (`avanzarYPodar(…, conInversa = false)`): con la mutación
+    "la poda también borra legadas" se pone ROJO (y también las semillas).
+  - Los dos verificadores apagan `bandejaEntera` en cada `devuelta`:
+    resguardar otra vez exige una bandeja nueva. El historial R4 del revisor
+    (bandeja vieja, confirmada, deuda, devuelta, resguardada) es historial
+    malo en Go y Kotlin y sale I3; quitando el arreglo, los dos se ponen
+    rojos.
+  - El KDoc de `VisitImageDao.marcarSubida` vuelve a estar encima de su
+    función.
+- **Sin verificar:**
+  - La carrera real en un teléfono. Medirla es contar en Room fotos con
+    `SUBIDA_EN` nulo y archivo presente en visitas con `CONFIRMADA_EN`; la
+    telemetría nueva da ese número por teléfono.
+  - El servidor real reparando la foto en el reenvío está MEDIDO en la Tarea
+    16 (E-VIS-004/E-VIS-027), no aquí.
+  - Si la variante B (insertar las fotos en la misma transacción que la
+    visita) hace innecesario el barrido; se reconsidera en P3 (nota en el
+    spec, 2026-10-18).
+- **Lo usa:** P1 Tareas 18, 19 y 21.
+
+
 ---
+
+#### Adenda 2026-10-18 (t19fix)
+
+- Desde E-VIS-031/032 (0b351bf4) el tope de 7 días ya no decide: fotos_abandonadas pasa a fotos_sin_enviar_viejas (sólo alerta).
+- 435fc409: la inversa no corre con VISITAS_USE_V2=false.
+- 5b8f594d: la poda no borra una visita no resguardada con foto sin subir y archivo local. Cierra R2. R1 ya estaba cerrado.
+- 0c007e66: máx. 10 visitas reabiertas por pasada, de la más vieja a la más nueva, nada mientras haya pagos o ventas por subir. MEDIDO en la sim 2026-10-18: 3 pasadas [10,10,5] para 25; 0 con dinero pendiente.
+- INFERIDO: pagos/cobranza/visitas comparten OkHttp (V2ApiProvider.kt:27-31); el tope y la espera al dinero lo acotan.
+
 
 ## Compuerta previa del 2026-09-23
 
@@ -2046,3 +2661,314 @@ afirmación.
    no sale del teléfono. Sin una cuenta que llegue al servidor no hay forma de
    saber, después del hecho, si una corrida borró tres filas o tres mil — y ése
    es exactamente el dato que hace falta para poner la cota de E-APP-014.
+
+---
+
+## Diagnóstico de envío por pago y por visita (2026-10-16)
+
+> **Registro (2026-10-19, compuerta T21, hallazgo B4):** este bloque se pasó
+> tal cual del registro sin confirmar del checkout principal (escrito el
+> 2026-10-16 por el autor de la rama `feat/diagnostico-envio`). En esta tarea
+> **no se volvió a correr ninguna prueba**: lo verificado ahora, por `git`, es
+> que existen los seis commits de msp-app-kt que cita (`125dd30c`, `aeaac94b`,
+> `e96d1902`, `09af62ec`, `741f5845`, `eaa87e5c`; viven en
+> `feat/diagnostico-envio` y en las ramas que la integran) y que las clases de
+> prueba nombradas existen en esos commits. Los números de pruebas y los
+> controles positivos son **medidos por el autor, no reproducidos**; para
+> subirlos a MEDIDO por un tercero hace falta la compuerta independiente
+> (antes y después) de CLAUDE.md §8, que E-APP-064 reconoce que falta.
+
+Spec `docs/superpowers/specs/2026-10-15-visitas-compromisos-avisos-design.md`
+§4.7. Rama de msp-app-kt `feat/diagnostico-envio` (worktree
+`msp-app-kt-diagnostico`), commits `125dd30c`, `aeaac94b`, `e96d1902` sobre
+`44fe4593` (2.20.0). Todo lo de abajo se midió en **dev local (Mac)**, sin
+teléfono.
+
+### E-APP-063 · `envio_diagnostico` (Room v34) es tabla nueva, la 33→34 no toca ninguna fila existente, y nada que decida envío o pendientes la lee
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `MIGRATION_33_34` solo ejecuta un `CREATE TABLE`
+  (`envio_diagnostico`, PK `(TIPO, FILA_ID)`); todas las tablas preexistentes
+  —`Payment` y `Visit` incluidas— quedan byte-idénticas (`rowid`, `typeof`,
+  `quote` por columna) y con el mismo SQL en `sqlite_master`. Ningún archivo de
+  producción fuera de `core/diagnosticoenvio/` (registrador, lector,
+  telemetría), `features/home/screens/Home.kt` (pantalla de pendientes),
+  `core/debug/` y la definición de la tabla nombra un símbolo que la lea.
+- **Medido:** 2026-10-16. `Migration33to34Test` (4/4), `EnvioDiagnosticoDaoTest`
+  (6/6), `EnvioDiagnosticoAislamientoTest` (2/2), `LectorDeEnvioDiagnosticoTest`,
+  `RegistradorDeEnvioDiagnosticoTest` (6/6). Siembra con forma real: captura
+  UUID pendiente, soltada con docto, condonación 137026, fila numérica con
+  `PAGO_RECIBIDO_ID` del gemelo, visita con promesa y cita, comprobantes.
+- **Controles positivos** (cada mutación revertida; md5 y `git diff --stat`
+  iguales a antes):
+  1. Agregar a la migración `UPDATE Payment SET GUARDADO_EN_MICROSIP = 1 WHERE
+     GUARDADO_EN_MICROSIP = 0` → 3 de 4 pruebas de `Migration33to34Test` rojas.
+  2. Agregar `AppDatabase.getInstance(...).envioDiagnosticoDao()` en
+     `PendingVisitsWorker.doWork` → `EnvioDiagnosticoAislamientoTest` 2/2 rojas.
+  3. El escáner ve los usos permitidos (`AppDatabase.kt`, `Home.kt`, el DAO) y
+     caza dos lecturas inyectadas (worker de pagos y `core/upload`).
+- **Consumidores enumerados:** `envioDiagnosticoDao()` lo llaman solo
+  `EnvioDiagnostico.instalar` y `Home.kt` (grep `src/main` de todos los
+  módulos, el mismo escáner de la prueba).
+- **Sin verificar:** instalación **encima** de la 2.20.0 en un teléfono real;
+  el texto en pantalla (`Último motivo: … (código)`) no tiene golden de
+  Roborazzi ni captura.
+
+### E-APP-064 · El interceptor de diagnóstico en el cliente v2 no cambia ninguna decisión del `PendingPaymentsWorker`
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** con `EnvioPagoDiagnosticoInterceptor` (primero en el
+  cliente v2, solo observa `POST …/v2/cobranza/pagos` con `Idempotency-Key`),
+  el `PendingPaymentsWorker` REAL contra MockWebServer produce el mismo
+  `Result`, la misma fila `Payment`, la misma secuencia de peticiones (línea,
+  cabeceras sin `host`, cuerpo) y las mismas llamadas a
+  `encolarRefrescoDeSaldo` que sin interceptor, en: 2xx, 422 con
+  `X-Intent-Captured`, 422 sin ella, 422 de condonación
+  `pago_saldo_insuficiente` (el worker **lee** el cuerpo), 500 problem+json,
+  502 HTML, error HTTP con existencia 200, desconexión y tiempo agotado; y
+  también con el interceptor reventando por dentro y con la escritura en la
+  base fallando. El interceptor devuelve el mismo objeto `Response`, re-lanza
+  la misma instancia de excepción, hace una sola petición, y el cuerpo de
+  error (20 KB) llega completo con `X-Intent-Captured` legible.
+- **Medido:** 2026-10-16. `PendingPaymentsWorkerDiagnosticoDecisionTest`
+  (2/2, 9 escenarios × 4 modos, con controles de camino: condonación → 1
+  refresco), `EnvioPagoDiagnosticoInterceptorTest` (8/8),
+  `RetrofitClientFactoryDiagnosticoTest` (3/3: solo `v2()` lo lleva; `legacy`,
+  `images`, `create` y el constructor de Hilt no). LEÍDO: Retrofit 2.9.0
+  `OkHttpCall.java:226-233` bufferea el cuerpo completo de toda respuesta no
+  2xx, así que el `peekBody` de 8 KiB no cambia lo que se lee de la red.
+- **Controles positivos:**
+  1. Quitar el `try/catch` de `observarRespuesta` → rojo en la prueba de
+     decisión (modo SINK_REVIENTA).
+  2. `peekBody(...)` → `response.body!!.string()` (consumir) → rojo en la
+     prueba de decisión.
+  3. `return response` → `return response.newBuilder().build()` → rojo en
+     `devuelve el MISMO objeto Response`.
+- **Consumidores enumerados:** `RetrofitClientFactory.v2()` lo usa solo
+  `V2ApiProvider`, que sirve 15 `create(...)` en `:app`; todos pasan por el
+  interceptor, pero solo `PendingPaymentsWorker.kt:154` hace `crearPago`. Para
+  cualquier otra ruta el interceptor hace `return chain.proceed(request)`.
+- **Sin verificar:** HTTP/2 y TLS reales (MockWebServer es HTTP/1.1 en claro);
+  un cuerpo de error que llega lento y vence el `readTimeout` **durante** el
+  `peekBody` — INFERIDO que da lo mismo (Retrofit leería el mismo cuerpo y
+  vencería igual); lo volvería MEDIDO un MockWebServer con `throttleBody`.
+  Falta la compuerta independiente de CLAUDE.md §8 (antes y después).
+
+### E-APP-065 · El worker de visitas anota el motivo en cada salida sin cambiar su decisión
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `PendingVisitsWorker` anota 2xx (éxito), 409, 422, 403,
+  500 (intento 1 y en el tope), 401 en el tope, 429, desconexión
+  (`network_error`, http 0), tiempo agotado (`timeout`), excepción inesperada
+  (`error_inesperado`) y comprobantes ilegibles (`comprobantes_ilegibles`, sin
+  petición); `Result` y fila `Visit` son idénticos con destino mudo, grabando,
+  reventando y con la base fallando.
+- **Medido:** 2026-10-16, `PendingVisitsWorkerDiagnosticoTest` 3/3 (12
+  escenarios × 4 modos, con `V2VisitsApi` real contra MockWebServer);
+  `PendingVisitsWorkerV2Test` sigue verde sin cambios.
+- **Control positivo:** quitar el `try/catch` de `anotar` → rojo (un destino
+  que revienta convierte el 2xx en `retry`).
+- **Sin verificar:** el camino legacy (`VISITAS_USE_V2=false`, solo
+  `devserver`) anota pero no tiene prueba propia.
+
+### E-APP-066 · `ClasificadorDeFalloDeEnvio` es puro y total
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `(http, cuerpo, excepción) → (código, mensaje, http)`; 2xx
+  sin excepción ⇒ `null`; excepción ⇒ http 0; código `[a-z0-9_]{1,64}`;
+  mensaje no vacío, ≤ 160, sin caracteres de control; determinista; toma el
+  `code`/`detail` del problem+json (`response.go` `Problem`) y los rescata del
+  texto si el vistazo cortó el JSON.
+- **Medido:** 2026-10-16, `ClasificadorDeFalloDeEnvioTest` 14/14, con 20,000
+  entradas aleatorias (semilla `20261016`).
+- **Sin verificar:** los `code` reales que manda producción hoy (no se
+  consultó `MSP_FAILED_INTENTS`).
+
+#### Cambios tras la revisión independiente (2026-10-16, commits `09af62ec`, `741f5845`, `eaa87e5c`)
+
+Veredicto de la revisión: APTO CON CAMBIOS. Lo de abajo **corrige o amplía**
+E-APP-063..066; lo de arriba se conserva tal cual.
+
+- **Telemetría (corrige E-APP-063):** antes era "una vez por cada cambio de
+  código" (`A, B, A, B…` reportaba en cada intento). Ahora es **a lo más una
+  vez por (fila, código)**, con tope de 8 códigos por fila, y un éxito no
+  reinicia la lista. Prueba: `EnvioDiagnosticoDaoTest` `…reporta a lo mas una
+  vez por fila y codigo, aunque alternen` y `el reporte tiene tope…`.
+  Control positivo: volver a `reportados.lastOrNull() != codigo` → 2 rojas.
+- **Poda (amplía E-APP-063):** el registrador borra, a lo más una vez al día por
+  proceso, toda fila con `ULTIMO_INTENTO_AT` de hace más de 30 días, también
+  las que se soltaron sin un 2xx. Una fila que sigue fallando no se poda.
+  Pruebas: `…la poda borra toda fila sin intentos en 30 dias…` (DAO) y `…poda a
+  lo mas una vez al dia…` (registrador). Control positivo: quitar la llamada a
+  `podarSiToca` → rojo.
+- **Sin bloqueo (amplía E-APP-064):** la base trabada espera 1 s como máximo y
+  `registrar` corre en otro hilo con `get(2 s)` (`@Test(timeout = 10_000)`).
+  Control positivo: cambiar `registrar` por `runBlocking { escribir(…) }` →
+  rojo en 14 s de corrida Gradle completa, sin colgarse.
+- **Migración (amplía E-APP-063):** `Migration29a33Test` vuelve a exigir la
+  versión exacta (v34). `MigracionDesde27y28HastaV34Test` (4/4) abre por
+  `buildDatabase` desde v27, v28, v29 y v33 hasta exactamente v34, con todas las
+  columnas de origen de `Payment` y `Visit` iguales en valor y `typeof`.
+  `Migration32to33Test` sigue con `>=`, como la precedente `Migration31to32Test`.
+- **Visitas (amplía E-APP-065):** las dos salidas `Result.failure()` (sin
+  `visit_id` → fila `sin_visit_id`; visita no encontrada →
+  `visita_no_encontrada`) anotan y siguen siendo `failure` en los 4 modos. La
+  cancelación de corrutina se anota como `cancelado` y el worker sigue en
+  `retry`, como antes. Controles positivos: quitar la anotación de "no
+  encontrada" → rojo; quitar la regla de `CancellationException` del
+  clasificador → rojo.
+- **Clasificador (corrige E-APP-066):** `CancellationException` (la de la JVM y
+  la de kotlinx, que es el mismo tipo) → `cancelado`, ya no `error_inesperado`.
+- **Medido:** `prePushCheck` verde (1,325 tareas; 621 clases, 5,988 pruebas, 0
+  fallas en los XML). Hizo falta reintentar 8 veces porque KSP fallaba de forma
+  transitoria con `Wrong plugin option format: null`, en un módulo distinto cada
+  vez y nunca en uno que este cambio tocara, mientras otro daemon de Gradle
+  corría en la máquina. Antes de los reintentos se borraron los XML para que
+  ningún verde fuera de caché.
+
+---
+
+### Adenda a E-APP-063 · `envio_fallido` manda una huella de la fila, no el UUID (2026-10-18, revisión de la Tarea 14 de visitas P1)
+
+> La entrada E-APP-063 está arriba (`### E-APP-063 · envio_diagnostico (Room v34)…`);
+> esta adenda la complementa.
+
+- **Cambio (msp-app-kt `b4995f9a`, rama `feat/visitas-p1-t14`):** el evento de
+  telemetría `envio_fallido` (`RegistradorDeEnvioDiagnostico.escribir`) llevaba
+  `fila_id` con el UUID crudo del pago o de la visita. Ahora lleva
+  `fila_huella` = **los primeros 12 caracteres hex de SHA-256 del id en
+  minúsculas, codificado en UTF-8** (`huellaDeFila`). Decisión del
+  coordinador, 2026-10-17 (opción b), informada al dueño.
+- **Vector de prueba:** `6f1c2a3b-0000-4000-8000-00000000000a` →
+  `2bc2aa3fac32` (también en mayúsculas: se pasa a minúsculas antes de
+  hashear). Lo fija `RegistradorDeEnvioDiagnosticoTest` "E-APP-063 la huella es
+  SHA-256 en minusculas truncado a 12 hex"; "E-APP-063 el evento nunca lleva el
+  UUID crudo" se pone roja si el evento vuelve a llevar el id.
+- **Cómo encuentra la oficina la fila:** con el `fila_huella` y el `tipo`
+  (`pago`/`visita`) del evento, y el `userId` del sobre para acotar al
+  cobrador, se toman los UUID candidatos del servidor (por ejemplo los de
+  `MSP_PAGOS_RECIBIDOS` o `MSP_VISITAS` del cobrador en la ventana del evento)
+  y se hashea cada uno con la misma función:
+
+  ```sh
+  printf '%s' "6f1c2a3b-0000-4000-8000-00000000000a" | tr 'A-F' 'a-f' | shasum -a 256 | cut -c1-12
+  # 2bc2aa3fac32
+  ```
+
+  Una fila que el servidor nunca recibió no aparece entre los candidatos; para
+  ella hace falta el teléfono (depurador remoto: `envio_diagnostico` guarda el
+  id completo en Room).
+- **Qué no es:** anonimización criptográfica. 12 hex son 48 bits y el espacio
+  de UUID de un cobrador es chico: quien tenga los candidatos encuentra la
+  fila. Evita que el id crudo salga del teléfono en el evento.
+- **Consumidores revisados (2026-10-17):** grep de `fila_id` y `envio_fallido` en
+  todas las ramas de msp-app-kt, msp-api, sistema-cobro-web y sys_msp_backend:
+  solo el productor (`RegistradorDeEnvioDiagnostico.kt:95`, control positivo).
+- **Pendiente:** hoy la huella solo se calcula en el teléfono. Si se calcula
+  también en Go, hace falta un caso compartido Go↔Kotlin con este vector.
+
+### E-APP-096 · Inicio avisa "N sin enviar · no cambies de teléfono" con lo que el teléfono aún no subió, y la guarda de Home se pone roja al quitar la llamada
+
+- **Nivel:** MEDIDO (pruebas y mutantes, dev, JVM/Robolectric) · LEÍDO (consumidores
+  y pendientes) · **Estado:** VIGENTE, con un pendiente de producto
+- **Afirmación:** el aviso de Inicio suma visitas sin enviar
+  (`GUARDADO_EN_MICROSIP = 0`), fotos sin subir, pagos y ventas locales sin
+  subir; no se pinta con cero ni con negativos; una lectura que falla conserva
+  lo último; tocarlo lleva al pie de pendientes (`animateScrollToItem` al
+  último ítem). Solo agrega lecturas (dos `@Query` de observación nuevas; sin
+  escrituras ni tablas de dinero tocadas).
+- **Medido (2026-10-19, dev):**
+  - msp-app-kt `8e76388a` (rama `feat/visitas-p1-aviso`): la prueba del aviso
+    vive en `:feature:visitas` (`AvisoDePendientesLlevaAPendientesTest`, proceso
+    de prueba propio; por qué no en `:app`, ver E-APP-111).
+    `:feature:visitas:testDebugUnitTest` **376/0**; `:app:testDevlocalDebugUnitTest`
+    **2098/0**.
+  - Rojo al revertir: **4 mutantes del autor y 12 del revisor independiente**
+    (adaptador sin pagos, sin ventas o cruzados; consulta de visitas sin
+    `WHERE GUARDADO_EN_MICROSIP = 0`; fotos sin filtro; aviso en cero;
+    negativos que restan; `animateScrollToItem(0)` y `(ultimo-1)`; fallo que
+    borra el aviso; fallo mudo; área táctil chica): los 16 mueren. Control del
+    filtro `*Pendientes*`: 21/0 en 6 clases sobre el código sin mutar.
+  - Guarda de Home, msp-app-kt `5e59af8f` (`InicioPintaElAvisoDePendientesTest`):
+    roja al quitar la llamada al aviso en `Home.kt`. Cierra el hueco que halló
+    el revisor (ninguna prueba montaba `HomeScreen`). Ojo: `5e59af8f` está en
+    `feat/visitas-envio-blindado` y no en `feat/visitas-p1-aviso`
+    (`8e76388a`), y una prueba Compose en `:app` es del tipo que E-APP-111
+    describe: su ubicación final está por decidir.
+  - Revisor independiente: APTO CON CAMBIOS, ya aplicados. Cero escrituras: 0
+    coincidencias de patrones de escritura y de tablas de dinero en las líneas
+    `+` del diff (control positivo: 17 en `PaymentDao.kt`, 27 en
+    `LocalSaleDao.kt`, 152 nombres de tabla en `PaymentDao.kt`).
+  - Fuentes: `scratchpad/aviso-fix/revision.md`, `evidencia-propuesta.md`,
+    `run.log`, `*-xml/`.
+- **Consumidores (LEÍDO, `git grep` sobre `8e76388a`):** `observarSinEnviar`
+  solo `RoomPendientesDelTelefonoAdapter`; `observarSinSubir` (fotos) el mismo
+  adaptador más tres fakes de prueba; `irAPendientes` en `Home.kt` y la prueba.
+- **Pendiente:** el pie al que lleva el toque solo muestra "VISITAS SIN ENVIAR"
+  y "PAGOS SIN ENVIAR" (`HomeFooterSection.kt`): no muestra ventas ni fotos, así
+  que con "1 sin enviar" que sea una venta el cobrador ve 0 y 0. Tampoco se
+  cuenta `pago_imagenes`. Sin medir en aparato ni con Roborazzi en modo
+  comparación; `:core:database` no se corrió con mutantes de los DAO.
+
+### E-APP-111 · En :app, una prueba Compose más en el mismo proceso deja a las de `navigation.*` en AppNotIdle (depende del orden y de la mezcla, no del código de producción)
+
+- **Nivel:** MEDIDO (el síntoma y su causa necesaria) · INFERIDO (el mecanismo) · **Estado:** ABIERTA (defecto latente de la suite, no de la app)
+- **Afirmación:** `:app:testDevlocalDebugUnitTest` corre todas las clases en un
+  mismo proceso. Agregar una prueba Compose de Robolectric
+  (`features.home.screens.AvisoDePendientesEnInicioTest`, un `LazyColumn` con
+  el aviso y `animateScrollToItem`, sin Hilt ni navegación) hace que pruebas
+  de `navigation.*` que corren DESPUÉS fallen con
+  `androidx.test.espresso.AppNotIdleException: Compose did not get idle after
+  ~10,000,000 attempts in 60 SECONDS`. Las que fallan no son siempre las
+  mismas: `CadaPantallaDeCobranzaRespetaLaBarraDeEstadoTest` (5),
+  `ElMenuSeAbreDesdeLaBarraTest` (5), `ElToggleDeLaListaCambiaElTemaDeLaAppTest`
+  (4), `LaHamburguesaDeClientesAbreElMenuLateralTest` (1) y, en otra corrida,
+  `CadaDestinoDeCobranzaSeMontaTest` (1). Cada una se lleva 60 s por caso (la
+  suite pasa de ~8 min a ~18 min).
+- **Medido (aviso-diag, 2026-10-19, dev, worktree `msp-app-kt-diag-aviso`, base `37db01f4`):**
+  - Base sin parche: 2098 testcase / 0 fallas (la corrida de las 11:40 dio 1
+    falla ajena en `ProductDetailsViewModelTest`; la de las 12:42 sin la prueba
+    nueva dio 2098/0).
+  - Con el parche de E-APP-096 completo: 2099 / 15 (las cuatro clases de arriba).
+  - Con el parche y SIN `AvisoDePendientesEnInicioTest`: 2098 / 0 → la prueba
+    es causa necesaria; el código de producción del parche no.
+  - Filtro de sólo dos clases (`AvisoDePendientesEnInicioTest` +
+    `ElMenuSeAbreDesdeLaBarraTest`): 6/0, también sin el toque y sin
+    `qualifiers` → la pareja sola NO lo reproduce.
+  - `core.* data.* di.* features.* integration.*` + la prueba nueva +
+    `LaHamburguesaDeClientes…`: 1692/0. El mismo conjunto + `navigation.*`
+    completo: 1797/15 → hace falta la mezcla con otras clases de
+    `navigation.*` (en el orden medido, `AdopcionDelMenuLateralTest`,
+    `CadaDestinoDeCobranzaSeMontaTest` y `CadaPantallaConTemaAnimaElCambioTest`
+    corren entre la prueba nueva y la primera que falla).
+  - Variantes de la prueba en ese conjunto: sin el toque (`v1-sintoque`)
+    1797/15; sin `qualifiers` (`v2-sinqualifiers`) 1797/16. Ninguna lo quita.
+  - Logs: `scratchpad/aviso-diag.log`, `aviso-diag-bisect.log`,
+    `aviso-diag-bisect3.log`, `aviso-diag-*-xml/`, órdenes en
+    `aviso-diag-orden-{base,parche,autor}.txt`.
+- **Medido (aviso-fix, 2026-10-19, dev, worktree `msp-app-kt-vis-p1-aviso`):**
+  la misma prueba movida a `:feature:visitas`
+  (`AvisoDePendientesLlevaAPendientesTest`, proceso de prueba propio) y
+  `:app` sin ella (commit `8e76388a`, rama `feat/visitas-p1-aviso`):
+  `:feature:visitas:testDebugUnitTest` 376/0 (la prueba movida corre y pasa,
+  1.4 s); `testDevlocalDebugUnitTest` (:app) 2098/0 en 240 s, y 2098/0 otra
+  vez en el pre-commit. Logs: `scratchpad/aviso-fix/run.log`, `*-xml/`.
+  Esto confirma que sacar la prueba del proceso de :app quita el síntoma;
+  no dice nada del mecanismo.
+- **Control positivo:** la falla aparece con la prueba y desaparece al
+  quitarla, con todo lo demás igual (2099/15 → 2098/0).
+- **Inferido (sin medir):** algo que la prueba deja en el proceso —el reloj
+  de Compose / el `Choreographer` de Robolectric en modo `PAUSED`, un
+  `Recomposer` o una animación de `animateScrollToItem` que no termina, o un
+  estado estático de `MspTheme`/`ComposeRule`— impide que las pruebas
+  siguientes que montan la navegación completa lleguen a idle. Lo volvería
+  MEDIDO: un volcado de hilos (`jstack`) durante un AppNotIdle, o correr la
+  mezcla con la variante trivial (`aviso-diag-x3-trivial.kt`: una prueba
+  Compose sin aviso ni scroll) y ver si también falla.
+- **Sin verificar:** las variantes `x1-textoplano`, `x2-solocomponente` y
+  `x3-trivial` se prepararon pero NO se corrieron (no hay
+  `aviso-diag-bisect4.log`); no se sabe si cualquier prueba Compose nueva en
+  :app dispara lo mismo ni qué clase de `navigation.*` es la necesaria; no se
+  probó `forkEvery` ni aislar `navigation.*` en su propio proceso. Riesgo
+  abierto: la próxima prueba Compose que se agregue a :app puede volver a
+  tumbar la suite (y el pre-commit) sin que el código esté mal.
