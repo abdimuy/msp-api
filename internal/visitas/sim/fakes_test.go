@@ -472,3 +472,8 @@ func (d *discoFalso) borrar(key string) {
 	defer d.mu.Unlock()
 	delete(d.blobs, key)
 }
+
+// AplicarUbicacion is not exercised through this fake.
+func (b *baseFalsa) AplicarUbicacion(context.Context, uuid.UUID, float64, float64) (bool, error) {
+	return false, nil
+}

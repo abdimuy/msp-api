@@ -241,6 +241,12 @@ func (r repoConCandado) FindExistingIDs(ctx context.Context, ids []uuid.UUID) ([
 	return r.c.repo.FindExistingIDs(ctx, ids)
 }
 
+func (r repoConCandado) AplicarUbicacion(ctx context.Context, id uuid.UUID, lat, lng float64) (bool, error) {
+	r.c.mu.Lock()
+	defer r.c.mu.Unlock()
+	return r.c.repo.AplicarUbicacion(ctx, id, lat, lng)
+}
+
 type imgConCandado struct{ c conCandado }
 
 func (r imgConCandado) InsertImagen(ctx context.Context, v uuid.UUID, img *domain.Imagen) error {

@@ -36,9 +36,10 @@ type fakeVisitasRepo struct {
 	findByIDErr        error // when non-nil, FindByID returns this error instead of looking up
 	findExistingIDsErr error // when non-nil, FindExistingIDs returns this error instead of looking up
 
-	insertCalls          int
-	findByIDCalls        int
-	findExistingIDsCalls int
+	insertCalls           int
+	findByIDCalls         int
+	findExistingIDsCalls  int
+	aplicarUbicacionCalls int
 }
 
 func newFakeVisitasRepo() *fakeVisitasRepo {
@@ -278,4 +279,24 @@ func TestRegistrarVisita_RepoNonConflictError_Propagates(t *testing.T) {
 	assert.Nil(t, got)
 	require.ErrorIs(t, err, wantErr)
 	assert.Equal(t, 0, repo.findByIDCalls, "FindByID must not be called for a non-conflict error")
+}
+
+// AplicarUbicacion mirrors visitasfb.Repo.AplicarUbicacion: only a visita
+// still at 0,0 changes; an unknown id is ErrVisitaNoEncontrada.
+func (r *fakeVisitasRepo) AplicarUbicacion(_ context.Context, id uuid.UUID, lat, lng float64) (bool, error) {
+	v, ok := r.byID[id]
+	if !ok {
+		return false, domain.ErrVisitaNoEncontrada
+	}
+	if v.Lat() != 0 || v.Lng() != 0 {
+		return false, nil
+	}
+	r.aplicarUbicacionCalls++
+	r.byID[id] = domain.RehydrateVisita(domain.RehydrateVisitaParams{
+		ID: v.ID(), Cobrador: v.Cobrador(), CobradorID: v.CobradorID(), Fecha: v.Fecha(),
+		FormaCobroID: v.FormaCobroID(), Lat: lat, Lng: lng, Nota: v.Nota(),
+		TipoVisita: v.TipoVisita().String(), ZonaClienteID: v.ZonaClienteID(),
+		ClienteID: v.ClienteID(), ImpteDoctoCCID: v.ImpteDoctoCCID(),
+	})
+	return true, nil
 }

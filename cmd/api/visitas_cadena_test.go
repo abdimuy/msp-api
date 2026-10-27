@@ -874,3 +874,8 @@ func TestEVIS051_ImagenIDDeOtraVisitaResponde422ConLaVisitaEnLaBandeja(t *testin
 	assert.Equal(t, http.StatusUnprocessableEntity, fila.HTTPStatus)
 	assert.False(t, fila.BodyTruncated, "la visita va entera")
 }
+
+// AplicarUbicacion is not exercised through this fake.
+func (r *cadenaVisitas) AplicarUbicacion(context.Context, uuid.UUID, float64, float64) (bool, error) {
+	return false, nil
+}

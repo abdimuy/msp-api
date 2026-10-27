@@ -225,6 +225,18 @@ func registerOperations(api huma.API, h *Handlers) {
 	}, h.ObtenerVisita)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "aplicar-ubicacion-visita",
+		Method:      http.MethodPatch,
+		Path:        "/visitas/{id}/ubicacion",
+		Summary:     "Aplicar la ubicación tardía de una visita",
+		Description: "Para una visita ya subida en 0,0 porque el teléfono no tenía ubicación al capturarla. " +
+			"Solo cambia una visita que sigue en 0,0; si ya tiene ubicación la devuelve sin tocarla. " +
+			"No crea ni reabre visitas (id desconocido: 404). Rechaza 0,0 y valores fuera de rango (422).",
+		Tags:     tags,
+		Security: security,
+	}, h.AplicarUbicacion)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "listar-imagenes-visita",
 		Method:      http.MethodGet,
 		Path:        "/visitas/{id}/imagenes",

@@ -654,3 +654,8 @@ func TestHTTP_CrearVisita_AceptaLiteralRetirado(t *testing.T) {
 
 	require.Equal(t, http.StatusCreated, rec.Code, "an unupdated phone must not be rejected; body=%s", rec.Body.String())
 }
+
+// AplicarUbicacion is not exercised through this fake.
+func (r *fakeVisitasRepo) AplicarUbicacion(context.Context, uuid.UUID, float64, float64) (bool, error) {
+	return false, nil
+}

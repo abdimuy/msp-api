@@ -120,6 +120,43 @@ func (r *Repo) FindByID(ctx context.Context, id uuid.UUID) (*domain.Visita, erro
 	return result, nil
 }
 
+// aplicarUbicacionSQL changes ONLY rows still at 0,0: the WHERE is what makes
+// the late update unable to move a stored location (E-VIS-114). MSP_VISITAS
+// has no audit columns, so there is no timestamp to bind.
+const aplicarUbicacionSQL = `
+UPDATE MSP_VISITAS SET LAT = ?, LNG = ?
+WHERE ID = ? AND LAT = 0 AND LNG = 0`
+
+// AplicarUbicacion implements outbound.VisitasRepo.
+func (r *Repo) AplicarUbicacion(ctx context.Context, id uuid.UUID, lat, lng float64) (bool, error) {
+	applied := false
+	err := firebird.RunInTx(ctx, r.pool.DB, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		res, err := q.ExecContext(ctx, aplicarUbicacionSQL, lat, lng, id.String())
+		if err != nil {
+			return firebird.MapError(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return firebird.MapError(err)
+		}
+		if n > 0 {
+			applied = true
+			return nil
+		}
+		var one int
+		serr := q.QueryRowContext(ctx, `SELECT 1 FROM MSP_VISITAS WHERE ID = ?`, id.String()).Scan(&one)
+		if errors.Is(serr, sql.ErrNoRows) {
+			return domain.ErrVisitaNoEncontrada
+		}
+		if serr != nil {
+			return firebird.MapError(serr)
+		}
+		return nil
+	})
+	return applied, err
+}
+
 // FindExistingIDs returns the subset of ids that already exist in
 // MSP_VISITAS. A single SELECT ID ... WHERE ID IN (...) round-trip — no
 // chunking: the caller (visitashttp) caps ids at maxIDsPorRequest (100,

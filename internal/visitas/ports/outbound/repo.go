@@ -29,6 +29,11 @@ type VisitasRepo interface {
 	// itself generated and uploaded — do you already have?"). An empty ids
 	// slice returns an empty slice without issuing a query.
 	FindExistingIDs(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error)
+
+	// AplicarUbicacion sets LAT/LNG of a visita that is still stored at 0,0 and
+	// reports whether it did. A visita that already has a location is left
+	// untouched (false, nil). domain.ErrVisitaNoEncontrada if the id is unknown.
+	AplicarUbicacion(ctx context.Context, id uuid.UUID, lat, lng float64) (bool, error)
 }
 
 // VisitasImagenesRepo is the write side of MSP_VISITAS_IMAGENES (migration

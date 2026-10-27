@@ -9,6 +9,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/httpdispatch"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
+	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
 // Handlers holds the visitas HTTP handlers.
@@ -197,9 +198,38 @@ func (h *Handlers) ObtenerVisita(ctx context.Context, in *ObtenerVisitaInput) (*
 	}}, nil
 }
 
+// AplicarUbicacion handles PATCH /visitas/{id}/ubicacion (E-VIS-114).
+//
+// The phone calls it after it obtained a location for a visit it had already
+// uploaded at 0,0. It never creates or reopens a visit and never moves a
+// location that is already set; an already-located visit answers 200 with the
+// stored values. The permission is the same as the write side.
+func (h *Handlers) AplicarUbicacion(ctx context.Context, in *AplicarUbicacionInput) (*AplicarUbicacionOutput, error) {
+	cu, err := currentUserOrError(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := requirePerm(cu, auth.PermCobranzaVerPagos); err != nil {
+		return nil, err
+	}
+	visitaID, err := parseVisitaID(in.ID)
+	if err != nil {
+		return nil, mapAppError(err)
+	}
+	if in.Body.Lat == nil || in.Body.Lng == nil {
+		return nil, mapAppError(domain.ErrVisitaUbicacionInvalida)
+	}
+	visita, err := h.svc.AplicarUbicacionTardia(ctx, visitaID, *in.Body.Lat, *in.Body.Lng)
+	if err != nil {
+		return nil, mapAppError(err)
+	}
+	return &AplicarUbicacionOutput{Body: toVisitaDTO(visita)}, nil
+}
+
 // ─── Compile-time handler signature checks ────────────────────────────────────
 
 var (
-	_ func(context.Context, *CrearVisitaInput) (*CrearVisitaOutput, error)     = (*Handlers)(nil).CrearVisita
-	_ func(context.Context, *ObtenerVisitaInput) (*ObtenerVisitaOutput, error) = (*Handlers)(nil).ObtenerVisita
+	_ func(context.Context, *CrearVisitaInput) (*CrearVisitaOutput, error)           = (*Handlers)(nil).CrearVisita
+	_ func(context.Context, *AplicarUbicacionInput) (*AplicarUbicacionOutput, error) = (*Handlers)(nil).AplicarUbicacion
+	_ func(context.Context, *ObtenerVisitaInput) (*ObtenerVisitaOutput, error)       = (*Handlers)(nil).ObtenerVisita
 )

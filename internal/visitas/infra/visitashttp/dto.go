@@ -200,3 +200,21 @@ type VisitasExistentesPorIDsInput struct {
 type VisitasExistentesPorIDsOutput struct {
 	Body []string
 }
+
+// AplicarUbicacionInput is PATCH /visitas/{id}/ubicacion.
+type AplicarUbicacionInput struct {
+	ID   string `path:"id" format:"uuid"`
+	Body AplicarUbicacionBody
+}
+
+// AplicarUbicacionBody carries the late location. Both fields are pointers so
+// an absent one is a 422, not a silent 0.
+type AplicarUbicacionBody struct {
+	Lat *float64 `json:"lat" doc:"Latitud obtenida por el teléfono después de enviar la visita. Obligatoria; 0,0 se rechaza"`
+	Lng *float64 `json:"lng" doc:"Longitud obtenida por el teléfono después de enviar la visita. Obligatoria; 0,0 se rechaza"`
+}
+
+// AplicarUbicacionOutput returns the visita as stored after the call.
+type AplicarUbicacionOutput struct {
+	Body VisitaDTO
+}
