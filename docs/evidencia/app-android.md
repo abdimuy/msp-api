@@ -2046,3 +2046,236 @@ afirmación.
    no sale del teléfono. Sin una cuenta que llegue al servidor no hay forma de
    saber, después del hecho, si una corrida borró tres filas o tres mil — y ése
    es exactamente el dato que hace falta para poner la cota de E-APP-014.
+
+## Captura nunca se pierde (relevo 6, asentado el 2026-10-27)
+
+Entradas E-APP-084..095, 108, 117..119 y 125..127, asentadas desde los borradores y reportes del relevo 6 (`msp-gestion/visitas-desempeno/relevo6/`, fuera de git) sin añadir nada que no estuviera medido. Cada una dice si el cambio está **commiteado** (rama y hash de msp-app-kt) o es **parche sin commit**. Verificado el 2026-10-27 que ninguno de estos IDs tenía entrada: `git grep` sobre las 160 refs locales y remotas y los stashes de msp-api = 0; control positivo E-APP-048 en 112 refs. E-APP-125 no estaba redactada por otro agente en `feat/visitas-p2-t17-api`.
+
+Fuentes: compuerta DESPUÉS independiente `despues-captura.md` y `despues-captura-arreglos.md` (084..091, 117..119, 126, 127), `fix-e083.md` (092), `captura-d4.md` y `despues-d4.md` (093), `captura-d5-d9b.md` y `despues-d5d9b.md` (094, 108), `despues-telem.md` (095). Salvo que se diga otra cosa, todo es JVM/Robolectric en la Mac del dueño, con conteos `testcase` de los XML; **ninguna afirmación de esta sección se midió en aparato ni en emulador**.
+
+### E-APP-084 · El marcador `capturas_en_curso` y `escribirSinCancelar`: lo capturado queda escrito como primera operación, y la escritura de dinero o estado es UNA transacción que la salida de la pantalla no corta
+
+- **Nivel:** MEDIDO (JVM/Robolectric con Room real; sin aparato) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde` (`c5e5f2a5`, `b4fd0d2e`); la renumeración a Room 37 (parche P1, en `fix/captura-despues`) es **parche sin commit**: `AppDatabase.kt` está vedado por la guardia y falta el `@permitir` del dueño.
+- **Afirmación (corregida el 2026-10-27):** un abono o una garantía dejan una fila CAPTURADA en `capturas_en_curso` como PRIMERA operación tras el toque, dentro de `NonCancellable`. Para la visita esto **era falso** hasta `fix/captura-despues` (E-APP-126/127): la medición MB de la compuerta DESPUÉS (2026-10-27, `relevo6/despues-captura-arreglos.md` §3) muestra que antes del marcador se esperaba la ubicación, y que en alcance CLIENTE no se escribía marcador nunca. Cancelada en esa espera, la visita se perdía con 0 visitas, 0 marcadores y aviso 0. Con E-APP-126 y E-APP-127, la visita escribe el marcador antes de esperar a nadie en los dos alcances, y la ubicación va después de escribir. La escritura de dinero o estado es UNA transacción que pasa el marcador a ESCRITA en el mismo commit. `escribirSinCancelar` y `sinCancelar` devuelven el resultado si el bloque terminó aunque la cancelación llegue tarde (patrón E-APP-078) y relanzan la misma instancia si no terminó.
+- **Leído:** `core/database/.../EscribirSinCancelar.kt` (las dos funciones), `dao/captura/CapturaEnCursoDao.kt`, `entities/CapturaEnCursoEntity.kt`, `migrations/Migration36to37.kt` (antes `Migration35to36.kt`).
+- **Medido (gate, 2026-10-26, worktree desechable @98b6f26e):** los mutantes X1 (sin `terminado` en `escribirSinCancelar`), X3 (`marcarCerrada` sin condición), X4 (migración fuera del builder), A1 (marcador después de esperar al cobrador), A2/A2b (sin `pagosConUuid` / sin idempotencia) y P3 (reanudar sin el UUID del marcador) ponen en rojo sus pruebas. **X1b** (sin `terminado` en `sinCancelar`) sobrevivía.
+- **Medido (autor-arreglos):** X1b muere con `EscribirSinCancelarTest :: E-APP-084 sinCancelar con una transaccion adentro devuelve su resultado aunque la cancelacion llegue tarde`. La guarda sólo se ejerce cuando el bloque deja un job hijo que termina después que el bloque (el `runBlocking` de `withTransaction` de Room 2.6.1): entonces `withContext` reanuda de forma cancelable y lanza con todo escrito. MEDIDO 2026-10-26: base 22/0 en las clases de `:core:database`; con X1b, 22/1.
+- **Medido (autor-arreglos), Room 37:** `Migration36to37Test` (3 casos: crea vacía y el pago queda idéntico; registrada en `buildDatabase`; sobre una base que ya tenía `capturas_en_curso` conserva sus marcadores), `MigracionDesde27y28HastaV37Test` (v27, v28, v29, v33, v34, v35 y v36 llegan exactamente a v37 con todas las tablas intactas), `SchemaIntegrityTest` (37). MEDIDO 2026-10-26: `:core:database` completo, 282/0, y 283/0 con VENTA_LOCAL. P1a (la 36→37 fuera del builder) da 22/8 y P1b (sin `IF NOT EXISTS`) da 22/1.
+- **Composición con P2 (INFERIDO, se vuelve MEDIDO al integrar):** la 36 de esta rama es vacía y está reservada para P2; la 36→37 sólo hace `CREATE TABLE/INDEX IF NOT EXISTS` sobre `capturas_en_curso`, que P2 no toca. Al integrar se toma la 35→36 y el `36.json` de P2 tal cual y se regenera el `37.json`. Lo vuelve MEDIDO: correr `MigracionDesde27y28HastaV37Test` y `SchemaIntegrityTest` sobre la rama integrada.
+- **Sin medir:** aparato; Q5 (cobrador en sesión sin red tras la muerte del proceso) y Q8 (Atrás inmediato frente a `UNDISPATCHED`) en emulador; D14-1/3.
+- **Se volvería falsa si:** alguna escritura de dinero o estado de abono, visita o garantía sale de la transacción con el marcador, o si el marcador deja de ser la primera operación tras el toque.
+
+### E-APP-085 · El abono lleva la hora de captura aunque se guarde horas después (decisión 1 del dueño, opción A)
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde`, commit `b4fd0d2e`.
+- **Afirmación:** `FECHA_HORA_PAGO` es la hora del toque en `confirmar()`, o la guardada en el marcador, aunque el abono se guarde horas después desde "Abono de $X sin guardar".
+- **Medido (gate):** el mutante A3 (fecha = `clock.now()`) da 146/2 rojo; P1 ("Guardar" con `clock.now()`) da 34/1 rojo.
+- **Sin medir (INFERIDO, D14-7):** que el servidor acepte una `fecha_hora_pago` de horas o días antes. Lo vuelve MEDIDO: un POST en dev con la fecha del día anterior.
+- **Se volvería falsa si:** la fecha del pago vuelve a leerse del reloj al escribir.
+
+### E-APP-086 · Las fotos del abono van después del commit y se recuperan del marcador (decisión 2 del dueño)
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde`, commit `b4fd0d2e`; la prueba del barrido real (mata A6) está en `fix/captura-despues`, commit `60ebe7d2`.
+- **Afirmación:** un fallo al insertar `pago_imagenes` no deshace ni impide el abono. El marcador queda ESCRITA hasta que las fotos del resumen están en `pago_imagenes`; la reentrada repone sólo las que faltan. El barrido de comprobantes no borra los archivos que cita un marcador abierto.
+- **Medido (gate):** A4 (fotos dentro de la transacción) 146/2 rojo; A5 (reponer reescribe todas) 146/1; A7 (cerrar sin exigir fotos) 146/1. **A6** (barrido sin `rutasCitadas`) sobrevivía: la prueba sólo llamaba a `archivosCitadosPorMarcadores`.
+- **Medido (autor-arreglos):** A6 muere con `ComprobantesDeAbonoAdapterTest :: E-APP-086 el barrido real no borra el archivo que cita un abono sin guardar`, que arma el adaptador por `PagosPortsModule.provideComprobantesPort` (el cableado de producción) y tiene control positivo (un comprobante viejo que nadie cita sí se barre). MEDIDO 2026-10-26: clases de `:app`, base 22/0; con A6, 22/1.
+- **Leído:** `PendingPaymentsWorker.markUploaded` marca `SUBIDA_EN` antes de borrar el archivo (sin cambio).
+- **Se volvería falsa si:** `pago_imagenes` vuelve a la transacción del abono o el barrido deja de sumar las rutas citadas.
+
+### E-APP-087 · La visita en varias cuentas se guarda todo o nada (decisión 3 del dueño)
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde`, commit `98b6f26e`.
+- **Afirmación:** las N cuentas se escriben en UNA `escribirSinCancelar` con marcador VISITA. Un fallo en la cuenta 2 deja 0 visitas y ningún `ESTADO_COBRANZA` movido; un reintento con la misma semilla ya escrita no vuelve a fijar `ESTADO_COBRANZA` (PAGADO sigue PAGADO).
+- **Medido (gate):** A8 (reescribe sobre ESCRITA) 146/1 rojo; A8b (una por una) 146/10.
+- **Corregido en `fix/captura-despues` (punto 0):** la prueba `TelemetriaQueLanzaNoTumbaLaVisitaTest :: E-VIS-074 caso de uso parcial…` fijaba el "parcial k de N" que esta afirmación eliminó (la punta daba `:feature:visitas` 423/1). Se sustituyó por dos casos que conservan lo que protegía: con varias cuentas el fallo se contesta sin parcial, y la cancelación sale intacta aunque la telemetría lance (con control positivo `lanzadas >= 1`). MEDIDO 2026-10-26: `:feature:visitas` completo, 424/0.
+- **Residuo dicho:** una cancelación que nace dentro del post-commit (encolado) se propaga y la telemetría dice 0 escritas aunque las N estén en la base; el reintento es seguro por el marcador.
+- **Hallazgo abierto (LEÍDO, `RegistroDeVisitaAdapter.registrar` y `RegistrarVisita.registrarConAvance`):** la visita de alcance CLIENTE ("no estaba", "cita") va por `registrar`, que **no escribe marcador**. Si la pantalla se cierra mientras espera al cobrador, esa visita se pierde sin aviso, igual que antes de Captura. Resuelto por E-APP-126.
+- **Se volvería falsa si:** las N cuentas vuelven a escribirse en llamadas separadas.
+
+### E-APP-088 · Ante un error HTTP el envío se reconcilia por UUID comparando sólo el cliente; sin prueba nada se da por enviado (decisión 4 del dueño)
+
+- **Nivel:** MEDIDO (JVM, MockWebServer o API falsa; sin servidor real) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde`, commit `cec696a0`.
+- **Afirmación:** ante una `HttpException` se hace GET por UUID. Si existe, llegó (aunque la oficina lo haya editado). Si el cliente es otro, NO llegó: discrepancia `contenido_no_coincide` y sin reenvío. Pagos con 4xx, `X-Intent-Captured` y GET 404: pendiente con discrepancia `no_existe_en_servidor` (antes `markDone`). GET indeterminado: retry. `DOCTO_CC_ID > 0` sigue contando como prueba. Ventas con otro cliente: PERMANENT `contenido_no_coincide` con "Un envío no coincide con la oficina".
+- **Medido (gate):** A9, A10, A11, A12 rojos (146/1, 146/4, 146/2, 146/1).
+- **Leído (servidor):** `dto_pago_recibido.go:20` trae `cliente_id`; `venthttp/dto.go` `VentaDTO.Cliente.cliente_id` (omitempty).
+- **Sin medir:** el comportamiento ante una DISCREPANCIA cuando el sync colapsa el pago (`mergePagos`, gemelo); 403 `user_inactive` con custodia (probable reintento eterno). D9b (parseo de `code`) no está aquí (E-APP-108).
+- **Se volvería falsa si:** un 4xx con custodia vuelve a soltar el pago sin GET 200, o se compara algo más que el cliente.
+
+### E-APP-089 · Textos aprobados por el dueño (decisión 5)
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde`, commit `b4fd0d2e` ("Un envío no coincide con la oficina" para pagos y condonaciones en E-APP-118).
+- **Afirmación:** "Abono de $X sin guardar" + "Guardar"; "Abono registrado" + "Ver ticket" / "Capturar otro"; "N capturas sin terminar"; "Un envío no coincide con la oficina".
+- **Medido (gate):** P2 (texto "Capturar otro.") 34/1 rojo.
+- **Pendiente:** "Esta venta ya se guardó" + "Ver venta" va con D5 (E-APP-094). "1 captura sin terminar" va en singular (ajuste gramatical; conviene decírselo al dueño).
+
+### E-APP-090 · No hay botón ni ruta que descarte una captura (D15 v1)
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde`, commit `b4fd0d2e`.
+- **Afirmación:** el único `DELETE` de `capturas_en_curso` borra CERRADA, sin discrepancia y vieja; ninguna ruta borra una CAPTURADA ni una con discrepancia. Con una CAPTURADA la pantalla del abono sólo ofrece "Guardar".
+- **Medido (gate):** X2 (barrido borra todo) 15/1 rojo; P4 (teclado abierto con `sinGuardar`) 34/1.
+- **Abierto (decide el dueño, punto 4 de la compuerta):** un abono CAPTURADA que el tercer cinturón bloquea (saldo menor) o cuya venta ya no está queda CAPTURADA para siempre y bloquea la venta (M1/M3 del gate). No hay salida que no borre.
+- **Se volvería falsa si:** aparece un `DELETE` o una transición que saque de CAPTURADA sin escribir.
+
+### E-APP-091 · La garantía y sus imágenes van en UNA transacción con su marcador (no es dinero)
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** IMPLEMENTADO en `feat/captura-nunca-se-pierde`, commit `98b6f26e`.
+- **Afirmación:** garantía e imágenes en una transacción con marcador GARANTIA; nunca una garantía sin imágenes por una escritura a medias; el reintento con el mismo `EXTERNAL_ID` (de `SavedStateHandle`) no crea otra.
+- **Medido (gate):** A13 (sin idempotencia) 146/1 rojo; A14 (sin transacción) 146/2.
+- **Sin revisar:** si `onSuccess` siempre sale de la pantalla (una segunda garantía en la misma instancia del ViewModel reutilizaría el `externalId`).
+
+### E-APP-092 · El abono que el servidor rechaza por saldo (422 `pago_saldo_insuficiente`) queda "no se aplicó" (-2): visible, contado aparte, conservado con su venta y fuera de los totales
+
+- **Nivel:** MEDIDO (JVM/Robolectric con Room real; sin aparato) · **Estado:** VIGENTE en msp-app-kt `fix/captura-e-app-083`, **parche sin commit** (base `5d601d02`; árboles `741354bf` parches 1 a 5, `b78395c9` con el delta 06-v2, `7c0f459e` con el delta 08). Los commits de la app están pausados y la guardia veda 11 archivos: falta el `@permitir` del dueño.
+- **Decisiones del dueño:** opción B (2026-10-19 20:41Z): se registra en el teléfono, nunca se aplica en Microsip, queda en la bandeja para la oficina. Puntos 4a y 4b (2026-10-26, vía coordinador): la venta se conserva aunque cambie la zona; el -2 no suma en los totales y se muestra aparte.
+- **Las reglas del delta 06-v2 y del 08 NO son decisión literal del dueño**: son consecuencias que dedujo el coordinador de 4a y 4b (cargo cancelado conserva la venta; la cuenta con un -2 va a "Pagados"; el -2 no entra en sugeridos, ritmo, línea base ni puntos). Quedan para confirmar.
+- **Antes se citaba como E-APP-083.** Los commits `7954b396`, `3dd2bb13`, `70408129` y `5d601d02` dicen E-APP-083 en su mensaje; se leen como E-APP-092. E-APP-083 es la carrera.
+- **Mecanismo (LEÍDO):** `PendingPaymentsWorker.resolverAbonoRechazadoPorSaldo`. Ante 422 con `code=pago_saldo_insuficiente` en `errors[].message` pregunta `GET /v2/cobranza/pagos/{id}`: 200 -> enviado; 404 `problem+json` con `pago_no_encontrado` y `X-Intent-Captured` -> `AbonosNoAplicadosDao.marcarAbonoNoAplicadoPorSaldo` (`DOCTO_CC_ID=-2`, `GUARDADO=1`) y refresco del saldo; cualquier otra cosa -> reintento sin rótulo (`existenciaSegunElApi`).
+- **Medido:**
+  - Servidor, 2026-10-19, dev (med083): 422 con el cuerpo y `X-Intent-Captured`. El documento original (`e-app-083/medicion.md`) se perdió con el scratchpad; queda LEÍDO a través de la revisión `rev-e083d` (2026-10-20). Sin re-medir.
+  - Servidor, 2026-10-26, msp-api `ab6a19d`, httptest sobre `MountReadRouter` (compuerta ANTES del relevo 6): `GET /pagos/{uuid}` inexistente -> 404 `application/problem+json` con `pago_no_encontrado`; ruta inexistente -> 404 `text/plain`.
+  - Teléfono, 2026-10-26, Mac, JVM/Robolectric: `AbonoNoAplicadoPorSaldoEAPP092Test` 12/0. **Mutante A2** (quitar `delApi &&`): 1 de 12 en rojo, justo la prueba nueva `404 que nombra pago_no_encontrado sin problem+json…`. Control positivo: la prueba con `problem+json` sigue verde con el mutante.
+  - **4a**, `CambioDeZonaConservaLaVentaDelNoAplicadoEAPP092Test` 1/0 (21->22 conserva la venta, otra sin -2 se borra como control, una segunda sync en 22 no repite la limpieza). Rojo al revertir DAO y merge: 1/1; al revertir sólo `countByZonaIdNot`: 1/1.
+  - **4b**, `TotalesSinElAbonoNoAplicadoEAPP092Test` 5/0, `ElNoAplicadoNoSumaEnElReporteEAPP092Test` 3/0, `ElNoAplicadoNoSumaEnElHistorialEAPP092Test` 2/0. Rojo al revertir los totales: 5/5, 2/3 (la que sigue verde es la que exige que el -2 se siga LISTANDO) y 2/2.
+  - **Delta 06-v2** (2026-10-26): `:app` lote 117/0, `:feature:pagos` 1149/0; ktlint y detekt rc=0. Rojo al revertir cada regla por separado: cargo cancelado 1/2; paso a PAGO 1/4; el -2 vuelve al deriver 1/4; sugeridos VM 1/4 y legado 1/2.
+  - **Delta 08** (2026-10-26): `:app` lote 54/0, `:feature:pagos` 1150/0, `:feature:ubicacion` 54/0, `:core:database` 265/0. Rojo al revertir cada filtro: línea base 1/3, puntos de la ruta 1/3, mapa del día 1/3, ritmo 1/1.
+- **Consumidores que NO suman el -2 (LEÍDO + medido por las pruebas de arriba):** reporte (`ReportAggregator`), meta de la semana (`CollectionReportMetaBuilder`), meta sugerida (`RoomHistoricalTotalsAdapter`), cobertura (`SaleDao.getCobranzaRows`), porcentaje del inicio (`PaymentDao.getAdjustedPaymentPercentage` y reactiva), mapa del cliente (`getPuntosDelCliente`), inicio legado y mapa del día (`PaymentsViewModel`), historial (`RielDePagos`), bitácora (`GruposDeContactos`); y por los deltas: abono del periodo y montos sugeridos (`abonosPreviosDelCliente`, `getSuggestedAmountsBySaleId`), `RitmoDePagos.de`, línea base (`getCollectedAmounts`), `getPuntosDeLaRuta` y `getAllLocations`.
+- **Sigue incluyéndolo (decisión pendiente):** `overdue_payments_view` (atrasos): es `@DatabaseView` de Room (`PaymentEntity.kt:155`, esquemas 27 a 29, migraciones 21->22 y 22->23); cambiarla exige una migración. Los demás consumidores de la lista anterior (`AbonoHabitual`, `CuotaDeLaVenta`, `countPagosDesde`, atenuación `dayGroups`) no se re-verificaron en los deltas: siguen LEÍDOS.
+- **Borradores de `sales` (enumerados con grep `deleteAll(|replaceAll(|deleteByDoctoCcIds?(|deleteSaldadasFueraDeVentana(` en `*/src/main/*`; control positivo: encuentra los cuatro DAO conocidos y sus 7 llamadas):** cambio de zona (conserva, 4a), poda semanal, rama saldada del merge y fantasmas del reconciliador (ya conservaban), cargo cancelado (conserva con el delta 06-v2; los pagos confirmados se van), `replaceAll` de inicio de semana (reescribe las mismas filas), `saveAll` (sin llamadores).
+- **Límite conocido:** E-APP-125 (el servidor no ve el -2).
+- **Sin medir:** aparato real; producción (el 404 detrás del túnel real; cuántos -2 hay); las pantallas finales (sólo consultas, agregadores y estados del ViewModel); el árbol de `entrega/1-r6` con la lista de 3 columnas (por lectura PAGO va a PAGADOS; habrá conflicto con `EstadoDelPeriodo` al integrar); el rojo independiente de la rama "semana agrupada" del ViewModel; la espera de 30 s de E-APP-083 que nunca se agote en campo (SUPUESTO).
+- **Se volvería falsa si:** el worker suelta el abono sin el GET 404 `problem+json`, algún borrador de `sales` deja de excluir la venta con -2, o un consumidor de la lista vuelve a sumar filas con `DOCTO_CC_ID = -2`.
+
+### E-APP-093 · Condonación cancelada tras el commit: escrita, sin encolar y sin marca de pendiente
+
+- **Nivel:** MEDIDO (JVM/Robolectric, Mac del dueño; sin aparato) · **Estado:** arreglo en msp-app-kt `fix/captura-d4` (base `98b6f26e`), **parche sin commit** (`d4.patch`, sha256 `90076c31…1511291`, staged). La guardia veda `RegistroDeCondonacion.kt` y `RoomPagosAdapter.kt`: faltan dos `@permitir` del dueño.
+- **Afirmación (defecto, MEDIDO 2026-10-26 por la compuerta ANTES, 4/0):** si el `viewModelScope` del diálogo de condonación se cancela después del commit en Room, la condonación queda escrita (saldo descontado) y no se encola. El barrido de sesión es uno por proceso (`InMemorySessionSyncGate.kt:18`), no hay barrido periódico de pagos, y el detalle nuevo la pintaba como "Condonación" sin marca de pendiente. Sin cota de tiempo hasta el servidor mientras el proceso viva.
+- **Arreglo:** el encolado y la ubicación van en `RegistroDeCondonacion`, dentro del mismo `withContext(NonCancellable)` que la transacción, sin suspensión entre el commit y `encolador.enqueue` (LEÍDO, `RegistroDeCondonacion.kt:114-122`). `CondonacionDelHistorial.pendiente` = `!GUARDADO_EN_MICROSIP && DOCTO_CC_ID != -1`; la bitácora rotula "Condonación pendiente de envío". Si el proceso muere entre el commit y el encolado, el barrido del proceso nuevo encola todo `GUARDADO_EN_MICROSIP = 0` (MEDIDO sólo hasta ENQUEUED).
+- **Medido (autor, 2026-10-26):** `CondonacionCanceladaTrasElCommitEAPP093Test` 7 y `LaCondonacionEnElHistorialTest` (2 de E-APP-093); `:app` clases de condonación 56/0; `:feature:pagos` completo `--rerun-tasks` 1142/0. Rojo al revertir: A (quitar `trasElCommit`) 7 testcase, 4 rojas; B (`pendiente = false`) 2 rojas; C (quitar la rama `pendiente` de la bitácora) 11 testcase, 1 roja.
+- **Medido (compuerta DESPUÉS, independiente, 2026-10-26, veredicto APTO CON CAMBIOS):** mutante A 9 testcase, 5 rojas; A2 (`trasElCommit` fuera del `NonCancellable`) 9, 3 rojas; B 7, 2 rojas; C 11, 1 roja; **B2 (`pendiente = !GUARDADO_EN_MICROSIP`, sin la cláusula de rechazada) sobrevive 7/0**: la cláusula `DOCTO_CC_ID != -1` es redundante porque `marcarCondonacionRechazada` pone `GUARDADO=1` junto con el -1 (`PaymentDao.kt:683-690`, LEÍDO); es defensa, sin efecto observable. Tras la cancelación, reencolar por el servicio, por el botón y por un barrido de proceso nuevo deja **1 trabajo** (KEEP); control positivo: un id distinto crea el suyo. Suite del hook `:app` 2073/0 con el parche contra 2064/0 en la base. `verifyRoborazziDebug` 2/0 con los goldens regrabados.
+- **Escrituras nuevas:** ninguna en Room (grep sobre las líneas añadidas; control: 9 hits en el `RegistroDeCondonacion.kt` base y 40 en `PaymentDao.kt`). Lo nuevo es `WorkManager.enqueueUniqueWork` y `startForegroundService(UpdateLocationService)`, que ya existían y sólo cambian de lugar.
+- **Sin verificar:**
+  - emulador (`am kill` entre el commit y el encolado; subida real del worker);
+  - **INFERIDO:** `enqueueUniqueWork` es asíncrono y devuelve un `Operation` que nadie espera; si falla la escritura interna de WorkManager con el proceso vivo no hay barrido. Lo comparte el abono. Lo volvería MEDIDO: un WorkManager de prueba que falle en `Operation.result`;
+  - **texto "Condonación pendiente de envío" NO aprobado por el dueño** (en la captura la pendiente se ve igual que la aplicada: sólo la distingue el texto);
+  - una condonación con discrepancia de E-APP-088 sigue con `GUARDADO=0` y no se reenvía: se rotularía "pendiente de envío" sin que vaya a salir sola (LEÍDO);
+  - `CitiesViewModelTest` intermitente: 8/0 en la base y en el parche, una muestra por lado.
+- **Se volvería falsa si:** el encolado sale del `NonCancellable` o la marca de pendiente deja de leerse de Room.
+
+### E-APP-094 · La venta local se guarda completa en UNA transacción, sin tragar fotos y sin duplicarse al reintentar
+
+- **Nivel:** MEDIDO (JVM/Robolectric con Room real; sin aparato) · **Estado:** IMPLEMENTADO en msp-app-kt `feat/captura-nunca-se-pierde`, commit `5b16e65f` (sobre `98b6f26e`; sin cambio de esquema Room).
+- **Afirmación:** `RegistroDeVentaLocal` escribe cabecera, líneas, combos, fotos y marcador ESCRITA en UNA `escribirSinCancelar` con inserts ABORT. Si `local_sale` ya existe -> YA_ESTABA (marcador a ESCRITA, nada más); líneas sin cabecera -> LINEAS_HUERFANAS (no escribe ni borra). El `saleId` nace con el formulario, vive en el borrador (`draft_sale_id`) y lo usa `buildSaleData` (antes `UUID.randomUUID()` por toque). Las fotos se preparan antes de la transacción con nombre fijo `sale_<saleId>_<imageId>.jpg` (imageId = `UUID.nameUUIDFromBytes(saleId|índice|uri)`); cualquier falla da `SaveResult.Error` con nada escrito y nada encolado. La reentrada con un borrador ya guardado muestra "Esta venta ya se guardó" y "Ver venta".
+- **Defecto original (MEDIDO por la compuerta ANTES):** REPLACE sobre `local_sale` disparaba CASCADE sobre `sale_image`; el guardado repetido duplicaba o pisaba y el camino viejo tragaba las fotos.
+- **Medido (autor, 2026-10-26):** mutantes M1 (sin transacción), M2 (tragar foto), M3 (`saleId` por toque), M4 (REPLACE y sin guarda YA_ESTABA) en rojo: `GuardadoDeVentaLocalTest` 3/5, `RegistroDeVentaLocalTest` 4/6, `FotosDeLaVentaLocalTest` 2/3, `NewSaleFormViewModelTest` 1/66. Filtro de 19 clases relacionadas 301/0.
+- **Medido (compuerta DESPUÉS, independiente, 2026-10-26 y delta del 2026-10-27, veredicto D5 APTO):** el primer parche **no compilaba en limpio** (`:app:compileDevlocalDebugUnitTestKotlin FAILED`: cuatro fakes anónimos sin los métodos DAO nuevos; el "2082/0" del autor era incremental y no valía). Corregido en el commit (los fakes de `ComboLocalDataSourceTest`, `SaleProductLocalDataSourceTest` y `LocalSaleSyncHandlerTest` ganan los métodos). Con el delta: `:app:testDevlocalDebugUnitTest --rerun-tasks` desde cero **2086/0**. Mutantes M1, M2, M3, M4, M6, M7 y M9 en rojo; **M8** (quitar `catch (CancellationException) { throw }` del VM) no tenía prueba y ahora da 12 testcase, 1 roja (`la cancelacion durante las fotos se relanza y no se pinta como error`). `:core:database` 275/8 con el parche y 275/8 en HEAD: las 8 fallas ("debe terminar en v35, fue 36") son de la base y las cierra la renumeración a Room 37 (E-APP-084).
+- **Escrituras nuevas (una por una, LEÍDO + grep con control):** sólo cuatro `@Insert(onConflict = ABORT)` (`local_sale`, `sale_image`, `local_sale_products`, `local_sale_combos`) y los métodos existentes de `capturas_en_curso`; cero `execSQL`, `db.insert/update/delete` o DELETE nuevos. Un `ARTICULO_ID` repetido aborta la venta entera (antes se pisaba en silencio); la UI deduplica (`ProductSaleViewModel.kt:69, 88`, LEÍDO).
+- **Sin medir:**
+  - **M5 (REPLACE sin guardas) NO MEDIDO:** 5 intentos cayeron en `:app:kspDevlocalDebugUnitTestKotlin` ("Wrong plugin option format: null"); que la prueba detecte el CASCADE no está medido;
+  - emulador (`am kill` entre commit y `clearDraft`; `ImageCompressor` con foto real; cancelación real durante la compresión);
+  - **INFERIDO:** que el barrido de sesión encole una venta escrita cuyo encolado se perdió (`PendingWorkSyncFactory.kt:34-55`);
+  - conflicto de texto trivial con E-APP-095 en `NewLocalSaleViewModel.kt` (MEDIDO con merge-tree);
+  - `.insertSale` (REPLACE) quedó sin llamadores en main; una rama como `feat/editar-venta-local` podría volver a llamarlo.
+- **Desviaciones del autor sin aprobar por el dueño:** `saleDate` es la hora del guardado y no del toque; no hay barrido de huérfanos `sale_*` de más de 7 días ni de `.tmp`; el marcador VENTA_LOCAL de un borrador descartado queda CAPTURADA para siempre (choque con E-APP-119, resuelto por el coordinador); textos "No se pudo procesar la foto N" y "Hay productos de esta venta guardados sin la venta".
+- **Se volvería falsa si:** la cabecera, las líneas o las fotos vuelven a escribirse fuera de la transacción, o el `saleId` vuelve a generarse por toque.
+
+### E-APP-095 · La telemetría que lanza ya no tumba el guardado del abono ni de la venta local
+
+- **Nivel:** MEDIDO (JVM/Robolectric, Mac, dev; sin aparato) · **Estado:** IMPLEMENTADO en msp-app-kt `fix/captura-telemetria-guardado`, commit `b6965819` (sobre `cef538ae`); **sin integrar en Captura** (ver abajo).
+- **Afirmación:** el puerto `Telemetry` no promete no lanzar (`DurableTelemetry.error` encola en Room con `runBlocking`) y el `RemoteLogger` puede lanzar al despachar. Con el dinero ya escrito, si el reporte lanzaba: el abono salía como `FALLO_EL_GUARDADO` o la excepción escapaba de `registrar` (adaptador); la pantalla se quedaba en "guardando" (ViewModel); la venta local se reportaba como `SaveResult.Error` (log `CREATE_SALE_SUCCESS`). Patrón de E-VIS-074: el `try` envuelve sólo la llamada de telemetría, nunca una escritura. Defecto: compuerta ANTES SOSTIENE, MEDIDO 2026-10-20 (el reporte original se perdió; la ficha cita el mensaje del commit).
+- **Medido (compuerta DESPUÉS, independiente, 2026-10-26):** base `RegistroDeAbonoAdapterTest` 35/0, `TelemetriaQueLanzaNoTumbaLaVentaLocalTest` 5/0, `RegistrarAbonoViewModelTest` 28/0, `TelemetriaQueLanzaNoTumbaElAbonoTest` 4/0. Rojo al revertir 6 de 6 sitios (`reportarSinLanzar(` -> `telemetry.error(`): `RegistroDeAbonoAdapter.kt:248` 1/35; `:305` 2/35; `:335` 1/35; `RegistrarAbonoViewModel.kt:780` 1/4; `:862` 1/4; `NewLocalSaleViewModel` 2/5. Las pruebas de caracterización "fuera de alcance" siguen verdes en cada mutante. Árbol restaurado tras cada uno.
+- **Condonación:** el cambio no la toca (`git diff --name-only cef538ae b6965819 | grep -iE 'condon|forgiv'` vacío). Telemetría en su guardado: 0 hits en `RegistroDeCondonacion.kt`, `CondonacionViewModel.kt` y `NewForgivenessDialog.kt`; control positivo 7 y 18 en los otros dos archivos.
+- **Consumidores (LEÍDO con control):** `RegistroDeAbonoAdapter` se instancia sólo en `di/PagosPortsModule.kt:173`; `createSaleWithImages` sólo lo llama `NewSaleScreen.kt:246`. (Control: un `grep` ERE con `\s` dio un falso cero; con `-P` encontró los usos conocidos.)
+- **Límite MEDIDO por la DESPUÉS:** con el scope del `RemoteLogger` igual al real (`RemoteLogger.kt:24`, sin `CoroutineExceptionHandler`) y un despachador que lanza, el arreglo salva al llamador (la venta queda escrita y `Success`) pero la falla del `launch` interno llega a `Thread.defaultUncaughtExceptionHandler`. **INFERIDO:** que en Android ese manejador mate el proceso; lo volvería MEDIDO un emulador. Probabilidad real baja (`Dispatchers.IO.dispatch` no lanza en operación normal, INFERIDO). El arreglo no dice cubrirlo.
+- **Sitios que siguen lanzando sin guarda (LEÍDO, fuera de alcance):** `RegistroDeAbonoAdapter.kt:181` (catch externo, sin nada escrito), `RegistrarAbono.kt:53`, `RegistrarAbonoViewModel.kt:732` y otros, `NewLocalSaleViewModel.kt:387` (`logger.error` en el catch).
+- **Integración con Captura (MEDIDO por la DESPUÉS de D5, 2026-10-26):** `RegistroDeAbonoAdapter.kt` choca en texto con Captura incluso sin D5. Con el conflicto resuelto a mano en un desechable, `RegistroDeAbonoAdapterTest` da **35/10**: las pruebas E-APP-095 del abono esperan `REGISTRADO` y obtienen `SIN_COBRADOR`, porque están escritas contra el abono previo a Captura (`b4fd0d2e`). Integrar 095 en Captura exige reescribirlas.
+- **Sin verificar:** suite completa de `:app`; aparato; `PaymentsPendingSynchronizer`, `UpdateLocationService`; frecuencia en producción de un `telemetry.error` que lanza.
+- **Se volvería falsa si:** vuelve a llamarse `telemetry.error` o el log de éxito sin envolver, después de la escritura.
+
+### E-APP-108 · La condonación rechazada por saldo busca su `code` en `errors[]` y se suelta como rechazada sólo si el GET prueba que no llegó
+
+- **Nivel:** MEDIDO (servidor httptest y JVM/Robolectric; sin aparato) · **Estado:** arreglo en msp-app-kt `feat/captura-nunca-se-pierde` (base `98b6f26e`), **parche sin commit** (`d9b.patch`; la guardia da rc=1 por `PendingPaymentsWorker.kt`: falta el `@permitir` del dueño).
+- **Servidor (MEDIDO 2026-10-26 18:18 CST, Mac, msp-api `ab6a19d`, handler real `MountReadRouter` -> `CrearPago` -> `mapAppError`):** 422 `application/problem+json` `{"$schema":…,"title":"Unprocessable Entity","status":422,"detail":"el importe excede el saldo del cargo","errors":[{"message":"code=pago_saldo_insuficiente"}]}`; `code` en la raíz ausente. Control positivo: importe 1500 -> 200. Criterio de parseo (LEÍDO, `internal/platform/failedintent/failedintent.go:1405-1500`, `parseProblemJSON`/`codeFromHumaDetails`): la raíz gana; si no, el primer `errors[].message` con prefijo EXACTO `code=`.
+- **Arreglo:** `PendingPaymentsWorker.codigoDelProblema` + `codigoEnDetalles` + `PREFIJO_CODIGO_HUMA`. Sólo `esCondonacionRechazadaPorSaldo` lo consume (LEÍDO, `git grep`), que exige además forma de cobro condonación, 422 y `X-Intent-Captured`.
+- **Primera versión REFUTADA por la compuerta DESPUÉS (MEDIDO, 2026-10-26):** soltaba la condonación como rechazada aunque el GET diera `NoSeSabe` (500 o sin red). Eso es una regresión real: el 422 de saldo es la respuesta normal al reintento con el mismo UUID de una condonación que SÍ llegó si su importe pasa de la mitad del saldo, porque `validateCargo` corre antes del replay idempotente (`internal/cobranza/app/crear_pago_con_imagenes.go:93` contra `:129`; MEDIDO: POST1 200 con saldo 2000 -> 500, reintento con el mismo UUID 422 con el cuerpo de arriba y 1 fila; control: con el saldo intacto el reintento da 200). En la app, con el parser revertido a sólo-raíz, esas pruebas pasaban (caía en `Result.retry()`): D9b introducía la regresión.
+- **Versión vigente (delta DESPUÉS, 2026-10-27, lógica correcta):** se suelta como rechazada **sólo si `enServidor == EnServidor.NoExiste`**; en cualquier otro caso `Result.retry()`. Pruebas: `PendingPaymentsWorkerCondonacionRechazadaTest` 24 testcase. Rojo antes del arreglo: 21 testcase, 8 fallas. Rojo al revertir: `D9b_solo_raiz` 24/8; `D9b_sin_404` (`true || …`) 24/2 (GET 500 y GET sin red esperan `Retry` y obtienen `Success`). La prueba "GET existente -> llegada" sigue verde. Árbol restaurado (sha del diff `73ce5e3f…` igual antes y después).
+- **Efecto nuevo en producción (LEÍDO):** D9b activa por primera vez la rama E-APP-029 (antes muerta): `RefrescarSaldoDeVentaWorker` -> `fijarSaldoDeLaVenta`, un UPDATE absoluto de `sales.SALDO_REST` (`PaymentDao.kt:747-748`). Las pruebas existentes la cubren con el cuerpo real; en dispositivo, sin medir.
+- **Hermanos con el mismo defecto de "sólo la raíz" (LEÍDO, fuera de alcance):** `PendingLocalSalesWorker.kt:839` (`parseProblemDetails`) y `ClasificadorDeFalloDeEnvio.kt:109` (el código queda null con el cuerpo real). Ya existe `codigoDeErrorHttp`/`extraerCodigoDeError` (`VentaEdicionRemotaDtos.kt:228-264`) con el criterio correcto; D9b no lo reutiliza.
+- **Sin verificar:** que la producción mande `X-Intent-Captured` en ese 422 (LEÍDO, no medido); el estado final por colapso del gemelo (INFERIDO: `findCollapsibleUuidTwins`, `PaymentDao.kt:853-858`); aparato.
+- **Se volvería falsa si:** el parser vuelve a mirar sólo la raíz, o se suelta como rechazada sin el 404.
+
+### E-APP-117 · Una discrepancia de pago sobre un marcador ya CERRADA cuenta en el aviso
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** ARREGLADO en `fix/captura-despues` (`750dce2a` E-APP-117, `61981e8c` E-APP-118, `0aee145d` E-APP-119).
+- **Medido antes (gate, M2):** `estado=CERRADA discrepancia=contenido_no_coincide aviso=0`; control M2b: la misma discrepancia sobre ESCRITA daba aviso=1. Causa (LEÍDO): `CapturaEnCursoDao.observarSinTerminar` filtraba `ESTADO <> 'CERRADA'`, y en el flujo normal la pantalla cierra el marcador (`terminarComoRegistrado`) antes de que el worker reciba el 409/422 (el orden es INFERIDO por el código; el gate no midió el tiempo real).
+- **Arreglo:** la discrepancia cuenta en cualquier estado.
+- **Medido (autor-arreglos):** `CapturaEnCursoDaoTest :: E-APP-117…` y tres casos en `ReconciliacionDelPagoPorUuidTest` por el worker real (409 con otro cliente y 422 con custodia y GET 404 sobre marcador CERRADA → aviso 1; control: CERRADA sin discrepancia → aviso 0). MEDIDO 2026-10-26; los conteos y los mutantes están en `captura-arreglos.md`.
+- **Se volvería falsa si:** el aviso vuelve a filtrar por estado del marcador.
+
+### E-APP-118 · "Un envío no coincide con la oficina" también para pagos y condonaciones (decisión 4 del dueño)
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** parte UI y consultas en `fix/captura-despues` (`750dce2a` E-APP-117, `61981e8c` E-APP-118, `0aee145d` E-APP-119); el adaptador del aviso (`app/.../data/pagos/CapturasSinTerminarAdapter.kt`, vedado por la guardia) va en el parche P3v: **parche sin commit**, pendiente del `@permitir` del dueño. Sin él la línea no se pinta.
+- **Leído antes (gate):** el texto sólo existía en `PendingLocalSalesWorker.kt:854` (ventas); para un pago el aviso decía "N capturas sin terminar" sin enlace ni explicación.
+- **Arreglo:** el aviso de la lista agrega la línea "Un envío no coincide con la oficina" cuando hay discrepancias de abonos o condonaciones, y su toque lleva a la venta del pago (`LLAVE`).
+- **Medido (autor-arreglos):** `AvisoDeCapturasSinTerminarTest` (texto exacto y control sin discrepancias), `CapturaEnCursoDaoTest :: E-APP-118…` (2), y con el parche P3v `EnvioQueNoCoincideEnElAvisoTest` (condonación y abono por el worker real llegan al aviso con su venta; control sin discrepancia). MEDIDO 2026-10-26; los conteos y los mutantes están en `captura-arreglos.md`.
+- **Sin medir:** cómo se ve en pantalla (Roborazzi o emulador).
+- **Se volvería falsa si:** el adaptador deja de entregar `noCoinciden` o el aviso deja de pintar la línea.
+
+### E-APP-119 · Una visita o garantía CAPTURADA con 0 escrituras se reanuda al volver a la app y cuenta en el aviso con su destino (D15, regla del dueño "nada se pierde")
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** ARREGLADO en `fix/captura-despues` (`750dce2a` E-APP-117, `61981e8c` E-APP-118, `0aee145d` E-APP-119). Decidido por el coordinador el 2026-10-26 aplicando la regla del dueño.
+- **Medido antes (gate, M4):** `visitas=0 marcador=CAPTURADA tipo=VISITA aviso=0`; ninguna pantalla la reanudaba y el marcador nunca se barría.
+- **Arreglo:** el marcador de la visita y el de la garantía guardan lo capturado en `RESUMEN` (la visita: las N cuentas con sus ids deterministas y la hora de captura; la garantía: los datos, las fuentes y, tras comprimir, las fotos). `ReanudadorDeCapturas` las reanuda en primer plano al volver a la app (`ReanudarCapturasAlVolver`, `ON_START` con sesión) y al tocar el aviso cuando no hay venta a la que llevar. El aviso cuenta abono, visita y garantía CAPTURADA. La visita reanudada conserva la hora de captura como `FECHA`. Nunca se escribe una garantía sin imágenes: si no hay ninguna, sigue CAPTURADA y visible. La reanudación se salta lo que la pantalla del mismo proceso está escribiendo (`CapturasEnProceso`).
+- **Medido (autor-arreglos):** `ReanudacionDeVisitaYGarantiaTest` (5), `ReanudarCapturasDesdeLaListaTest` (1), `AvisoDeCapturasSinTerminarTest` (2 de destino), `CapturaEnCursoDaoTest :: E-APP-119…`. MEDIDO 2026-10-26; los conteos y los mutantes están en `captura-arreglos.md`.
+- **Leído (decisión de diseño D10):** la reanudación nunca corre en un worker porque la visita escribe `sales.ESTADO_COBRANZA`.
+- **Sin medir:** emulador (regreso real a primer plano, proceso muerto); que el `content://` de una foto de garantía siga legible tras la muerte del proceso (si no, la garantía queda visible y sin escribir).
+- **Hallazgo que estaba abierto (LEÍDO):** la visita de alcance CLIENTE iba por `RegistroDeVisitaPort.registrar`, sin marcador. Resuelto en E-APP-126.
+- **Ampliado (coordinador, 2026-10-26):** la venta local CAPTURADA también cuenta en el aviso. El toque abre la venta si ya está en `local_sale` y, si no, la pantalla de venta nueva, donde está el borrador. Rojo al revertir: V1, V2 y V3. **Choque con D5 sin resolver** (lo lleva el coordinador): un borrador descartado deja su marcador con `{}` y el aviso no se apaga nunca. La condonación no cuenta (D4).
+- **Se volvería falsa si:** el marcador vuelve a guardar `{}` o el aviso deja de contar visitas y garantías.
+
+### E-APP-125 · Límite conocido de E-APP-092: el servidor no ve el -2 y puede poner la cuenta en otra columna
+
+- **Nivel:** LEÍDO (con control positivo) · **Estado:** VIGENTE, límite abierto. Pendiente de que el coordinador lo confirme (así consta en `ids.md`).
+- **Afirmación:** el teléfono manda a "Pagados" (marca "No aplicado") la cuenta con un abono -2. El servidor (Desempeño) no ve ese -2: `crear_pago.go` `validateCargo` lo rechaza antes de insertar, y Desempeño lee `MSP_PAGOS_VENTAS` y `MSP_PAGOS_RECIBIDOS`, no `MSP_FAILED_INTENTS`. Por tanto puede colocar esa cuenta en otra columna. **No hay caso compartido Go <-> Kotlin**: la entrada del deriver compartido nunca trae ese dato.
+- **Control positivo:** el grep de `MSP_FAILED_INTENTS` sí encuentra `internal/cobranza`.
+- **Sin medir:** qué columna le da Desempeño en un caso real; cuántos -2 hay en producción. Lo volvería MEDIDO: sembrar en dev un pago rechazado por saldo y leer la columna que devuelve el servidor.
+- **Se volvería falsa si:** Desempeño pasa a leer `MSP_FAILED_INTENTS` o el servidor persiste el rechazo en una tabla que lea.
+
+### E-APP-126 · La visita de alcance CLIENTE escribe su marcador como las demás y se reanuda
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** ARREGLADO en `fix/captura-despues` `bc007186`. Decisión del coordinador del 2026-10-27, tras la DESPUÉS de captura-arreglos.
+- **Medido antes (gate, MA):** CLIENTE (`NO_ESTABA`) cancelada mientras espera al cobrador: visitas=0, marcadores=0, aviso=0, y después de `reanudar()` sigue en 0. Se pierde. Control positivo: la misma cancelación en alcance VENTA se recupera.
+- **Leído:** `RegistrarVisita.registrarConAvance` llamaba a `registro.registrar(plantilla)` para el alcance CLIENTE. `RegistroDeVisitaAdapter.registrar` no escribe marcador.
+- **Arreglo:** el alcance CLIENTE va por `registrarTodas(semilla, [plantilla])`, que escribe el marcador VISITA como primera operación y es idempotente por él. La escritura es la misma (`insertVisitAndUpdateState`, reagendar, recomendación, fotos y encolado).
+- **Medido:** `ReanudacionDeVisitaYGarantiaTest :: E-APP-126…` (CAPTURADA y aviso 1 → `reanudar()` → 1 visita, CERRADA, aviso 0). Rojo al revertir: G1. MEDIDO 2026-10-27: G1 → 13/1 (`ReanudacionDeVisitaYGarantiaTest`); `:app` (clases de visitas y captura) 414/0; hook `:app` en el commit.
+- **Se volvería falsa si:** algún alcance vuelve a escribir la visita sin marcador.
+
+### E-APP-127 · La ubicación nunca impide guardar la visita: se guarda sin ella y se parcha después
+
+- **Nivel:** MEDIDO (JVM) · **Estado:** ARREGLADO en `fix/captura-despues` `bc007186`. Decisión del coordinador del 2026-10-27.
+- **Medido antes (gate, MB):** VENTA y CLIENTE, canceladas mientras esperan la ubicación: 0 visitas y 0 marcadores, aun después de `reanudar()`. Es la conducta de E-APP-078 (9 de 9 en emulador), que antes sólo se reportaba.
+- **Arreglo:** `RegistrarVisita` escribe sin coordenadas (LAT/LNG 0,0, que los lectores ya filtran). El adaptador encola en el post-commit, así que el envío no espera la ubicación. Después pide la ubicación UNA vez y, si llega, la parcha con `RegistroDeVisitaPort.anotarUbicacion` → `VisitsLocalDataSource.updateVisitLocation` → `VisitDao.updateLocation` (sólo LAT/LNG).
+  - El parche no toca `GUARDADO_EN_MICROSIP`, el marcador ni `sales`, y no re-encola.
+  - Si el envío ya salió con 0,0, el servidor se queda con 0,0 (ver el límite conocido de abajo).
+  - Una cancelación en la espera de la ubicación sale intacta (evento con fase "ubicacion" y N escritas), con la visita ya escrita.
+- **Medido:** `GuardadoDeVisitaCanceladoTest :: E-APP-127 cancelada esperando la ubicacion…` (2 visitas escritas y encoladas en 0,0; evento 2 de 2) y `:: E-APP-127 la ubicacion que llega despues se parcha…` (0,0 → 18.4617,-97.3928; 2 filas, 2 encoladas y GUARDADO 0 sin cambio). En `RegistrarVisitaTest :: E-APP-127 cancelada en la ubicacion…` la cancelación es la misma instancia, con 2 registradas. Rojo al revertir: G2 (ubicación antes de escribir) y G3 (el parche no escribe). MEDIDO 2026-10-27: G2 → `:feature:visitas` 29/4 y `:app` 13/2; G3 → 7/1. `:feature:visitas` completo 424/0.
+- **Sustituye:** la afirmación de E-APP-078 de que "la conducta no cambia: no se escribe nada" al cancelar en la ubicación. Ahora la visita queda escrita.
+- **Límite conocido (INFERIDO):** el servidor puede quedarse con 0,0 porque la ubicación parchada no se reenvía: `anotarUbicacion` no toca `GUARDADO_EN_MICROSIP` ni re-encola (MEDIDO: GUARDADO 0 sin cambio, 2 encoladas), y si el worker sube la fila antes del parche, nada vuelve a mandarla. Lo vuelve MEDIDO: en emulador o en dev, forzar que el envío salga antes del parche y leer LAT/LNG de la visita en el servidor.
+- **Sin medir:** el emulador (Atrás real durante la espera de GPS) y si el worker sube antes o después del parche en un teléfono. Sólo cambia qué coordenadas llegan al servidor, no si la visita llega.
+- **Se volvería falsa si:** la ubicación vuelve a pedirse antes del marcador o el parche toca algo más que LAT/LNG.
+
+## Anotaciones a entradas que viven en otras ramas
+
+Las entradas E-APP-064 y E-APP-083 no están en `main` (viven en `entrega/1` y en `docs/captura-merge-ventas-sin-tx`). No se reescriben ni se duplican aquí: estas son las líneas que se les agregan al integrar.
+
+### Anotación a E-APP-064 · Prueba del orden del interceptor (compuerta DESPUÉS, 2026-10-26)
+
+- **Orden en la cadena:** la DESPUÉS dio APTO CON CAMBIOS sólo por falta de una prueba del **orden**. La cubre `RetrofitClientFactoryOrdenInterceptoresTest` (msp-app-kt `test/e-app-064-orden-interceptor`, commit `7320f863`, sólo pruebas, sobre `entrega/1` `1e17c5a8`), que construye la `RetrofitClientFactory` de producción con el mismo constructor que `AppNetworkClients.kt:42-47` y llama a `v2()`: (1) `interceptors` = [EnvioPagoDiagnostico, AppVersion, BearerAuth] y `networkInterceptors` vacío; (2) con 401 seguido de 200, el diagnóstico anota **una** observación, la del 200 que recibe Retrofit; (3) si el proveedor de identidad falla dentro del bearer, 0 peticiones y el diagnóstico anota `network_error`.
+- **MEDIDO** por el autor (`e064-md`) y reproducido por un revisor independiente (`rev-e064`), dev, Mac, 2026-10-26. Base `:core:network` 65/0. Orden invertido completo (Bearer, AppVersion, diagnóstico): 13/3, las 3 de Orden en rojo. Diagnóstico como `addNetworkInterceptor`: 13/3, las 3 en rojo. Diagnóstico entre AppVersion y Bearer: sólo la estructural en rojo. En los tres casos `RetrofitClientFactoryDiagnosticoTest` sigue verde (control positivo: antes nada vigilaba el orden). Restaurado: 13/0.
+- **Sin verificar:** que `AppNetworkClients.kt:46` siga pasando `EnvioDiagnostico.sink` (si se quita, el v2 de producción se queda sin interceptor y ninguna prueba se pone roja: es presencia, no orden); suite de `:app` y prePushCheck; teléfono real, HTTP/2 o TLS.
+
+### Anotación a E-APP-083 · Estado (2026-10-26)
+
+- ~~ABIERTA~~ -> **CORREGIDA en msp-app-kt `fix/captura-e-app-083`, parche sin commit** (con el de E-APP-092). La opción B (el abono -2) se renumeró a **E-APP-092**; E-APP-083 es sólo la carrera.
+- **Corrección:** `AbonosEnCurso` (`CobranzaWriteMutex.kt`): el abono se anota antes de leer la venta; la rama saldada de `mergeVentas` sólo la borra si nadie la abona; si alguien sí, difiere la venta sin escribir, espera al abono fuera de la transacción (tope 30 s) y la re-aplica. Un abono que llega con el retiro ya decidido espera el commit y lee después.
+- **Medido (2026-10-26, JVM/Robolectric, Room real):** `AbonoContraLaSaldadaDelMergeEAPP083Test` 3/0 x 20 repeticiones (A 20/20 `REGISTRADO` con fila idéntica al control en serie; B 20/20 `VENTA_NO_ESTA_EN_EL_TELEFONO`; C 20/20 `FALLO_EL_GUARDADO`) y `AbonoContraLaSaldadaEsperaAgotadaEAPP083Test` 1/0. Rojo al revertir adaptador y merge: 2 de 3 en rojo (A y B, 20/20 `REGISTRADO` con `venta=null`); C sigue verde.
+- **Sin medir:** aparato; que la espera de 30 s nunca se agote en campo (SUPUESTO); el caso B deja al cobrador sin registro del efectivo igual que "Guardar" tras salir la venta de la lista (camino preexistente); los caminos análogos (fantasmas del reconciliador, cargo cancelado) no se tocaron.
