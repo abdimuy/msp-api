@@ -1980,6 +1980,38 @@ diagnóstico); van en su lugar al integrar. -->
 
 ---
 
+## Conciliación de visitas de P2 T18c (registrado el 2026-10-27, relevo 7)
+
+Ramas de origen: msp-api `feat/visitas-p2-t18c-api` (`ea8491b` E-VIS-116, `be5599e` juego Go) y msp-app-kt `feat/visitas-p2-t18-conciliacion` @74e6f9f4. Las mediciones son de la compuerta DESPUÉS de T18c (revisor independiente, `relevo6/despues-t18c.md`) y del borrador del autor (`relevo6/t18c/evidencia.md`). E-VIS-116 vive en `docs/evidencia/visitas.md` de la rama `feat/visitas-p2-t18c-api` (línea 3445 allí) y no se duplica aquí.
+
+### E-APP-131 · La conciliación directa de la agenda solo lee dinero en el teléfono y no usa la bandeja
+
+- **Nivel:** MEDIDO (grep con control positivo y JVM, Mac, 2026-10-27) · **Estado:** VIGENTE
+- **Afirmación:** `ConciliacionDeAgenda` lee con `AgendaLocal` (SELECT) y manda (venta, visita, estado) a `v2/agenda-compromisos/conciliacion`. No tiene DAO propio. Si la llamada falla, devuelve `Fallida`, no escribe en Room y el worker no anota la corrida: reintenta la siguiente.
+- **Barrido §6** sobre las líneas añadidas de `git diff -U0 7f841968 74e6f9f4 -- '*.kt' '*.kts'` (2,336 líneas): tablas de Firebird 0 (control: el mismo regex encuentra 84 archivos en `internal/cobranza` de msp-api); escrituras 0 (control: `VisitDao.kt` da 14); tablas de Room 3, todas revisadas (dos comentarios y un `savePayment` en `ConciliacionAgendaCasosCompartidosTest`, que corre sobre `RoomTestBase`; control: el commit `1e9dfa17` da 7). La única escritura nueva de producción es `RoomCompromisosEntregadosStore.devolverAPendiente` (LEÍDO), que reusa el UPDATE de `VisitDao.kt:382-389` y solo toca `Visit`.
+- **Rojo al revertir** (MEDIDO por la compuerta DESPUÉS, restaurado con `git checkout`, `git status` limpio): la ruta del teléfono vuelve bajo `v2/visitas` (MJ2): `ConciliacionDeAgendaTest` 12 testcase, 1 falla. El worker anota la corrida aunque la conciliación falle (MJ4): `VisitsDailyReconcileWorkerTest` 22 testcase, 2 fallas. Base: 9 clases de `:app` con 0 fallas.
+- **Límite conocido:** diferencias esperables entre teléfono y servidor (el -2 de E-APP-125, cuenta podada, visita recién capturada).
+- **Sin verificar:** suite completa de `:app` (la corre el hook), Roborazzi, aparato y producción.
+
+### E-APP-132 · La conciliación inversa devuelve a pendiente lo "por rellenar" y solo reporta lo "distinto"
+
+- **Nivel:** MEDIDO (JVM, 2026-10-27) · **Estado:** VIGENTE
+- **Afirmación:** POR_RELLENAR devuelve la visita a pendiente (`devolverAPendiente`, sobre `Visit`). DISTINTO solo se reporta y no se reenvía (decisión del dueño del 2026-10-27; el reenvío sería 422 `visita_compromiso_distinto`). Una tanda que falla no decide nada. No escribe en la bandeja.
+- **Prueba:** `:core:common` `ReconcileCompromisosEntregadosUseCaseTest` 11 + `BrechaDeCompromisoTest` 8 = 19 testcase, 0 fallas. Rojo: el DISTINTO se reenvía (MJ3, `distintas++; rellenar += local.visitaId`): `ReconcileCompromisosEntregadosUseCaseTest` 11 testcase, 1 falla ("compromiso distinto solo se reporta y no se reenvia"); `BrechaDeCompromisoTest` 8/0. Restaurado.
+- **Observación (no es dinero, sube la carga; LEÍDO/INFERIDO, no medida):** con un 403 persistente, o un servidor que responde 500 por agenda no configurada, el worker nunca anota la corrida y repite la inversa de P1 en cada apertura de la app. Lo volvería MEDIDO: una corrida del worker contra un servidor que devuelva 403 sostenido, contando las llamadas por apertura.
+- **Riesgo indirecto (LEÍDO):** el POR_RELLENAR devuelto a pendiente se reenvía por el `POST /v2/visitas` normal, que sí está capturado en la bandeja. Si ese reenvío falla (por ejemplo un 422 de relleno sin efecto), deja una fila. Es el camino de P1, no una ruta nueva. No medido.
+
+### E-APP-133 · Arnés Go↔JVM "cero diferencias" de la conciliación de la agenda
+
+- **Nivel:** MEDIDO para que las **reglas** coinciden; LEÍDO para el alcance de los datos · **Estado:** VIGENTE, con límite
+- **Afirmación:** el juego `conciliacion-agenda` (9 casos; diferencia esperada en 003, 005 y 006 como control positivo; cero en los otros 6) da el mismo resultado con código real en los dos lados. Go: `svc.AgendaDeZona` y `svc.ConciliarAgenda` con repositorios falsos. JVM: `AgendaLocal` sobre `RoomFuenteDeAgenda` con Room de verdad, más `ConciliacionDeAgenda`. Las 10 copias del juego son idénticas byte a byte (`cmp`) y llevan el mismo VERSION (`scripts/casos-compromisos.sh verificar`).
+- **LÍMITE (E-APP-133):** las entradas "telefono" y "servidor" de cada caso están escritas **a mano y por separado**. Ninguna se deriva de la otra, ni pasa por el sync real (`toEntity`), ni por el repositorio Firebird. "Cero diferencias" prueba que las reglas coinciden, **no** que los datos lleguen iguales a cada lado. El servidor falso del JVM es una copia en Kotlin de `diferenciasAgenda`; los dos archivos lo declaran ("NO es una medición contra el servidor ni contra Firebird").
+- **Rojo al revertir** (MEDIDO, 2026-10-27, restaurado): servidor ignora `Rechazado` (MG2) o la diferencia ignora el estado (MG3): casos Go 2 FAIL y 9 PASS (el autor midió `tel.VisitaID == srv.VisitaID` con 3 FAIL de 15). `DOCTO_CC_ID == -1` pasa a `< 0` (MJ1): corpus `ConciliacionAgendaCasosCompartidosTest` 2/1 falla, `AgendaLocalRoomTest` 6/1 falla, `AgendaLocalTest` 10/0 (no lo detecta; lo cubre el corpus). El -2 cumple la promesa en el teléfono y el servidor no lo ve: caso 003 con `limite_conocido: "E-APP-125"` (`AgendaLocal.kt:162`, `PaymentEntity.kt:67`).
+- **Renumeración:** el juego usaba E-APP-130, tomado por P3 T14; pasó a E-APP-133.
+- **Sin verificar:** el arnés contra Firebird, el sync real o un emulador; el montaje en el `provideRootHandler` real (la prueba usa una réplica, `server.go:262-264,375,421` solo LEÍDO); los 401/403 de la conciliación aparte; un reenvío de relleno 422 y su fila en la bandeja; producción (medianoche, E-COB-032, PK = cargo).
+
+---
+
 ## Compuerta previa del 2026-09-23
 
 Primera corrida de la compuerta previa de `CLAUDE.md` §8, sobre un cambio
