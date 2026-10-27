@@ -391,3 +391,24 @@ func TestBajada_ByIDsAceptaExactamenteElTope_EVIS070(t *testing.T) {
 	require.Len(t, b.llamadas, 1)
 	assert.Len(t, b.llamadas[0].ids, app.MaxIDsByIDsBajada)
 }
+
+// TestHashInventario_VectorDelTelefono pins the digest hash to the vector the
+// phone's VisitasZonaReconcilerTest asserts (P2 Tarea 18, E-APP-109): if
+// either side changes how it builds the lines, sorts or encodes, one of the two
+// tests goes red. The rows are given out of order on purpose.
+func TestHashInventario_VectorDelTelefono(t *testing.T) {
+	t.Parallel()
+
+	u1, err := time.Parse(time.RFC3339Nano, "2026-10-16T18:00:00.123456Z")
+	require.NoError(t, err)
+	u2, err := time.Parse(time.RFC3339Nano, "2026-10-16T19:00:00Z")
+	require.NoError(t, err)
+
+	got := app.HashInventario([]outbound.EntradaInventario{
+		{IDCrudo: "6f1c2a3b-0000-4000-8000-000000000002", UpdatedAt: u2},
+		{IDCrudo: "6f1c2a3b-0000-4000-8000-000000000001", UpdatedAt: u1},
+	})
+
+	assert.Equal(t, "70e84806bbb23f9a1f2be8ae4da76dd1dffd658f90bb90aae551bf8b9dce7af4", got)
+	assert.Equal(t, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", app.HashInventario(nil))
+}

@@ -2451,6 +2451,32 @@ solo aparece como este mismo apuntador).
 - **Lo usa:** P1 Tareas 18, 19 y 21.
 
 
+### E-APP-109 · Inventario diario de la agenda bajada: digest igual no pide nada; si difiere rescata por `by-ids` y borra solo de `visita_zona`, y una consulta fallida no borra nada
+
+- **Nivel:** MEDIDO en JVM (Robolectric, Room en memoria, API falso con la semántica de `internal/visitas/app/sync.go`) · **Estado:** VIGENTE
+- **Qué cambia** (msp-app-kt `feat/visitas-p2-t18`, sin commit por la pausa de hooks; base `feat/visitas-p2-telefono` `36c99c49`; plan visitas P2, Tarea 18; spec §5.4.4-4 y §4.6):
+  - `VisitasZonaReconciler.reconciliar(zona, desde)`: poda `FECHA < desde`, compara el hash local con el digest, y si difiere pide `ids` (paginado por `after`), rescata los faltantes por `by-ids` en tandas de 100 y borra de `visita_zona` lo que el servidor ya no lista.
+  - `VisitaZonaDao.rescatar(items)`: guarda sin tocar `visitas_sync_state` (el cursor solo sale de la respuesta del sync, E-VIS-070).
+  - El `desde` es el mismo instante RFC3339 de la bajada (`VisitasZonaSyncManager.desdeDeLaVentana`), y `idsYUpdatedAt` lo compara como texto contra el `FECHA` RFC3339 UTC del servidor: el borde es el mismo que `FECHA >= desde` del servidor.
+  - Corre bajo el candado de la bajada (`MUTEX_DEL_PROCESO`) y con su mismo interruptor (`config/visitas_compromisos.bajada`), desde `VisitsDailyReconcileWorker`, también en modo `v2_actual` (ese modo es del envío). Telemetría `visitas_inventario` con `visitas.inventario.{revisadas,rescatadas,borradas,fallido}`, solo conteos.
+- **Paridad del hash con Go (MEDIDO, 2026-10-26, local):** `TestHashInventario_VectorDelTelefono` (msp-api `feat/visitas-p2-t18-api`) y `E-APP-109 el hash local es el del servidor` afirman el mismo valor `70e84806…7af4` para dos líneas dadas fuera de orden, y `e3b0c442…b855` para el conjunto vacío. Control positivo Go: cambiar el separador `|` por `;` en `HashInventario` da `4a163f8c…ae0a` y la prueba se pone roja.
+- **Pruebas (MEDIDO, 2026-10-26, JVM local, `devlocalDebug`):** `VisitasZonaReconcilerTest` 11/0, `VisitaZonaDaoTest` 22/0 (2 nuevas), `VisitsDailyReconcileWorkerTest` 12/0 (4 nuevas), `TelemetriaDeVisitasTest` 13/0; las de T16 siguen verdes (`VisitasZonaSyncManagerTest` 21/0, `VisitasZonaSyncManagerFormaTest` 2/0, `VisitasSseSubscriberTest` 15/0). Conteos de `testcase` en los XML.
+- **Rojo al revertir (MEDIDO, cada mutante restaurado y verificado por SHA-256):** borrar con una tanda de `by-ids` fallida → `consultaFallidaNoBorraNada`; rescatar con `aplicarPagina(…, null, null)` → `digestDistintoRescataFaltantes`; hash sin ordenar → `el hash local es el del servidor`; `desde` truncado a día → `loAnteriorALaVentanaSePodaSinPreguntar`; `v2_actual` cortando el inventario → `en modo v2_actual el inventario si corre`.
+- **Lo que se acepta (LEÍDO, `sync_repo.go`/`predicado.go`):** el digest y los `ids` aplican la marca segura. Una fila que cambió en el último segundo no aparece en `ids`, se borra de `visita_zona` y el siguiente sync la vuelve a bajar porque su `UPDATED_AT` nuevo es mayor que el cursor. Es un hueco breve en la agenda, nunca una captura (`Visit` no se toca, I8).
+- **Sin verificar:**
+  - Contra el servidor real de dev (solo API falso en JVM). Lo vuelve MEDIDO: una corrida del worker contra `msp-api` dev con la bajada encendida, sembrando una fila en `visita_zona` que el servidor no tiene y quitando una que sí.
+  - Que la marca segura del servidor y el inventario no oscilen en una zona con escrituras continuas (borrar y rebajar cada día). Se ve en `visitas.inventario.borradas` por teléfono.
+- **Lo usa:** P2 Tareas 19, 22 y 24.
+
+### E-APP-110 · `visitas_sync.cursor_stalled` compara cierre contra cierre entre corridas; arranque contra cierre da falso negativo con la firma de D1
+
+- **Nivel:** MEDIDO en JVM · **Estado:** VIGENTE
+- **Qué cambia:** `DetectorDeCursorAtorado` guarda en memoria del proceso (en `VisitasZonaSyncProvider`, porque el manager se arma por corrida) la posición en la que cerró la corrida anterior por zona; tres corridas seguidas cerrando en la misma posición con `aplicadas > 0` emiten `visitas_sync.cursor_stalled` = la racha (evento `visitas_sync`). `ResultadoSync.Ok` gana `cursor` y `afterId` de cierre (los mismos que quedaron guardados; lo cobra `elResultadoTraeLaPosicionDeCierre`).
+- **Rojo al revertir (MEDIDO):** el detector que siempre "avanza" pone rojas 4 de 6 (`cursorStalledComparaCierreContraCierre` entre ellas).
+- **Control positivo:** con cuatro corridas que cierran en `(X, v-9)` aplicando 500 filas, el detector alerta en la cuarta; la comparación defectuosa (arranque sin posición contra cierre) no alerta en ninguna (`cursorStalledComparaCierreContraCierre`). Al día (0 filas) no alerta.
+- **Sin verificar:** en un teléfono real; la memoria se pierde al reiniciar el proceso (igual que `CobranzaSyncTelemetry`).
+- **Lo usa:** P2 Tareas 22 y 24 (alertas §12).
+
 ---
 
 ## Compuerta previa del 2026-09-23
