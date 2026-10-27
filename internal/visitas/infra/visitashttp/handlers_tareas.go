@@ -38,14 +38,14 @@ func autorizarAsignarTareas(ctx context.Context) (auth.CurrentUser, error) {
 	return cu, requirePerm(cu, auth.PermVisitasAsignarTareas)
 }
 
-func parseUUIDTarea(raw string, invalido *apperror.Error) (uuid.UUID, error) {
+func parseUUIDTarea(ctx context.Context, raw string, invalido *apperror.Error) (uuid.UUID, error) {
 	raw = strings.TrimSpace(raw)
 	if len(raw) != 36 {
-		return uuid.Nil, mapAppError(invalido.WithField("valor", raw))
+		return uuid.Nil, mapAppError(ctx, invalido.WithField("valor", raw))
 	}
 	id, err := uuid.Parse(raw)
 	if err != nil {
-		return uuid.Nil, mapAppError(invalido.WithField("valor", raw))
+		return uuid.Nil, mapAppError(ctx, invalido.WithField("valor", raw))
 	}
 	return id, nil
 }
@@ -56,7 +56,7 @@ func (h *Handlers) CrearTarea(ctx context.Context, in *CrearTareaInput) (*TareaO
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseUUIDTarea(in.Body.ID, errTareaIDInvalido)
+	id, err := parseUUIDTarea(ctx, in.Body.ID, errTareaIDInvalido)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func (h *Handlers) CrearTarea(ctx context.Context, in *CrearTareaInput) (*TareaO
 		ID: id, VentaID: in.Body.VentaID, Fecha: in.Body.Fecha, Hora: in.Body.Hora, Nota: in.Body.Nota,
 	}
 	if in.Body.ReemplazaA != nil {
-		r, err := parseUUIDTarea(*in.Body.ReemplazaA, errTareaReemplazaInvalido)
+		r, err := parseUUIDTarea(ctx, *in.Body.ReemplazaA, errTareaReemplazaInvalido)
 		if err != nil {
 			return nil, err
 		}
@@ -72,7 +72,7 @@ func (h *Handlers) CrearTarea(ctx context.Context, in *CrearTareaInput) (*TareaO
 	}
 	t, err := h.svc.CrearTarea(ctx, entrada, cu.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &TareaOutput{Body: toTareaDTO(t)}, nil
 }
@@ -83,13 +83,13 @@ func (h *Handlers) CancelarTarea(ctx context.Context, in *CancelarTareaInput) (*
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseUUIDTarea(in.ID, errTareaIDInvalido)
+	id, err := parseUUIDTarea(ctx, in.ID, errTareaIDInvalido)
 	if err != nil {
 		return nil, err
 	}
 	t, err := h.svc.CancelarTarea(ctx, id, cu.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &TareaOutput{Body: toTareaDTO(t)}, nil
 }
@@ -107,7 +107,7 @@ func (h *Handlers) ListarTareas(ctx context.Context, in *ListarTareasInput) (*Li
 		ZonaID: in.ZonaID, Estado: strings.TrimSpace(in.Estado), Desde: in.Desde,
 	})
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	out := make([]TareaConEstadoDTO, 0, len(items))
 	for _, x := range items {
@@ -125,7 +125,7 @@ func (h *Handlers) SyncTareasZona(ctx context.Context, in *SyncVisitasZonaInput)
 	}
 	p, err := h.svc.SyncTareasZona(ctx, in.ZonaID, desde, cursor, in.Limit)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	body := SyncTareasZonaBody{
 		Items:     toTareasDTO(p.Items),
@@ -146,11 +146,11 @@ func entradaPaginaTareas(ctx context.Context, in *SyncVisitasZonaInput) (*time.T
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, outbound.CursorBajada{}, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, outbound.CursorBajada{}, err
 	}
-	cursorT, err := parseInstanteSync(in.Cursor, errSyncCursorInvalido)
+	cursorT, err := parseInstanteSync(ctx, in.Cursor, errSyncCursorInvalido)
 	if err != nil {
 		return nil, outbound.CursorBajada{}, err
 	}
@@ -166,13 +166,13 @@ func (h *Handlers) DigestTareasZona(ctx context.Context, in *DigestVisitasZonaIn
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, err
 	}
 	d, err := h.svc.DigestTareasZona(ctx, in.ZonaID, desde)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	body := DigestVisitasZonaBody{Count: d.Count, Hash: d.Hash}
 	if d.MaxUpdatedAt != nil {
@@ -187,13 +187,13 @@ func (h *Handlers) IDsTareasZona(ctx context.Context, in *IDsVisitasZonaInput) (
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, err
 	}
 	ids, hayMas, err := h.svc.IDsTareasZona(ctx, in.ZonaID, desde, strings.TrimSpace(in.After), in.Limit)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	if ids == nil {
 		ids = []string{}
@@ -206,7 +206,7 @@ func (h *Handlers) ByIDsTareasZona(ctx context.Context, in *ByIDsVisitasZonaInpu
 	if err := autorizarBajada(ctx); err != nil {
 		return nil, err
 	}
-	desde, err := parseInstanteSync(in.Desde, errSyncDesdeInvalido)
+	desde, err := parseInstanteSync(ctx, in.Desde, errSyncDesdeInvalido)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func (h *Handlers) ByIDsTareasZona(ctx context.Context, in *ByIDsVisitasZonaInpu
 	}
 	filas, err := h.svc.ByIDsTareasZona(ctx, in.ZonaID, desde, ids)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &ByIDsTareasZonaOutput{Body: ByIDsTareasZonaBody{Items: toTareasDTO(filas)}}, nil
 }

@@ -31,7 +31,7 @@ func (h *Handlers) AgendaVisitas(ctx context.Context, in *AgendaVisitasInput) (*
 	}
 	ag, err := h.svc.AgendaDeZonaEn(ctx, in.ZonaID, in.Hoy)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &AgendaVisitasOutput{Body: AgendaVisitasBody{
 		ZonaID: in.ZonaID, Hoy: ag.Hoy, Items: toCompromisosAgendaDTO(ag.Items),
@@ -49,7 +49,7 @@ func (h *Handlers) ConciliarAgendaVisitas(ctx context.Context, in *ConciliacionA
 	}
 	difs, err := h.svc.ConciliarAgenda(ctx, in.Body.ZonaID, in.Body.Hoy, items)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &ConciliacionAgendaOutput{Body: ConciliacionAgendaRespBody{Diferencias: toDiferenciasDTO(difs)}}, nil
 }

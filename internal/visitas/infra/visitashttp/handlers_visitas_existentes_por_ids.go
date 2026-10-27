@@ -97,20 +97,20 @@ func (h *Handlers) VisitasExistentesPorIDs(
 
 	ids, err := parseIDsParam(in.IDs)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 
 	if in.Detalle {
 		detalle, err := h.svc.VisitasExistentesConDetalle(ctx, ids)
 		if err != nil {
-			return nil, mapAppError(err)
+			return nil, mapAppError(ctx, err)
 		}
 		return &VisitasExistentesPorIDsOutput{Body: toVisitasExistentesDTO(detalle)}, nil
 	}
 
 	existentes, err := h.svc.VisitasExistentesPorIDs(ctx, ids)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &VisitasExistentesPorIDsOutput{Body: idsToStrings(existentes)}, nil
 }
