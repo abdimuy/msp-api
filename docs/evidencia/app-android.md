@@ -2597,6 +2597,20 @@ solo aparece como este mismo apuntador).
     - sin mutante: 122 testcase y 0 fallas;
     - con el mismo mutante de la compuerta: 122 testcase y 2 fallas (las dos pruebas de comportamiento). Se restauró y `git diff` quedó limpio.
 
+### E-APP-128 · `getAllPayments` devolvía `PAGO_RECIBIDO_ID` nulo y la agenda del teléfono leía un pago de la app capturado a las 00:00:00 como pago de oficina; cerraba la promesa en falso (hallazgo de la compuerta ANTES de T18, M1 y M2)
+
+- **Nivel:** MEDIDO (JVM, Room real, 2026-10-27) · **Estado:** VIGENTE
+- **Defecto:** la regla de E-APP-112 (id numérico + sin `pago_recibido_id` + medianoche local) dependía de una columna que `PaymentDao.getAllPayments` no proyectaba (`PaymentDao.kt:342`, LEÍDO). La compuerta ANTES de T18 lo midió (M1: crudo con uuid, `getAllPayments` nulo; M2: CUMPLIDA en falso).
+- **Arreglo** (msp-app-kt `feat/visitas-p2-t17` `1e9dfa17`): `VisitDao.pagosParaLaAgenda` (solo SELECT, mismas columnas más `PAGO_RECIBIDO_ID`) y `RoomFuenteDeAgenda.pagos()` lo usa. `PaymentDao` no se toca: está vedado por la guardia y la lectura de la agenda no debe moverlo.
+- **Prueba:** `AgendaLocalRoomTest` "pago de la app a medianoche no cierra la promesa - E-APP-128" (Room real; control: el mismo pago sin `pago_recibido_id` cierra). Rojo antes del arreglo: 6 testcase, 1 falla (solo esa). Verde después: 6/0. Con la columna quitada de la consulta (mutante) vuelve a fallar; se restauró.
+- **Consumidores:** `RoomFuenteDeAgenda` (sin consumidor de producción hoy) y las pruebas; `getAllPayments` conserva sus otros usos sin cambio.
+- **Sin verificar:** producción y aparato; el servidor sigue dando VIGENTE en este caso por LEÍDO (`agenda_repo.go:233-240`), no corrido con Firebird.
+
+### Adenda a E-APP-125 · El abono no aplicado (`DOCTO_CC_ID = -2`) cumple la promesa en el teléfono (2026-10-27)
+
+- La entrada completa de E-APP-125 (límite conocido: el servidor no ve el -2) está en `docs/evidencia-captura-r6` @512035b. Decisión del dueño del 2026-10-27: en el teléfono el -2 SÍ cumple la promesa.
+- **Prueba** (msp-app-kt `1e9dfa17`): `AgendaLocalRoomTest` "abono no aplicado -2 cumple la promesa en el telefono - E-APP-125" (CUMPLIDA); control: `-1` no cumple. Tratar `< 0` como rechazado pone roja la del -2. Ya pasaba antes del cambio: fija la conducta.
+
 ## Compuerta previa del 2026-09-23
 
 Primera corrida de la compuerta previa de `CLAUDE.md` §8, sobre un cambio
