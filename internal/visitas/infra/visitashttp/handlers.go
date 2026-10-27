@@ -204,6 +204,10 @@ func (h *Handlers) ObtenerVisita(ctx context.Context, in *ObtenerVisitaInput) (*
 // uploaded at 0,0. It never creates or reopens a visit and never moves a
 // location that is already set; an already-located visit answers 200 with the
 // stored values. The permission is the same as the write side.
+//
+// Known limit (E-VIS-115): it does not check that the visit belongs to the
+// authenticated collector; resolved together with the zone/user authorization
+// model (E-VIS-068).
 func (h *Handlers) AplicarUbicacion(ctx context.Context, in *AplicarUbicacionInput) (*AplicarUbicacionOutput, error) {
 	cu, err := currentUserOrError(ctx)
 	if err != nil {
