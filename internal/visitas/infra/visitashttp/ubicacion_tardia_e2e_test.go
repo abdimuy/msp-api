@@ -153,3 +153,31 @@ func TestE2E_Visitas_EVIS114_UbicacionTardiaRechazos(t *testing.T) {
 		assert.Zero(t, got.Lng())
 	})
 }
+
+// E-VIS-114: sin el permiso de escribir visitas (cobranza:ver_pagos) el PATCH
+// contesta 403 y la fila no se toca.
+//
+//nolint:paralleltest // serial: shares the rollback-only tx.
+func TestE2E_Visitas_EVIS114_UbicacionTardiaSinPermiso(t *testing.T) {
+	visitasE2ERequireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		clienteID := visitasE2EClienteID(t, q)
+		id := uuid.New()
+		conPermiso, _ := visitasE2EAssembleRouter(ctx, t, pool, visitasE2EFullUser())
+		rec := visitasE2EDoRequest(t, conPermiso, http.MethodPost, "/v2/visitas",
+			ubicacionBody(t, id, clienteID, time.Now().UTC().Add(-time.Hour), 0, 0), id.String())
+		require.Equal(t, http.StatusCreated, rec.Code)
+
+		sinPermiso := visitasE2EFullUser()
+		sinPermiso.Permisos = nil
+		root, _ := visitasE2EAssembleRouter(ctx, t, pool, sinPermiso)
+		code, _ := patchUbicacion(t, root, id, 19.4, -99.1)
+		assert.Equal(t, http.StatusForbidden, code)
+
+		got, err := visitasfb.New(pool).FindByID(ctx, id)
+		require.NoError(t, err)
+		assert.Zero(t, got.Lat())
+	})
+}
