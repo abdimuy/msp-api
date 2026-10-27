@@ -3398,3 +3398,161 @@ Las entradas E-APP-064 y E-APP-083 no están en `main` (viven en `entrega/1` y e
 - **Corrección:** `AbonosEnCurso` (`CobranzaWriteMutex.kt`): el abono se anota antes de leer la venta; la rama saldada de `mergeVentas` sólo la borra si nadie la abona; si alguien sí, difiere la venta sin escribir, espera al abono fuera de la transacción (tope 30 s) y la re-aplica. Un abono que llega con el retiro ya decidido espera el commit y lee después.
 - **Medido (2026-10-26, JVM/Robolectric, Room real):** `AbonoContraLaSaldadaDelMergeEAPP083Test` 3/0 x 20 repeticiones (A 20/20 `REGISTRADO` con fila idéntica al control en serie; B 20/20 `VENTA_NO_ESTA_EN_EL_TELEFONO`; C 20/20 `FALLO_EL_GUARDADO`) y `AbonoContraLaSaldadaEsperaAgotadaEAPP083Test` 1/0. Rojo al revertir adaptador y merge: 2 de 3 en rojo (A y B, 20/20 `REGISTRADO` con `venta=null`); C sigue verde.
 - **Sin medir:** aparato; que la espera de 30 s nunca se agote en campo (SUPUESTO); el caso B deja al cobrador sin registro del efectivo igual que "Guardar" tras salir la venta de la lista (camino preexistente); los caminos análogos (fantasmas del reconciliador, cargo cancelado) no se tocaron.
+
+---
+
+### E-APP-081 · `mergeVentas` no va en transacción: un abono, una condonación o una visita que confirma entre su lectura y su REPLACE pierde el descuento local (hasta el siguiente merge) y el ESTADO_COBRANZA, incluido el PAGADO (sin plazo)
+
+- **Nivel:** MEDIDO (JVM/Robolectric; sin aparato) · **Estado:** ABIERTA (fuera del alcance de "captura nunca se pierde"; decisión del dueño junto con el resto del sync)
+- **Medido:** 2026-10-18, JVM/Robolectric (sdk 33), Room real sobre archivo
+  (`AppDatabase.getInstance` → builder de producción), msp-app-kt rama
+  `medicion/captura-merge-ventas` `e9a5ec97` (base `37db01f4`, sin cambios de
+  producción), prueba `MergeVentasCarreraEAPP081Test` (8 testcase, 0 fallos;
+  20/20 por caso en dos corridas, una de ellas la del hook con 2106 testcase).
+  Camino: `CobranzaSyncManager.applyByIds(SALDOS)` con API falsa; pausa con
+  `SaleDao`/`PaymentDao` envueltos por delegación justo después de
+  `findByDoctoCcId` o de `sumImporteNoReconocidoPorElServidor`; escritores
+  reales en la ventana (`RegistroDeAbonoAdapter.registrar`,
+  `RegistroDeCondonacion.condonar`, el par de escritura de la visita en
+  `withTransaction`). Saldo servidor 1450, abono 220, condonación 300:
+
+  | Caso | Correcto (control) | Tras el REPLACE | Tras el siguiente merge |
+  |---|---|---|---|
+  | Abono entre la suma y el REPLACE | 1230 / PAGADO | 1450 / PENDIENTE | 1230 / **PENDIENTE** |
+  | Abono entre la lectura y la suma | 1230 / PAGADO | 1230 / PENDIENTE | 1230 / **PENDIENTE** |
+  | Visita alcance cliente | VOLVER_VISITAR | PENDIENTE | **PENDIENTE** |
+  | Visita alcance venta | NO_PAGADO | PENDIENTE | **PENDIENTE** |
+  | Condonación entre la suma y el REPLACE | 1150 / PAGADO | 1450 / PENDIENTE | 1150 / **PENDIENTE** |
+
+  **Control positivo:** sin pausa (escritor antes o después del merge
+  completo), 1230/PAGADO, VOLVER_VISITAR, NO_PAGADO y 1150/PAGADO, 10/10 cada
+  uno, estables tras un segundo merge. Los escritores confirmaron mientras el
+  sync tenía `cobranzaWriteMutex`: ninguno lo toma (MEDIDO).
+  Las pruebas con pausa afirman el valor **medido**; al arreglar se ponen rojas
+  y deben pasar a los valores del control.
+- **Sin medir:** frecuencia en campo; aparato real (SQLite de escritorio); la
+  ruta paginada `syncNow` (`:601`, mismo `mergeVentas`); varias ventas en una
+  página; `DIA_TEMPORAL_COBRANZA` (también se copia de `existing`).
+- **Leído:** 2026-10-19, msp-app-kt `37db01f4` (rama `feat/captura-nunca-se-pierde`).
+  También lo leyó, por su cuenta, la compuerta ANTES de "captura nunca se pierde" (2026-10-18, Q7).
+- **Afirmación:** `CobranzaSyncManager.mergeVentas`
+  (`app/src/main/java/com/example/msp_app/core/sync/cobranza/CobranzaSyncManager.kt:676-718`)
+  hace, por venta y **sin `withTransaction`**:
+  1. `saleDao.findByDoctoCcId` (`:696`) → `existing`;
+  2. `paymentDao.sumImporteNoReconocidoPorElServidor` (`:702-704`) para ajustar el saldo entrante;
+  3. `saleDao.insertAll(listOf(merged))` (`:715`), un REPLACE de la fila completa que
+     **copia `ESTADO_COBRANZA` y `DIA_TEMPORAL_COBRANZA` de `existing`** (`:707-713`).
+  La página se aplica con `page.apply.invoke()` (`:601`) y la ruta by-ids con
+  `mergeVentas(ventas, desdeIso)` (`:345`), las dos fuera de transacción. El
+  `cobranzaWriteMutex` sólo serializa sync contra `CobranzaReconciler`; el
+  abono (`RegistroDeAbonoAdapter`) y la visita no lo toman (LEÍDO por la compuerta).
+- **Consecuencias (lo que la medición de arriba confirmó; la frecuencia sigue INFERIDA):**
+  - Abono o condonación que confirma entre (2) y (3): el REPLACE escribe un
+    `SALDO_REST` calculado sin ese pago. El cobrador ve el saldo sin el
+    descuento hasta el siguiente tick (~30 s), que lo vuelve a restar.
+  - Visita o abono que cambia `ESTADO_COBRANZA` entre (1) y (3): el REPLACE
+    devuelve el valor viejo. Como el servidor no es dueño de ese campo,
+    **ningún tick posterior lo corrige**: queda pisado hasta que el cobrador
+    vuelva a actuar sobre la cuenta.
+- **Lo que lo volvería MEDIDO:** una prueba Robolectric con Room real
+  (`AppDatabase.buildDatabase`) que pause `mergeVentas` entre `findByDoctoCcId`
+  y `insertAll` (DAO envuelto o dispatcher de prueba), confirme en medio un
+  abono por `PaymentsLocalDataSource.insertPaymentAndUpdateSale` y una visita
+  por `updateEstadoCobranzaActivasByClienteId`, y lea `SALDO_REST` y
+  `ESTADO_COBRANZA` después. Control positivo: sin la pausa, los dos valores
+  quedan bien. Hecho eso, falta además la frecuencia en campo (ventana de
+  microsegundos contra un sync de 30 s más SSE): no medida.
+- **Se volvería falsa si:** `mergeVentas` pasa a correr dentro de `withTransaction`
+  (o con una lectura y escritura atómicas por fila), o los escritores de
+  `sales` toman el mismo candado que el sync.
+- **Arreglo (rama `feat/captura-nunca-se-pierde`, sin desplegar):** `mergeVentas`
+  aplica cada venta en una `withTransaction` (`mergeUnaVenta`); la reinserción
+  de faltantes de `CobranzaReconciler` re-verifica dentro de su transacción.
+  Compuerta DESPUÉS (2026-10-19, Robolectric, revisor independiente): rojo al
+  revertir cada parte y verde 20/20 en la punta (MEDIDO). El arreglo **no**
+  cubre la rama saldada para el abono; ver el hueco de abajo.
+- **Rama saldada (MEDIDO 2026-10-19 16:13–16:16 CST, Mac, Robolectric, Room
+  real; autor de los cambios de la compuerta DESPUÉS):** la transacción hace que
+  `countPagosDesde` y el borrado vean el mismo estado. Lo que eso cambia sólo
+  alcanza a un escritor que relee la venta DENTRO de su transacción (la
+  condonación). Prueba
+  `MergeVentasCarreraEAPP081Test.EAPP081 S condonacion tras contar los pagos de una venta saldada no queda sobre la venta borrada`
+  (servidor manda saldo 0, merge detenido tras contar 0, condonación de 300 en
+  la ventana):
+  - Con el arreglo: 20/20 `ventana_cerrada=true`, condonación
+    `VENTA_NO_ESTA_EN_EL_TELEFONO`, venta borrada, 0 pagos en ventana.
+  - Revertida **sólo** la rama saldada (cuenta y borrado fuera de la
+    transacción, el resto igual): 20/20 `ventana_cerrada=false`, condonación
+    `GUARDADA`, venta borrada, **1 pago en ventana** → la prueba se pone roja
+    (14 testcase, 1 falla: ésa). Restaurado: `git diff` idéntico al previo.
+  - **Control positivo** (`EAPP081 S control …`, verde en las dos corridas):
+    condonación antes del merge → `GUARDADA`, venta presente, 1 pago, 20/20;
+    después → `VENTA_NO_ESTA_EN_EL_TELEFONO`, venta borrada, 0 pagos, 20/20.
+- **Hueco ABIERTO — abono contra la rama saldada (MEDIDO 20/20 en la punta
+  `3a43f074`, compuerta DESPUÉS 2026-10-19, prueba del revisor
+  `RevisorSaldadaCarreraTest.kt`, sin versionar, copia en el scratchpad de la
+  sesión `captura-despues-sync/`):** un abono lanzado durante la pausa tras
+  `countPagosDesde` queda REGISTRADO, la venta borrada y `pagos_en_ventana=1`.
+  Sin el arreglo el resultado es el mismo (20/20); sólo cambia que el abono
+  espera. Causa (LEÍDO): `RegistroDeAbonoAdapter.kt:160` lee y valida la venta
+  FUERA de su transacción y `:205` escribe; `updateTotal` toca 0 filas sobre la
+  venta ya borrada. No hay regresión y el `Payment` no se pierde, pero la venta
+  desaparece de la lista con un abono en ventana. Una afirmación anterior de que
+  el arreglo cubría "también la saldada" queda **corregida**: no la cubre para
+  el abono. Seguimiento: **E-APP-083**, espera decisión del dueño.
+- **NO MEDIDOS (fuera del cambio, una sentencia cada uno, sin transacción
+  nueva):** `deleteSaldadasFueraDeVentana` (`SaleDao.kt:494`; verificado en msp-app-kt @6b2d0aaa, la `:408` es
+  la llamada en `CobranzaSyncManager.kt`) y el borrado de
+  fantasmas (`CobranzaReconciler.kt:378`). Ninguna prueba ejercita su carrera
+  contra un escritor de captura.
+- **Nota sobre el commit msp-app-kt `3c3ff4ea`:** su mensaje todavía dice
+  "incluida la saldada". Es falso: la rama saldada del abono sigue ABIERTA
+  (**E-APP-083**). No se reescribió para no cambiar hashes ya revisados.
+
+### E-APP-082 · "Inicio de semana" (`AuthViewModel.updateStartOfWeekDate`) lee toda `sales` fuera de transacción y la reescribe completa: pierde el abono o el saldo nuevo que confirmen en medio
+
+- **Nivel:** MEDIDO (JVM/Robolectric; sin aparato) · **Estado:** ABIERTA (dentro del alcance de "captura nunca se pierde", junto con E-APP-081)
+- **Medido:** 2026-10-19 ~00:24-00:31 CST, JVM/Robolectric con Room real sobre
+  archivo (builder de producción), Mac M2, base msp-app-kt `e9a5ec97`; por la
+  compuerta ANTES independiente del arreglo del sync (prueba
+  `CompuertaAntesSyncMedicionTest`, sin commit; copia en el scratchpad de la
+  sesión `captura-antes-sync/`).
+- **Leído:** `AuthViewModel.kt:144` hace `getAll` (fuera de transacción) y
+  `:152` `SalesLocalDataSource.saveAll` → `SaleDao.replaceAll` (`@Transaction`
+  borra la tabla e inserta la foto leída). Corre en `viewModelScope` desde el
+  botón de Home; no toma `cobranzaWriteMutex`.
+- **Medición:** réplica del orquestador `AuthViewModel.kt:144-152` con las
+  funciones de producción (`toDomain`, `toSale`, `toEntity`,
+  `SalesLocalDataSource.saveAll`), `getAll` envuelto para pausar. Saldo 1450,
+  abono 220:
+  - Abono real confirmado en la ventana: tras `replaceAll` queda **1450**/PENDIENTE, 10/10 (se pierden los 220 y el PAGADO).
+  - Merge del servidor (saldo nuevo 1000) en la ventana: tras `replaceAll` queda **1450**, 10/10 (saldo viejo fosilizado hasta que el servidor reenvíe esa venta).
+  - **Control positivo:** escritor antes de la lectura → 1230 y 1000, 10/10.
+- **Sin medir:** el orquestador real (`AuthViewModel` completo) en vez de su
+  réplica; aparato; frecuencia (botón manual).
+- **Se volvería falsa si:** la lectura y el `replaceAll` pasan a una sola
+  transacción, o la operación deja de reescribir la tabla completa.
+
+### E-APP-083 · El abono valida la venta fuera de su transacción: contra la rama saldada de `mergeVentas` queda registrado sobre una venta que el merge acaba de borrar
+
+- **Nivel:** MEDIDO (JVM/Robolectric; sin aparato) · **Estado:** ABIERTA — decisión del dueño pendiente. No se propone arreglo aquí.
+- **Medido:** 2026-10-19 11:13–11:40 CST, compuerta DESPUÉS de "captura nunca
+  se pierde" (revisor independiente), Room real sobre archivo, msp-app-kt
+  `feat/captura-nunca-se-pierde` @`3a43f074`; prueba del revisor
+  `RevisorSaldadaCarreraTest.kt` (sin versionar; copia en el scratchpad de la
+  sesión `captura-despues-sync/`). El servidor manda la venta saldada (saldo 0),
+  `mergeVentas` cuenta 0 pagos en ventana y se detiene tras `countPagosDesde`;
+  en la pausa, un abono real por `RegistroDeAbonoAdapter.registrar`:
+  - En la punta: 20/20 `abono=REGISTRADO`, venta borrada, `pagos_en_ventana=1`,
+    `leyo_venta_en_pausa=true`, `ventana_cerrada=true`.
+  - Sin el arreglo de E-APP-081: mismo resultado 20/20; sólo `ventana_cerrada=false`.
+- **Leído:** `RegistroDeAbonoAdapter.kt:160` (`saleDao.getById`, fuera de la
+  transacción) frente a `:205` (`db.withTransaction { pagos.saveAndEnqueue(...) }`);
+  `updateTotal` toca 0 filas sobre la venta ya borrada.
+- **Consecuencia:** sin regresión respecto de antes del arreglo y el `Payment`
+  no se pierde; la venta desaparece de la lista con un abono en ventana.
+- **Sin medir:** aparato real; frecuencia en campo; qué ve el cobrador después
+  (si el siguiente sync la reinserta).
+- **Se volvería falsa si:** el abono vuelve a leer y validar la venta dentro de
+  la misma transacción que escribe, o el merge deja de borrar la saldada sin
+  pagos en ventana.
