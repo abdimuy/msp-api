@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -40,6 +41,30 @@ func requirePerm(cu auth.CurrentUser, perms ...auth.Permission) error {
 		}
 	}
 	return nil
+}
+
+// requireAnyPerm asserts the principal holds AT LEAST ONE of perms. Returns a
+// 403 Huma error naming all of them when it holds none. requirePerm is the
+// all-of form; this is its explicit any-of counterpart, used only by the
+// read-only agenda (P2 Tarea 11).
+func requireAnyPerm(cu auth.CurrentUser, perms ...auth.Permission) error {
+	held := make(map[string]struct{}, len(cu.Permisos))
+	for _, p := range cu.Permisos {
+		held[p] = struct{}{}
+	}
+	nombres := make([]string, 0, len(perms))
+	for _, p := range perms {
+		if _, ok := held[string(p)]; ok {
+			return nil
+		}
+		nombres = append(nombres, string(p))
+	}
+	return huma.NewError(http.StatusForbidden, "permiso denegado",
+		&huma.ErrorDetail{
+			Message:  "el principal no tiene ninguno de los permisos requeridos",
+			Location: "header.authorization",
+			Value:    strings.Join(nombres, "|"),
+		})
 }
 
 // mapAppError translates a typed apperror.Error into a huma.StatusError. Non-

@@ -184,7 +184,7 @@ func visitasE2EAssembleRouter(ctx context.Context, t *testing.T, pool *firebird.
 		Methods:      []string{http.MethodPost},
 	})
 
-	repo := visitasfb.New(pool)
+	repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 	svc := app.NewService(repo, visitasoutbound.ProductionClock{})
 
 	dispatcher := &visitasSettableDispatcher{}
@@ -304,7 +304,7 @@ func TestE2E_Visitas_HappyWrite_PersistsEveryField(t *testing.T) {
 
 		cu := visitasE2EFullUser()
 		root, _ := visitasE2EAssembleRouter(ctx, t, pool, cu)
-		repo := visitasfb.New(pool)
+		repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 
 		visitaID := uuid.New()
 		fecha := time.Now().UTC().Add(-2 * time.Hour)
@@ -448,7 +448,7 @@ func TestE2E_Visitas_CapturaReplayResolve_CicloDeskCorrection(t *testing.T) {
 
 		cu := visitasE2EFullUser()
 		root, fiStore := visitasE2EAssembleRouter(ctx, t, pool, cu)
-		repo := visitasfb.New(pool)
+		repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 
 		fecha := time.Now().UTC().Add(-1 * time.Hour)
 		cobrador := visitasE2EMarkerCobrador("Ramírez García, Jorge")
@@ -547,7 +547,7 @@ func TestE2E_Visitas_AccentRoundTrip_FullStack(t *testing.T) {
 
 		cu := visitasE2EFullUser()
 		root, _ := visitasE2EAssembleRouter(ctx, t, pool, cu)
-		repo := visitasfb.New(pool)
+		repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 
 		visitaID := uuid.New()
 		fecha := time.Now().UTC().Add(-3 * time.Hour)

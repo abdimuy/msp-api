@@ -1,0 +1,29 @@
+{
+  "nombre": "reenvio-distinto-responde-422",
+  "por": "5.2.3: el mismo id con otra promesa responde 422 visita_compromiso_distinto y la fila no cambia; el teléfono v3 la resguarda.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true
+    },
+    {
+      "accion": "enviar"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "reenvio_distinto"
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "resultado=422_compromiso_distinto"
+  ]
+}

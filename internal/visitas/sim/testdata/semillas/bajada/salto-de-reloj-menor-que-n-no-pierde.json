@@ -1,0 +1,38 @@
+{
+  "nombre": "salto-de-reloj-menor-que-n-no-pierde",
+  "por": "Un salto atrás de N/2 no abre hueco: la marca ahora − N lo absorbe y nada se declara; la visita llega por el sync.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "salto_reloj",
+      "d_ms": -15000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "salto_reloj d=-15s"
+  ]
+}

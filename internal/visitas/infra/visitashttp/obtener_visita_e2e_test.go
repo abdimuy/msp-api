@@ -122,7 +122,7 @@ func obtenerE2ERouterConDir(
 	storageDir := t.TempDir()
 	fsProvider, err := storage.NewFilesystemProvider(storageDir)
 	require.NoError(t, err)
-	repo := visitasfb.New(pool)
+	repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 	svc := visitasapp.NewService(repo, visitasoutbound.ProductionClock{},
 		visitasapp.WithImagenes(repo, &visitasE2EStorageAdapter{inner: fsProvider}, firebird.NewTxManager(pool.DB)))
 

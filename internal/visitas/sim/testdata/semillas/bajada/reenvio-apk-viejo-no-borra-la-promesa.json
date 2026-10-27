@@ -1,0 +1,30 @@
+{
+  "nombre": "reenvio-apk-viejo-no-borra-la-promesa",
+  "por": "I10 / Review Focus 3: el APK viejo reenvía sin los bloques sobre una fila con promesa y cita; nada cambia (5.2.3: ausente no borra). Si el repositorio pisara la fila: I10.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true,
+      "cita": true
+    },
+    {
+      "accion": "enviar"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "reenvio_viejo"
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "modo=1 resultado=ok"
+  ]
+}

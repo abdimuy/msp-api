@@ -6,10 +6,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync/atomic"
 
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
+	"github.com/abdimuy/msp-api/internal/visitas/domain"
 	"github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
@@ -39,6 +41,11 @@ type Service struct {
 	tx       TxRunner
 	bus      *eventbus.Bus
 	log      *slog.Logger
+	// bajada is the visitas download by zona (WithBajada); nil until wired.
+	bajada *configBajada
+	// agenda is the server agenda's read repository (WithAgenda, P2 Tarea
+	// 11); nil until wired. It takes V and the zone from bajada.
+	agenda outbound.AgendaRepo
 
 	// conservados counts the blobs kept after an uncertain COMMIT
 	// (E-VIS-030); see BlobsConservadosPorCommitIncierto.
@@ -135,9 +142,13 @@ func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) e
 		fnOK = true
 		return nil
 	})
-	if err != nil && fnOK {
+	if err != nil && fnOK && !errors.Is(err, domain.ErrVisitaEscrituraReintentosAgotados) {
 		return &commitInciertoError{err: err}
 	}
+	// ErrVisitaEscrituraReintentosAgotados comes after fn succeeded in its
+	// last attempt, but the owner rolled that attempt back itself (the stamp
+	// self-check, E-VIS-056): no COMMIT was sent, the rollback is certain, and
+	// the caller deletes this request's blobs as for any failed closure.
 	return err
 }
 

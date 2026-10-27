@@ -1,0 +1,850 @@
+{
+  "nombre": "aleatorio-341",
+  "por": "Re-revisión de T12: el guion determinista 341 (120 pasos) era el único que cazaba I10 revertido al orden de escritura junto con la reestampa corrida al escribir. Congelado tal cual; la guardia determinista es TestSim_EVIS070_I10ComparaLaVersionVisible.",
+  "semilla": 341,
+  "acciones": [
+    {
+      "accion": "avanzar",
+      "cual": 719,
+      "d_ms": 3000
+    },
+    {
+      "accion": "inventario",
+      "cual": 454
+    },
+    {
+      "accion": "bajar",
+      "cual": 786,
+      "limite": 2,
+      "paginas": 4
+    },
+    {
+      "accion": "bajar",
+      "cual": 545,
+      "limite": 2,
+      "paginas": 2
+    },
+    {
+      "accion": "capturar",
+      "cual": 57,
+      "promesa": true
+    },
+    {
+      "accion": "ajena",
+      "cual": 708,
+      "trabajo_ms": [
+        887,
+        843,
+        1012
+      ],
+      "bloqueos": 1,
+      "reestampa_ms": 1873,
+      "promesa": true
+    },
+    {
+      "accion": "bajar",
+      "cual": 747,
+      "limite": 3,
+      "paginas": 2,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "reenvio_viejo",
+      "cual": 535,
+      "trabajo_ms": [
+        267,
+        1822,
+        521
+      ],
+      "regresa_ms": 55287,
+      "reestampa_ms": 2988
+    },
+    {
+      "accion": "reenvio_distinto",
+      "cual": 862,
+      "trabajo_ms": [
+        860,
+        2571,
+        2003
+      ],
+      "regresa_ms": 58624,
+      "reestampa_ms": 2489
+    },
+    {
+      "accion": "ajena",
+      "cual": 330,
+      "trabajo_ms": [
+        53,
+        1950,
+        1920
+      ],
+      "regresa_ms": 24494,
+      "reestampa_ms": 769,
+      "promesa": true
+    },
+    {
+      "accion": "ajena",
+      "cual": 457,
+      "trabajo_ms": [
+        684,
+        35639,
+        1219
+      ],
+      "reestampa_ms": 1894,
+      "cita": true
+    },
+    {
+      "accion": "bajar",
+      "cual": 896,
+      "limite": 3,
+      "paginas": 1
+    },
+    {
+      "accion": "avanzar",
+      "cual": 680,
+      "d_ms": 60000
+    },
+    {
+      "accion": "capturar",
+      "cual": 913,
+      "promesa": true,
+      "apk_viejo": true
+    },
+    {
+      "accion": "relleno",
+      "cual": 561,
+      "trabajo_ms": [
+        114,
+        1878,
+        496
+      ],
+      "aterriza_ms": 40854,
+      "reestampa_ms": 2025
+    },
+    {
+      "accion": "enviar",
+      "cual": 330,
+      "trabajo_ms": [
+        1461,
+        1318,
+        263
+      ],
+      "regresa_ms": 10348,
+      "reestampa_ms": 894
+    },
+    {
+      "accion": "relleno",
+      "cual": 213,
+      "trabajo_ms": [
+        358,
+        1261,
+        2670
+      ],
+      "reestampa_ms": 992
+    },
+    {
+      "accion": "bajar",
+      "cual": 628,
+      "limite": 1,
+      "paginas": 1,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "avanzar",
+      "cual": 508,
+      "d_ms": 30000
+    },
+    {
+      "accion": "capturar",
+      "cual": 831,
+      "promesa": true
+    },
+    {
+      "accion": "relleno",
+      "cual": 790,
+      "trabajo_ms": [
+        588,
+        26368,
+        1678
+      ],
+      "bloqueos": 1,
+      "fallas_reestampa": 5,
+      "reestampa_ms": 1354
+    },
+    {
+      "accion": "enviar",
+      "cual": 456,
+      "trabajo_ms": [
+        186,
+        2196,
+        107
+      ],
+      "reestampa_ms": 16184
+    },
+    {
+      "accion": "avanzar",
+      "cual": 32,
+      "d_ms": 30000
+    },
+    {
+      "accion": "reinyectar",
+      "cual": 81
+    },
+    {
+      "accion": "subir_epoch",
+      "cual": 323
+    },
+    {
+      "accion": "subir_epoch",
+      "cual": 428
+    },
+    {
+      "accion": "bajar",
+      "cual": 12,
+      "limite": 2,
+      "paginas": 1,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "enviar",
+      "cual": 261,
+      "trabajo_ms": [
+        1799,
+        986,
+        2999
+      ],
+      "fallas_reestampa": 4,
+      "reestampa_ms": 19407
+    },
+    {
+      "accion": "avanzar",
+      "cual": 355,
+      "d_ms": 15000
+    },
+    {
+      "accion": "bajar",
+      "cual": 367,
+      "limite": 3,
+      "paginas": 2
+    },
+    {
+      "accion": "bajar",
+      "cual": 572,
+      "limite": 2,
+      "paginas": 4,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "capturar",
+      "cual": 53,
+      "apk_viejo": true
+    },
+    {
+      "accion": "relleno",
+      "cual": 321,
+      "trabajo_ms": [
+        2065,
+        2238,
+        2643
+      ],
+      "aterriza_ms": 9924,
+      "fallas_reestampa": 5,
+      "reestampa_ms": 1946
+    },
+    {
+      "accion": "bajar",
+      "cual": 838,
+      "limite": 1,
+      "paginas": 2,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 176,
+      "d_ms": -60000
+    },
+    {
+      "accion": "bajar",
+      "cual": 370,
+      "limite": 2,
+      "paginas": 2
+    },
+    {
+      "accion": "capturar",
+      "cual": 695
+    },
+    {
+      "accion": "enviar",
+      "cual": 466,
+      "trabajo_ms": [
+        15568,
+        2927,
+        587
+      ],
+      "reestampa_ms": 22865
+    },
+    {
+      "accion": "cambiar_zona",
+      "cual": 895
+    },
+    {
+      "accion": "avanzar",
+      "cual": 778,
+      "d_ms": 60000
+    },
+    {
+      "accion": "avanzar",
+      "cual": 882,
+      "d_ms": 10000
+    },
+    {
+      "accion": "cambiar_zona",
+      "cual": 939
+    },
+    {
+      "accion": "avanzar",
+      "cual": 449,
+      "d_ms": 3000
+    },
+    {
+      "accion": "bajar",
+      "cual": 382,
+      "limite": 1,
+      "paginas": 1
+    },
+    {
+      "accion": "relleno",
+      "cual": 821,
+      "trabajo_ms": [
+        2812,
+        1223,
+        821
+      ],
+      "reestampa_ms": 659
+    },
+    {
+      "accion": "avanzar",
+      "cual": 35,
+      "d_ms": 30000
+    },
+    {
+      "accion": "relleno",
+      "cual": 207,
+      "trabajo_ms": [
+        348,
+        2891,
+        2904
+      ],
+      "regresa_ms": 27034,
+      "reestampa_ms": 1628
+    },
+    {
+      "accion": "bajar",
+      "cual": 445,
+      "limite": 3,
+      "paginas": 3
+    },
+    {
+      "accion": "avanzar",
+      "cual": 272,
+      "d_ms": 15000
+    },
+    {
+      "accion": "bajar",
+      "cual": 422,
+      "limite": 2,
+      "paginas": 1
+    },
+    {
+      "accion": "ajena",
+      "cual": 649,
+      "trabajo_ms": [
+        1835,
+        17136,
+        772
+      ],
+      "reestampa_ms": 440,
+      "cita": true
+    },
+    {
+      "accion": "ajena",
+      "cual": 385,
+      "trabajo_ms": [
+        2431,
+        17817,
+        2722
+      ],
+      "fallas_reestampa": 1,
+      "reestampa_ms": 1535,
+      "cita": true
+    },
+    {
+      "accion": "inventario",
+      "cual": 439
+    },
+    {
+      "accion": "cambiar_zona",
+      "cual": 418
+    },
+    {
+      "accion": "capturar",
+      "cual": 414,
+      "promesa": true
+    },
+    {
+      "accion": "avanzar",
+      "cual": 802,
+      "d_ms": 3000
+    },
+    {
+      "accion": "relleno",
+      "cual": 562,
+      "trabajo_ms": [
+        32557,
+        2372,
+        1693
+      ],
+      "regresa_ms": 72,
+      "reestampa_ms": 758
+    },
+    {
+      "accion": "bajar",
+      "cual": 517,
+      "limite": 3,
+      "paginas": 2,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "avanzar",
+      "cual": 812,
+      "d_ms": 10000
+    },
+    {
+      "accion": "bajar",
+      "cual": 303,
+      "limite": 3,
+      "paginas": 1,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "enviar",
+      "cual": 568,
+      "trabajo_ms": [
+        906,
+        249,
+        751
+      ],
+      "reestampa_ms": 24611
+    },
+    {
+      "accion": "bajar",
+      "cual": 293,
+      "limite": 3,
+      "paginas": 4
+    },
+    {
+      "accion": "avanzar",
+      "cual": 405,
+      "d_ms": 3000
+    },
+    {
+      "accion": "bajar",
+      "cual": 755,
+      "limite": 2,
+      "paginas": 4
+    },
+    {
+      "accion": "avanzar",
+      "cual": 979,
+      "d_ms": 10000
+    },
+    {
+      "accion": "bajar",
+      "cual": 504,
+      "limite": 2,
+      "paginas": 4
+    },
+    {
+      "accion": "capturar",
+      "cual": 502,
+      "promesa": true
+    },
+    {
+      "accion": "avanzar",
+      "cual": 748,
+      "d_ms": 30000
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 662,
+      "d_ms": -60000
+    },
+    {
+      "accion": "bajar",
+      "cual": 7,
+      "limite": 2,
+      "paginas": 1,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 511,
+      "d_ms": 15000
+    },
+    {
+      "accion": "enviar",
+      "cual": 494,
+      "trabajo_ms": [
+        2765,
+        640,
+        2249
+      ],
+      "aterriza_ms": 4785,
+      "reestampa_ms": 98
+    },
+    {
+      "accion": "enviar",
+      "cual": 623,
+      "trabajo_ms": [
+        56,
+        1137,
+        530
+      ],
+      "ambiguo": true,
+      "bloqueos": 1,
+      "fallas_reestampa": 3,
+      "reestampa_ms": 1414
+    },
+    {
+      "accion": "ajena",
+      "cual": 758,
+      "trabajo_ms": [
+        371,
+        35092,
+        1638
+      ],
+      "reestampa_ms": 1578,
+      "promesa": true
+    },
+    {
+      "accion": "avanzar",
+      "cual": 674,
+      "d_ms": 15000
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 341,
+      "d_ms": 15000
+    },
+    {
+      "accion": "bajar",
+      "cual": 557,
+      "limite": 3,
+      "paginas": 4,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "ajena",
+      "cual": 482,
+      "trabajo_ms": [
+        286,
+        693,
+        1878
+      ],
+      "reestampa_ms": 841
+    },
+    {
+      "accion": "inventario",
+      "cual": 46
+    },
+    {
+      "accion": "capturar",
+      "cual": 48
+    },
+    {
+      "accion": "relleno_t6",
+      "cual": 937
+    },
+    {
+      "accion": "capturar",
+      "cual": 225,
+      "promesa": true
+    },
+    {
+      "accion": "bajar",
+      "cual": 370,
+      "limite": 2,
+      "paginas": 2
+    },
+    {
+      "accion": "bajar",
+      "cual": 547,
+      "limite": 2,
+      "paginas": 2,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "avanzar",
+      "cual": 932,
+      "d_ms": 15000
+    },
+    {
+      "accion": "inventario",
+      "cual": 95
+    },
+    {
+      "accion": "capturar",
+      "cual": 53,
+      "promesa": true,
+      "cita": true
+    },
+    {
+      "accion": "enviar",
+      "cual": 405,
+      "trabajo_ms": [
+        44186,
+        1007,
+        62
+      ],
+      "fallas_reestampa": 6,
+      "reestampa_ms": 1933
+    },
+    {
+      "accion": "capturar",
+      "cual": 653
+    },
+    {
+      "accion": "avanzar",
+      "cual": 30,
+      "d_ms": 30000
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 820,
+      "d_ms": 15000
+    },
+    {
+      "accion": "inventario",
+      "cual": 520
+    },
+    {
+      "accion": "reenvio_viejo",
+      "cual": 471,
+      "trabajo_ms": [
+        327,
+        1894,
+        29350
+      ],
+      "reestampa_ms": 1994
+    },
+    {
+      "accion": "bajar",
+      "cual": 995,
+      "limite": 3,
+      "paginas": 3
+    },
+    {
+      "accion": "ajena",
+      "cual": 869,
+      "trabajo_ms": [
+        353,
+        1026,
+        1031
+      ],
+      "regresa_ms": 27270,
+      "reestampa_ms": 1920,
+      "promesa": true
+    },
+    {
+      "accion": "bajar",
+      "cual": 672,
+      "limite": 1,
+      "paginas": 3
+    },
+    {
+      "accion": "avanzar",
+      "cual": 484,
+      "d_ms": 15000
+    },
+    {
+      "accion": "subir_epoch",
+      "cual": 49
+    },
+    {
+      "accion": "avanzar",
+      "cual": 761,
+      "d_ms": 10000
+    },
+    {
+      "accion": "enviar",
+      "cual": 119,
+      "trabajo_ms": [
+        276,
+        1885,
+        16127
+      ],
+      "reestampa_ms": 1880
+    },
+    {
+      "accion": "subir_epoch",
+      "cual": 538
+    },
+    {
+      "accion": "capturar",
+      "cual": 931,
+      "promesa": true,
+      "cita": true
+    },
+    {
+      "accion": "reenvio_distinto",
+      "cual": 144,
+      "trabajo_ms": [
+        422,
+        1161,
+        723
+      ],
+      "reestampa_ms": 2700
+    },
+    {
+      "accion": "inventario",
+      "cual": 918
+    },
+    {
+      "accion": "enviar",
+      "cual": 142,
+      "trabajo_ms": [
+        490,
+        1708,
+        2426
+      ],
+      "reestampa_ms": 2947
+    },
+    {
+      "accion": "capturar",
+      "cual": 408,
+      "cita": true
+    },
+    {
+      "accion": "ajena",
+      "cual": 586,
+      "trabajo_ms": [
+        2160,
+        1571,
+        1932
+      ],
+      "reestampa_ms": 346
+    },
+    {
+      "accion": "ajena",
+      "cual": 868,
+      "trabajo_ms": [
+        2638,
+        2724,
+        2316
+      ],
+      "ambiguo": true,
+      "reestampa_ms": 981,
+      "promesa": true,
+      "cita": true
+    },
+    {
+      "accion": "inventario",
+      "cual": 202
+    },
+    {
+      "accion": "bajar",
+      "cual": 130,
+      "limite": 3,
+      "paginas": 4
+    },
+    {
+      "accion": "reenvio_distinto",
+      "cual": 730,
+      "trabajo_ms": [
+        423,
+        33554,
+        62
+      ],
+      "reestampa_ms": 830
+    },
+    {
+      "accion": "reenvio_viejo",
+      "cual": 830,
+      "trabajo_ms": [
+        166,
+        42038,
+        2965
+      ],
+      "aterriza_ms": 3598,
+      "ambiguo": true,
+      "fallas_reestampa": 4,
+      "reestampa_ms": 1554
+    },
+    {
+      "accion": "capturar",
+      "cual": 291,
+      "promesa": true,
+      "cita": true,
+      "apk_viejo": true
+    },
+    {
+      "accion": "capturar",
+      "cual": 346,
+      "apk_viejo": true
+    },
+    {
+      "accion": "avanzar",
+      "cual": 79,
+      "d_ms": 30000
+    },
+    {
+      "accion": "ajena",
+      "cual": 635,
+      "trabajo_ms": [
+        267,
+        864,
+        2888
+      ],
+      "reestampa_ms": 637
+    },
+    {
+      "accion": "bajar",
+      "cual": 777,
+      "limite": 3,
+      "paginas": 3
+    },
+    {
+      "accion": "reenvio_distinto",
+      "cual": 451,
+      "trabajo_ms": [
+        110,
+        1059,
+        1069
+      ],
+      "fallas_reestampa": 6,
+      "reestampa_ms": 570
+    },
+    {
+      "accion": "ajena",
+      "cual": 742,
+      "trabajo_ms": [
+        303,
+        682,
+        2579
+      ],
+      "fallas_reestampa": 3,
+      "reestampa_ms": 1525,
+      "promesa": true,
+      "cita": true
+    },
+    {
+      "accion": "bajar",
+      "cual": 821,
+      "limite": 1,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "reestampa="
+  ]
+}

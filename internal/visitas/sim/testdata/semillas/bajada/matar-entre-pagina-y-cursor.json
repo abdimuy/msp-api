@@ -1,0 +1,34 @@
+{
+  "nombre": "matar-entre-pagina-y-cursor",
+  "por": "Proceso del teléfono muerto entre aplicar la página y guardar el cursor: la página se vuelve a pedir y nada se pierde ni se adelanta (I6).",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 2,
+      "paginas": 1,
+      "matar_antes_del_cursor": true
+    },
+    {
+      "accion": "bajar",
+      "limite": 2,
+      "paginas": 3
+    }
+  ],
+  "exige": [
+    "proceso_muerto_entre_pagina_y_cursor"
+  ]
+}

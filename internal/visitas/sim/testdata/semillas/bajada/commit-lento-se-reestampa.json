@@ -1,0 +1,55 @@
+{
+  "nombre": "commit-lento-se-reestampa",
+  "por": "E-VIS-056 regla 3: el COMMIT tarda 40 s en aterrizar después de una autocomprobación limpia; el teléfono ya pasó su estampa. Al regresar se reestampa y la versión nueva llega. Sin la reestampa la fila queda bajo el cursor (I-bajada).",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        100
+      ],
+      "aterriza_ms": 40000
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 2000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 33000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 10000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "reestampa=18:00:40.100"
+  ]
+}

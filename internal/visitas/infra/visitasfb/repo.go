@@ -12,7 +12,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -31,12 +35,59 @@ var _ outbound.VisitasRepo = (*Repo)(nil)
 // active tx, all SQL routes through it; otherwise the connection pool is
 // used directly.
 type Repo struct {
-	pool *firebird.Pool
+	pool  *firebird.Pool
+	clock outbound.Clock
+	// retraso is N of the safe mark (marca_segura.go): the download delay,
+	// and the source of the writer's thresholds N/2 and N/4.
+	retraso time.Duration
+	log     *slog.Logger
+	// correrTx replaces firebird.RunInTx in unit tests; nil in production.
+	correrTx ejecutorTx
+	// sinReestampa turns rule 3 off; only tests that isolate rule 2 set it.
+	sinReestampa bool
+	// sinMarca turns the download's safe mark off (Upper = ahora); only the
+	// positive control of E-VIS-013 sets it.
+	sinMarca bool
+	// reestamparFn replaces the restamp's SQL in unit tests; nil in production.
+	reestamparFn func(ctx context.Context, ids []string) error
+	// esperarFn replaces the wait between background restamp retries in unit
+	// tests; nil in production (a timer).
+	esperarFn func(ctx context.Context, d time.Duration) error
+	// segundoPlano tracks the background restamp retries (tests wait on it).
+	segundoPlano sync.WaitGroup
+	// fallosReestampa counts every failed restamp of this process: the
+	// fallos_total of visitas.escritura.reestampa_fallida.
+	fallosReestampa atomic.Int64
 }
 
-// New builds a Repo wired to the given pool.
-func New(pool *firebird.Pool) *Repo {
-	return &Repo{pool: pool}
+// Opcion configures a Repo.
+type Opcion func(*Repo)
+
+// WithRetrasoBajada sets N (VISITAS_BAJADA_RETRASO). A value ≤ 0 keeps
+// RetrasoBajadaPorOmision.
+func WithRetrasoBajada(d time.Duration) Opcion {
+	return func(r *Repo) {
+		if d > 0 {
+			r.retraso = d
+		}
+	}
+}
+
+// WithLogger sets the logger of the write guard's events.
+func WithLogger(l *slog.Logger) Opcion {
+	return func(r *Repo) { r.log = l }
+}
+
+// New builds a Repo wired to the given pool. clock is the source of
+// MSP_VISITAS.UPDATED_AT, read INSIDE each write transaction (see
+// enTxConEstampa) — never a value carried in from the caller — and of "ahora"
+// in the download's safe mark: one clock for both (spec §5.4.4).
+func New(pool *firebird.Pool, clock outbound.Clock, opts ...Opcion) *Repo {
+	r := &Repo{pool: pool, clock: clock, retraso: RetrasoBajadaPorOmision}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
 }
 
 const selectVisitaCols = `
@@ -51,28 +102,91 @@ const selectVisitaCols = `
 	TIPO_VISITA,
 	ZONA_CLIENTE_ID,
 	CLIENTE_ID,
-	IMPTE_DOCTO_CC_ID`
+	IMPTE_DOCTO_CC_ID,
+	PROMESA_VENTA_ID,
+	PROMESA_FECHA,
+	PROMESA_MONTO_CENTAVOS,
+	CITA_FECHA,
+	CITA_HORA,
+	UPDATED_AT,
+	CREATED_BY`
 
 const insertVisitaSQL = `
 INSERT INTO MSP_VISITAS (
 	ID, COBRADOR, COBRADOR_ID, FECHA, FORMA_COBRO_ID, LAT, LNG,
-	NOTA, TIPO_VISITA, ZONA_CLIENTE_ID, CLIENTE_ID, IMPTE_DOCTO_CC_ID
+	NOTA, TIPO_VISITA, ZONA_CLIENTE_ID, CLIENTE_ID, IMPTE_DOCTO_CC_ID,
+	PROMESA_VENTA_ID, PROMESA_FECHA, PROMESA_MONTO_CENTAVOS, CITA_FECHA, CITA_HORA,
+	UPDATED_AT, CREATED_BY
 ) VALUES (
 	?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?
+	?, ?, ?, ?, ?,
+	?, ?, ?, ?, ?,
+	?, ?
 )`
+
+// iniciarTxSQL is the trivial first statement of every write transaction on
+// MSP_VISITAS: it makes the transaction exist on the server before the clock
+// is read (spec §5.4.4-2). See enTxConEstampa.
+const iniciarTxSQL = `SELECT CURRENT_TRANSACTION FROM RDB$DATABASE`
+
+// The compare-and-set fill of each compromiso block (spec §5.2.3 row 2). The
+// "IS NULL" guard on the block's mandatory column is the whole point: a block
+// already present is never overwritten, so two concurrent fills cannot both
+// win, and absence never erases (I10) because a nil block is never sent.
+const rellenarPromesaSQL = `
+UPDATE MSP_VISITAS SET PROMESA_VENTA_ID = ?, PROMESA_FECHA = ?, PROMESA_MONTO_CENTAVOS = ?, UPDATED_AT = ?
+WHERE ID = ? AND PROMESA_FECHA IS NULL`
+
+const rellenarCitaSQL = `
+UPDATE MSP_VISITAS SET CITA_FECHA = ?, CITA_HORA = ?, UPDATED_AT = ?
+WHERE ID = ? AND CITA_FECHA IS NULL`
 
 const findVisitaByIDSQL = `
 SELECT ` + selectVisitaCols + `
 FROM MSP_VISITAS
 WHERE ID = ?`
 
+// enTxConEstampa runs fn inside a guarded write transaction (Repo.RunInTx,
+// escritura_segura.go) and hands it the instant to store as UPDATED_AT of the
+// visitas ids. The order is the contract (spec §5.4.4-2):
+//
+//  1. the transaction is opened (or the caller's guarded one is joined);
+//  2. a trivial read forces it to exist on the server;
+//  3. ONLY THEN the clock is read, right before the write;
+//  4. the stamp is recorded in the transaction's registro, so its owner
+//     checks it at the END of the outer transaction (after the photos) and
+//     again after the COMMIT (E-VIS-056).
+//
+// A "now" taken earlier — like the one the photo path takes before writing
+// its blobs (RCI:100) — would make a fresh write look old to the download,
+// which is why the entity's own times are never used here.
+func (r *Repo) enTxConEstampa(ctx context.Context, ids []string, fn func(ctx context.Context, q firebird.Querier, ahora time.Time) error) error {
+	return r.RunInTx(ctx, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		var txID int64
+		if err := q.QueryRowContext(ctx, iniciarTxSQL).Scan(&txID); err != nil {
+			return firebird.MapError(err)
+		}
+		ahora := r.clock.Now()
+		anotarEstampa(ctx, ahora, ids)
+		return fn(ctx, q, ahora)
+	})
+}
+
 // Insert persists a new Visita. Returns domain.ErrVisitaYaExiste if the UUID
 // collides with an existing row (idempotency key — the mobile app generates
 // the ID offline and may safely retry the request).
+//
+// UPDATED_AT is stamped by enTxConEstampa; CREATED_BY is the entity's
+// uploader (NULL when unknown). The civil dates of the compromiso blocks are
+// bound as 'YYYY-MM-DD' text into DATE columns, deliberately WITHOUT
+// firebird.ToWallClock or any zone conversion: a civil date is not an
+// instant, and E-VIS-014's positive control shows ToWallClock on one shifts
+// it a day.
 func (r *Repo) Insert(ctx context.Context, v *domain.Visita) error {
-	return firebird.RunInTx(ctx, r.pool.DB, func(ctx context.Context) error {
-		q := firebird.GetQuerier(ctx, r.pool.DB)
+	return r.enTxConEstampa(ctx, []string{v.ID().String()}, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
+		promVenta, promFecha, promMonto := promesaArgs(v.Promesa())
+		citaFecha, citaHora := citaArgs(v.Cita())
 		args := []any{
 			v.ID().String(),
 			v.Cobrador(),
@@ -86,6 +200,13 @@ func (r *Repo) Insert(ctx context.Context, v *domain.Visita) error {
 			v.ZonaClienteID(),
 			v.ClienteID(),
 			nullableInt(v.ImpteDoctoCCID()),
+			promVenta,
+			promFecha,
+			promMonto,
+			citaFecha,
+			citaHora,
+			firebird.ToWallClock(ahora),
+			nullableUUID(v.CreatedBy()),
 		}
 		_, err := q.ExecContext(ctx, insertVisitaSQL, args...)
 		if err != nil {
@@ -98,6 +219,58 @@ func (r *Repo) Insert(ctx context.Context, v *domain.Visita) error {
 		}
 		return nil
 	})
+}
+
+// RellenarCompromiso fills the given compromiso blocks of an existing visita
+// with one compare-and-set UPDATE per block (rellenarPromesaSQL,
+// rellenarCitaSQL), both in ONE transaction under one UPDATED_AT stamped by
+// enTxConEstampa. A nil block is not touched; with both nil nothing is
+// written and 0 is returned. Returns the rows affected summed over the blocks.
+//
+// It never clears a column and there is no path here, or anywhere in this
+// repository, that deletes a row of MSP_VISITAS (spec §5.4.7).
+func (r *Repo) RellenarCompromiso(ctx context.Context, id uuid.UUID, p *domain.Promesa, c *domain.Cita) (int64, error) {
+	if p == nil && c == nil {
+		return 0, nil
+	}
+	var total int64
+	err := r.enTxConEstampa(ctx, []string{id.String()}, func(ctx context.Context, q firebird.Querier, ahora time.Time) error {
+		total = 0 // a retried closure starts clean
+		stamp := firebird.ToWallClock(ahora)
+		if p != nil {
+			venta, fecha, monto := promesaArgs(p)
+			n, err := execAfectadas(ctx, q, rellenarPromesaSQL, venta, fecha, monto, stamp, id.String())
+			if err != nil {
+				return err
+			}
+			total += n
+		}
+		if c != nil {
+			fecha, hora := citaArgs(c)
+			n, err := execAfectadas(ctx, q, rellenarCitaSQL, fecha, hora, stamp, id.String())
+			if err != nil {
+				return err
+			}
+			total += n
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func execAfectadas(ctx context.Context, q firebird.Querier, query string, args ...any) (int64, error) {
+	res, err := q.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, firebird.MapError(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, firebird.MapError(err)
+	}
+	return n, nil
 }
 
 // FindByID loads a single Visita by its UUID. Returns
@@ -171,10 +344,20 @@ func (r *Repo) FindExistingIDs(ctx context.Context, ids []uuid.UUID) ([]uuid.UUI
 }
 
 // scanVisitaRaw mirrors selectVisitaCols positionally with raw scan targets.
-// NOTA is nullable (sql.NullString) and IMPTE_DOCTO_CC_ID is nullable
-// (sql.NullInt32); every other column is NOT NULL in MSP_VISITAS and scans
-// directly. FECHA is scanned into `any` so firebird.ScanUTCTime can normalize
-// the driver's wall-clock value to UTC.
+//
+// Only ID, COBRADOR, FECHA, TIPO_VISITA and CLIENTE_ID are NOT NULL in
+// MSP_VISITAS; every other column is nullable and scans into a sql.Null*
+// (COBRADOR_ID, FORMA_COBRO_ID, LAT, LNG and ZONA_CLIENTE_ID read as 0 when
+// NULL — the download channel reads legacy rows written by Node that leave
+// them empty, and one such row must not fail the whole page). FECHA and
+// UPDATED_AT are TIMESTAMP wall-clock values normalized by
+// firebird.ScanUTCTime / ScanNullUTCTime.
+//
+// PROMESA_FECHA and CITA_FECHA are DATE columns holding CIVIL dates: they are
+// scanned raw and formatted with time.DateOnly in whatever location the driver
+// hands them in — never ScanUTCTime, ToWallClock or any zone conversion
+// (E-VIS-014: the driver returns time.Date(y, m, d, 0, 0, 0, 0, time.Local),
+// and converting it can move the day).
 //
 // Text columns are NOT wrapped in COALESCE(col, empty-string-literal) on the
 // SELECT — that pattern is a documented failure mode against MSP_VISITAS's
@@ -183,16 +366,23 @@ func (r *Repo) FindExistingIDs(ctx context.Context, ids []uuid.UUID) ([]uuid.UUI
 type scanVisitaRaw struct {
 	id             string
 	cobrador       string
-	cobradorID     int
+	cobradorID     sql.NullInt32
 	fechaRaw       any
-	formaCobroID   int
-	lat            float64
-	lng            float64
+	formaCobroID   sql.NullInt32
+	lat            sql.NullFloat64
+	lng            sql.NullFloat64
 	nota           sql.NullString
 	tipoVisita     string
-	zonaClienteID  int
+	zonaClienteID  sql.NullInt32
 	clienteID      int
 	impteDoctoCCID sql.NullInt32
+	promVentaID    sql.NullInt32
+	promFechaRaw   any
+	promMonto      sql.NullInt64
+	citaFechaRaw   any
+	citaHora       sql.NullString
+	updatedAtRaw   any
+	createdBy      sql.NullString
 }
 
 func (s *scanVisitaRaw) targets() []any {
@@ -209,6 +399,13 @@ func (s *scanVisitaRaw) targets() []any {
 		&s.zonaClienteID,
 		&s.clienteID,
 		&s.impteDoctoCCID,
+		&s.promVentaID,
+		&s.promFechaRaw,
+		&s.promMonto,
+		&s.citaFechaRaw,
+		&s.citaHora,
+		&s.updatedAtRaw,
+		&s.createdBy,
 	}
 }
 
@@ -221,20 +418,100 @@ func (s *scanVisitaRaw) hydrate() (*domain.Visita, error) {
 	if err != nil {
 		return nil, err
 	}
+	updatedAt, err := firebird.ScanNullUTCTime(s.updatedAtRaw)
+	if err != nil {
+		return nil, err
+	}
 	return domain.RehydrateVisita(domain.RehydrateVisitaParams{
 		ID:             id,
 		Cobrador:       s.cobrador,
-		CobradorID:     s.cobradorID,
+		CobradorID:     int(s.cobradorID.Int32),
 		Fecha:          fecha,
-		FormaCobroID:   s.formaCobroID,
-		Lat:            s.lat,
-		Lng:            s.lng,
+		FormaCobroID:   int(s.formaCobroID.Int32),
+		Lat:            s.lat.Float64,
+		Lng:            s.lng.Float64,
 		Nota:           nullStringToString(s.nota),
 		TipoVisita:     s.tipoVisita,
-		ZonaClienteID:  s.zonaClienteID,
+		ZonaClienteID:  int(s.zonaClienteID.Int32),
 		ClienteID:      s.clienteID,
 		ImpteDoctoCCID: nullInt32ToPtr(s.impteDoctoCCID),
+		Promesa:        s.promesa(id),
+		Cita:           s.cita(id),
+		UpdatedAt:      nullTimeToPtr(updatedAt),
+		CreatedBy:      s.createdByPtr(id),
 	}), nil
+}
+
+// promesa rebuilds the promesa block through the domain constructor. A row the
+// domain rejects (a monto ≤ 0, a venta without a date…) is NOT a read error:
+// the block is read as absent and visitas.lectura.compromiso_invalido is
+// logged, so one odd row never fails a sync page.
+func (s *scanVisitaRaw) promesa(id uuid.UUID) *domain.Promesa {
+	fecha, ok := fechaCivilCruda(s.promFechaRaw)
+	if !ok {
+		logCompromisoInvalido(id, "promesa", "promesa_fecha")
+		return nil
+	}
+	p, err := domain.NuevaPromesa(nullInt32ToPtr(s.promVentaID), fecha, nullInt64ToPtr(s.promMonto))
+	if err != nil {
+		logCompromisoInvalido(id, "promesa", err.Error())
+		return nil
+	}
+	return p
+}
+
+// cita rebuilds the cita block; same tolerance as promesa.
+func (s *scanVisitaRaw) cita(id uuid.UUID) *domain.Cita {
+	fecha, ok := fechaCivilCruda(s.citaFechaRaw)
+	if !ok {
+		logCompromisoInvalido(id, "cita", "cita_fecha")
+		return nil
+	}
+	var hora *string
+	if s.citaHora.Valid {
+		h := strings.TrimSpace(s.citaHora.String)
+		hora = &h
+	}
+	c, err := domain.NuevaCita(fecha, hora)
+	if err != nil {
+		logCompromisoInvalido(id, "cita", err.Error())
+		return nil
+	}
+	return c
+}
+
+func (s *scanVisitaRaw) createdByPtr(id uuid.UUID) *uuid.UUID {
+	if !s.createdBy.Valid {
+		return nil
+	}
+	u, err := uuid.Parse(strings.TrimSpace(s.createdBy.String))
+	if err != nil {
+		slog.Default().Warn("visitas.lectura.created_by_invalido", "visita_id", id.String(), "error", err)
+		return nil
+	}
+	return &u
+}
+
+// fechaCivilCruda turns a raw DATE value into its "YYYY-MM-DD" text. nil
+// (NULL) → (nil, true). The driver hands a DATE as a time.Time at midnight in
+// time.Local; its calendar fields ARE the civil date, so it is formatted as is
+// — no .UTC(), no .In(), no FromWallClock (E-VIS-014). Anything else is
+// unreadable: (nil, false).
+func fechaCivilCruda(raw any) (*string, bool) {
+	switch v := raw.(type) {
+	case nil:
+		return nil, true
+	case time.Time:
+		f := v.Format(time.DateOnly)
+		return &f, true
+	default:
+		return nil, false
+	}
+}
+
+func logCompromisoInvalido(id uuid.UUID, bloque, motivo string) {
+	slog.Default().Warn("visitas.lectura.compromiso_invalido",
+		"visita_id", id.String(), "bloque", bloque, "motivo", motivo)
 }
 
 func scanVisitaRow(row *sql.Row) (*domain.Visita, error) {
@@ -266,6 +543,61 @@ func nullableInt(p *int) any {
 		return nil
 	}
 	return *p
+}
+
+// nullableUUID returns nil (SQL NULL) when p is nil, otherwise its text.
+func nullableUUID(p *uuid.UUID) any {
+	if p == nil {
+		return nil
+	}
+	return p.String()
+}
+
+// promesaArgs are the bind values of the promesa block's three columns
+// (venta, fecha, monto), all NULL when there is no block. The date is civil
+// text (see Insert).
+func promesaArgs(p *domain.Promesa) (any, any, any) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	var venta, monto any
+	if v := p.VentaID(); v != nil {
+		venta = *v
+	}
+	if m := p.MontoCentavos(); m != nil {
+		monto = *m
+	}
+	return venta, p.Fecha().String(), monto
+}
+
+// citaArgs are the bind values of the cita block's two columns (fecha, hora).
+func citaArgs(c *domain.Cita) (any, any) {
+	if c == nil {
+		return nil, nil
+	}
+	var hora any
+	if h := c.Hora(); h != nil {
+		hora = h.String()
+	}
+	return c.Fecha().String(), hora
+}
+
+// nullInt64ToPtr unwraps a sql.NullInt64 to nil when NULL.
+func nullInt64ToPtr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Int64
+	return &v
+}
+
+// nullTimeToPtr unwraps a sql.NullTime to nil when NULL.
+func nullTimeToPtr(n sql.NullTime) *time.Time {
+	if !n.Valid {
+		return nil
+	}
+	t := n.Time
+	return &t
 }
 
 // nullStringToString unwraps a sql.NullString to "" when NULL.

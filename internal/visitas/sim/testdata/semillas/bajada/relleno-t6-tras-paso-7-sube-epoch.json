@@ -1,0 +1,35 @@
+{
+  "nombre": "relleno-t6-tras-paso-7-sube-epoch",
+  "por": "E-VIS-060: el binario P1 escribe sin estampa; el relleno corre después del paso 7 y deja UPDATED_AT = FECHA bajo el cursor. El runbook sube el epoch y el teléfono reinicia y la recibe. Sin subir el epoch, o si el teléfono lo ignora: I-bajada.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "fila_p1"
+    },
+    {
+      "accion": "relleno_t6"
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 3
+    }
+  ],
+  "exige": [
+    "binario_p1",
+    "relleno_t6 filas=1",
+    "reinicio_por_epoch"
+  ]
+}

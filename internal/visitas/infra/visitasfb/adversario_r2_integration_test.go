@@ -33,7 +33,7 @@ import (
 // servicioDirecto es un segundo servicio sobre el pool sin proxy y el MISMO
 // disco: otro intento del teléfono que llega por otra conexión.
 func servicioDirecto(e escenarioCommitTardio) *app.Service {
-	repo := visitasfb.New(e.directo)
+	repo := visitasfb.New(e.directo, outbound.ProductionClock{})
 	return app.NewService(repo, outbound.ProductionClock{},
 		app.WithImagenes(repo, e.disco, firebird.NewTxManager(e.directo.DB)),
 		app.WithLogger(slog.New(slog.NewTextHandler(e.log, nil))))
@@ -59,7 +59,7 @@ func foto(vid, iid uuid.UUID, nonce, cuerpo string) app.ImagenUploadInput {
 // dice si su clave tiene archivo en el disco.
 func filasConArchivo(t *testing.T, e escenarioCommitTardio, vid uuid.UUID) map[uuid.UUID]string {
 	t.Helper()
-	imgs, err := visitasfb.New(e.directo).ListImagenes(context.Background(), vid)
+	imgs, err := visitasfb.New(e.directo, outbound.ProductionClock{}).ListImagenes(context.Background(), vid)
 	require.NoError(t, err)
 	out := make(map[uuid.UUID]string, len(imgs))
 	for _, img := range imgs {
@@ -194,7 +194,7 @@ func TestIntegracion_EVIS051_ImagenIDDeOtraVisitaNoRespondeExito(t *testing.T) {
 	pool := fbtestutil.NewTestFirebirdPool(t)
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		disco := &discoEnMemoria{blobs: map[string][]byte{}}
-		repo := visitasfb.New(pool)
+		repo := visitasfb.New(pool, outbound.ProductionClock{})
 		svc := app.NewService(repo, outbound.ProductionClock{},
 			app.WithImagenes(repo, disco, firebird.NewTxManager(pool.DB)))
 		v1, v2, p := uuid.New(), uuid.New(), uuid.New()

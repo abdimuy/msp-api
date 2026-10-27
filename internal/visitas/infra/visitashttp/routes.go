@@ -36,6 +36,16 @@ type mountConfig struct {
 	logger *slog.Logger
 	// maxBodyBytes is the POST /visitas body limit (WithMaxBodyBytes); 0 = none.
 	maxBodyBytes int64
+	// compromisos is what GET /visitas/capacidades answers (WithCapacidades).
+	compromisos bool
+}
+
+// WithCapacidades feeds GET /visitas/capacidades from the visitas config
+// (VISITAS_COMPROMISOS_ENABLED, spec §5.2.1). Without it the route still
+// answers contrato 3 with compromisos=false — the safe side: a phone never
+// starts sending promesa/cita because a call site forgot the option.
+func WithCapacidades(cfg config.Visitas) MountOption {
+	return func(c *mountConfig) { c.compromisos = cfg.CompromisosEnabled }
 }
 
 // WithSSE mounts the visitas SSE stream at
@@ -100,9 +110,11 @@ func MountRouter(r chi.Router, svc *visitasapp.Service, opts ...MountOption) hum
 	}
 	api := humachi.New(humaRouter, humaCfg)
 	handlers := NewHandlers(svc)
+	handlers.compromisos = mc.compromisos
 	registerOperations(api, handlers)
 	mountImagenesVisita(r, handlers)
 	describeCrearVisitaBody(api)
+	describeByIDsResponse(api)
 	// SSE push endpoint — raw chi, because Huma has no streaming response
 	// model. Registered unconditionally when a bus is wired: the feature flag
 	// is checked INSIDE the handler so a disabled stream answers 503 rather
@@ -154,6 +166,40 @@ func describeCrearVisitaBody(api huma.API) {
 		Content: map[string]*huma.MediaType{
 			mediaTypeJSON:      {Schema: jsonSchema},
 			mediaTypeMultipart: {Schema: crearVisitaMultipartSchema()},
+		},
+	}
+}
+
+// describeByIDsResponse publishes the two shapes of GET /visitas/by-ids
+// (spec §5.2.4). The output Body is `any` (see VisitasExistentesPorIDsOutput),
+// for which Huma infers an empty schema; this replaces it with the anyOf the
+// route actually answers: the bare array of ids without detalle, and the
+// array of VisitaExistenteDTO with detalle=1, as an anyOf. The object schema is generated
+// from the Go struct, so the contract follows the code.
+func describeByIDsResponse(api huma.API) {
+	spec := api.OpenAPI()
+	if spec == nil || spec.Paths == nil {
+		return
+	}
+	item := spec.Paths["/visitas/by-ids"]
+	if item == nil || item.Get == nil || item.Get.Responses == nil {
+		return
+	}
+	ok := item.Get.Responses[strconv.Itoa(http.StatusOK)]
+	if ok == nil || ok.Content == nil || ok.Content[mediaTypeJSON] == nil {
+		return
+	}
+	registry := spec.Components.Schemas
+	conDetalle := registry.Schema(reflect.TypeOf([]VisitaExistenteDTO{}), true, "VisitaExistenteDTO")
+	ok.Description = "Sin detalle: arreglo de los ids que el servidor tiene (contrato de siempre). " +
+		"Con detalle=1: arreglo de objetos con los bloques de compromiso e imagen_ids."
+	// anyOf, not oneOf: an empty array `[]` is valid for BOTH shapes, and
+	// oneOf demands exactly one match, so it would declare the most common
+	// answer of this route invalid (TestOpenAPI_ByIDs_RespuestasRealesValidanContraElEsquema).
+	ok.Content[mediaTypeJSON].Schema = &huma.Schema{
+		AnyOf: []*huma.Schema{
+			{Type: "array", Items: &huma.Schema{Type: "string", Format: "uuid"}},
+			conDetalle,
 		},
 	}
 }
@@ -235,12 +281,97 @@ func registerOperations(api huma.API, h *Handlers) {
 	}, h.ListarImagenesVisita)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "capacidades-visitas",
+		Method:      http.MethodGet,
+		Path:        "/visitas/capacidades",
+		Summary:     "Capacidades del contrato de visitas",
+		Description: "Negociación de contrato del teléfono: contrato 3 acepta y devuelve promesa y cita; compromisos=true indica que el teléfono debe mandarlas. Un servidor sin esta ruta habla contrato 2.",
+		Tags:        tags,
+		Security:    security,
+	}, h.Capacidades)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "visitas-existentes-por-ids",
 		Method:      http.MethodGet,
 		Path:        "/visitas/by-ids",
 		Summary:     "Confirmar visitas existentes por ids",
-		Description: "Canal del reconciliador de visitas: de una lista de UUIDs generados y subidos por el propio teléfono, devuelve el subconjunto que el servidor ya tiene. No es un canal de descarga — un id desconocido simplemente no aparece en la respuesta, nunca es un error. Máximo " + strconv.Itoa(maxIDsPorRequest) + " ids por request.",
+		Description: "Canal del reconciliador de visitas: de una lista de UUIDs generados y subidos por el propio teléfono, devuelve el subconjunto que el servidor ya tiene (con detalle=1, cada uno con sus bloques de compromiso e imagen_ids). No es un canal de descarga — un id desconocido simplemente no aparece en la respuesta, nunca es un error. Máximo " + strconv.Itoa(maxIDsPorRequest) + " ids por request.",
 		Tags:        tags,
 		Security:    security,
 	}, h.VisitasExistentesPorIDs)
+
+	registerBajadaOperations(api, h, security, tags)
+	registerAgendaOperations(api, h, security, tags)
+}
+
+// registerAgendaOperations declares the server agenda and the direct
+// reconciliation (P2 Tarea 11, spec §5.5).
+func registerAgendaOperations(api huma.API, h *Handlers, security []map[string][]string, tags []string) {
+	huma.Register(api, huma.Operation{
+		OperationID: "agenda-visitas-zona",
+		Method:      http.MethodGet,
+		Path:        "/visitas/agenda",
+		Summary:     "Agenda de compromisos de la zona",
+		Description: "Por venta, el compromiso vigente (promesa o cita), su estado derivado en el servidor con la misma regla que el teléfono y la columna que pide. " +
+			"Deriva sobre las visitas de la bajada de la zona (fecha >= hoy − V) y los pagos de esas ventas; nada se guarda. Permiso: desempeno:ver o cobranza:ver_pagos.",
+		Tags:     tags,
+		Security: security,
+	}, h.AgendaVisitas)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "conciliar-agenda-visitas",
+		Method:      http.MethodPost,
+		Path:        "/visitas/agenda/conciliacion",
+		Summary:     "Conciliación de la agenda del teléfono con la del servidor",
+		Description: "El teléfono manda su derivación (venta, visita, estado) para su hoy; el servidor deriva la suya con el mismo hoy y responde las ventas que difieren. Solo lee. Permiso: desempeno:ver o cobranza:ver_pagos.",
+		Tags:        tags,
+		Security:    security,
+	}, h.ConciliarAgendaVisitas)
+}
+
+// registerBajadaOperations declares the four channels of the visitas
+// download by zona (P2 Tarea 10, spec §5.4.1). They share one WHERE and one
+// desde (I4); see visitasfb/sync_repo.go.
+func registerBajadaOperations(api huma.API, h *Handlers, security []map[string][]string, tags []string) {
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}",
+		Summary:     "Bajada de visitas de la zona",
+		Description: "Descarga incremental por cursor par (updated_at, id) de las visitas de la zona con fecha >= desde, con sus compromisos. " +
+			"Solo entrega filas con updated_at <= ahora − N (marca segura). Página vacía: el cursor recibido y after_id null.",
+		Tags:     tags,
+		Security: security,
+	}, h.SyncVisitasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona-digest",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}/digest",
+		Summary:     "Inventario de la bajada de visitas: resumen",
+		Description: "count, hash y max_updated_at del MISMO conjunto que entrega el sync para la misma zona y el mismo desde.",
+		Tags:        tags,
+		Security:    security,
+	}, h.DigestVisitasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona-ids",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}/ids",
+		Summary:     "Inventario de la bajada de visitas: ids",
+		Description: "Ids del MISMO conjunto que entrega el sync, ordenados por id, paginados por after.",
+		Tags:        tags,
+		Security:    security,
+	}, h.IDsVisitasZona)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sync-visitas-zona-by-ids",
+		Method:      http.MethodGet,
+		Path:        "/visitas/sync/zona/{zona_id}/by-ids",
+		Summary:     "Rescate de visitas de la zona por ids",
+		Description: "Las filas pedidas que cumplen el MISMO filtro del sync (zona, desde, marca segura). Un id fuera de la bajada no aparece. Máximo " +
+			strconv.Itoa(visitasapp.MaxIDsByIDsBajada) + " ids.",
+		Tags:     tags,
+		Security: security,
+	}, h.ByIDsVisitasZona)
 }

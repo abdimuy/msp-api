@@ -1,0 +1,39 @@
+{
+  "nombre": "empate-cruza-la-pagina",
+  "por": "Cursor par (Review Focus 4 en chico): tres visitas con el mismo UPDATED_AT y páginas de 2; la segunda página sigue por el id. Con solo UPDATED_AT > cursor el sync pierde la tercera (I4); sin AFTER_ID persistido el cursor no es par (I6).",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 2,
+      "paginas": 1
+    },
+    {
+      "accion": "bajar",
+      "limite": 2,
+      "paginas": 1
+    },
+    {
+      "accion": "bajar",
+      "limite": 2,
+      "paginas": 1
+    }
+  ],
+  "exige": [
+    "filas=2 has_more=1",
+    "filas=1 has_more=0"
+  ]
+}

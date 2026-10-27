@@ -1,0 +1,37 @@
+{
+  "nombre": "rapid-candado-desde-el-primer-intento",
+  "por": "Encontrada por rapid (2026-10-19, revisión de T12) al hacer la reestampa fiel: una escritura sin bloques que se revierte dos veces por estampa vieja y otra con promesa del mismo id que empieza mientras tanto. Si el candado de la PK contara solo desde el último intento, la segunda insertaría primero y la primera aterrizaría después borrando la promesa visible (I10). Los intentos revertidos también tenían la fila insertada: el candado cuenta desde el primero.",
+  "semilla": 0,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "cual": 808,
+      "promesa": true
+    },
+    {
+      "accion": "reenvio_viejo",
+      "cual": 357,
+      "trabajo_ms": [
+        37772,
+        36041,
+        818
+      ],
+      "fallas_reestampa": 3,
+      "reestampa_ms": 2430
+    },
+    {
+      "accion": "reenvio_distinto",
+      "cual": 860,
+      "trabajo_ms": [
+        1797,
+        1043,
+        730
+      ],
+      "reestampa_ms": 1747
+    }
+  ],
+  "exige": [
+    "intento=2 motivo=estampa_vieja",
+    "motivo=bloqueo_tiempo_agotado"
+  ]
+}

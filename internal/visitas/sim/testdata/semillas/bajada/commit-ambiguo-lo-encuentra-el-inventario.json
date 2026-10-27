@@ -1,0 +1,60 @@
+{
+  "nombre": "commit-ambiguo-lo-encuentra-el-inventario",
+  "por": "Hueco declarado de E-VIS-056: el COMMIT aterriza 40 s tarde y el cliente recibe error (commit ambiguo, sin reestampa). El reenvío del teléfono es idempotente y no reestampa (E-VIS-064). La fila queda bajo el cursor; el inventario la rescata. Sin rescate: I-inventario.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        100
+      ],
+      "aterriza_ms": 40000,
+      "ambiguo": true
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 2000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 33000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 10000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "enviar"
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "inventario"
+    }
+  ],
+  "exige": [
+    "commit=ambiguo",
+    "resultado=commit_incierto",
+    "rescatada_declarada=commit_ambiguo"
+  ]
+}

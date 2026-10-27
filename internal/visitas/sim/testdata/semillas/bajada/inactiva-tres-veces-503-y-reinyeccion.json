@@ -1,0 +1,39 @@
+{
+  "nombre": "inactiva-tres-veces-503-y-reinyeccion",
+  "por": "E-VIS-056/E-VIS-058: tres intentos con la estampa vieja agotan el tope y responden 503 capturado; el teléfono v3 la resguarda y la oficina la reinyecta.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "promesa": true
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        20000,
+        20000,
+        20000
+      ]
+    },
+    {
+      "accion": "reinyectar",
+      "trabajo_ms": [
+        100
+      ]
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "reintentos_agotados",
+    "resultado=503_reintentos_agotados",
+    "modo=reinyeccion resultado=ok"
+  ]
+}
