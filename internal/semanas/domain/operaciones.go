@@ -16,6 +16,9 @@ type MigracionParams struct {
 	EventoID uuid.UUID
 	// Valor es el FECHA_CARGA_INICIAL actual del usuario.
 	Valor time.Time
+	// EscritoEn es el update_time del documento de Firestore del que sale el
+	// valor. Opcional: si no es cero queda en la bitácora (DATOS).
+	EscritoEn time.Time
 	// Ahora es el reloj del servidor.
 	Ahora time.Time
 	// TopeFuturo es el margen sobre Ahora; 0 usa TopeFuturoPorDefecto.
@@ -51,7 +54,7 @@ func (c *CalendarioDeSemanas) IncorporarMigracion(p MigracionParams) (*EventoDeS
 	nueva := nuevaSemana(c.uid, valor, OrigenMigracion, ActorSistema, id, ahora, RevisionNinguna)
 	w.semanas = append(w.semanas, nueva)
 	w.semanaVigenteID = &nueva.id
-	datos := datosDe("migracion", nil, nueva)
+	datos := datosDe("migracion", &datosExtra{EscritoEn: p.EscritoEn}, nueva)
 	ev := eventoAplicado(c, eventoBase{
 		id: id, tipo: TipoMigrada, canal: CanalSistema, actor: ActorSistema, ahora: ahora,
 		huella: HuellaDe("migracion", c.uid, valor.Format(time.RFC3339Nano)), datos: datos,
@@ -76,10 +79,15 @@ type ExternoParams struct {
 	FueraDePolitica bool
 	// PosiblePerdida marca que pudo haber una escritura intermedia perdida (4.25).
 	PosiblePerdida bool
-	AppVersion     string
-	DispositivoID  string
-	Huella         string
-	TopeFuturo     time.Duration
+	// RechazarAnteriorAVigente aplica la lectura estricta de 4.48: un valor
+	// anterior al inicio de la semana vigente (una escritura tardía de un
+	// teléfono viejo) se rechaza como externa en vez de incorporarse como
+	// "corregida" (4.24b literal). El valor por defecto (false) es 4.24b.
+	RechazarAnteriorAVigente bool
+	AppVersion               string
+	DispositivoID            string
+	Huella                   string
+	TopeFuturo               time.Duration
 }
 
 // IncorporarInicioExterno clasifica e incorpora una escritura externa:
@@ -109,16 +117,14 @@ func (c *CalendarioDeSemanas) IncorporarInicioExterno(p ExternoParams) (*EventoD
 	rechazar := func(codigo string) (*EventoDeSemana, error) {
 		return c.rechazoExterno(base, codigo, valor, p), nil
 	}
-	switch {
-	case c.estadoUsuario != UsuarioActivo:
-		return rechazar(ErrUserOnLeave.Code)
-	case valor.Before(InicioMinimo):
-		return rechazar(ErrExternalValueInvalid.Code)
-	case valor.After(ahora.Add(topeFuturo(p.TopeFuturo))):
-		return rechazar(ErrStartInFuture.Code)
+	if codigo := c.codigoRechazoPrevio(valor, ahora, p); codigo != "" {
+		return rechazar(codigo)
 	}
 	if v != nil && valor.Equal(v.inicio) {
 		return nil, nil //nolint:nilnil // 4.26: mismo valor que la vigente, sin evento
+	}
+	if v != nil && p.RechazarAnteriorAVigente && valor.Before(v.inicio) {
+		return rechazar(ErrLateWriteBeforeCurrentWeek.Code)
 	}
 	revision := RevisionExternoSinReglas
 	if p.FueraDePolitica {
@@ -144,6 +150,20 @@ func (c *CalendarioDeSemanas) IncorporarInicioExterno(p ExternoParams) (*EventoD
 	return c.confirmar(w, ev, ahora)
 }
 
+// codigoRechazoPrevio devuelve el código del rechazo que no depende de las
+// semanas (usuario de baja, valor imposible o futuro), o "" si no hay.
+func (c *CalendarioDeSemanas) codigoRechazoPrevio(valor, ahora time.Time, p ExternoParams) string {
+	switch {
+	case c.estadoUsuario != UsuarioActivo:
+		return ErrUserOnLeave.Code
+	case valor.Before(InicioMinimo):
+		return ErrExternalValueInvalid.Code
+	case valor.After(ahora.Add(topeFuturo(p.TopeFuturo))):
+		return ErrStartInFuture.Code
+	}
+	return ""
+}
+
 func (c *CalendarioDeSemanas) aplicarInicioExterno(
 	v *Semana, valor time.Time, rev Revision, base eventoBase, p ExternoParams,
 ) *EventoDeSemana {
@@ -160,7 +180,7 @@ func (c *CalendarioDeSemanas) aplicarInicioExterno(
 	c.semanaVigenteID = &nueva.id
 	// 4.24a: el inicio externo se incorpora como "iniciada" con ORIGEN=externo.
 	base.tipo = TipoIniciada
-	base.datos = datosDe("externo_iniciada", &datosExtra{FueraDePolitica: p.FueraDePolitica, PosiblePerdida: p.PosiblePerdida}, nueva, vecina)
+	base.datos = datosDe("externo_iniciada", &datosExtra{FueraDePolitica: p.FueraDePolitica, PosiblePerdida: p.PosiblePerdida, EscritoEn: p.EscritoEn}, nueva, vecina)
 	ev := eventoAplicado(c, base)
 	ev.semanaID, ev.inicioDespues = &nueva.id, &valor
 	if vecina != nil {
@@ -195,7 +215,7 @@ func (c *CalendarioDeSemanas) aplicarCorreccionExterna(
 	}
 	c.ordenar()
 	base.tipo = TipoCorregida
-	base.datos = datosDe("externo_corregida", &datosExtra{FueraDePolitica: p.FueraDePolitica, PosiblePerdida: p.PosiblePerdida}, v, prev)
+	base.datos = datosDe("externo_corregida", &datosExtra{FueraDePolitica: p.FueraDePolitica, PosiblePerdida: p.PosiblePerdida, EscritoEn: p.EscritoEn}, v, prev)
 	ev := eventoAplicado(c, base)
 	ev.semanaID, ev.inicioAntes, ev.inicioDespues = &v.id, &inicioAntes, &valor
 	if prev != nil {
@@ -206,7 +226,7 @@ func (c *CalendarioDeSemanas) aplicarCorreccionExterna(
 
 func (c *CalendarioDeSemanas) rechazoExterno(base eventoBase, codigo string, valor time.Time, p ExternoParams) *EventoDeSemana {
 	base.tipo = TipoExternaRechazada
-	base.datos = datosRechazo("externo_rechazada", c, valor, &datosExtra{FueraDePolitica: p.FueraDePolitica, PosiblePerdida: p.PosiblePerdida})
+	base.datos = datosRechazo("externo_rechazada", c, valor, &datosExtra{FueraDePolitica: p.FueraDePolitica, PosiblePerdida: p.PosiblePerdida, EscritoEn: p.EscritoEn})
 	ev := eventoRechazado(c, base, codigo)
 	if v := c.SemanaVigente(); v != nil {
 		ev.semanaBaseID, ev.inicioAntes = &v.id, utcPtr(&v.inicio)
@@ -337,6 +357,7 @@ func eventoRechazado(c *CalendarioDeSemanas, b eventoBase, codigo string) *Event
 type datosExtra struct {
 	FueraDePolitica bool
 	PosiblePerdida  bool
+	EscritoEn       time.Time
 }
 
 type instantanea struct {
@@ -361,15 +382,23 @@ type instantanea struct {
 }
 
 type datosJSON struct {
-	Regla           string        `json:"regla"`
-	ValorIntentado  string        `json:"valor_intentado,omitempty"`
-	FueraDePolitica bool          `json:"fuera_de_politica,omitempty"`
-	PosiblePerdida  bool          `json:"posible_perdida,omitempty"`
-	SemanasDespues  []instantanea `json:"semanas_despues,omitempty"`
-	EstadoPrevio    []instantanea `json:"estado_previo,omitempty"`
+	Regla            string        `json:"regla"`
+	ValorIntentado   string        `json:"valor_intentado,omitempty"`
+	FueraDePolitica  bool          `json:"fuera_de_politica,omitempty"`
+	PosiblePerdida   bool          `json:"posible_perdida,omitempty"`
+	FirestoreEscrito string        `json:"firestore_update_time,omitempty"`
+	SemanasDespues   []instantanea `json:"semanas_despues,omitempty"`
+	EstadoPrevio     []instantanea `json:"estado_previo,omitempty"`
 }
 
 func fmtT(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+func fmtEscrito(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return fmtT(t)
+}
 
 func fmtTPtr(t *time.Time) *string {
 	if t == nil {
@@ -396,6 +425,7 @@ func datosDe(regla string, extra *datosExtra, afectadas ...*Semana) string {
 	d := datosJSON{Regla: regla}
 	if extra != nil {
 		d.FueraDePolitica, d.PosiblePerdida = extra.FueraDePolitica, extra.PosiblePerdida
+		d.FirestoreEscrito = fmtEscrito(extra.EscritoEn)
 	}
 	for _, s := range afectadas {
 		if s != nil {
@@ -412,6 +442,7 @@ func datosRechazo(regla string, c *CalendarioDeSemanas, valor time.Time, extra *
 	}
 	if extra != nil {
 		d.FueraDePolitica, d.PosiblePerdida = extra.FueraDePolitica, extra.PosiblePerdida
+		d.FirestoreEscrito = fmtEscrito(extra.EscritoEn)
 	}
 	for _, s := range c.semanas {
 		d.EstadoPrevio = append(d.EstadoPrevio, snapshotDe(s))

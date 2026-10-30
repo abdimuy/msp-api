@@ -199,3 +199,15 @@ var namespaceMigracion = uuid.MustParse("6f1d5a52-3c4e-5b6a-9d1e-5e0a3b8f7c21")
 func EventoIDMigracion(uid string, valor time.Time) uuid.UUID {
 	return uuid.NewSHA1(namespaceMigracion, []byte(uid+"|"+valor.UTC().Format(time.RFC3339Nano)))
 }
+
+// namespaceExterno es el espacio de nombres fijo de los UUIDv5 de las
+// escrituras externas incorporadas por el vigilante.
+var namespaceExterno = uuid.MustParse("0b7c9d3e-8a41-5f27-b6c4-2d9e1a7f4c58")
+
+// EventoIDExterno es el ID determinista (UUIDv5) del evento que incorpora una
+// escritura externa: uid + valor + update_time del documento en Firestore. El
+// oyente en vivo y el barrido ven la misma escritura con los mismos tres
+// datos, así que calculan el mismo ID y no crean dos eventos (I12).
+func EventoIDExterno(uid string, valor, escritoEn time.Time) uuid.UUID {
+	return uuid.NewSHA1(namespaceExterno, []byte(uid+"|"+valor.UTC().Format(time.RFC3339Nano)+"|"+escritoEn.UTC().Format(time.RFC3339Nano)))
+}

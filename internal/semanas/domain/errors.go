@@ -16,6 +16,10 @@ var (
 	// ErrExternalValueInvalid: un valor externo imposible (antes de 2020).
 	ErrExternalValueInvalid = apperror.NewValidation("external_value_invalid",
 		"el valor escrito fuera del sistema no es una fecha creíble")
+	// ErrLateWriteBeforeCurrentWeek: una escritura externa tardía quedó antes
+	// del inicio de la semana vigente (4.48, lectura estricta).
+	ErrLateWriteBeforeCurrentWeek = apperror.NewValidation("late_write_before_current_week",
+		"la escritura externa quedó antes del inicio de la semana vigente")
 	// ErrCalendarNotEmpty: se quiso migrar un calendario que ya tiene semanas.
 	ErrCalendarNotEmpty = apperror.NewConflict("calendar_not_empty",
 		"el calendario ya tiene semanas y no puede migrarse")
