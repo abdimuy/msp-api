@@ -366,6 +366,8 @@ linters:
           alias: semanasoutbound
         - pkg: github.com/abdimuy/msp-api/internal/semanas/infra/semanasfb
           alias: semanasfb
+        - pkg: github.com/abdimuy/msp-api/internal/semanas/app
+          alias: semanasapp
         - pkg: github.com/abdimuy/msp-api/internal/desempeno/app
           alias: desempenoapp
         - pkg: github.com/abdimuy/msp-api/internal/desempeno/domain
