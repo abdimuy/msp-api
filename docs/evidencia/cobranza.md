@@ -710,3 +710,163 @@ entre 25 y 40 m.
 - **Guardada por:** `TestMarkResolvedByKeys_E_COB_044_NoCierraUnConflictoDeIdentidad`
   (control positivo: un `pago_saldo_insuficiente` con la misma ruta sí se
   cierra) y la e2e de `E-COB-043`. Rojo al quitar la condición: MEDIDO.
+
+## Ubicación robusta de pagos (frente 4, 2026-10-30)
+
+Diseño: `~/Documents/msp-gestion/visitas-desempeno/ubicacion/diseno.md` §6 (opción D) y la
+compuerta ANTES ronda 2 (`antes-a2-servidor.md`, condiciones C1..C8). Todo lo
+MEDIDO de abajo es **dev** (Firebird 4.0.2, `mueblera-firebird`), 2026-10-30,
+con la prueba que se nombra y con el rojo al revertir que se dice. **Producción
+no se midió ni se tocó** (C8 queda para el dueño).
+
+### E-COB-050 · PATCH /pagos/{id}/ubicacion completa la ubicación escribiendo SOLO MSP_PAGOS_RECIBIDOS
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO EN EL ÁRBOL, SIN COMMIT
+  (la guardia de aislamiento veda `internal/cobranza/**` y no hay `@permitir`),
+  PENDIENTE DE COMPUERTA DESPUÉS Y DE C8
+- **Qué hace:** `PATCH /v2/cobranza/pagos/{id}/ubicacion`, cuerpo `lat`, `lon`,
+  `precision_m`, `fix_at`, `origen` (`antes|despues`), todos obligatorios. Una
+  transacción corta en WAIT: `SELECT … WITH LOCK` → lectura → decisión pura
+  (`domain.DecidirUbicacion`) → `UPDATE` condicional → C2 → commit. Sin
+  coordenada efectiva escribe coordenadas y metadatos; con la misma (±1e-5°)
+  completa solo los metadatos vacíos; con otra, 409 sin escribir. 200 repetible,
+  404, 409 `pago_ubicacion_distinta`, 422, 503 `pago_ubicacion_no_confirmada`.
+  El cuerpo del POST NO cambia (DisallowUnknownFields).
+- **Nunca escribe:** DOCTOS_CC, FECHA, IMPORTE, DOCTO_CC_ID, IMPTE_DOCTO_CC_ID
+  (C1). `UPDATED_AT`/`UPDATED_BY` van como parámetros desde Go.
+- **Guardada por:** `TestUbicacionPago_E_COB_050_*` (ventfb, Firebird),
+  `TestConstruirUpdateUbicacion_E_COB_050_*`, `TestEjecutarPlanUbicacion_E_COB_050_*`,
+  `TestCompletarUbicacionPago_E_COB_050_*` (app), `TestPatchUbicacionPago_E_COB_050_*`
+  (HTTP, golden byte a byte) y `TestPostPagos_E_COB_050_ElCuerpoDelPostNoAceptaCamposNuevos`.
+  Rojo al revertir MEDIDO (api-frente4.md, tabla de mutantes a, c, e, h, i).
+- **Límites conocidos, SIN resolver:** (1) no valida que el pago sea del cobrador
+  autenticado, igual que E-VIS-115 (el POST y `GET /pagos/{id}` tampoco lo hacen;
+  CREATED_BY se guarda pero ninguna política lo lee); no se inventó política.
+  (2) El capturador de intentos fallidos (`failedintent`, prefijo
+  `/v2/cobranza/pagos`, métodos POST/PATCH/PUT, statuses ≥ 400) capturará
+  también los 404/409/422/503 esperados de este PATCH (LEÍDO,
+  `failedintent.go` `defaults()`/`shouldCapture`); NO medido; decisión del dueño
+  antes de desplegar (el cableado está vedado por la guardia).
+
+### E-COB-051 · Un UPDATE de ubicación en MSP_PAGOS_RECIBIDOS no toca dinero y mueve el cursor del pago una vez
+
+- **Nivel:** MEDIDO (dev, prueba con rollback) · **Estado:** IMPLEMENTADO, PENDIENTE
+  DE COMPUERTA DESPUÉS
+- **Medido:** antes/después del PATCH sobre un abono sembrado con `microsipseed`:
+  `MSP_SALDOS_VENTAS` (SALDO, FECHA_ULT_PAGO, UPDATED_AT, TX_ID),
+  `MSP_SALDOS_CHANGELOG`, importe y fecha del pago, `DOCTOS_CC` (FECHA, LAT, LON),
+  `MSP_PAGOS_RECIBIDOS` (IMPORTE, FECHA, DOCTO_CC_ID, IMPTE_DOCTO_CC_ID) y
+  `MSP_CFG_SYNC_EPOCH` (N y suma): **iguales**. `MSP_PAGOS_VENTAS.TX_ID` pasa a la
+  transacción del PATCH, `UPDATED_AT` avanza y `MSP_PAGOS_CHANGELOG` +1. Segundo
+  PATCH idéntico: nada se mueve (E-COB-053). **Control positivo:** en la misma
+  prueba, `UPDATE DOCTOS_CC SET LAT` sí mueve `MSP_SALDOS_VENTAS` y su changelog.
+- **Guardada por:** `TestUbicacionPago_E_COB_051_AplicadoNoTocaDineroYMueveElCursorUnaVez`.
+  Rojo al escribir también DOCTOS_CC: MEDIDO (mutante c).
+- **Sin medir:** producción; si Cxc.exe o el legado Node leen `MSP_CHANGE_LOG`
+  (crece 1 fila por PATCH efectivo).
+
+### E-COB-052 · C2: si el recálculo del pago no corrió en la transacción del PATCH, el PATCH falla
+
+- **Nivel:** MEDIDO (dev, dos conexiones) · **Estado:** IMPLEMENTADO
+- **Medido:** con la fila de `MSP_PAGOS_VENTAS` del pago tomada por otra
+  transacción y el PATCH en NO WAIT, el `UPDATE` responde "1 fila" (el trigger
+  se traga el conflicto, MEDIDO por la compuerta ANTES) pero `TX_ID` no es el de
+  la transacción: el repo devuelve `pago_ubicacion_no_confirmada` (503), nada
+  queda escrito. **Control positivo:** la misma fila sin bloqueo pasa C2.
+- **Guardada por:** `TestUbicacionPago_E_COB_052_C2_FilaDeCacheBloqueadaEnNoWaitFalla`.
+  Rojo al quitar la verificación: MEDIDO (mutante b; la prueba escribió y su
+  cleanup condicional restauró la fila, verificado con un conteo).
+- **Sin medir:** el caso "el otro hace COMMIT mientras el recálculo espera" (exige
+  un commit en una base desechable); el repo en WAIT (el modo real) no pasa por
+  esta rama salvo que ese caso trague el error, que C2 cubriría igual.
+
+### E-COB-053 · C4: sin nada que completar no se emite ningún UPDATE
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO
+- **Por qué:** un UPDATE de 1 fila re-entrega el pago aunque no cambie nada
+  (X6b de la compuerta ANTES). `DecidirUbicacion` devuelve `AccionNada` y el repo
+  no ejecuta SQL.
+- **Guardada por:** la segunda mitad de E-COB-051 (TX_ID de la caché sigue en 1),
+  `TestDecidirUbicacion_E_COB_050_E_COB_053_*`, `TestProperty_DecidirUbicacion_E_COB_050_Idempotente`.
+  Rojo al emitir el UPDATE sin cambio: MEDIDO (mutante e).
+
+### E-COB-054 · La proyección entrega la coordenada de MSP_PAGOS_RECIBIDOS cuando DOCTOS_CC no trae un par válido
+
+- **Nivel:** MEDIDO en dev; **producción SIN medir (C8)** · **Estado:** IMPLEMENTADO
+- **Qué cambia:** `selectPagoColsP` agrega DOS columnas al final (LAT y LON de la
+  misma fila MIN(ID) de MSP_PAGOS_RECIBIDOS por IMPTE_DOCTO_CC_ID, subconsultas
+  escalares); `pagoFromClause` y el digest no cambian; el par se decide en Go
+  (`coordenadasDelPago`: par de DOCTOS_CC si ambos válidos con `scanCoordinate`;
+  si no, el de RECIBIDOS; si no, nil). El WHERE de lo entregado no cambia, no se
+  sube `sync_epoch`.
+- **Medido:** paridad de VALOR sync = by-ids en seis combinaciones (dc válido/pr
+  NULL; dc NULL/pr válido; dc '0'/'0.0'/pr válido; dc válido/pr distinto gana dc;
+  dc con la mitad vacía no se mezcla con pr; nada válido); tras el PATCH el pago
+  vuelve a entregarse por encima del cursor anterior CON la coordenada; digest
+  N, XOR y SUM idénticos. Pruebas previas de paridad de ids, `TestSync_GoldenSnapshot`
+  y los goldens E-INF-030 de pagos y ventas siguen verdes.
+- **Guardada por:** `TestUbicacionPago_E_COB_054_*`. Rojo al quitar el fallback:
+  MEDIDO (mutante d: 4 de 7 subcasos y la prueba de llegada).
+- **Sin medir:** el caso lápida (pago sin DOCTOS_CC y con RECIBIDOS); el conteo de
+  producción de la consulta de S11 (C8) y el desfase de la caché (C8).
+
+### E-COB-055 · C6: el PATCH detrás de un bloqueo ajeno tiene techo y no cancela el contexto
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO
+- **Qué:** `firebird.WithStatementTimeout` (5 s en producción): el SERVIDOR corta
+  la sentencia (`firebird_timeout`, 503) y deja sana la conexión; no hay
+  `context.WithTimeout` a mitad de sentencia (envenena el pool).
+- **Medido:** con la fila de `MSP_PAGOS_RECIBIDOS` bloqueada con `WITH LOCK` por otra
+  conexión (liberada a los 4 s) y techo de 1 s, el PATCH fue cortado a los
+  1.28 s con `firebird_timeout` (503) y no escribió. **Control positivo:** sin
+  techo esperaría los 4 s y escribiría.
+- **Guardada por:** `TestUbicacionPago_E_COB_055_C6_ElPatchEnWaitTieneTecho`.
+- **Sin medir:** el rojo al revertir (no hay mutante limpio: quitar el techo hace
+  esperar al desbloqueo y la prueba falla por `assert.Less`/`ErrorAs`, pero no
+  se corrió); el techo de 5 s bajo carga real.
+
+### E-COB-056 · La ficha de desempeño decide la coordenada del abono por par y con el cero inválido
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO
+- **Antes:** `primeraCoordenada` por componente y aceptando "0": un `DOCTOS_CC '0'`
+  le ganaba a una captura válida. **Ahora:** `parCoordenadas` = misma regla que la
+  proyección del sync. Una fila con par válido en DOCTOS_CC no cambia.
+- **Guardada por:** `TestActividadesRepo_E_COB_056_CoordenadaPorParConCeroInvalido`
+  (5 casos); las 14 pruebas previas de `TestActividadesRepo_*` siguen verdes.
+  Rojo al volver a la regla por componente: MEDIDO (mutante f, 3 de 5).
+
+### E-COB-057 · El detalle de pago de clientes usa la misma regla y el comentario "DOCTOS_CC has no LAT/LON" era falso
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO, **cambio visible para oficina**
+  (decide el dueño)
+- **Qué cambia:** `queryPagoDetalle` lee `p.LAT, p.LON` de DOCTOS_CC (VARCHAR(100);
+  la columna existe, la compuerta ANTES midió 736,862 pagos con coordenada). Un
+  pago de oficina con coordenada en DOCTOS_CC y sin captura de la app pasa de
+  "sin ubicación" a mostrarla; un par de RECIBIDOS con '0' deja de mostrarse como
+  (0,0). El `origen` NO cambia: sigue saliendo solo de las columnas MSP_*.
+- **Guardada por:** `TestClientesRepo_ObtenerPagoDetalle_E_COB_057_CoordenadaPorPar`
+  (6 casos). Rojo al quitar DOCTOS_CC del detalle: MEDIDO (mutante g).
+
+### E-COB-058 · Propiedades de la decisión de ubicación
+
+- **Nivel:** MEDIDO (unitario, `rapid`) · **Estado:** IMPLEMENTADO
+- `DecidirUbicacion`: idempotente (aplicar dos veces = una), nunca sobrescribe una
+  coordenada existente, monótona, la tolerancia es exacta en enteros de 1e-7° (100
+  unidades coinciden, 101 no). `ValidarUbicacionPago`: nunca acepta NaN/Inf, fuera
+  de rango ni 0,0.
+- **Guardada por:** `TestProperty_DecidirUbicacion_E_COB_050_*`,
+  `TestProperty_ValidarUbicacionPago_E_COB_050_*`, `TestDecidirUbicacion_E_COB_050_E_COB_053_Casos`.
+  Rojo al hacer que sobrescriba: MEDIDO (mutante h).
+
+### E-COB-059 · Migración 000071
+
+- **Nivel:** MEDIDO (forma, y dev) · **Estado:** APLICADA EN DEV, NUNCA EN PRODUCCIÓN
+- Seis `ALTER TABLE … ADD` nullable (`UBICACION_PRECISION_M NUMERIC(7,2)`,
+  `UBICACION_FIX_AT TIMESTAMP`, `UBICACION_ORIGEN VARCHAR(10)` ASCII) en
+  MSP_PAGOS_RECIBIDOS y MSP_VISITAS. Sin DEFAULT, trigger, CHECK ni procedimiento
+  (CLAUDE.md §1). Aplicada en dev tras `make fb-snapshot NAME=antes-ubic-000071`;
+  `fb-migrate-down` + `fb-migrate-up` verificados.
+- **Guardada por:** `TestMigracion000071_E_COB_059_*` (forma del up y del down,
+  con control positivo de lo prohibido). El código de visitas NO se tocó: las
+  columnas de MSP_VISITAS quedan listas para E-VIS-117 (extensión del PATCH de
+  visitas), que no forma parte de este frente.
