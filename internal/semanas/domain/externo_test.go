@@ -286,3 +286,12 @@ func TestRegistrarRechazo_SoloSubeLaSecuencia(t *testing.T) {
 	_, err = c.RegistrarRechazo(domain.RechazoParams{Codigo: "c", Canal: domain.CanalSistema, ActorUID: "u", Huella: domain.HuellaDe("a"), Ahora: t0})
 	require.ErrorIs(t, err, domain.ErrEventIDRequired)
 }
+
+// TestVentanaInicioExterno_Literal fija el valor de la ventana del caso 4.24a
+// (diseño: ±10 min) para que no pueda cambiar sin que una prueba se ponga roja.
+func TestVentanaInicioExterno_Literal(t *testing.T) {
+	t.Parallel()
+	if domain.VentanaInicioExterno != 10*time.Minute {
+		t.Fatalf("la ventana debe ser de 10 minutos, es %v", domain.VentanaInicioExterno)
+	}
+}
