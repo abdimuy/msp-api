@@ -228,6 +228,8 @@ func appOptions() []fx.Option {
 			provideFlotaRosterReader,
 			provideFlotaService,
 			provideFlotaSnapshotWorker,
+			// Semanas module — vigilante del espejo (apagado por defecto).
+			provideSemanasVigilante,
 			// Visitas module.
 			provideVisitasClock,
 			provideVisitasRepoConcrete,
@@ -266,6 +268,7 @@ func appOptions() []fx.Option {
 			registerVentasReconcileWorkerLifecycle,
 			registerReactivacionEnvioWorkerLifecycle,
 			registerFlotaSnapshotWorkerLifecycle,
+			registerSemanasVigilanteLifecycle,
 			registerHTTPLifecycle,
 			registerProbes,
 		),
