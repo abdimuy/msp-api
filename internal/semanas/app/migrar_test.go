@@ -1,7 +1,9 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -217,5 +219,29 @@ func TestNewMigrador_GuardiaDeProduccion(t *testing.T) {
 		assert.Nil(t, m)
 	}
 	_, err := app.NewMigrador("", &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, nil)
+	require.ErrorIs(t, err, outbound.ErrProyectoNoAutorizado)
+}
+
+const lineaModoProduccion = "semanas: modo producción habilitado explícitamente"
+
+// Con la opción explícita, producción se permite y deja la línea en el log;
+// sin ella, sigue vedada.
+func TestNewMigrador_OpcionDeProduccion(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	lg := slog.New(slog.NewTextHandler(&buf, nil))
+	m, err := app.NewMigrador("msp-db-1c2ce", &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, lg, outbound.PermitirProduccion())
+	require.NoError(t, err)
+	assert.NotNil(t, m)
+	assert.Contains(t, buf.String(), lineaModoProduccion)
+
+	_, err = app.NewMigrador("msp-db-1c2ce", &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, lg)
+	require.ErrorIs(t, err, outbound.ErrProyectoProduccionVedado)
+
+	buf.Reset()
+	_, err = app.NewMigrador(proyectoDev, &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, lg, outbound.PermitirProduccion())
+	require.NoError(t, err)
+	assert.NotContains(t, buf.String(), lineaModoProduccion, "en dev no hay modo producción")
+	_, err = app.NewMigrador("otro", &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, lg, outbound.PermitirProduccion())
 	require.ErrorIs(t, err, outbound.ErrProyectoNoAutorizado)
 }

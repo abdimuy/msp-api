@@ -55,13 +55,16 @@ type Migrador struct {
 // el proyecto es el de producción.
 func NewMigrador(
 	proyecto string, usuarios outbound.UsuariosFirestore, repo outbound.CalendarioRepo,
-	clock outbound.Clock, log *slog.Logger,
+	clock outbound.Clock, log *slog.Logger, opciones ...outbound.OpcionProyecto,
 ) (*Migrador, error) {
-	if err := outbound.ValidarProyectoFirestore(proyecto); err != nil {
+	if err := outbound.ValidarProyectoFirestore(proyecto, opciones...); err != nil {
 		return nil, err
 	}
 	if log == nil {
 		log = slog.Default()
+	}
+	if outbound.EsProduccion(proyecto) {
+		log.Warn("semanas: modo producción habilitado explícitamente", "proyecto", proyecto)
 	}
 	return &Migrador{usuarios: usuarios, repo: repo, clock: clock, log: log}, nil
 }

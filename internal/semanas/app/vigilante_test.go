@@ -1,7 +1,9 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"reflect"
 	"sync"
 	"testing"
@@ -651,4 +653,19 @@ func TestVigilante_Stop_EsperaALosCiclos(t *testing.T) {
 	defer cancel()
 	require.ErrorIs(t, b.v.Stop(ctx), context.DeadlineExceeded)
 	close(b.fs.bloqueo) // se destraba el oyente: no quedan goroutines
+}
+
+func TestNewVigilante_OpcionDeProduccion(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	lg := slog.New(slog.NewTextHandler(&buf, nil))
+	v, err := app.NewVigilante("msp-db-1c2ce", &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, lg, app.ConfigVigilante{}, outbound.PermitirProduccion())
+	require.NoError(t, err)
+	assert.NotNil(t, v)
+	assert.Contains(t, buf.String(), lineaModoProduccion)
+
+	_, err = app.NewVigilante("msp-db-1c2ce", &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, lg, app.ConfigVigilante{})
+	require.ErrorIs(t, err, outbound.ErrProyectoProduccionVedado)
+	_, err = app.NewVigilante("", &firestoreFalso{}, nuevoRepo(), &relojFijo{t: ahora}, lg, app.ConfigVigilante{}, outbound.PermitirProduccion())
+	require.ErrorIs(t, err, outbound.ErrProyectoNoAutorizado)
 }

@@ -148,13 +148,16 @@ type Vigilante struct {
 // el vigilante. Se niega con ErrProyectoProduccionVedado si es producción.
 func NewVigilante(
 	proyecto string, usuarios outbound.UsuariosFirestore, repo outbound.CalendarioRepo,
-	clock outbound.Clock, log *slog.Logger, cfg ConfigVigilante,
+	clock outbound.Clock, log *slog.Logger, cfg ConfigVigilante, opciones ...outbound.OpcionProyecto,
 ) (*Vigilante, error) {
-	if err := outbound.ValidarProyectoFirestore(proyecto); err != nil {
+	if err := outbound.ValidarProyectoFirestore(proyecto, opciones...); err != nil {
 		return nil, err
 	}
 	if log == nil {
 		log = slog.Default()
+	}
+	if outbound.EsProduccion(proyecto) {
+		log.Warn("semanas: modo producción habilitado explícitamente", "proyecto", proyecto)
 	}
 	cfg.aplicarDefaults()
 	return &Vigilante{

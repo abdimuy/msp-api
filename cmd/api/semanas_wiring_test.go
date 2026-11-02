@@ -50,6 +50,7 @@ func TestProvideSemanasVigilante_ApagadoDevuelveNil(t *testing.T) {
 // la guardia corrió antes de abrir Firestore o Firebird.
 func TestProvideSemanasVigilante_ProduccionSeNiega(t *testing.T) {
 	t.Setenv(envSemanasVigilante, "true")
+	t.Setenv(envSemanasPermitirProduccion, "")
 	for _, proyecto := range []string{"msp-db-1c2ce", "MSP-DB-1C2CE", "otro"} {
 		cfg := &config.Config{}
 		cfg.Firebase.ProjectID = proyecto
@@ -72,4 +73,57 @@ func TestRegisterSemanasVigilanteLifecycle_NilNoHaceNada(t *testing.T) {
 	t.Parallel()
 	app := fx.New(fx.NopLogger, fx.Invoke(func(lc fx.Lifecycle) { registerSemanasVigilanteLifecycle(lc, nil) }))
 	require.NoError(t, app.Err())
+}
+
+func TestSemanasProduccionPermitida(t *testing.T) {
+	t.Parallel()
+	assert.False(t, semanasProduccionPermitida(envDe(nil)))
+	for _, v := range []string{"", "no", "0", "false", "basura", "  "} {
+		assert.False(t, semanasProduccionPermitida(envDe(map[string]string{envSemanasPermitirProduccion: v})), v)
+	}
+	for _, v := range []string{"true", "1", "TRUE", " true "} {
+		assert.True(t, semanasProduccionPermitida(envDe(map[string]string{envSemanasPermitirProduccion: v})), v)
+	}
+}
+
+// La variable de producción SOLA, sin ENABLED, no enciende nada: ni se abre
+// Firestore ni se registra el modo producción.
+func TestProvideSemanasVigilante_PermitirSinEnabledNoEnciendeNada(t *testing.T) {
+	t.Setenv(envSemanasVigilante, "")
+	t.Setenv(envSemanasPermitirProduccion, "true")
+	cfg := &config.Config{}
+	cfg.Firebase.ProjectID = "msp-db-1c2ce"
+	var buf bytes.Buffer
+	lg := slog.New(slog.NewTextHandler(&buf, nil))
+	assert.Nil(t, provideSemanasVigilante(nil, cfg, lg))
+	assert.Empty(t, buf.String())
+}
+
+// Con ENABLED y la opción, la guardia deja pasar producción y deja la línea;
+// aquí no hay credencial, así que se detiene después, al abrir Firestore
+// (devuelve nil sin pánico con pool nil).
+func TestProvideSemanasVigilante_ConOpcionLaGuardiaDejaPasar(t *testing.T) {
+	t.Setenv(envSemanasVigilante, "true")
+	t.Setenv(envSemanasPermitirProduccion, "true")
+	cfg := &config.Config{}
+	cfg.Firebase.ProjectID = "msp-db-1c2ce"
+	cfg.Firebase.ServiceAccountPath = "/no/existe/credencial.json"
+	var buf bytes.Buffer
+	lg := slog.New(slog.NewTextHandler(&buf, nil))
+	assert.Nil(t, provideSemanasVigilante(nil, cfg, lg))
+	assert.Contains(t, buf.String(), "semanas: modo producción habilitado explícitamente")
+	assert.NotContains(t, buf.String(), "SE NIEGA A ARRANCAR")
+	assert.Contains(t, buf.String(), "no se pudo abrir firestore")
+}
+
+// La opción en un proyecto que no es producción ni dev no abre nada.
+func TestProvideSemanasVigilante_ConOpcionOtroProyectoSeNiega(t *testing.T) {
+	t.Setenv(envSemanasVigilante, "true")
+	t.Setenv(envSemanasPermitirProduccion, "true")
+	cfg := &config.Config{}
+	cfg.Firebase.ProjectID = "otro"
+	var buf bytes.Buffer
+	lg := slog.New(slog.NewTextHandler(&buf, nil))
+	assert.Nil(t, provideSemanasVigilante(nil, cfg, lg))
+	assert.Contains(t, buf.String(), "SE NIEGA A ARRANCAR")
 }
