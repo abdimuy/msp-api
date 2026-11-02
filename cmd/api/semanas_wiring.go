@@ -27,12 +27,22 @@ const (
 	envSemanasVigilante = "SEMANAS_VIGILANTE_ENABLED"
 	// envSemanasIntervalo cambia el barrido completo (duración Go, p. ej. "10m").
 	envSemanasIntervalo = "SEMANAS_VIGILANTE_INTERVALO"
+	// envSemanasPermitirProduccion abre la guardia al proyecto de producción.
+	// Por sí sola no enciende nada: hace falta además SEMANAS_VIGILANTE_ENABLED.
+	envSemanasPermitirProduccion = "SEMANAS_PERMITIR_PRODUCCION"
 )
 
 // semanasVigilanteEncendido lee la bandera. Cualquier valor que no sea un
 // booleano verdadero (vacío, "no", basura) la deja apagada.
 func semanasVigilanteEncendido(getenv func(string) string) bool {
 	v, err := strconv.ParseBool(strings.TrimSpace(getenv(envSemanasVigilante)))
+	return err == nil && v
+}
+
+// semanasProduccionPermitida lee la opción explícita de producción. Cualquier
+// valor que no sea un booleano verdadero la deja apagada.
+func semanasProduccionPermitida(getenv func(string) string) bool {
+	v, err := strconv.ParseBool(strings.TrimSpace(getenv(envSemanasPermitirProduccion)))
 	return err == nil && v
 }
 
@@ -66,8 +76,9 @@ func (s *semanasVigilanteServicio) Stop(ctx context.Context) error {
 // devuelve nil si no debe correr:
 //   - SEMANAS_VIGILANTE_ENABLED no está encendida (el default);
 //   - no hay Firestore real configurado (modo dev);
-//   - el proyecto configurado no es el de DEV. La guardia de la fase 1 niega
-//     producción: se registra un error claro y el vigilante NO arranca; la API
+//   - el proyecto configurado no es el de DEV y no se pasó
+//     SEMANAS_PERMITIR_PRODUCCION=true (que abre la guardia sólo a producción).
+//     Por omisión la guardia niega producción: se registra un error claro y el vigilante NO arranca; la API
 //     sigue sirviendo.
 //
 // El vigilante sólo lee Firestore; nunca lo escribe.
@@ -80,13 +91,20 @@ func provideSemanasVigilante(pool *firebird.Pool, cfg *config.Config, logger *sl
 		return nil
 	}
 	proyecto := cfg.Firebase.ProjectID
-	if err := semanasoutbound.ValidarProyectoFirestore(proyecto); err != nil {
+	var guardia []semanasoutbound.OpcionProyecto
+	if semanasProduccionPermitida(os.Getenv) {
+		guardia = append(guardia, semanasoutbound.PermitirProduccion())
+	}
+	if err := semanasoutbound.ValidarProyectoFirestore(proyecto, guardia...); err != nil {
 		logger.Error("semanas.vigilante: SE NIEGA A ARRANCAR; en esta fase sólo corre contra el proyecto de dev",
 			"proyecto", proyecto, "error", err)
 		return nil
 	}
+	if semanasoutbound.EsProduccion(proyecto) {
+		logger.Warn("semanas: modo producción habilitado explícitamente", "proyecto", proyecto)
+	}
 	ctx := context.Background()
-	cliente, err := semanasfirestore.Abrir(ctx, proyecto, option.WithCredentialsFile(cfg.Firebase.ServiceAccountPath))
+	cliente, err := semanasfirestore.AbrirConOpciones(ctx, proyecto, guardia, option.WithCredentialsFile(cfg.Firebase.ServiceAccountPath))
 	if err != nil {
 		logger.Error("semanas.vigilante: no se pudo abrir firestore; el vigilante no arrancará", "error", err)
 		return nil
@@ -95,7 +113,7 @@ func provideSemanasVigilante(pool *firebird.Pool, cfg *config.Config, logger *sl
 		semanasoutbound.ProductionClock{}, logger, semanasapp.ConfigVigilante{
 			Intervalo: semanasIntervalo(os.Getenv),
 			Zona:      firebird.BusinessTZ(),
-		})
+		}, guardia...)
 	if err != nil {
 		_ = cliente.Cerrar()
 		logger.Error("semanas.vigilante: no se pudo construir; no arrancará", "error", err)

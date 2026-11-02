@@ -1,6 +1,6 @@
 // Command semanas es la herramienta operativa del historial de semanas.
 //
-//	semanas migrar [--project msp-dev-96ff5] [--cred ruta.json] [--dry-run]
+//	semanas migrar [--project msp-dev-96ff5] [--cred ruta.json] [--dry-run] [--permitir-produccion]
 //
 // "migrar" lee la colección `users` de Firestore (SOLO LECTURA: este comando
 // no escribe nada en Firestore) y crea, en Firebird, el calendario de cada
@@ -8,9 +8,12 @@
 // punto 2). Es idempotente: correrlo dos veces no duplica nada. Con --dry-run
 // cuenta lo que haría sin escribir.
 //
-// GUARDIA DURA: en esta fase sólo corre contra el proyecto de DEV. Si
+// GUARDIA DURA: por omisión sólo corre contra el proyecto de DEV. Si
 // --project es el de producción (o cualquier otro), el comando se niega antes
-// de leer la configuración, abrir Firebird o conectar con Firestore.
+// de leer la configuración, abrir Firebird o conectar con Firestore. La
+// bandera EXPLÍCITA --permitir-produccion abre la guardia sólo al proyecto de
+// producción; Firestore sigue siendo de SOLO LECTURA (no hay escrituras en el
+// puerto) y se escribe únicamente en Firebird.
 //
 //nolint:misspell // vocabulario en español por convención del proyecto.
 package main
@@ -38,7 +41,7 @@ import (
 
 var errConErrores = errors.New("la migración terminó con errores")
 
-var errUso = errors.New("uso: semanas migrar [--project msp-dev-96ff5] [--cred ruta.json] [--dry-run]")
+var errUso = errors.New("uso: semanas migrar [--project msp-dev-96ff5] [--cred ruta.json] [--dry-run] [--permitir-produccion]")
 
 // migrador es lo que el comando necesita del servicio (se sustituye en pruebas).
 type migrador interface {
@@ -46,7 +49,7 @@ type migrador interface {
 }
 
 // fabrica arma el migrador real. Devuelve también cómo cerrarlo.
-type fabrica func(ctx context.Context, proyecto, cred string) (migrador, func(), error)
+type fabrica func(ctx context.Context, proyecto, cred string, permitirProduccion bool) (migrador, func(), error)
 
 func main() { os.Exit(correr()) }
 
@@ -72,14 +75,23 @@ func ejecutar(ctx context.Context, args []string, out io.Writer, fab fabrica) er
 	fs.SetOutput(io.Discard)
 	proyecto := fs.String("project", outbound.ProyectoFirestoreDev, "proyecto de Firestore (en esta fase sólo "+outbound.ProyectoFirestoreDev+")")
 	cred := fs.String("cred", "", "ruta del JSON de la cuenta de servicio (default: FIREBASE_SERVICE_ACCOUNT_PATH)")
+	permitirProd := fs.Bool("permitir-produccion", false,
+		"abre la guardia al proyecto de producción "+outbound.ProyectoFirestoreProduccion+" (sigue siendo SOLO LECTURA de Firestore)")
 	dry := fs.Bool("dry-run", false, "cuenta lo que haría sin escribir nada")
 	if err := fs.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w (%w)", errUso, err)
 	}
-	if err := outbound.ValidarProyectoFirestore(*proyecto); err != nil {
+	var guardia []outbound.OpcionProyecto
+	if *permitirProd {
+		guardia = append(guardia, outbound.PermitirProduccion())
+	}
+	if err := outbound.ValidarProyectoFirestore(*proyecto, guardia...); err != nil {
 		return err
 	}
-	m, cerrar, err := fab(ctx, *proyecto, *cred)
+	if *permitirProd && outbound.EsProduccion(*proyecto) {
+		_, _ = fmt.Fprintln(out, "semanas: modo producción habilitado explícitamente")
+	}
+	m, cerrar, err := fab(ctx, *proyecto, *cred, *permitirProd)
 	if err != nil {
 		return err
 	}
@@ -109,7 +121,11 @@ func imprimir(out io.Writer, r app.ResultadoMigracion) {
 	}
 }
 
-func fabricaReal(ctx context.Context, proyecto, cred string) (migrador, func(), error) {
+func fabricaReal(ctx context.Context, proyecto, cred string, permitirProd bool) (migrador, func(), error) {
+	var guardia []outbound.OpcionProyecto
+	if permitirProd {
+		guardia = append(guardia, outbound.PermitirProduccion())
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, nil, err
@@ -117,7 +133,7 @@ func fabricaReal(ctx context.Context, proyecto, cred string) (migrador, func(), 
 	if cred == "" {
 		cred = cfg.Firebase.ServiceAccountPath
 	}
-	fsClient, err := semanasfirestore.Abrir(ctx, proyecto, option.WithCredentialsFile(cred))
+	fsClient, err := semanasfirestore.AbrirConOpciones(ctx, proyecto, guardia, option.WithCredentialsFile(cred))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -130,7 +146,7 @@ func fabricaReal(ctx context.Context, proyecto, cred string) (migrador, func(), 
 		_ = fsClient.Cerrar()
 		return nil, nil, err
 	}
-	m, err := app.NewMigrador(proyecto, fsClient, semanasfb.NewCalendarioRepo(pool), outbound.ProductionClock{}, slog.Default())
+	m, err := app.NewMigrador(proyecto, fsClient, semanasfb.NewCalendarioRepo(pool), outbound.ProductionClock{}, slog.Default(), guardia...)
 	if err != nil {
 		_ = pool.Stop(ctx)
 		_ = fsClient.Cerrar()

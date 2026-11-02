@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/api/option"
 
 	"github.com/abdimuy/msp-api/internal/semanas/ports/outbound"
 )
@@ -54,5 +55,21 @@ func TestAbrir_GuardiaDeProduccion(t *testing.T) {
 	require.ErrorIs(t, err, outbound.ErrProyectoProduccionVedado)
 	assert.Nil(t, c)
 	_, err = Abrir(context.Background(), "")
+	require.ErrorIs(t, err, outbound.ErrProyectoNoAutorizado)
+}
+
+// Con la opción explícita la guardia deja pasar producción (sin credenciales
+// reales: crear el cliente no conecta), y sin ella sigue vedada.
+func TestAbrirConOpciones_Produccion(t *testing.T) {
+	t.Parallel()
+	_, err := AbrirConOpciones(context.Background(), "msp-db-1c2ce", nil, option.WithoutAuthentication())
+	require.ErrorIs(t, err, outbound.ErrProyectoProduccionVedado)
+	c, err := AbrirConOpciones(context.Background(), "msp-db-1c2ce",
+		[]outbound.OpcionProyecto{outbound.PermitirProduccion()}, option.WithoutAuthentication())
+	require.NoError(t, err)
+	require.NotNil(t, c)
+	require.NoError(t, c.Cerrar())
+	_, err = AbrirConOpciones(context.Background(), "otro",
+		[]outbound.OpcionProyecto{outbound.PermitirProduccion()}, option.WithoutAuthentication())
 	require.ErrorIs(t, err, outbound.ErrProyectoNoAutorizado)
 }

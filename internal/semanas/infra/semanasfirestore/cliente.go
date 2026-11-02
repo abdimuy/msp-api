@@ -34,7 +34,13 @@ type Cliente struct {
 // de la fase 1 ANTES de abrir nada: contra producción devuelve
 // outbound.ErrProyectoProduccionVedado sin crear ninguna conexión.
 func Abrir(ctx context.Context, proyecto string, opts ...option.ClientOption) (*Cliente, error) {
-	if err := outbound.ValidarProyectoFirestore(proyecto); err != nil {
+	return AbrirConOpciones(ctx, proyecto, nil, opts...)
+}
+
+// AbrirConOpciones es Abrir con las opciones de la guardia (p. ej.
+// outbound.PermitirProduccion()). El cliente sigue siendo de sólo lectura.
+func AbrirConOpciones(ctx context.Context, proyecto string, guardia []outbound.OpcionProyecto, opts ...option.ClientOption) (*Cliente, error) {
+	if err := outbound.ValidarProyectoFirestore(proyecto, guardia...); err != nil {
 		return nil, err
 	}
 	fs, err := firestore.NewClient(ctx, proyecto, opts...)
