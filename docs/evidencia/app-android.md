@@ -2406,3 +2406,354 @@ E-APP-063..066; lo de arriba se conserva tal cual.
   vez y nunca en uno que este cambio tocara, mientras otro daemon de Gradle
   corría en la máquina. Antes de los reintentos se borraron los XML para que
   ningún verde fuera de caché.
+
+## Visitas, buscador, uso de datos y compartir (2026-11-10)
+
+Cuatro ramas de msp-app-kt, todas medidas en **dev local (Mac), JVM/Robolectric,
+sin dispositivo**: `fix/ubicacion-gate-h1-h2` (visitas), `fix/buscador-clientes-2`,
+`feat/uso-de-datos` y `feat/compartir-productos`. Se integraron en la rama local
+`integra/apk-2210` (merges `1c5325e0`, `98921379`, `24b7f10f`): **2,694/0** en
+`devlocal`. Nada está publicado ni probado en un teléfono real.
+
+### E-APP-154 · En v2 actual y legado una visita ya entregada se mandaba otra vez; ahora se suelta, salvo que tenga fotos que puedan viajar
+
+- **Nivel:** MEDIDO (prueba) + LEÍDO (el servidor) · **Estado:** VIGENTE
+- **Afirmación:** en `PendingVisitsWorker`, una visita con
+  `GUARDADO_EN_MICROSIP != 0` (la entregó otro camino durante la espera de
+  ubicación, o ya estaba entregada al arrancar) se mandaba de nuevo en
+  `v2_actual` y `legado`; sólo v3 tenía guarda (`enviarV3`, E-APP-156). Ahora la
+  rama de v2 actual/legado la suelta, anota la salida (E-APP-065) y devuelve
+  `success`. v3 **no cambia**. La guarda **no salta** si la visita tiene fotos
+  pendientes que puedan viajar: una foto que llega tarde (se inserta después del
+  `markDone` del primer envío sin foto) sigue subiendo; si leer las fotos falla,
+  se envía; la cancelación se propaga. Sólo cuentan las fotos que pasan
+  `FotoQueViaja.viaja` (mismo criterio que `RoomDeliveredVisitsStore`): una foto
+  sin archivo ya no provoca un POST en cada encolado. El legado manda JSON sin
+  fotos: guarda incondicional.
+- **Medido:** 2026-11-10, dev local (Mac), msp-app-kt `fix/ubicacion-gate-h1-h2`,
+  commits `d22f3e5b`, `e554ff13`, `ee1415fd`. El duplicado lo midió la compuerta
+  del 2026-11-06: **11 pruebas de v2 actual/legado rojas en `5a881ca6`** (base) y
+  verdes con el arreglo. Suites del autor: 2,529/0, 107/0 y 952/0 (sin desglose
+  por módulo en el commit).
+- **Compuertas independientes (CLAUDE.md §8):** la de ANTES dio **PARCIAL** por la
+  foto tardía (MEDIDO: con la guarda de `d22f3e5b` esa foto ya no se subía); se
+  arregló en `e554ff13`. La de DESPUÉS pidió contar sólo fotos que pueden viajar
+  (`ee1415fd`) y fijar el legado con prueba.
+- **Controles positivos:** revertir `d22f3e5b` pone rojas las 11; quitar la guarda
+  sólo del legado pone rojas 3; subirla sobre v3 pone roja la de E-APP-156.
+- **Guardada por:** `PendingVisitsWorkerRetencionTest` (`E-APP-154 v2 actual/legado
+  … cero POST`, 6 casos), `PendingVisitsWorkerModoV2ActualTest` (`E-APP-154 foto
+  tardia …`, `… sin fotos pendientes - cero POST`, `si leer las fotos pendientes
+  falla … se envia una vez`, `la cancelacion … se propaga`, `legado con … foto
+  pendiente con archivo`, `foto pendiente sin archivo`, `foto con archivo y otra
+  sin archivo`). Dos pruebas anteriores
+  (`v2_duplicate_200_is_idempotent_and_marks_done` y `sin useV2 sigue el camino
+  legacy en cualquier modo`) fijaban el reenvío como conducta y se ajustaron.
+- **Servidor (LEÍDO, no ejecutado contra prod):** el replay ya era idempotente,
+  por eso el daño era un segundo POST sin necesidad y no un duplicado:
+  `internal/visitas/app/registrar_visita_con_imagenes.go:58-167`, con pruebas con
+  repo falso.
+- **Mutación equivalente documentada:** `== 1` vs `!= 0` sobre
+  `GUARDADO_EN_MICROSIP` no se distingue con los valores que el código escribe
+  (0 y 1); se deja `!= 0`.
+- **Sin verificar:** el E2E instrumentado `duplicateSuccessfulUpload` se ajustó a
+  1 petición (`e554ff13`), **compila y no se corrió** (sin dispositivo).
+  Comportamiento en teléfono y en la flota: no medido.
+- **Caduca si:** v2 actual/legado dejan de tener `GUARDADO_EN_MICROSIP` como
+  bandera de entrega, o el servidor deja de tratar el replay como idempotente.
+
+### E-APP-155 · Si leer el plazo de retención falla, el envío sale sin retener y no se pierde (pagos y visitas)
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** H-1 de la compuerta del 2026-11-06, en las dos retenciones
+  (pagos y visitas): con el DAO del plazo fallando, sale **exactamente un POST**
+  sin esperar y la fila queda entregada; si lo que se lanza es una cancelación,
+  se propaga y **no se manda nada**. La prueba de cancelación de visitas ya no
+  lleva la aserción vacía sobre `lanzo` (se ponía al construir el DAO, no al
+  leer); la prueba sigue por `job.isCancelled`.
+- **Medido:** 2026-11-10, dev local (Mac), commit `7741d5fe`.
+- **Guardada por:** `PendingPaymentsWorkerRetencionTest` (`E-APP-155 si leer el
+  plazo falla - sale exactamente un POST sin retener y el pago no se pierde`,
+  `… se cancela - la cancelacion se propaga y no se manda nada`) y su par en
+  `PendingVisitsWorkerRetencionTest`.
+- **Sin verificar:** que la reversión del arreglo ponga rojas estas pruebas no se
+  re-ejecutó al escribir esta entrada (la fuente es el commit); en teléfono, nada.
+
+### E-APP-156 · `enviarV3` suelta lo confirmado o resguardado; `GUARDADO = 1` sin `CONFIRMADA_EN` no es prueba del servidor
+
+- **Nivel:** MEDIDO (prueba; la guarda es anterior a esta tanda) · **Estado:** VIGENTE
+- **Afirmación:** en modo v3 la guarda de `enviarV3` suelta una visita
+  `CONFIRMADA_EN` o `RESGUARDADA_EN` y relee la fila tras la espera de ubicación.
+  El matiz: `GUARDADO = 1` **sin** ninguno de los dos no es prueba del servidor, y
+  la visita se manda una vez y se estampa. Esta tanda **no la modifica**: el
+  arreglo de E-APP-154 se mantuvo fuera de v3 a propósito, y subir la guarda
+  sobre v3 pone roja la prueba de este caso.
+- **Guardada por:** `PendingVisitsWorkerRetencionTest` (`E-APP-156 v3 confirmada /
+  resguardada durante la espera … cero POST`, `lote de dos cuentas v3`, `v3 marcada
+  solo como guardada … un POST y se estampa CONFIRMADA_EN`).
+- **Medido:** 2026-11-10, dev local (Mac), junto con `d22f3e5b`.
+- **Sin verificar:** teléfono y flota.
+
+### E-APP-157 · El buscador de clientes cortaba con `LIMIT 300` antes de filtrar: dejaba fuera el 29.6 % de las búsquedas con nombre completo
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** la consulta anterior aplicaba `LIMIT 300` **antes** del filtro,
+  así que un cliente real podía no aparecer aunque se escribiera su nombre
+  completo. La nueva exige todas las palabras a la vez (un `LIKE` por palabra con
+  argumentos ligados y `ESCAPE`), **sin** `LIMIT` previo al filtro.
+- **Medido:** 2026-11-10, padrón de **dev** (43,837 clientes), msp-app-kt
+  `fix/buscador-clientes-2` (`f822c630`, `abded156`). 1,500 búsquedas con nombre
+  completo: **29.6 % sin hallar al cliente** con la consulta anterior; **0.0 %**
+  con la nueva. Revisión independiente con el código Kotlin real y Room: **100 %
+  en el top-20 y 100 % en primer lugar** con nombre completo; el total de
+  coincidencias es igual al de fuerza bruta en **15,000 consultas**.
+- **Control positivo:** con `LIMIT 300` reintroducido aparecen diferencias contra
+  la fuerza bruta (la comparación habría visto el defecto).
+- **Guardada por:** `ClienteBuscadorPadronGrandeTest`, `BuscadorDeClientesRoomTest`,
+  `CorpusSinteticoTest`, `MotorDeBusquedaTest`.
+- **Sin verificar:** dispositivo real; el padrón de dev no es el de producción.
+- **Caduca si:** cambia el esquema de `ClienteEntity` (se le añadió una columna
+  de texto buscable) o la normalización de los textos.
+
+### E-APP-158 · Orden, errores de dedo y número de cliente
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** el orden es inicio de palabra, mismo orden, nombre más corto y
+  desempate por id; "Mostrando 20 de N" cuando hay más. Los errores de dedo
+  ("Parecidos (revisa que sea la persona correcta)") salen **sólo si la búsqueda
+  exacta da 0**, en sección propia y distinta a la vista; con parecidos y sin
+  exactos se dice "No se encontraron clientes". Un número busca por número de
+  cliente (también de un dígito). La búsqueda corre en `Dispatchers.Default`
+  (inyectable) con un solo recolector `collectLatest`: una consulta vieja se
+  cancela y no apaga el indicador de la vigente.
+- **Medido:** 2026-11-10, dev local, `f822c630` y `abded156`.
+- **Guardada por:** `OrdenDeResultadosTest`, `DistanciaDeEdicionTest`,
+  `ClienteSearchViewModelTest`, `ClienteSearchViewModelBusquedaTest`,
+  `ClienteSearchSheetTest` (determinista: Room con ejecutores directos).
+- **Sin verificar:** a mano en un teléfono.
+
+### E-APP-159 · La descarga del padrón tiene tope total, una lista vacía no reemplaza el padrón, y el padrón viejo sigue sirviendo
+
+- **Nivel:** MEDIDO (prueba, MockWebServer) · **Estado:** VIGENTE
+- **Afirmación:** tope total de descarga de **90 s** en la actualización manual y
+  **300 s** en el worker. Con MockWebServer, `readTimeout` **no** corta un
+  servidor que gotea; el tope sí. Un segundo toque no duplica la descarga y la
+  cancelación se propaga. Una lista vacía del servidor **no** reemplaza el padrón
+  local. Es compatible con el padrón guardado con la normalización anterior, sin
+  migración.
+- **Medido:** 2026-11-10, dev local, `f822c630`.
+- **Guardada por:** `DescargaConTopeHttpTest`, `ClienteSyncWorkerTopeTest`,
+  `ActualizadorDeListaTest`, `ClienteRepositoryPadronTest`.
+- **NO MEDIDO:** dispositivo real; gzip y redes 2G/3G (los 90 s y 300 s son una
+  decisión de tope, no una medición de la red del cobrador).
+
+### E-APP-170 · Las claves del contador de datos no llevan datos personales
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** el contador agrupa por ruta normalizada con **lista blanca de
+  literales de ruta**; todo lo demás es `{id}` (H5 de la revisión independiente).
+- **Medido:** 2026-11-10, dev local, msp-app-kt `feat/uso-de-datos` (`4764580a`,
+  `ff3fb16d`). **Guardada por:** `NormalizadorDeRutasTest`.
+- **Sin verificar:** rutas que el servidor añada después caen en `{id}` (se pierde
+  detalle, no privacidad).
+
+### E-APP-171 · El interceptor del contador sólo observa: el POST llega idéntico byte a byte con y sin él
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** el `networkInterceptor` de uso de datos no cambia lo que se
+  manda ni lo que se recibe. Revisión independiente (2026-11-10): el POST de
+  pagos (multipart con foto, `Idempotency-Key`) llega **idéntico byte a byte**
+  con y sin contador; mismos reintentos, 401, 422, 307, cortes y excepciones; el
+  SSE llega **sin retraso** (tiempos de llegada medidos). Entra a v1/v2/imágenes,
+  los dos SSE (cobranza, con permiso del dueño en la lista de la guardia, y
+  visitas), la descarga del APK y la del modelo de dictado.
+- **Hallazgos corregidos en `ff3fb16d`:** H1 un `RequestBody` que cierra el sink
+  lanzaba `IllegalStateException` con el contador (ahora emite sólo si el buffer
+  sigue abierto); H4 se clasifica por ruta y sólo las partes de imagen cuentan
+  como foto.
+- **Medido:** 2026-11-10, dev local (JVM). `4764580a`, `4d1ee42d`, `ff3fb16d`.
+  **Guardada por:** `InterceptorDeUsoDeDatosTest` (incluye pruebas que matan la
+  excepción envuelta y la fuente nueva por `source()`, esta última con el
+  interceptor de diagnóstico real en la cadena) y
+  `RetrofitClientFactoryDiagnosticoTest`.
+- **Toca dinero:** envuelve el POST de pagos; por eso se midió byte a byte.
+- **Sin verificar:** el envío en un teléfono real y bajo carga.
+
+### E-APP-172 · Total real con `TrafficStats` y reparto por red y plano; `NetworkStatsManager` no se usa
+
+- **Nivel:** MEDIDO (prueba) + LEÍDO (permiso) · **Estado:** VIGENTE
+- **Afirmación:** el total sale de `TrafficStats` con reparto por red y plano. La
+  base restaurada sustituye a la provisional si aún no se atribuyó tráfico (H3).
+  `NetworkStatsManager` **no** se usa porque pide `READ_PHONE_STATE` en API 24-28
+  (LEÍDO, documentación de Android; no se ejecutó en esos niveles).
+- **Medido:** 2026-11-10, dev local, `4764580a`, `ff3fb16d`. **Guardada por:**
+  `MuestreadorDeTraficoTest`, `PlanoYRedTest`.
+- **Se vuelve MEDIDO con:** un teléfono con API 24-28 comparando ambas fuentes.
+
+### E-APP-173 · Persistencia propia por día, 30 días de retención, y el candado no toca disco
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** archivo propio por día con retención de 30 días; guardar escribe
+  a disco **fuera del candado** del muestreador y el `ViewModel` muestrea en IO
+  (H2).
+- **Medido:** 2026-11-10, dev local, `4764580a`, `110ad852`, `ff3fb16d`.
+  **Guardada por:** `AlmacenYServicioTest`, `RegistroDeUsoTest`,
+  `MuestreadorDeTraficoTest`.
+
+### E-APP-174 · El reporte diario `USO_DATOS` es idempotente y de lista blanca
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** worker periódico que reporta por `RemoteLogger` una vez al día
+  con sólo campos de lista blanca; instalación del muestreo en `Application` y
+  contador en el cliente de imágenes de Coil.
+- **Medido:** 2026-11-10, dev local, `110ad852`, `ff3fb16d`. **Guardada por:**
+  `ReporteDeUsoDeDatosTest`.
+- **Sin verificar:** que el reporte llegue a Firebase/Crashlytics en un aparato.
+
+### E-APP-175 · La pantalla "Uso de datos" y su entrada en el menú lateral
+
+- **Nivel:** MEDIDO (prueba y goldens) · **Estado:** VIGENTE
+- **Afirmación:** `:feature:usoDeDatos` muestra hoy y últimos 7 días, por red,
+  plano y servicio; fila opcional en el pie del menú y ruta en la app.
+- **Medido:** 2026-11-10, dev local, `623cdfa6`. **Guardada por:**
+  `ResumenDeUsoTest`, `UsoDeDatosViewModelTest`, `UsoDeDatosScreenTest`,
+  `NavegacionAUsoDeDatosTest`, `PieDelMenuUsoDeDatosTest`. Suites del autor de la
+  rama: **3,089/0**.
+- **Sin verificar:** los goldens de Roborazzi no se compararon aquí (E-INF-002:
+  `testDebugUnitTest` no los compara); no se vieron en un aparato.
+
+### E-APP-180 · Las tarjetas de producto para WhatsApp usan los precios que la app ya clasifica y ordena
+
+- **Nivel:** MEDIDO (JVM/Robolectric) · **Estado:** VIGENTE
+- **Afirmación:** `:feature:compartirProductos` **no** clasifica ni ordena
+  precios: la lista sale de `preciosClasificadosParaMostrar(product)`
+  (`app/…/core/utils/ParsePrice.kt`), misma lista y orden que
+  `preciosParaMostrar` (E-APP-059; ésta ahora delega en aquélla). "Crédito" =
+  tipo `LARGO_PLAZO` (precio de lista). De cada tipo se toma el primero, como
+  `ClasificadorDePrecios.precioDe`. Un monto ≤ 0 no se dibuja. `FormatoDePesos`
+  es `NumberFormat` es-MX sin decimales, igual que `Double.toCurrency(noDecimals
+  = true)`.
+- **Medido:** 2026-11-10, dev local (Mac), msp-app-kt `feat/compartir-productos`
+  (`fe0d4412`, `cd268d4f`). Revisión independiente: los precios de la tarjeta son
+  **idénticos al catálogo en 50,000 productos sintéticos**; `preciosParaMostrar`
+  queda **sin cambios en sus 3 consumidores**.
+- **Controles positivos:** `PreciosDeTarjetaTest` "el orden de llegada no cambia
+  el orden de la tarjeta" se pone roja si se invierte el orden de las filas
+  (mutación hecha y revertida).
+- **Guardada por:** `CompartirProductosCableadoTest` ("la lista clasificada es
+  idéntica a la que pinta el catálogo en todos los casos"; "la tarjeta enseña
+  exactamente los montos del catálogo con su mismo formato de pesos", 15 montos de
+  $0.50 a $99,999,999) y `PreciosDeTarjetaTest`.
+- **No toca dinero:** no cambia ventas, pagos ni precios; sólo los dibuja. Tocó
+  `ParsePrice.kt`, por eso se enumeraron los 3 consumidores de
+  `preciosParaMostrar`.
+- **Sin verificar:** el aspecto en un WhatsApp real.
+
+### E-APP-181 · La tarjeta no se sale del área ni invade la zona segura (peor caso)
+
+- **Nivel:** MEDIDO (Robolectric NATIVE, Skia real) · **Estado:** VIGENTE
+- **Afirmación:** con título de 2 renglones, detalle de 3, categoría, las 3 filas
+  de precios y el pie, todo cabe con la foto en su mínimo (40 %) y nada pasa de
+  los márgenes (67 px) ni de la zona segura (6 % arriba, 8 % abajo). Los **5,419
+  nombres reales de dev** no se salen del lienzo (revisión independiente).
+- **Historia:** la primera versión usaba el interlineado natural (≈1.3 em) y en
+  el peor caso la caja de precios se encimaba con el pie (`precios (1744.0) pisa a
+  pie (1735.0)`, prueba ROJA medida). Se fijó el interlineado en em (título 1.0,
+  detalle 1.4); revertir (`TITULO_INTERLINEA = 1.35`) vuelve a poner roja
+  `DibujanteDeTarjetaTest`. En `cd268d4f` las cajas medidas usan el ancho visible
+  de los renglones con puntos suspensivos.
+- **Medido:** 2026-11-10, dev local. **Guardada por:** `DibujanteDeTarjetaTest`
+  ("ningún texto se sale del área…", "ninguna combinación de precios…", "ningún
+  pixel fuera de los márgenes…").
+- **Sin verificar:** que se vea bien en un WhatsApp real (barra de Estados,
+  recorte de miniaturas). INFERIDO desde las medidas de la zona segura.
+
+### E-APP-182 · La vista previa de la hoja no se recicla
+
+- **Nivel:** LEÍDO + prueba · **Estado:** VIGENTE
+- **Afirmación:** `CompartirViewModel` no llama `Bitmap.recycle()` sobre la vista
+  previa que ya entregó al estado. La primera versión reciclaba y la prueba falló
+  con "Can't call sameAs on a recycled bitmap" (MEDIDO).
+- **Es INFERIDO** (documentación de Android) que Compose truene al pintar un
+  bitmap reciclado; se vuelve MEDIDO probándolo en un aparato.
+- **Guardada por:** `CompartirViewModelTest`.
+
+### E-APP-183 · El catálogo del teléfono no guarda cuándo se actualizó; el aviso de precios viejos hoy no se muestra nunca
+
+- **Nivel:** LEÍDO (no se ejecutó) · **Estado:** VIGENTE
+- **Afirmación:** no existe una marca de "última actualización" del catálogo:
+  `ProductInventoryEntity` no tiene fecha, `ProductInventoryLocalDataSource.insertAll`
+  no la escribe y `ProductsCache` (`products_cache.json`) es de las bodegas, no del
+  catálogo.
+- **Consecuencia:** "Los precios pueden no estar actualizados" está implementado y
+  probado (`AvisoDeCatalogo`, `CompartirViewModelTest`), pero `:app` llama
+  `abrir(...)` **sin** marca, así que hoy no se muestra. Falta decidir de dónde
+  sale la marca (p. ej. la hora del último `getProductInventory` exitoso); no se
+  inventó una.
+- **Control positivo pendiente:** una ausencia no es un hallazgo (CLAUDE.md §8):
+  buscar de nuevo con otra palabra ("updated", "sync") no prueba nada sin mostrar
+  que la búsqueda habría encontrado la marca si existiera.
+
+### E-APP-184 · Las fotos grandes se decodifican con la mayor muestra que aún cubre 1080×1008, y un `OutOfMemoryError` no cierra la app
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** `inSampleSize` elige la mayor muestra que aún cubre 1080×1008
+  (una foto de 8000×8000 queda en 2000×2000, no 4000×4000); un `OutOfMemoryError`
+  al generar se atrapa y avisa en la hoja.
+- **Medido:** 2026-11-10, dev local, `cd268d4f`. **Guardada por:**
+  `FotoDeProductoTest`, `GeneradorDeTarjetasTest`.
+- **Sin verificar:** memoria real en teléfonos de gama baja de la flota.
+
+### E-APP-185 · La orientación EXIF 1 a 8 (con espejos) se respeta
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Medido:** 2026-11-10, dev local, `cd268d4f`. **Guardada por:**
+  `FotoDeProductoTest`.
+- **Sin verificar:** fotos de cámaras reales de la flota.
+
+### E-APP-186 · La generación revisa cancelación, y el intent sólo se lanza con la app a la vista
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** la generación revisa cancelación; si la app estaba en segundo
+  plano, el intent de WhatsApp espera a que vuelva; la hoja no se cierra
+  arrastrando mientras genera.
+- **Medido:** 2026-11-10, dev local, `cd268d4f`. **Guardada por:**
+  `HojaEnSegundoPlanoTest`, `CompartirViewModelTest`.
+- **Sin verificar:** el comportamiento con el sistema real de segundo plano.
+
+### E-APP-187 · Normalizador de nombres de Microsip y selección del catálogo
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** el normalizador respeta siglas (LG/HP/JBL/RCA y TV-LED), letra
+  suelta tras TIPO/EN o al final, `MAT.CON` pegado, `MAT` sólo con contexto de
+  cama y sin plural con 1; la selección del catálogo se limpia tras compartir; el
+  logo se decodifica una vez. Caso nuevo de E-APP-059: **el tipo del servidor
+  manda sobre el nombre del precio**.
+- **Medido:** 2026-11-10, dev local, `cd268d4f`. **Guardada por:**
+  `NormalizadorDeNombreTest`, `PartidorDeNombreTest`, `TablaDeNombresTest`,
+  `ProductCardSeleccionTest`, `CompartirProductosCableadoTest`.
+- **Sin verificar:** nombres de producción distintos a los 5,419 de dev.
+
+### Enmiendas y observaciones de la integración `integra/apk-2210` (2026-11-10)
+
+Estas dos notas son sobre entradas que **no están en `main`** de este repo:
+`E-APP-094` y `E-APP-111` viven en la rama `feat/ubicacion-robusta` (todavía no
+integrada). Se dejan aquí, con su número, para que quien las fusione las lleve a
+la ficha; **no se editó ninguna ficha ajena** y lo escrito allá no se toca.
+
+- **Enmienda a E-APP-094** (prueba `GuardadoDeVentaLocalTest`, "volver a guardar el
+  mismo borrador no crea otra venta"). Fallaba desde ~2026-11-03 **por el
+  calendario, no por la deduplicación**: `getAllSales()` filtra
+  `FECHA_VENTA >= datetime('now','-7 days')` contra el reloj real de SQLite, y el
+  fixture traía la fecha fija 2026-10-26 (medido: `expected:<1> but was:<0>`).
+  Commit `e917b2b7` en msp-app-kt: la prueba cuenta las filas de `local_sale` sin
+  ventana. Mutación medida: con `yaSeGuardo` y la rama `YA_ESTABA` de `escribir`
+  rotas a la vez la prueba se pone roja; con sólo una de las dos no, porque son
+  dos capas de la misma defensa. La afirmación de E-APP-094 no cambia; cambia la
+  prueba que la guarda.
+- **Observación para E-APP-111** (`AppNotIdle` en `navigation.*`). En la
+  integración, el sabor `devserver` tiene **18 fallos PREEXISTENTES**: los 2 de
+  `VisitsWorkersTelemetriaTest` son los mismos en `5a881ca6` y en la integración
+  corriendo las 6 clases aisladas (no los causa esta tanda); los de navegación son
+  `AppNotIdle` por JVM compartida, el mecanismo que describe E-APP-111. `devlocal`:
+  2,694/0.
