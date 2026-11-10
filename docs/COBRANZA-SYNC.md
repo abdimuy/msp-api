@@ -292,8 +292,13 @@ reintenta **sin** `markDone`.
 El gemelo **legacy** sí conserva `GUARDADO_EN_MICROSIP = 1`, porque ahí no hay
 evidencia del servidor que la reemplace: `DOCTO_CC_ID` solo no distingue
 "mismo pago, `markDone` perdido" de "captura pendiente con `docto_cc_id` ya
-anotado" — y esa ventana **existe de verdad** (`persistDoctoCcId` corre
-**antes** de `markDone`).
+anotado". Hasta la 2.19.0 esa ventana **existía de verdad**
+(`persistDoctoCcId` corría **antes** de `markDone`). Desde el arreglo de
+condonaciones (2026-09-27) el orden de la subida v2 es `markUploaded` →
+`markDone` → `persistDoctoCcId`, dentro de `NonCancellable`, así que la ventana
+"pendiente con `docto_cc_id` ya anotado" ya no se abre en v2. El cerrojo del
+gemelo legacy se conserva como defensa: nada garantiza que todos los caminos
+de escritura sigan ese orden.
 
 ### Pruebas que lo guardan
 

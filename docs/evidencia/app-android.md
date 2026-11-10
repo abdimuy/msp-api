@@ -1980,6 +1980,214 @@ diagnóstico); van en su lugar al integrar. -->
 
 ---
 
+### E-APP-059 · La app pintaba los tres precios en orden de llegada; ahora el orden lo da el tipo
+
+- **Nivel:** MEDIDO (prueba unitaria) · **Estado:** VIGENTE
+- **Afirmación:** `ProductsCatalogScreen.kt:377,383`, `ProductDetailsScreen.kt:471,501`
+  y `CartItemCard.kt:309,337` (`asReversed()`) pintaban el mapa de precios en el
+  orden de llegada (o invertido). Ahora los tres pasan por
+  `preciosParaMostrar(product)` (`app/…/core/utils/ParsePrice.kt`): prefiere
+  `precios_ordenados` del servidor (orden por `tipo`) y, si no viene (API vieja, o
+  producto leído de Room, que sólo guarda la cadena), clasifica la cadena por nombre
+  con `ClasificadorDePrecios` (`core/common/…/ventas/precios/TipoDePrecio.kt`):
+  "Precio 1 Meses"/"Precio de Contado" → contado, "Precio 4 Meses" → corto,
+  "Precio de lista" → largo, desconocidos al final, empates por nombre.
+- **Medido:** 2026-10-16, dev local (Mac), msp-app-kt rama
+  `fix/precios-orden-y-contado` (`291354f3`, `ad0bc196`, `540b7155`).
+  `ClasificadorDePreciosTest` 6/6 (propiedad: 500 semillas × 6 permutaciones dan el
+  mismo orden y el mismo contado), `PreciosParaMostrarTest` 8/8 (cadena y JSON de
+  Room; `precios_ordenados` ausente → Gson deja `null` y se usa la cadena;
+  `precios_ordenados` barajado 20 veces → mismo orden).
+- **Controles positivos** (cada mutación revertida, suite de vuelta en verde):
+  `preciosParaMostrar` → `parsePriceJsonToMap(..).toList()`: 2 rojas (orden medido
+  en dev y propiedad); → `.toList().asReversed()` (el carrito de antes): 2 rojas
+  (orden canónico y propiedad); ignorar `precios_ordenados` o quitar su
+  `sortedWith`: 1 roja cada una.
+- **Sin verificar:** las pantallas no tienen prueba de UI (no hay Roborazzi para
+  ellas); que llamen a la función es LEÍDO. Nadie lo vio en un aparato.
+
+### E-APP-060 · `values.lastOrNull()` del selector no llegaba al monto de la venta
+
+- **Nivel:** LEÍDO (alcance) + MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** el `price` de `ModernProductSelector.kt:282` y
+  `SimpleProductSelector.kt:223` se usaba sólo en `Text("$$price")` (`:311`, `:234`);
+  `onAddProduct` pasa `(ARTICULO_ID, cantidad)` (`:391`, `:407`). Además **ninguno
+  de los dos composables tiene llamador**: `grep -rn "ProductSelector" --include=*.kt`
+  fuera de su paquete da 0 (control positivo: la misma búsqueda de `CartItemCard`
+  encuentra `CartScreen.kt:393`). Los montos que se envían salen de
+  `PriceParser.parsePricesFromString`, que busca por nombre. **El defecto no afectó
+  montos de venta.** Igual se arregló: `precioDeContadoDeTarjeta(product)` busca el
+  contado por tipo. El carrito (`CartItemCard`) tampoco calcula montos
+  (`CartViewModel.kt` sin precios, LEÍDO).
+- **Medido:** 2026-10-16, mismo commit. `PreciosParaMostrarTest`: con el orden
+  canónico, `values.lastOrNull()` da 1600 (lista) en vez de 1000; la función nueva da
+  1000 en cadena, JSON y `precios_ordenados`. Propiedad: `PriceParser` da el mismo
+  `ParsedPrices` para 300 × 5 permutaciones de la cadena (el camino de dinero no
+  depende del orden).
+- **Control positivo:** volver a `values.lastOrNull()`: 2 rojas.
+
+### E-APP-061 · En CONTADO las líneas de producto salían con los tres precios del catálogo
+
+- **Nivel:** MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** `NewLocalSaleViewModel.kt:328-340` y `EditSaleScreen.kt:441-454`
+  armaban `LocalSaleProductEntity` con lista/corto/contado del catálogo aunque la
+  venta fuera de contado (los combos ya iban 0/0/C). Con un combo 0/0/C eso armaba
+  los totales del caso 016 del juego compartido (`monto_tier_order_invalid`). Ahora
+  alta y corrección pasan por `LineasDeVenta.productos/combos`
+  (`app/…/features/sales/precios/LineasDeVenta.kt`): en CONTADO producto y combo
+  salen 0/0/contado y el encabezado con `PRECIO_TOTAL`/`MONTO_A_CORTO_PLAZO` en 0;
+  el catálogo (`SaleItem.product.PRECIOS`) no se toca, así que al volver a crédito
+  se envían otra vez sus tres precios. Además, el borrador restaurado no pasaba el
+  tipo de venta al `SaleProductsViewModel` (quedaba en CREDITO): ahora
+  `NewSaleScreen` llama `setTipoVenta(d.tipoVenta)`. En pantalla (fila del
+  catálogo de venta, fila seleccionable, combo en la confirmación) en contado se
+  muestra el contado.
+- **Medido:** 2026-10-16. `LineasDeVentaTest` 9/9 (crédito→contado→crédito
+  restaura; propiedad 300 semillas: en contado nunca sale corto/anual y la regla
+  de hoy nunca bloquea), `ContadoSaleE2ETest` 9/9 (ahora usa la función de
+  producción, no una copia; nueva prueba sin editar precios → 0/0/C en Room).
+- **Controles positivos:** quitar la proyección de productos: 5 rojas (4
+  `LineasDeVentaTest` + la E2E nueva); quitar la de combos: 2 rojas.
+- **Sin verificar:** el cableado dentro de `NewLocalSaleViewModel` y
+  `EditSaleScreen` es LEÍDO (AndroidViewModel con fuentes concretas, sin prueba);
+  el `setTipoVenta` del borrador no tiene prueba. Un producto cuyos precios se
+  editaron estando en contado conserva lista/corto en 0 al volver a crédito
+  (comportamiento previo, guardado por `SaleProductsViewModelTest:640`; no se
+  cambió). La corrección (`EditSaleScreen`) reconstruye los productos desde el
+  catálogo de la camioneta, no desde los precios guardados de la venta: existía
+  antes, no se tocó.
+
+### E-APP-062 · Validación previa del orden de escalones, igual a la del servidor de hoy
+
+- **Nivel:** MEDIDO (prueba, juego compartido) · **Estado:** VIGENTE
+- **Afirmación:** `ReglaOrdenDePrecios` (`core/common/…/ventas/precios/
+  ReglaOrdenDePrecios.kt`) replica `montoTierOrderOK` (`monto_snapshot.go:89-104`):
+  contado ≤ corto ≤ anual, no estricta, ceros saltados, por línea (productos,
+  incluidos hijos de combo) y sobre los totales Σ precio × cantidad sin hijos de
+  combo, redondeados a 2 (`venta.go:1080-1119`). **No distingue contado** (la regla
+  del servidor de hoy; el cambio de contado está en espera). Códigos y mensajes
+  idénticos a `errors.go:613,622`. `LineasDeVenta.validar` la aplica a lo que se
+  envía (mismo `toMoneyString`) en alta y corrección antes de guardar; el
+  vendedor ve el mensaje con mayúscula inicial y la línea culpable.
+- **Medido:** 2026-10-16. Juego `msp-api-precios/internal/ventas/domain/testdata/
+  precios-orden/casos.json` (version 1, 30 casos) copiado sin editar a
+  `core/common/src/test/resources/precios-orden/`, `VERSION
+  1e1f0d08c1653347c949cbbf1ca5d78b2e229409ac68d0b52a942a4d3759349f` = `shasum -a 256`
+  de la fuente: `CasosPreciosOrdenTest` 3/3 (30/30 casos). Los casos de contado con
+  todas las líneas 0/0/C (002, 013, 018, 029) pasan, igual que lo que la app envía
+  ahora. `ReglaOrdenDePreciosTest` 5/5 (propiedades 2,000 iteraciones).
+  Compuertas: `:app:testDevlocalDebugUnitTest` 1,899/0 fallas, `:core:common` 305/0,
+  `detekt`, `ktlintCheck`, `:app:assembleDevlocalDebug` verdes.
+- **Controles positivos:** no saltar ceros, no multiplicar por cantidad, no
+  validar totales: el juego compartido se pone rojo en cada una; sumar hijos de
+  combo: rojas en `ReglaOrdenDePreciosTest` y `LineasDeVentaTest`; regla estricta:
+  4 rojas.
+- **Sin verificar:** el juego no trae hijos de combo (la exclusión sólo la cubren
+  pruebas propias). El juego está sin commitear en `msp-api-precios`; si cambia
+  hay que volver a copiarlo y recalcular `VERSION` (no hay script de copia). Una
+  corrida completa de `test` tuvo 5 rojas ajenas (`CitiesViewModelTest`,
+  `CadaDestinoDeCobranzaSeMontaTest`, `CadaPantallaDeCobranza…`
+  `GooglePlayServicesMissingManifestValueException`) que pasan solas y en la
+  corrida siguiente con `--rerun-tasks`: causa no aislada.
+
+---
+
+### E-APP-067 · De CONTADO a CRÉDITO las líneas editadas y los combos quedaban sin anual
+
+- **Nivel:** MEDIDO (prueba; el hueco lo midió en dev el revisor independiente) · **Estado:** VIGENTE
+- **Afirmación:** al cambiar una venta de CONTADO a CRÉDITO, los productos cuyo
+  precio se editó en contado conservaban 0/0/contado en `PRECIOS`, y los combos
+  creados en contado 0/0/C; el servidor aplicaba esas líneas a $0. Ahora
+  `SaleProductsViewModel.setTipoVenta` (`ProductSaleViewModel.kt`) guarda los
+  `PRECIOS` del catálogo al agregar cada artículo y, al pasar de contado a crédito,
+  restaura los tres precios de los editados en contado (no toca los editados en
+  crédito) y devuelve sus nombres; `NewSaleScreen`/`EditSaleScreen` avisan
+  ("Precios del catálogo restaurados: …" / "Captura el precio anual de: …").
+  Antes de guardar, en CRÉDITO cada producto suelto y cada combo necesita anual
+  > 0 (`ReglaAnualEnCredito`, código `precio_anual_credito_requerido` y mensaje
+  literal de `msp-api-precios/internal/ventas/domain/errors.go:637-638`), en el
+  orden del servidor: orden por línea → anual → totales. La prueba
+  `SaleProductsViewModelTest:640`, que exigía que lista/corto se quedaran en 0 al
+  volver a crédito, se reescribió: codificaba justo el hueco.
+- **Medido:** 2026-10-16, dev local (Mac), msp-app-kt `fix/precios-orden-y-contado`
+  (`fe5709c0`, `eef0699c`). Juego compartido v2 (39 casos) copiado sin
+  editar, `VERSION 25e8589b0d4d06086f0a82e5df85da9900d22a84083599a8d19828f4e5fa1885`
+  = `shasum -a 256` de la fuente: 39/39. `:app:testDevlocalDebugUnitTest` 1,904/0
+  y `:core:common` 306/0 con `--no-parallel`; `detekt`, `ktlintCheck`,
+  `:app:assembleDevlocalDebug` verdes.
+- **Controles positivos:** no restaurar al cambiar → 1 roja; marcar también los
+  editados en crédito → 1 roja; quitar la regla de anual → 2 rojas en
+  `LineasDeVentaTest` y el juego compartido rojo; contar a los hijos de combo para
+  el anual → 1 roja; aplicar anual antes del orden por línea → juego rojo (caso 010).
+- **Sin verificar:** el aviso en pantalla y el bloqueo dentro de
+  `NewLocalSaleViewModel`/`EditSaleScreen` son LEÍDO. El borrador no guarda precios
+  editados (se reconstruye del catálogo), así que no tiene este hueco (LEÍDO). Un
+  artículo de catálogo sin "Precio de lista" ya no se puede vender a crédito sin
+  capturar el anual: cambia lo que ve el vendedor, no medido en un aparato. El
+  juego compartido no tiene forma de marcar hijos de combo (sin campo en el
+  esquema); la exclusión sólo la cubren pruebas propias. La corrida paralela del
+  pre-commit dio rojas ajenas por carga (`AppNotIdleException`,
+  `AdjustedPaymentPercentageReactiveTest`); en serie pasan.
+
+### E-APP-068 · En CONTADO cada línea suelta necesita contado > 0; la app valida en el orden del servidor y muestra la línea que el 422 nombra
+
+- **Nivel:** MEDIDO (prueba, juego compartido v3) · **Estado:** VIGENTE
+- **Afirmación:** `ReglaContadoEnContado` (`core/common/…/ventas/precios/
+  ReglaOrdenDePrecios.kt`) replica la regla nueva del servidor (código
+  `precio_contado_requerido`, mensaje literal de `msp-api-precios/internal/ventas/
+  domain/errors.go:643-646`, E-VEN-008): en CONTADO cada producto fuera de combo y
+  cada combo necesita contado > 0; los hijos de combo no se revisan. Va en el mismo
+  lugar que la de anual en crédito: orden por línea → (anual | contado) →
+  totales. `LineasDeVenta.lineas` arma productos primero y combos después, como el
+  servidor, para que los dos nombren la misma línea (caso 047; el cambio sólo
+  afecta qué línea se nombra, no el veredicto). `ProblemaDelServidor.leer`
+  (`app/…/features/sales/upload/data/`) agrega al mensaje guardado en
+  `LAST_UPLOAD_ERROR_MESSAGE` (lo pinta `UnifiedSalesScreen.kt:809`) la línea que
+  el 422 manda en `errors[{location:"linea.articulo"|"linea.combo", value}]`
+  (`venthttp/auth.go:mapAppError`, LEÍDO).
+- **Medido:** 2026-10-16, dev local, msp-app-kt `fix/precios-orden-y-contado`
+  (`1e78ffee`, `f111f132`). Juego v3 (49 casos, `dentro_de_combo` leído; el arnés
+  exige que cada hijo cuelgue de un combo anterior), `VERSION
+  c5b3d9bec30dbbb9985450a5acbd3315e89c1f2a57feea8a64b1b9ca70c27cbe` = `shasum -a 256`
+  de la fuente: 49/49. `:app` 1,909/0, `:core:common` 307/0 en serie; `detekt`,
+  `ktlintCheck`, `:app:assembleDevlocalDebug` verdes.
+- **Controles positivos:** quitar la regla de contado → juego rojo + 1 roja;
+  contar hijos de combo → juego rojo; combos antes que productos → 1 roja (caso
+  047 nombra el combo); no agregar la línea al mensaje del servidor → 2 rojas.
+- **Sin verificar:** el cuerpo de error real de Huma no se capturó contra el
+  servidor; la prueba usa la forma leída en `auth.go`. `code` sigue leyéndose de
+  `obj.code` (el servidor lo manda en `errors[0].message` como `code=…`):
+  existía antes, no se cambió. El juego no compara qué línea se nombra, sólo el
+  código. Según E-INF-017 los teléfonos leen el catálogo del API Node, así que
+  `precios_ordenados` (E-APP-059) hoy no les llega y pintan por nombre.
+
+### E-APP-069 · `LAST_UPLOAD_ERROR_CODE` quedaba vacío: el código viene en `errors[].message` como `code=…`
+
+- **Nivel:** LEÍDO (consumidores) + MEDIDO (prueba) · **Estado:** VIGENTE
+- **Afirmación:** `mapAppError` (`msp-api-precios/internal/ventas/infra/venthttp/
+  auth.go`) manda el código como `errors[0].message = "code=<código>"`, no como
+  `code`; la app leía `obj.code` y guardaba `null`. `ProblemaDelServidor.leer` ahora
+  lo toma de `errors[]` y cae a `obj.code` para formas viejas.
+- **Consumidores enumerados** (2026-10-16, `grep LAST_UPLOAD_ERROR_CODE|errorCode|
+  parsed.code` en `app/src/main`, `core`, `feature`): se escribe en
+  `PendingLocalSalesWorker.kt:551` → `RoomUploadFailureRepository.kt:28` →
+  `LocalSaleDao.kt:86` (y se borra en `:111`); se lee sólo en
+  `UnifiedSalesScreen.kt:812,953` (pista técnica "HTTP 422 · código") y en el log
+  `:566`. La decisión reintentar/permanente sale de `classifyUpload(httpCode,
+  captureConfirmed)` (`core/upload/…/UploadDecision.kt:66-78`) y la cola de
+  pendientes filtra por `LAST_UPLOAD_PERMANENT` (`LocalSaleDao.kt:30`): **ninguna
+  decisión de envío lee el código.** Control positivo: la misma búsqueda encuentra
+  `errorCode = parsed.code` en el worker.
+- **Medido:** commit `66f5f86f`. `ProblemaDelServidorTest` 5/5 con el cuerpo armado
+  según `mapAppError` (title, status, detail, `errors[code=…, articulo=…]`);
+  `PendingLocalSalesWorkerV2Test` 22/22; `:app` 1,911/0, `detekt`, `ktlintCheck`,
+  `:app:assembleDevlocalDebug` verdes. Revertir a `obj.code` → 2 rojas.
+- **Sin verificar:** el cuerpo no se capturó de un servidor real (la forma es
+  LEÍDA de Huma `ErrorModel`). El vendedor verá ahora el código en la pista técnica
+  del aviso.
+
+---
+
 ## Compuerta previa del 2026-09-23
 
 Primera corrida de la compuerta previa de `CLAUDE.md` §8, sobre un cambio
@@ -2046,3 +2254,155 @@ afirmación.
    no sale del teléfono. Sin una cuenta que llegue al servidor no hay forma de
    saber, después del hecho, si una corrida borró tres filas o tres mil — y ése
    es exactamente el dato que hace falta para poner la cota de E-APP-014.
+
+---
+
+## Diagnóstico de envío por pago y por visita (2026-10-16)
+
+Spec `docs/superpowers/specs/2026-10-15-visitas-compromisos-avisos-design.md`
+§4.7. Rama de msp-app-kt `feat/diagnostico-envio` (worktree
+`msp-app-kt-diagnostico`), commits `125dd30c`, `aeaac94b`, `e96d1902` sobre
+`44fe4593` (2.20.0). Todo lo de abajo se midió en **dev local (Mac)**, sin
+teléfono.
+
+### E-APP-063 · `envio_diagnostico` (Room v34) es tabla nueva, la 33→34 no toca ninguna fila existente, y nada que decida envío o pendientes la lee
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `MIGRATION_33_34` solo ejecuta un `CREATE TABLE`
+  (`envio_diagnostico`, PK `(TIPO, FILA_ID)`); todas las tablas preexistentes
+  —`Payment` y `Visit` incluidas— quedan byte-idénticas (`rowid`, `typeof`,
+  `quote` por columna) y con el mismo SQL en `sqlite_master`. Ningún archivo de
+  producción fuera de `core/diagnosticoenvio/` (registrador, lector,
+  telemetría), `features/home/screens/Home.kt` (pantalla de pendientes),
+  `core/debug/` y la definición de la tabla nombra un símbolo que la lea.
+- **Medido:** 2026-10-16. `Migration33to34Test` (4/4), `EnvioDiagnosticoDaoTest`
+  (6/6), `EnvioDiagnosticoAislamientoTest` (2/2), `LectorDeEnvioDiagnosticoTest`,
+  `RegistradorDeEnvioDiagnosticoTest` (6/6). Siembra con forma real: captura
+  UUID pendiente, soltada con docto, condonación 137026, fila numérica con
+  `PAGO_RECIBIDO_ID` del gemelo, visita con promesa y cita, comprobantes.
+- **Controles positivos** (cada mutación revertida; md5 y `git diff --stat`
+  iguales a antes):
+  1. Agregar a la migración `UPDATE Payment SET GUARDADO_EN_MICROSIP = 1 WHERE
+     GUARDADO_EN_MICROSIP = 0` → 3 de 4 pruebas de `Migration33to34Test` rojas.
+  2. Agregar `AppDatabase.getInstance(...).envioDiagnosticoDao()` en
+     `PendingVisitsWorker.doWork` → `EnvioDiagnosticoAislamientoTest` 2/2 rojas.
+  3. El escáner ve los usos permitidos (`AppDatabase.kt`, `Home.kt`, el DAO) y
+     caza dos lecturas inyectadas (worker de pagos y `core/upload`).
+- **Consumidores enumerados:** `envioDiagnosticoDao()` lo llaman solo
+  `EnvioDiagnostico.instalar` y `Home.kt` (grep `src/main` de todos los
+  módulos, el mismo escáner de la prueba).
+- **Sin verificar:** instalación **encima** de la 2.20.0 en un teléfono real;
+  el texto en pantalla (`Último motivo: … (código)`) no tiene golden de
+  Roborazzi ni captura.
+
+### E-APP-064 · El interceptor de diagnóstico en el cliente v2 no cambia ninguna decisión del `PendingPaymentsWorker`
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** con `EnvioPagoDiagnosticoInterceptor` (primero en el
+  cliente v2, solo observa `POST …/v2/cobranza/pagos` con `Idempotency-Key`),
+  el `PendingPaymentsWorker` REAL contra MockWebServer produce el mismo
+  `Result`, la misma fila `Payment`, la misma secuencia de peticiones (línea,
+  cabeceras sin `host`, cuerpo) y las mismas llamadas a
+  `encolarRefrescoDeSaldo` que sin interceptor, en: 2xx, 422 con
+  `X-Intent-Captured`, 422 sin ella, 422 de condonación
+  `pago_saldo_insuficiente` (el worker **lee** el cuerpo), 500 problem+json,
+  502 HTML, error HTTP con existencia 200, desconexión y tiempo agotado; y
+  también con el interceptor reventando por dentro y con la escritura en la
+  base fallando. El interceptor devuelve el mismo objeto `Response`, re-lanza
+  la misma instancia de excepción, hace una sola petición, y el cuerpo de
+  error (20 KB) llega completo con `X-Intent-Captured` legible.
+- **Medido:** 2026-10-16. `PendingPaymentsWorkerDiagnosticoDecisionTest`
+  (2/2, 9 escenarios × 4 modos, con controles de camino: condonación → 1
+  refresco), `EnvioPagoDiagnosticoInterceptorTest` (8/8),
+  `RetrofitClientFactoryDiagnosticoTest` (3/3: solo `v2()` lo lleva; `legacy`,
+  `images`, `create` y el constructor de Hilt no). LEÍDO: Retrofit 2.9.0
+  `OkHttpCall.java:226-233` bufferea el cuerpo completo de toda respuesta no
+  2xx, así que el `peekBody` de 8 KiB no cambia lo que se lee de la red.
+- **Controles positivos:**
+  1. Quitar el `try/catch` de `observarRespuesta` → rojo en la prueba de
+     decisión (modo SINK_REVIENTA).
+  2. `peekBody(...)` → `response.body!!.string()` (consumir) → rojo en la
+     prueba de decisión.
+  3. `return response` → `return response.newBuilder().build()` → rojo en
+     `devuelve el MISMO objeto Response`.
+- **Consumidores enumerados:** `RetrofitClientFactory.v2()` lo usa solo
+  `V2ApiProvider`, que sirve 15 `create(...)` en `:app`; todos pasan por el
+  interceptor, pero solo `PendingPaymentsWorker.kt:154` hace `crearPago`. Para
+  cualquier otra ruta el interceptor hace `return chain.proceed(request)`.
+- **Sin verificar:** HTTP/2 y TLS reales (MockWebServer es HTTP/1.1 en claro);
+  un cuerpo de error que llega lento y vence el `readTimeout` **durante** el
+  `peekBody` — INFERIDO que da lo mismo (Retrofit leería el mismo cuerpo y
+  vencería igual); lo volvería MEDIDO un MockWebServer con `throttleBody`.
+  Falta la compuerta independiente de CLAUDE.md §8 (antes y después).
+
+### E-APP-065 · El worker de visitas anota el motivo en cada salida sin cambiar su decisión
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `PendingVisitsWorker` anota 2xx (éxito), 409, 422, 403,
+  500 (intento 1 y en el tope), 401 en el tope, 429, desconexión
+  (`network_error`, http 0), tiempo agotado (`timeout`), excepción inesperada
+  (`error_inesperado`) y comprobantes ilegibles (`comprobantes_ilegibles`, sin
+  petición); `Result` y fila `Visit` son idénticos con destino mudo, grabando,
+  reventando y con la base fallando.
+- **Medido:** 2026-10-16, `PendingVisitsWorkerDiagnosticoTest` 3/3 (12
+  escenarios × 4 modos, con `V2VisitsApi` real contra MockWebServer);
+  `PendingVisitsWorkerV2Test` sigue verde sin cambios.
+- **Control positivo:** quitar el `try/catch` de `anotar` → rojo (un destino
+  que revienta convierte el 2xx en `retry`).
+- **Sin verificar:** el camino legacy (`VISITAS_USE_V2=false`, solo
+  `devserver`) anota pero no tiene prueba propia.
+
+### E-APP-066 · `ClasificadorDeFalloDeEnvio` es puro y total
+
+- **Nivel:** MEDIDO · **Estado:** VIGENTE
+- **Afirmación:** `(http, cuerpo, excepción) → (código, mensaje, http)`; 2xx
+  sin excepción ⇒ `null`; excepción ⇒ http 0; código `[a-z0-9_]{1,64}`;
+  mensaje no vacío, ≤ 160, sin caracteres de control; determinista; toma el
+  `code`/`detail` del problem+json (`response.go` `Problem`) y los rescata del
+  texto si el vistazo cortó el JSON.
+- **Medido:** 2026-10-16, `ClasificadorDeFalloDeEnvioTest` 14/14, con 20,000
+  entradas aleatorias (semilla `20261016`).
+- **Sin verificar:** los `code` reales que manda producción hoy (no se
+  consultó `MSP_FAILED_INTENTS`).
+
+#### Cambios tras la revisión independiente (2026-10-16, commits `09af62ec`, `741f5845`, `eaa87e5c`)
+
+Veredicto de la revisión: APTO CON CAMBIOS. Lo de abajo **corrige o amplía**
+E-APP-063..066; lo de arriba se conserva tal cual.
+
+- **Telemetría (corrige E-APP-063):** antes era "una vez por cada cambio de
+  código" (`A, B, A, B…` reportaba en cada intento). Ahora es **a lo más una
+  vez por (fila, código)**, con tope de 8 códigos por fila, y un éxito no
+  reinicia la lista. Prueba: `EnvioDiagnosticoDaoTest` `…reporta a lo mas una
+  vez por fila y codigo, aunque alternen` y `el reporte tiene tope…`.
+  Control positivo: volver a `reportados.lastOrNull() != codigo` → 2 rojas.
+- **Poda (amplía E-APP-063):** el registrador borra, a lo más una vez al día por
+  proceso, toda fila con `ULTIMO_INTENTO_AT` de hace más de 30 días, también
+  las que se soltaron sin un 2xx. Una fila que sigue fallando no se poda.
+  Pruebas: `…la poda borra toda fila sin intentos en 30 dias…` (DAO) y `…poda a
+  lo mas una vez al dia…` (registrador). Control positivo: quitar la llamada a
+  `podarSiToca` → rojo.
+- **Sin bloqueo (amplía E-APP-064):** la base trabada espera 1 s como máximo y
+  `registrar` corre en otro hilo con `get(2 s)` (`@Test(timeout = 10_000)`).
+  Control positivo: cambiar `registrar` por `runBlocking { escribir(…) }` →
+  rojo en 14 s de corrida Gradle completa, sin colgarse.
+- **Migración (amplía E-APP-063):** `Migration29a33Test` vuelve a exigir la
+  versión exacta (v34). `MigracionDesde27y28HastaV34Test` (4/4) abre por
+  `buildDatabase` desde v27, v28, v29 y v33 hasta exactamente v34, con todas las
+  columnas de origen de `Payment` y `Visit` iguales en valor y `typeof`.
+  `Migration32to33Test` sigue con `>=`, como la precedente `Migration31to32Test`.
+- **Visitas (amplía E-APP-065):** las dos salidas `Result.failure()` (sin
+  `visit_id` → fila `sin_visit_id`; visita no encontrada →
+  `visita_no_encontrada`) anotan y siguen siendo `failure` en los 4 modos. La
+  cancelación de corrutina se anota como `cancelado` y el worker sigue en
+  `retry`, como antes. Controles positivos: quitar la anotación de "no
+  encontrada" → rojo; quitar la regla de `CancellationException` del
+  clasificador → rojo.
+- **Clasificador (corrige E-APP-066):** `CancellationException` (la de la JVM y
+  la de kotlinx, que es el mismo tipo) → `cancelado`, ya no `error_inesperado`.
+- **Medido:** `prePushCheck` verde (1,325 tareas; 621 clases, 5,988 pruebas, 0
+  fallas en los XML). Hizo falta reintentar 8 veces porque KSP fallaba de forma
+  transitoria con `Wrong plugin option format: null`, en un módulo distinto cada
+  vez y nunca en uno que este cambio tocara, mientras otro daemon de Gradle
+  corría en la máquina. Antes de los reintentos se borraron los XML para que
+  ningún verde fuera de caché.
