@@ -103,3 +103,15 @@ func TestDiasAcordadosReader_PVRepetido_GanaLaMasReciente(t *testing.T) {
 		assert.Equal(t, "LUNES", got[pv].Semana)
 	})
 }
+
+// Sin base de datos (no llama requireFBEnv): corre siempre, también con -short.
+func TestMasReciente_EsDeterminista(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+
+	assert.True(t, ventfb.MasReciente(t0.Add(time.Second), "a", t0, "b"), "UPDATED_AT mayor gana aunque su ID sea menor")
+	assert.False(t, ventfb.MasReciente(t0, "b", t0.Add(time.Second), "a"))
+	assert.True(t, ventfb.MasReciente(t0, "b", t0, "a"), "empate: ID mayor")
+	assert.False(t, ventfb.MasReciente(t0, "a", t0, "b"))
+	assert.False(t, ventfb.MasReciente(t0, "a", t0, "a"), "irreflexivo")
+}

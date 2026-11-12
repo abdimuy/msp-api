@@ -124,11 +124,11 @@ WHERE p.ZONA_CLIENTE_ID = ?
   AND ` + ventaStatusFilterConVentana + `
   AND ` + ventaClienteFilterFor("s")
 
-// acumularPagoCapturado agrega un renglón de pagosCobradosDiaCobroQuery al
+// AcumularPagoCapturado (exportada para probarla sin base de datos) agrega un renglón de pagosCobradosDiaCobroQuery al
 // mapa por venta. Un pago SIN captura (fecha nula: capturado en oficina, sin
 // fila en MSP_PAGOS_RECIBIDOS) se DESCARTA aquí, en Go, y no en el WHERE: así
 // las subconsultas de captura se evalúan una sola vez por fila (en el SELECT).
-func acumularPagoCapturado(out map[int][]time.Time, venta sql.NullInt64, fechaRaw any) error {
+func AcumularPagoCapturado(out map[int][]time.Time, venta sql.NullInt64, fechaRaw any) error {
 	if !venta.Valid || fechaRaw == nil {
 		return nil
 	}
@@ -139,6 +139,10 @@ func acumularPagoCapturado(out map[int][]time.Time, venta sql.NullInt64, fechaRa
 	out[int(venta.Int64)] = append(out[int(venta.Int64)], fecha)
 	return nil
 }
+
+// PagosCobradosSQL devuelve el SQL de la consulta de pagos cobrados, para que
+// una prueba sin base de datos fije su forma (la captura se evalúa una vez).
+func PagosCobradosSQL() string { return pagosCobradosDiaCobroQuery }
 
 // PagosCobradosPorVenta ver outbound.DiaCobroRepo.
 //
@@ -173,7 +177,7 @@ func (r *DiaCobroRepo) PagosCobradosPorVenta(ctx context.Context, zonaID int, de
 			if err := rows.Scan(&venta, &fechaRaw); err != nil {
 				return firebird.MapError(err)
 			}
-			if err := acumularPagoCapturado(out, venta, fechaRaw); err != nil {
+			if err := AcumularPagoCapturado(out, venta, fechaRaw); err != nil {
 				return err
 			}
 		}

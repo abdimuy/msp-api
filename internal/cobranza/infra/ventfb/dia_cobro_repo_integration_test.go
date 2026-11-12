@@ -14,6 +14,8 @@ package ventfb_test
 
 import (
 	"context"
+	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,4 +201,33 @@ func TestE2E_DiaCobroRepo_VentaMensualSeMarca(t *testing.T) {
 		assert.True(t, porID[vm.CargoCCID].Mensual)
 		assert.False(t, porID[vs.CargoCCID].Mensual)
 	})
+}
+
+// Pruebas SIN base de datos (no llaman requireFBEnv): corren siempre, también
+// con -short y sin FB_DATABASE.
+
+func TestAcumularPagoCapturado_DescartaLosSinCaptura(t *testing.T) {
+	t.Parallel()
+	out := map[int][]time.Time{}
+
+	require.NoError(t, cobranzaventfb.AcumularPagoCapturado(out, sql.NullInt64{Int64: 7, Valid: true}, nil),
+		"sin captura (oficina): se descarta sin error")
+	assert.Empty(t, out)
+
+	require.NoError(t, cobranzaventfb.AcumularPagoCapturado(out, sql.NullInt64{}, time.Now()), "sin venta: se descarta")
+	assert.Empty(t, out)
+
+	fecha := time.Date(2026, 11, 7, 10, 30, 0, 0, time.UTC)
+	require.NoError(t, cobranzaventfb.AcumularPagoCapturado(out, sql.NullInt64{Int64: 7, Valid: true}, fecha))
+	require.Len(t, out[7], 1, "control positivo: uno con captura sí entra")
+}
+
+// La query ya no filtra la captura en el WHERE (se descarta en Go): cada
+// subconsulta de captura aparece UNA vez.
+func TestPagosCobradosQuery_CapturaSeEvaluaUnaVez(t *testing.T) {
+	t.Parallel()
+	q := cobranzaventfb.PagosCobradosSQL()
+	assert.Equal(t, 1, strings.Count(q, "MSP_PAGOS_RECIBIDOS pr "))
+	assert.Equal(t, 1, strings.Count(q, "MSP_PAGOS_RECIBIDOS pr2 "))
+	assert.NotContains(t, q, "IS NOT NULL")
 }

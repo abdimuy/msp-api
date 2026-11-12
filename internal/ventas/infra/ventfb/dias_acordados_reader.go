@@ -140,3 +140,10 @@ func dedupInts(in []int) []int {
 	}
 	return out
 }
+
+// MasReciente (exportada para probarla sin base de datos) dice si la fila A
+// (UPDATED_AT, ID) es más reciente que la B: UPDATED_AT mayor; si empatan, el
+// ID mayor.
+func MasReciente(updA time.Time, idA string, updB time.Time, idB string) bool {
+	return candidatoDia{id: idA, updatedAt: updA}.masRecienteQue(candidatoDia{id: idB, updatedAt: updB})
+}
