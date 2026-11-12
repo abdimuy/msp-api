@@ -22,8 +22,8 @@
    - Tiempos esperados si la hipótesis es cierta: D3, D4, D5 en décimas de segundo y miles de lecturas, no
      cientos de miles. Si D3 ya es lento, el problema es el índice de MSP_PAGOS_VENTAS (¿inactivo, sin
      estadísticas, o con otro nombre?). Si D3 es rápido y D4 lento, es el join con MSP_PAGOS_RECIBIDOS.
-   /* ZONA: el literal 21563 (la zona con más pagos en dev) aparece en cada consulta. Para otra zona,
-      reemplazar 21563 en todo el archivo (sed -i 's/21563/NNNNN/g'). */ */
+   ZONA: el literal 21563 (la zona con más pagos en dev) aparece en cada consulta. Para otra zona,
+   reemplazar 21563 en todo el archivo (sed -i 's/21563/NNNNN/g'). */
 SET TRANSACTION READ ONLY;
 SET HEADING ON;
 
