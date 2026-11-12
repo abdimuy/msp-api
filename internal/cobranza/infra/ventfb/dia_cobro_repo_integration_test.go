@@ -58,6 +58,8 @@ func TestE2E_DiaCobroRepo_ConjuntoDeVentasIgualAlSync(t *testing.T) {
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		q := firebird.GetQuerier(ctx, pool.DB)
 		cliente := microsipseed.Cliente(t, q, "Rosa Elena Hernández Cruz")
+		// La ruta exige domicilio principal (ventaClienteFilter): sin él la venta no viaja.
+		microsipseed.DireccionPrincipal(t, q, cliente, microsipseed.OpcionesDireccion{})
 		venta := microsipseed.VentaCredito(t, q, cliente, microsipseed.OpcionesVenta{})
 		zona := microsipseed.PrimeraZona(t, q)
 
@@ -102,6 +104,8 @@ func TestE2E_DiaCobroRepo_SoloPagosConHoraRealDeCaptura(t *testing.T) {
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		q := firebird.GetQuerier(ctx, pool.DB)
 		cliente := microsipseed.Cliente(t, q, "Juan Carlos Méndez Ortiz")
+		// La ruta exige domicilio principal (ventaClienteFilter): sin él la venta no viaja.
+		microsipseed.DireccionPrincipal(t, q, cliente, microsipseed.OpcionesDireccion{})
 		venta := microsipseed.VentaCredito(t, q, cliente, microsipseed.OpcionesVenta{})
 		zona := microsipseed.PrimeraZona(t, q)
 
