@@ -152,3 +152,8 @@ cmd/api/failedintent_wiring.go
 @permitir internal/ventas/infra/ventfb/dias_acordados_reader.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
 @permitir internal/ventas/infra/ventfb/dias_acordados_reader_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
 @permitir internal/ventas/ventas_contracts.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+# Nombre del cliente sin acentos (2026-11-11), autorizado por el dueño: solo el nombre; aval, nota y dirección conservan acentos.
+@permitir internal/ventas/domain/cliente_snapshot.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
+@permitir internal/ventas/domain/cliente_snapshot_test.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
+@permitir-nuevo internal/ventas/domain/nombre_sin_acentos.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
+@permitir-nuevo internal/ventas/domain/nombre_sin_acentos_test.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
