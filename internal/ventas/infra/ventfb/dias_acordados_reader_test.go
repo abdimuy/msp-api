@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -36,17 +37,12 @@ func TestDiasAcordadosReader_LigaPorMicrosipDoctoPVID(t *testing.T) {
 		require.NoError(t, repo.Save(ctx, contado))
 
 		// Ids de DOCTO_PV inventados y poco probables; solo importa el enlace.
+		// La venta pasa por el camino real del dominio (revisar -> aprobar ->
+		// MarcarAplicada -> Update): el CHECK CK_VTA_APLICADA_COHERENTE exige
+		// SINCRONIZACION='aplicada' con docto y folio presentes.
 		const pvCredito, pvContado, pvSinVenta = 987650001, 987650002, 987650003
-		for id, pv := range map[string]int{credito.ID().String(): pvCredito, contado.ID().String(): pvContado} {
-			// Por la tx de la prueba (GetQuerier), no por el pool: el pool es otra
-			// conexión y no ve la fila sin commit (0 filas, sin error).
-			res, err := firebird.GetQuerier(ctx, pool.DB).ExecContext(ctx,
-				`UPDATE MSP_VENTAS SET MICROSIP_DOCTO_PV_ID = ? WHERE ID = ?`, pv, id)
-			require.NoError(t, err)
-			n, err := res.RowsAffected()
-			require.NoError(t, err)
-			require.Equal(t, int64(1), n, "el UPDATE debe alcanzar la venta sembrada")
-		}
+		aplicar(ctx, t, repo, root, credito, pvCredito, "TDC00001")
+		aplicar(ctx, t, repo, root, contado, pvContado, "TDC00002")
 
 		got, err := reader.DiasAcordadosPorDoctoPV(ctx, []int{pvCredito, pvContado, pvSinVenta, pvCredito})
 		require.NoError(t, err)
@@ -79,10 +75,13 @@ func TestDiasAcordadosReader_PVRepetido_GanaLaMasReciente(t *testing.T) {
 
 		const pv = 987650101
 		q := firebird.GetQuerier(ctx, pool.DB)
+		// Aplicadas por el dominio; después SOLO se mueve UPDATED_AT (ninguna
+		// restricción lo toca) para controlar cuál es la más reciente.
+		aplicar(ctx, t, repo, root, credito, pv, "TDC00003")
+		aplicar(ctx, t, repo, root, contado, pv, "TDC00004")
 		fijar := func(id string, updated time.Time) {
-			res, err := q.ExecContext(ctx,
-				`UPDATE MSP_VENTAS SET MICROSIP_DOCTO_PV_ID = ?, UPDATED_AT = ? WHERE ID = ?`,
-				pv, firebird.ToWallClock(updated), id)
+			res, err := q.ExecContext(ctx, `UPDATE MSP_VENTAS SET UPDATED_AT = ? WHERE ID = ?`,
+				firebird.ToWallClock(updated), id)
 			require.NoError(t, err)
 			n, err := res.RowsAffected()
 			require.NoError(t, err)
@@ -114,4 +113,15 @@ func TestMasReciente_EsDeterminista(t *testing.T) {
 	assert.True(t, ventfb.MasReciente(t0, "b", t0, "a"), "empate: ID mayor")
 	assert.False(t, ventfb.MasReciente(t0, "a", t0, "b"))
 	assert.False(t, ventfb.MasReciente(t0, "a", t0, "a"), "irreflexivo")
+}
+
+// aplicar lleva una venta ya guardada a "aplicada" por el camino del dominio y
+// la persiste con repo.Update (todas las columnas coherentes).
+func aplicar(ctx context.Context, t *testing.T, repo *ventfb.VentaRepo, by uuid.UUID, v *domain.Venta, doctoPV int, folio string) {
+	t.Helper()
+	now := testNow()
+	require.NoError(t, v.EnviarARevision(by, now))
+	require.NoError(t, v.Aprobar(by, now))
+	require.NoError(t, v.MarcarAplicada(doctoPV, folio, now, by))
+	require.NoError(t, repo.Update(ctx, v))
 }
