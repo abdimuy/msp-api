@@ -72,6 +72,12 @@ func NewClienteSnapshot(p NewClienteSnapshotParams) (ClienteSnapshot, error) {
 	if p.Nombre.IsZero() {
 		return ClienteSnapshot{}, ErrNombreClienteRequerido
 	}
+	// The cliente's own name is stored without accents (Ñ kept); the aval keeps
+	// them. Re-deriving here covers create and edit, which share this constructor.
+	nombre, err := NewNombreClienteSinAcentos(p.Nombre.Value())
+	if err != nil {
+		return ClienteSnapshot{}, err
+	}
 	if p.Aval != nil && len(p.Aval.Value()) > maxAvalLength {
 		return ClienteSnapshot{}, ErrAvalDemasiadoLargo
 	}
@@ -80,7 +86,7 @@ func NewClienteSnapshot(p NewClienteSnapshotParams) (ClienteSnapshot, error) {
 		return ClienteSnapshot{}, err
 	}
 	return ClienteSnapshot{
-		nombre:     p.Nombre,
+		nombre:     nombre,
 		telefono:   p.Telefono,
 		aval:       p.Aval,
 		referencia: ref,
