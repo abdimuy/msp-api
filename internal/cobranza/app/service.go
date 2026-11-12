@@ -90,6 +90,12 @@ type Service struct {
 	// WithSyncEpochRepo; nil-checked at use so a Service built by NewService
 	// alone stays usable.
 	epochLogger *slog.Logger
+
+	// Día de cobro (solo lectura). Opcionales: sin WithDiaCobro, DiaDeCobro
+	// devuelve un error interno de cableado.
+	diaCobro  outbound.DiaCobroRepo
+	acordados outbound.DiasAcordadosReader
+	oficina   *time.Location
 }
 
 // NewService builds a Service wired against the given ports. ventas may be

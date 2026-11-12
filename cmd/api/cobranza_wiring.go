@@ -10,6 +10,7 @@ import (
 	"go.uber.org/fx"
 
 	cobranzaapp "github.com/abdimuy/msp-api/internal/cobranza/app"
+	"github.com/abdimuy/msp-api/internal/cobranza/infra/clients"
 	cobranzamicrosip "github.com/abdimuy/msp-api/internal/cobranza/infra/microsip"
 	cobranzaventfb "github.com/abdimuy/msp-api/internal/cobranza/infra/ventfb"
 	cobranzaoutbound "github.com/abdimuy/msp-api/internal/cobranza/ports/outbound"
@@ -17,6 +18,8 @@ import (
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	"github.com/abdimuy/msp-api/internal/platform/lifecycle"
+	"github.com/abdimuy/msp-api/internal/ventas"
+	"github.com/abdimuy/msp-api/internal/ventas/infra/ventfb"
 	ventasoutbound "github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
 )
 
@@ -35,6 +38,23 @@ func provideCobranzaPagosRepo(p *firebird.Pool) cobranzaoutbound.PagosRepo {
 // COBRADORES + LIBRES_CARGOS_CC + DOCTOS_PV).
 func provideCobranzaVentasRepo(p *firebird.Pool) cobranzaoutbound.VentasRepo {
 	return cobranzaventfb.NewVentasRepo(p)
+}
+
+// provideCobranzaDiaCobroRepo builds the read-only Firebird repo behind
+// GET /cobranza/dia-de-cobro.
+func provideCobranzaDiaCobroRepo(p *firebird.Pool) cobranzaoutbound.DiaCobroRepo {
+	return cobranzaventfb.NewDiaCobroRepo(p)
+}
+
+// provideVentasDiasAcordadosReader exposes the ventas contract that reads the
+// día de cobranza acordado por el vendedor (MSP_VENTAS).
+func provideVentasDiasAcordadosReader(p *firebird.Pool) ventas.DiasAcordadosReader {
+	return ventfb.NewDiasAcordadosReader(p)
+}
+
+// provideCobranzaDiasAcordados adapts the ventas contract to the cobranza port.
+func provideCobranzaDiasAcordados(r ventas.DiasAcordadosReader) cobranzaoutbound.DiasAcordadosReader {
+	return clients.NewVentasDiasAcordadosClient(r)
 }
 
 // provideCobranzaRecomputer builds the Firebird-backed SaldosRecomputer.
@@ -118,7 +138,7 @@ func provideCobranzaStorage(ventasStorage ventasoutbound.StorageProvider) cobran
 func provideCobranzaService(
 	saldos cobranzaoutbound.SaldosRepo,
 	pagos cobranzaoutbound.PagosRepo,
-	ventas cobranzaoutbound.VentasRepo,
+	ventasRepo cobranzaoutbound.VentasRepo,
 	clock cobranzaoutbound.Clock,
 	pagosRecibidos cobranzaoutbound.PagosRecibidosRepo,
 	pagosImagenes cobranzaoutbound.PagosImagenesRepo,
@@ -129,11 +149,14 @@ func provideCobranzaService(
 	pagosReconcile cobranzaoutbound.PagosReconcileRepo,
 	saldosReconcile cobranzaoutbound.SaldosReconcileRepo,
 	syncEpoch cobranzaoutbound.SyncEpochRepo,
+	diaCobro cobranzaoutbound.DiaCobroRepo,
+	diasAcordados cobranzaoutbound.DiasAcordadosReader,
 	logger *slog.Logger,
 ) *cobranzaapp.Service {
-	svc := cobranzaapp.NewService(saldos, pagos, ventas, clock, pagosRecibidos, pagosImagenes, microsipPago, storage, imageProc, txMgr)
+	svc := cobranzaapp.NewService(saldos, pagos, ventasRepo, clock, pagosRecibidos, pagosImagenes, microsipPago, storage, imageProc, txMgr)
 	svc.WithReconcilePorts(pagosReconcile, saldosReconcile)
 	svc.WithSyncEpochRepo(syncEpoch, logger)
+	svc.WithDiaCobro(diaCobro, diasAcordados, firebird.BusinessTZ())
 	return svc
 }
 
