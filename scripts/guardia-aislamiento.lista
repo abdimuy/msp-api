@@ -120,3 +120,19 @@ cmd/api/failedintent_wiring.go
 @permitir-nuevo internal/cobranza/ports/outbound/ubicacion_pago_repo.go # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
 @permitir-nuevo migrations-firebird/000071_ubicacion_robusta_metadatos.down.sql # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
 @permitir-nuevo migrations-firebird/000071_ubicacion_robusta_metadatos.up.sql # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
+# Día de cobro (2026-11-11), autorizado por el dueño: solo archivos nuevos de lectura; service.go, routes.go y cobranza_wiring.go ya tienen @permitir.
+@permitir-nuevo internal/cobranza/app/dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/app/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/domain/dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/domain/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/clients/ventas_dias_acordados.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/clients/ventas_dias_acordados_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/dto_dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/handlers_dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/handlers_dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/ventfb/dia_cobro_repo.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/ventfb/dia_cobro_repo_integration_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/ports/outbound/dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/ventas/infra/ventfb/dias_acordados_reader.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/ventas/infra/ventfb/dias_acordados_reader_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/ventas/ventas_contracts.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
