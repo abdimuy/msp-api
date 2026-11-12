@@ -125,7 +125,11 @@ Textos: minimalistas, sin la palabra "ciclo" (se dice "semana"), y la estimació
   fueran de captura sesgarían la estimación en silencio. Enganche, condonaciones y descuentos **no**
   cuentan. *(decisión de Claude, 2026-11-11, porque el dueño pidió avanzar rápido; reversible si se mide
   que la fecha de oficina es la del cobro)*
-- **Ventana:** los **últimos 10 pagos** de la venta, sin importar antigüedad. *(decisión de Claude)*
+- **Ventana:** los **últimos 10 pagos de la venta dentro de los últimos 6 meses**. *(decisión de Claude;
+  refleja cómo paga hoy y acota el costo)*
+- **Costo:** se calcula sobre los cachés `MSP_SALDOS_VENTAS` y `MSP_PAGOS_VENTAS` con el índice
+  `IDX_MSP_PAGOS_ZONA_FECHA` (una consulta por zona, agregación en Go); nunca recorriendo `DOCTOS_CC` por
+  venta en cada petición.
 - **Mínimo:** con **menos de 4** pagos no hay estimación.
 - **Día de la semana:** de la fecha del pago **en hora de la oficina** (America/Mexico_City), siguiendo
   `docs/module-standards/DATETIME_HANDLING.md`.
