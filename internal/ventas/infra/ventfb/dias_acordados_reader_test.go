@@ -4,6 +4,7 @@ package ventfb_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,5 +57,49 @@ func TestDiasAcordadosReader_LigaPorMicrosipDoctoPVID(t *testing.T) {
 		assert.NotContains(t, got, pvContado, "contado: sin día acordado")
 		assert.NotContains(t, got, pvSinVenta)
 		assert.Len(t, got, 1)
+	})
+}
+
+// Dos ventas con el mismo DOCTO_PV_ID: manda la de UPDATED_AT más reciente,
+// y no la que "tiene día". Con la contado (sin día) más nueva no hay acordado;
+// al invertir las fechas, sale el LUNES de la de crédito.
+func TestDiasAcordadosReader_PVRepetido_GanaLaMasReciente(t *testing.T) {
+	requireFBEnv(t)
+	t.Parallel()
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	repo := ventfb.NewVentaRepo(pool)
+	reader := ventfb.NewDiasAcordadosReader(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		root := seedUsuarioRow(ctx, t, pool)
+		credito := buildVenta(t, newVentaInput{createdBy: root, vendedor: root, tipoVenta: domain.TipoVentaCredito})
+		contado := buildVenta(t, newVentaInput{createdBy: root, vendedor: root})
+		require.NoError(t, repo.Save(ctx, credito))
+		require.NoError(t, repo.Save(ctx, contado))
+
+		const pv = 987650101
+		q := firebird.GetQuerier(ctx, pool.DB)
+		fijar := func(id string, updated time.Time) {
+			res, err := q.ExecContext(ctx,
+				`UPDATE MSP_VENTAS SET MICROSIP_DOCTO_PV_ID = ?, UPDATED_AT = ? WHERE ID = ?`,
+				pv, firebird.ToWallClock(updated), id)
+			require.NoError(t, err)
+			n, err := res.RowsAffected()
+			require.NoError(t, err)
+			require.Equal(t, int64(1), n)
+		}
+		t0 := testNow()
+
+		fijar(credito.ID().String(), t0)
+		fijar(contado.ID().String(), t0.Add(time.Hour))
+		got, err := reader.DiasAcordadosPorDoctoPV(ctx, []int{pv})
+		require.NoError(t, err)
+		assert.NotContains(t, got, pv, "la más reciente (contado) no trae día")
+
+		fijar(contado.ID().String(), t0.Add(-time.Hour))
+		got, err = reader.DiasAcordadosPorDoctoPV(ctx, []int{pv})
+		require.NoError(t, err)
+		require.Contains(t, got, pv, "control positivo: invertidas las fechas, gana la de crédito")
+		assert.Equal(t, "LUNES", got[pv].Semana)
 	})
 }

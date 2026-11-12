@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 	"github.com/abdimuy/msp-api/internal/ventas"
@@ -61,32 +62,70 @@ func leerDiasAcordados(ctx context.Context, q firebird.Querier, ids []int, out m
 		ph[i] = "?"
 		args[i] = id
 	}
+	// Ventas CANCELADAS fuera (CANCELED_AT IS NULL). NO se filtra por día
+	// acordado en SQL: si hay más de una fila por DOCTO_PV_ID se elige la de
+	// UPDATED_AT más reciente (desempate por ID) entre TODAS, y solo después se
+	// descarta la que no trae día; así la elección no depende de qué fila
+	// tiene día.
 	rows, err := q.QueryContext(ctx, `
-SELECT MICROSIP_DOCTO_PV_ID, DIA_COBRANZA_SEMANA, DIA_COBRANZA_MES
+SELECT MICROSIP_DOCTO_PV_ID, DIA_COBRANZA_SEMANA, DIA_COBRANZA_MES, UPDATED_AT, ID
 FROM MSP_VENTAS
 WHERE MICROSIP_DOCTO_PV_ID IN (`+strings.Join(ph, ",")+`)
-  AND (DIA_COBRANZA_SEMANA IS NOT NULL OR DIA_COBRANZA_MES IS NOT NULL)`, args...)
+  AND CANCELED_AT IS NULL`, args...)
 	if err != nil {
 		return firebird.MapError(err)
 	}
 	defer func() { _ = rows.Close() }()
+	elegidas := make(map[int]candidatoDia)
 	for rows.Next() {
 		var (
-			pvID   int
-			semana sql.NullString
-			mes    sql.NullInt64
+			pvID       int
+			semana     sql.NullString
+			mes        sql.NullInt64
+			updatedRaw any
+			id         string
 		)
-		if err := rows.Scan(&pvID, &semana, &mes); err != nil {
+		if err := rows.Scan(&pvID, &semana, &mes, &updatedRaw, &id); err != nil {
 			return firebird.MapError(err)
 		}
-		d := ventas.DiaCobranzaAcordado{Semana: strings.TrimSpace(semana.String)}
+		updated, err := firebird.ScanUTCTime(updatedRaw)
+		if err != nil {
+			return err
+		}
+		c := candidatoDia{id: id, updatedAt: updated, dia: ventas.DiaCobranzaAcordado{Semana: strings.TrimSpace(semana.String)}}
 		if mes.Valid {
 			m := int(mes.Int64)
-			d.Mes = &m
+			c.dia.Mes = &m
 		}
-		out[pvID] = d
+		if prev, ok := elegidas[pvID]; !ok || c.masRecienteQue(prev) {
+			elegidas[pvID] = c
+		}
 	}
-	return firebird.MapError(rows.Err())
+	if err := rows.Err(); err != nil {
+		return firebird.MapError(err)
+	}
+	for pv, c := range elegidas {
+		if c.dia.Semana != "" || c.dia.Mes != nil {
+			out[pv] = c.dia
+		}
+	}
+	return nil
+}
+
+// candidatoDia es una fila de MSP_VENTAS candidata para un DOCTO_PV_ID.
+type candidatoDia struct {
+	id        string
+	updatedAt time.Time
+	dia       ventas.DiaCobranzaAcordado
+}
+
+// masRecienteQue decide de forma determinista: UPDATED_AT mayor; si empatan,
+// el ID mayor.
+func (c candidatoDia) masRecienteQue(o candidatoDia) bool {
+	if !c.updatedAt.Equal(o.updatedAt) {
+		return c.updatedAt.After(o.updatedAt)
+	}
+	return c.id > o.id
 }
 
 func dedupInts(in []int) []int {
