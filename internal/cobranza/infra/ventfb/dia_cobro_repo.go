@@ -72,7 +72,7 @@ func (r *DiaCobroRepo) VentasDeZona(ctx context.Context, zonaID int, desde time.
 			if err := rows.Scan(&id, &pv, &frec); err != nil {
 				return firebird.MapError(err)
 			}
-			v := domain.VentaBaseDiaCobro{DoctoCCID: id, Mensual: frec.String == "MENSUAL"}
+			v := domain.VentaBaseDiaCobro{DoctoCCID: id, Mensual: domain.EsFrecuenciaMensual(frec.String)}
 			if pv.Valid {
 				n := int(pv.Int64)
 				v.DoctoPVID = &n
@@ -122,10 +122,38 @@ WHERE p.ZONA_CLIENTE_ID = ?
   AND p.CONCEPTO_CC_ID = ` + strconv.Itoa(conceptoCobranzaEnRutaDiaCobro) + `
   AND s.CARGO_CANCELADO = 'N'
   AND ` + ventaStatusFilterConVentana + `
-  AND ` + ventaClienteFilterFor("s") + `
-  AND COALESCE(` + capturaPorImpte + `, ` + capturaPorDocto + `) IS NOT NULL`
+  AND ` + ventaClienteFilterFor("s")
+
+// acumularPagoCapturado agrega un renglón de pagosCobradosDiaCobroQuery al
+// mapa por venta. Un pago SIN captura (fecha nula: capturado en oficina, sin
+// fila en MSP_PAGOS_RECIBIDOS) se DESCARTA aquí, en Go, y no en el WHERE: así
+// las subconsultas de captura se evalúan una sola vez por fila (en el SELECT).
+func acumularPagoCapturado(out map[int][]time.Time, venta sql.NullInt64, fechaRaw any) error {
+	if !venta.Valid || fechaRaw == nil {
+		return nil
+	}
+	fecha, err := firebird.ScanUTCTime(fechaRaw)
+	if err != nil {
+		return err
+	}
+	out[int(venta.Int64)] = append(out[int(venta.Int64)], fecha)
+	return nil
+}
 
 // PagosCobradosPorVenta ver outbound.DiaCobroRepo.
+//
+// HORA DE LA ÉPOCA NODE (MEDIDO por el dueño, dev, 2026-11-11): los pagos del
+// Node en MSP_PAGOS_RECIBIDOS (348,042 filas) tienen su pico de 7 a 19 h
+// (máximo entre 9 y 14 h): es hora local, no UTC. No hay corrección que hacer.
+//
+// VENTANA DE VENTAS (decisión, 2026-11-11): la de 7 días del sync, no la
+// fechaCargaInicial de la app. La diferencia solo afecta ventas ya saldadas,
+// que no se cobran.
+//
+// MSP_LOCAL_SALE (app vieja) NO está conectada como fuente del día acordado:
+// no tiene columna de enlace con Microsip y en las mensuales DOMINGO sale 100
+// de 180 (MEDIDO por el dueño), señal de valor por defecto. Ver
+// scripts/medicion/dia-de-cobro/a- y b-.
 func (r *DiaCobroRepo) PagosCobradosPorVenta(ctx context.Context, zonaID int, desde, pagosDesde time.Time) (map[int][]time.Time, error) {
 	wall := firebird.ToWallClock(desde)
 	pagosWall := firebird.ToWallClock(pagosDesde)
@@ -145,14 +173,9 @@ func (r *DiaCobroRepo) PagosCobradosPorVenta(ctx context.Context, zonaID int, de
 			if err := rows.Scan(&venta, &fechaRaw); err != nil {
 				return firebird.MapError(err)
 			}
-			if !venta.Valid {
-				continue
-			}
-			fecha, err := firebird.ScanUTCTime(fechaRaw)
-			if err != nil {
+			if err := acumularPagoCapturado(out, venta, fechaRaw); err != nil {
 				return err
 			}
-			out[int(venta.Int64)] = append(out[int(venta.Int64)], fecha)
 		}
 		return firebird.MapError(rows.Err())
 	})

@@ -155,3 +155,48 @@ func TestE2E_DiaCobroRepo_SoloPagosConHoraRealDeCaptura(t *testing.T) {
 			"solo captura real, concepto 87327, no cancelado, dentro de 6 meses")
 	})
 }
+
+// La frecuencia MENSUAL se reconoce desde el catálogo real (LISTAS_ATRIBUTOS),
+// no desde un id escrito a mano; la venta sin frecuencia no es mensual.
+//
+//nolint:paralleltest // serial: comparte la transacción con rollback.
+func TestE2E_DiaCobroRepo_VentaMensualSeMarca(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	repo := cobranzaventfb.NewDiaCobroRepo(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		var atributo int
+		err := q.QueryRowContext(ctx,
+			`SELECT FIRST 1 LISTA_ATRIB_ID FROM LISTAS_ATRIBUTOS WHERE UPPER(TRIM(VALOR_DESPLEGADO)) = 'MENSUAL'`).Scan(&atributo)
+		if err != nil {
+			t.Skip("el catálogo LISTAS_ATRIBUTOS no tiene el valor MENSUAL")
+		}
+		zona := microsipseed.PrimeraZona(t, q)
+		mensual := microsipseed.Cliente(t, q, "Guadalupe Ramírez Soto")
+		microsipseed.DireccionPrincipal(t, q, mensual, microsipseed.OpcionesDireccion{})
+		vm := microsipseed.VentaCredito(t, q, mensual, microsipseed.OpcionesVenta{})
+		semanal := microsipseed.Cliente(t, q, "Pedro Hernández Lara")
+		microsipseed.DireccionPrincipal(t, q, semanal, microsipseed.OpcionesDireccion{})
+		vs := microsipseed.VentaCredito(t, q, semanal, microsipseed.OpcionesVenta{})
+
+		res, err := q.ExecContext(ctx, `UPDATE LIBRES_CARGOS_CC SET FORMA_DE_PAGO = ? WHERE DOCTO_CC_ID = ?`, atributo, vm.CargoCCID)
+		require.NoError(t, err)
+		n, err := res.RowsAffected()
+		require.NoError(t, err)
+		require.Equal(t, int64(1), n)
+
+		time.Sleep(1500 * time.Millisecond)
+		got, err := repo.VentasDeZona(ctx, zona, time.Now().UTC().AddDate(0, 0, -app.DefaultVentanaDias))
+		require.NoError(t, err)
+		porID := map[int]domain.VentaBaseDiaCobro{}
+		for _, v := range got {
+			porID[v.DoctoCCID] = v
+		}
+		require.Contains(t, porID, vm.CargoCCID)
+		require.Contains(t, porID, vs.CargoCCID)
+		assert.True(t, porID[vm.CargoCCID].Mensual)
+		assert.False(t, porID[vs.CargoCCID].Mensual)
+	})
+}

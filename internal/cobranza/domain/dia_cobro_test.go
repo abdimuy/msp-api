@@ -207,3 +207,13 @@ func TestDiaSemanaCobroDe_CubreLosSieteDias(t *testing.T) {
 		assert.Equal(t, d, domain.DiaSemanaCobroDe(wd))
 	}
 }
+
+func TestEsFrecuenciaMensual_TolerarEspaciosYMayusculas(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{"MENSUAL", "MENSUAL ", " mensual", "Mensual\t"} {
+		assert.True(t, domain.EsFrecuenciaMensual(ok), "%q", ok)
+	}
+	for _, no := range []string{"", "SEMANAL", "QUINCENAL", "MENSUALES", "MEN SUAL"} {
+		assert.False(t, domain.EsFrecuenciaMensual(no), "%q", no)
+	}
+}

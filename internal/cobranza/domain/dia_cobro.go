@@ -12,6 +12,7 @@ package domain
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -187,4 +188,12 @@ type VentaBaseDiaCobro struct {
 	DoctoPVID *int
 	// Mensual es true cuando la frecuencia de pago es MENSUAL.
 	Mensual bool
+}
+
+// EsFrecuenciaMensual dice si la frecuencia de pago de la venta es MENSUAL.
+// Tolera espacios y minúsculas: el valor sale de LISTAS_ATRIBUTOS.VALOR_DESPLEGADO,
+// texto libre de Microsip, y con "MENSUAL " (espacio al final) se estimaba un
+// día de la semana para una venta mensual.
+func EsFrecuenciaMensual(frec string) bool {
+	return strings.ToUpper(strings.TrimSpace(frec)) == "MENSUAL"
 }
