@@ -136,3 +136,19 @@ cmd/api/failedintent_wiring.go
 @permitir-nuevo internal/ventas/infra/ventfb/dias_acordados_reader.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
 @permitir-nuevo internal/ventas/infra/ventfb/dias_acordados_reader_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
 @permitir-nuevo internal/ventas/ventas_contracts.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+# Día de cobro (2026-11-11), autorizado por el dueño: modificar los mismos 15 archivos que ya se permitió crear.
+@permitir internal/cobranza/app/dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/app/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/domain/dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/domain/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/clients/ventas_dias_acordados.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/clients/ventas_dias_acordados_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/cobranzahttp/dto_dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/cobranzahttp/handlers_dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/cobranzahttp/handlers_dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/ventfb/dia_cobro_repo.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/ventfb/dia_cobro_repo_integration_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/ports/outbound/dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/ventas/infra/ventfb/dias_acordados_reader.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/ventas/infra/ventfb/dias_acordados_reader_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/ventas/ventas_contracts.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
