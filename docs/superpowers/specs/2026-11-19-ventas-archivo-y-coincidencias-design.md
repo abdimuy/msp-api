@@ -1,7 +1,7 @@
 # Ventas de Archivo + información de coincidencia en el buscador de Ventas Locales
 
 Fecha: 2026-11-19 · Repos: `msp-api` (API Go) y `sistema-cobro-web` (escritorio) · Mock aprobado por el dueño:
-https://claude.ai/artifact/8KG429QJGE29k3zsR6M8R6 (versión 5; los datos y las fotos del mock son inventados).
+https://claude.ai/artifact/8KG429QJGE29k3zsR6M8R6 (versión 7; los datos y las fotos del mock son inventados).
 
 ## 1. Intención
 
@@ -140,6 +140,10 @@ Igual al mock v3, con estos ajustes por los datos medidos:
   anterior/siguiente, "n de m" y fecha de subida (la descripción "IMAGEN N" **no** se muestra como título; se
   usa "Foto n de m"); tira de miniaturas; datos (dirección, teléfono, artículos, plan, vendedor, nota, aval).
   Sin botones de acción. Mapa si hay latitud/longitud (ya existe componente de mapa en el detalle actual).
+- **Colores del resaltado** (decisión del dueño, 2026-11-19, mock v7): exacta = fondo azul claro `#dbeafe`,
+  texto `#1e3a8a` en negritas; aproximada = sin fondo, texto `#1e40af` con subrayado discontinuo `#2563eb`;
+  etiqueta "aprox." blanca con borde discontinuo `#93c5fd` y texto `#1e40af`. **Nada de amarillo.** En modo
+  oscuro, equivalentes azules con contraste ≥ 4.5:1.
 - Coincidencias en **todas** las filas: resaltado, etiquetas de motivo, línea "Coincide en …" para campos no
   visibles, etiqueta "aprox." con tooltip.
 - Filtro de origen Todas / App / Archivo con conteos.
