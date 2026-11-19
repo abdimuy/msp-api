@@ -214,3 +214,48 @@ func TestIntegration_UpsertDocs_NewIndexAutoCreatesWithPrimaryKeyID(t *testing.T
 	assert.Equal(t, int64(len(docs)), info.NumberOfDocuments,
 		"documents must be indexed, not stuck behind a failed add-documents task")
 }
+
+// TestIntegration_Search_DevuelveFormattedConMarcadores is the positive
+// control that the private-use highlight markers survive the round trip.
+func TestIntegration_Search_DevuelveFormattedConMarcadores(t *testing.T) { //nolint:paralleltest // mutates shared Meilisearch state
+	rawURL := skipIfNoMeilisearch(t)
+
+	cfg := platformmeili.NewTestConfig(rawURL)
+	cfg.IndexName = sanitizeIndexName("integration-formatted-" + time.Now().Format("150405.000000"))
+
+	c, err := platformmeili.NewRealClient(cfg)
+	require.NoError(t, err)
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanCancel()
+		assert.NoError(t, c.DeleteIndexForTest(cleanCtx, cfg.IndexName))
+	})
+
+	require.NoError(t, c.EnsureIndex(ctx, platformmeili.IndexConfig{
+		UID:                  cfg.IndexName,
+		PrimaryKey:           "id",
+		SearchableAttributes: []string{"nombre_cliente"},
+	}))
+	docs := []map[string]any{{"id": "d1", "nombre_cliente": "JOSÉ LUIS GARCÍA"}}
+	require.NoError(t, c.UpsertDocsAndWaitForTest(ctx, cfg.IndexName, docs, 100*time.Millisecond))
+
+	res, err := c.Search(ctx, cfg.IndexName, platformmeili.SearchParams{
+		Query:                 "garcia",
+		Limit:                 5,
+		AttributesToHighlight: []string{"nombre_cliente"},
+		HighlightPreTag:       platformmeili.HighlightPreTag,
+		HighlightPostTag:      platformmeili.HighlightPostTag,
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+
+	var hit struct {
+		Formatted map[string]string `json:"_formatted"` //nolint:tagliatelle // Meilisearch wire name
+	}
+	require.NoError(t, json.Unmarshal(res.Hits[0], &hit))
+	assert.Contains(t, hit.Formatted["nombre_cliente"], "GARCÍA")
+}

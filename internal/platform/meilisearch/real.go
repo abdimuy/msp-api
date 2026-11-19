@@ -186,6 +186,13 @@ func (c *RealClient) Search(_ context.Context, indexUID string, params SearchPar
 		Offset: params.Offset,
 		Limit:  params.Limit,
 		Facets: params.Facets,
+
+		AttributesToHighlight: params.AttributesToHighlight,
+		AttributesToCrop:      params.AttributesToCrop,
+		HighlightPreTag:       params.HighlightPreTag,
+		HighlightPostTag:      params.HighlightPostTag,
+		CropMarker:            params.CropMarker,
+		CropLength:            params.CropLength,
 	}
 
 	raw, err := c.sdk.Index(indexUID).SearchRaw(params.Query, req)
