@@ -1453,6 +1453,12 @@ func TestListarVentas_ItemApp_TraeOrigenAppYCoincidenciasArregloVacio(t *testing
 	assert.True(t, present, "aproximada_detalle debe estar presente")
 	assert.Nil(t, v)
 	assert.Equal(t, "borrador", it["situacion"])
+	assert.Equal(t, "CONTADO", it["tipo_venta"])
+	assert.Equal(t, "active", it["estado"])
+	assert.IsType(t, "", it["sincronizacion"], "sincronizacion debe ser string")
+	assert.IsType(t, map[string]any{}, it["gps"], "gps debe ser objeto")
+	_, folioPresente := it["microsip_folio"]
+	assert.True(t, folioPresente, "microsip_folio debe estar presente")
 	// CONTADO: the headline total is the contado tier (800).
 	assert.Equal(t, "800.00", it["precio_total"])
 }
@@ -1506,6 +1512,8 @@ func TestListarVentas_ItemArchivo_CamposNullYLlenos(t *testing.T) {
 	assert.Equal(t, "MÉRIDA", dir["ciudad"])
 	assert.Equal(t, map[string]any{"latitud": lat, "longitud": lng}, c["gps"])
 	assert.Equal(t, "2024-03-05T18:30:00Z", c["fecha_venta"])
+	assert.Equal(t, "2024-03-05T18:30:00Z", c["created_at"], "created_at = fecha_venta")
+	assert.Equal(t, "2024-03-05T18:30:00Z", c["updated_at"], "updated_at = fecha_venta")
 	assert.Equal(t, "CREDITO", c["tipo_venta"])
 	assert.Equal(t, map[string]any{"anual": "1234.00", "corto_plazo": "0.00", "contado": "0.00"}, c["montos"])
 	assert.Equal(t, "1234.00", c["precio_total"])

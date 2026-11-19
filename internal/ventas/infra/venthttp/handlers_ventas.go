@@ -283,7 +283,7 @@ func toVentaListadoItem(dto VentaDTO) VentaListadoItemDTO {
 
 // archivoToListadoItem projects a read-only Archivo summary into the listing
 // row shape. The app-only fields (situacion, sincronizacion, microsip_folio,
-// estado) stay null; the total goes into the tier TotalVaEnContado picks for
+// estado) stay null; created_at/updated_at mirror fecha_venta; the total goes into the tier TotalVaEnContado picks for
 // the venta's tipo and the other two tiers are "0.00".
 func archivoToListadoItem(r outbound.ArchivoResumen) VentaListadoItemDTO {
 	total := r.PrecioTotal.StringFixed(moneyScale)
@@ -302,6 +302,9 @@ func archivoToListadoItem(r outbound.ArchivoResumen) VentaListadoItemDTO {
 	if r.Latitud != nil && r.Longitud != nil {
 		gps = &GPSDTO{Latitud: *r.Latitud, Longitud: *r.Longitud}
 	}
+	// Archivo summaries carry no audit timestamps; created_at/updated_at
+	// reuse fecha_venta so the desktop never renders an invalid date.
+	fecha := formatTime(r.FechaVenta)
 	return VentaListadoItemDTO{
 		VentaDTO: VentaDTO{
 			ID:      r.ID.String(),
@@ -313,7 +316,9 @@ func archivoToListadoItem(r outbound.ArchivoResumen) VentaListadoItemDTO {
 				Poblacion:      r.Poblacion,
 				Ciudad:         r.Ciudad,
 			},
-			FechaVenta:      formatTime(r.FechaVenta),
+			FechaVenta:      fecha,
+			CreatedAt:       fecha,
+			UpdatedAt:       fecha,
 			Montos:          montos,
 			Combos:          []ComboDTO{},
 			Productos:       []ProductoDTO{},
