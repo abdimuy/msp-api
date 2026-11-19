@@ -41,8 +41,9 @@ Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
 refutado **no se borra**: cambia de estado a REFUTADA y se queda, con la fecha y
 con la condición que lo volvería cierto.
 
-**Siguiente identificador libre: `E-VEN-010`.** (001–004 no se usaron; la
-serie empezó en 005 por instrucción, para no chocar con ramas en curso.)
+**Siguiente identificador libre: `E-VEN-019`.** (001–004 no se usaron; la
+serie empezó en 005 por instrucción, para no chocar con ramas en curso.
+014–015 quedan reservados para «Captura nunca se pierde», ver abajo.)
 
 ---
 
@@ -359,3 +360,77 @@ WHERE V.TIPO_VENTA = 'CREDITO'
   (antes salían con esa línea a $0). Consultas 6–7 de `prod_anual0.sql`. Ojo
   aparte, sin tocar: con la bandera apagada lo que se cobra en Microsip es la
   suma de los hijos, no el precio del combo que guarda MSP.
+
+---
+
+> `E-VEN-016…018`: ventas de Archivo (`MSP_LOCAL_SALE*`, rama
+> `feat/ventas-archivo`). Se saltan `014–015` porque siguen reservados.
+> Verificado el 2026-11-19 con `git show <ref>:docs/evidencia/ventas.md` en
+> todas las `refs/heads` y `grep` en los worktrees: el último usado es
+> `E-VEN-013`.
+
+### E-VEN-016 · El Archivo sólo lee: no llega a MSP_VENTAS, al outbox, a cobranza ni a Microsip
+
+- **Nivel:** MEDIDO (dev, 2026-11-19, rama `feat/ventas-archivo`) ·
+  **Estado:** VIGENTE · **Falta:** compuerta independiente R9 (Task 16 Step 8).
+- **Por qué está aquí:** el Archivo no mueve dinero (spec §2: consulta de
+  ventas viejas), pero toca "ventas" y CLAUDE.md §8 cuenta ventas como dinero.
+- **Barrido (salida al 2026-11-19, desde la raíz del worktree):**
+  1. `grep -rn "MSP_LOCAL_SALE" internal cmd --include='*.go'` → sólo
+     `internal/archivo/infra/archivofb/{repo.go,legacy_text.go}` (+ sus
+     pruebas), `internal/archivo/ports/outbound/archivo.go` (comentario) y
+     `internal/cobranza/infra/ventfb/dia_cobro_repo.go:157`, que es un
+     **comentario** previo a esta rama (`33155ba7`) que dice que esa tabla NO
+     es fuente del día de cobro; sin SQL.
+  2. `grep -rn '"github.com/abdimuy/msp-api/internal/archivo' internal --include='*.go' | grep -v "^internal/archivo/"`
+     → vacío (exit 1). Control positivo: el mismo patrón sin el filtro (`grep -rln`) lista 23
+     archivos dentro de `internal/archivo` y, sobre `cmd`, 6 de `cmd/api` (el
+     único consumidor: la raíz de composición).
+  3. `grep -rnE "\b(INSERT|UPDATE|DELETE|MERGE|EXECUTE)\b|MSP_VENTAS|MSP_OUTBOX|DOCTOS_|outboxfb|internal/ventas|internal/cobranza|internal/microsip" internal/archivo --include='*.go' | grep -v _test.go`
+     → vacío (exit 1). Control positivo: el mismo patrón sobre
+     `internal/ventas/infra/ventfb` acierta en 9 archivos.
+- **Guardado por:** regla depguard `archivo-sin-dinero` (`.golangci.yml`;
+  `internal/archivo/**` sólo puede importar `internal/archivo`, `internal/auth`
+  e `internal/platform`) · `TestRepo_SoloLeeLocalSale`
+  (`internal/archivo/infra/archivofb/repo_readonly_test.go:24`) · el puerto
+  `archivooutbound.Indice` no tiene método de borrado.
+- **Lo que no cubre:** las ventas de Archivo en el índice de
+  Meilisearch compartido (eso es `E-VEN-017`); producción (`E-VEN-018`).
+
+### E-VEN-017 · Reconciliar de ventas nunca borra documentos de Archivo del índice compartido
+
+- **Nivel:** MEDIDO (dev, Meilisearch local, 2026-11-19) · **Estado:** VIGENTE
+- **Qué:** los documentos de Archivo (id `archivo-<uuid>`, R14) viven en el
+  mismo índice `ventas` que los de la app. Un `Reconciliar` completo con sólo
+  ventas de la app deja los de Archivo en su sitio, y los filtros de contrato
+  (situación, sincronización, estado, cliente) los excluyen con
+  `origen != "archivo"`.
+- **Medido:** `TestIntegration_Archivo_IndiceCompartidoConVentas`
+  (`cmd/api/archivo_indice_integration_test.go`), índice desechable borrado al
+  final con el error revisado: 2 de app + 3 de Archivo ⇒ sin origen 5 ids y
+  conteo `{2,3}`; `situacion=revisada` ⇒ sólo los 2 de app y `{2,0}` (control
+  positivo: sin ese filtro aparecen los 3 de Archivo); `origen=archivo` ⇒ 3;
+  `garcia` encuentra `JOSÉ LUIS GARCÍA` con coincidencia en `cliente`; tras
+  `Reconciliar` sólo con app, el índice sigue con 5 documentos.
+- **Guardado por:** esa prueba · `TestReconciliar_NuncaBorraDocsDeArchivo`
+  (`internal/ventas/infra/ventsearch/index_test.go:454`) ·
+  `TestDocumentoArchivo_MismasClavesQueVentaDoc` (`cmd/api/archivo_indice_test.go`)
+  · `TestIndiceArchivo_UsaLaConfigDeVentas`.
+
+### E-VEN-018 · Producción no medida para el Archivo
+
+- **Nivel:** SUPUESTO en producción (lo de dev es MEDIDO en Task 3,
+  2026-11-19) · **Estado:** PENDIENTE — lo mide el dueño antes de publicar.
+- **Qué falta:** `COUNT(*)` de `MSP_LOCAL_SALE` y `_IMAGES`,
+  `MAX(FECHA_VENTA)`, si existe `MONTO_CONTADO` (en dev **no** existe), el
+  juego de caracteres del texto (en dev 0 = NONE en todas las columnas), el
+  inventario de columnas de las 5 tablas, el formato real de `IMG_ID` y
+  cuántas fotos de `IMG_PATH` existen en la carpeta de Node.
+- **Qué lo vuelve MEDIDO:** `scripts/medicion/archivo-fotos-prod.bat` (sólo
+  lectura; consultas en `archivo-fotos.sql`, comparación en
+  `scripts/ops/verificar-fotos-archivo.ps1`, guardado por
+  `scripts/archivo-fotos_test.sh`), con la salida pegada aquí con fecha.
+  Checklist en `docs/ops/despliegue-produccion.md` §13.
+- **Si resulta distinto de dev:** una columna que falte haría fallar la
+  consulta del repo (INFERIDO: el SQL las nombra explícitamente); un charset
+  distinto **no** lo atrapa nada automático. No publicar hasta revisar.
