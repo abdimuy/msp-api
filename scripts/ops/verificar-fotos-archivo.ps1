@@ -19,6 +19,11 @@
 # bordes. Si no cumple, la API nunca la sirve: se cuenta como "ruta no valida".
 # Si cambia ImagenKey, este script cambia con ella.
 #
+# Ojo: el API ademas rechaza nombres que terminan en "." o en espacio y los
+# nombres de dispositivo de Windows (archivofs.bareName). Este script NO los
+# detecta: un archivo asi cuenta como "con archivo" aqui, pero el API lo
+# responde 404.
+#
 # Salida: 0 aunque falten fotos (decidir si el faltante es aceptable es del
 # dueno). 2 si la salida de isql trae un error o no trae FILAS_IMAGENES, porque
 # entonces los numeros no valen.

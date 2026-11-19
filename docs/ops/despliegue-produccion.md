@@ -611,7 +611,9 @@ mueve fotos** (ruling R13: el API las lee en sitio, sólo lectura). Evidencia:
 **Antes de desplegar**
 
 1. La enmienda de `scripts/guardia-aislamiento.lista` (13 rutas `@permitir` de
-   ventas) ya está en `main`.
+   ventas; commit `90b98a20` en el `main` local) debe estar en el `main` de
+   **origin** antes de desplegar. **Todavía no está subida**: sin eso la guardia
+   rechaza los archivos de ventas del cambio.
 2. El dueño localiza en el servidor la carpeta que contiene los archivos de
    `/uploads/ventas-locales/` del backend Node. **La ruta está pendiente del
    dueño**; sin ella las fotos de Archivo salen como "no disponible" y el resto
@@ -624,7 +626,13 @@ mueve fotos** (ruling R13: el API las lee en sitio, sólo lectura). Evidencia:
    `ISC_USER`/`ISC_PASSWORD` puestos en la consola. Anotar de
    `archivo-fotos.out`: `FILAS_VENTAS`, `ULTIMA_FECHA_VENTA`, `FILAS_IMAGENES`,
    el inventario de columnas (¿existe `MONTO_CONTADO`? en dev **no**; ¿el
-   `CHARSET_ID` del texto es 0 = NONE como en dev?). **Leer primero si hay
+   `CHARSET_ID` del texto es 0 = NONE como en dev?) y los dos chequeos de
+   formato de ids: (a) `VENTAS_ID_NO_MAYUSCULAS` debe ser **0** y las muestras
+   de `LOCAL_SALE_ID` deben ser UUID en mayúsculas (el API busca con el id en
+   mayúsculas); (b) `IMAGENES_ID_FORMATO_RARO` debe ser **0** y las muestras de
+   `ID` de imagen deben ser UUID de 36 caracteres. **Si cualquiera difiere,
+   detener el despliegue** (el listado no encontraría las ventas o las fotos
+   darían 404) y revisar antes de continuar. **Leer primero si hay
    `SQLSTATE` en la salida**: un bloque vacío puede ser un error.
 4. De `archivo-fotos-verificacion.out`: con archivo / sin archivo / ruta no
    válida / archivos de la carpeta sin fila. El dueño decide si el faltante es
@@ -666,6 +674,10 @@ mueve fotos** (ruling R13: el API las lee en sitio, sólo lectura). Evidencia:
 
 **Después**
 
-11. El escritorio se publica **después** del API (§8), nunca antes.
+11. El escritorio se publica **después** del API (§8), nunca antes, y **justo
+    después**: el escritorio nuevo manda `origen` explícito (por defecto
+    `todas`) y es el que muestra Archivo.
+11b. El escritorio 1.27 ya publicado sigue funcionando: no manda `origen`, y un
+    `origen` ausente significa `app`, así que nunca ve filas de Archivo.
 12. Espacio en disco: el API no escribe fotos de Archivo, así que el destino no
     crece; basta con que la carpeta del paso 2 siga existiendo.

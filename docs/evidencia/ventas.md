@@ -425,7 +425,7 @@ WHERE V.TIPO_VENTA = 'CREDITO'
   `MAX(FECHA_VENTA)`, si existe `MONTO_CONTADO` (en dev **no** existe), el
   juego de caracteres del texto (en dev 0 = NONE en todas las columnas), el
   inventario de columnas de las 5 tablas, el formato real de `IMG_ID` y
-  cuántas fotos de `IMG_PATH` existen en la carpeta de Node.
+  de `LOCAL_SALE_ID`, y cuántas fotos de `IMG_PATH` existen en la carpeta de Node.
 - **Qué lo vuelve MEDIDO:** `scripts/medicion/archivo-fotos-prod.bat` (sólo
   lectura; consultas en `archivo-fotos.sql`, comparación en
   `scripts/ops/verificar-fotos-archivo.ps1`, guardado por
@@ -434,3 +434,8 @@ WHERE V.TIPO_VENTA = 'CREDITO'
 - **Si resulta distinto de dev:** una columna que falte haría fallar la
   consulta del repo (INFERIDO: el SQL las nombra explícitamente); un charset
   distinto **no** lo atrapa nada automático. No publicar hasta revisar.
+- **Chequeos de formato de ids** (en `archivo-fotos.sql`): (1)
+  `VENTAS_ID_NO_MAYUSCULAS` debe ser 0 y las muestras de `LOCAL_SALE_ID`
+  UUID en mayúsculas; (2) `IMAGENES_ID_FORMATO_RARO` debe ser 0 y las muestras
+  de `ID` de imagen UUID de 36 caracteres. Si cualquiera difiere, **detener el
+  despliegue**.
