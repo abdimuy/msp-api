@@ -3,7 +3,9 @@ package archivohttp
 
 import (
 	"context"
+	"net/http"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
 	"github.com/abdimuy/msp-api/internal/archivo/app"
@@ -34,8 +36,13 @@ func (h *Handlers) ObtenerVenta(ctx context.Context, in *ObtenerVentaInput) (*Ob
 	if err := requirePerm(cu, auth.PermVentasVer); err != nil {
 		return nil, err
 	}
-	// format:"uuid" guarantees the parse; Huma answers 422 otherwise.
-	id := uuid.MustParse(in.ID)
+	// Huma's format:"uuid" normally rejects bad ids first; this guard keeps
+	// the handler panic-free if that validation is ever bypassed or changed.
+	id, err := uuid.Parse(in.ID)
+	if err != nil {
+		return nil, huma.NewError(http.StatusUnprocessableEntity, "el id de la venta no es un UUID válido",
+			&huma.ErrorDetail{Message: "code=venta_id_invalida", Location: "path.id", Value: in.ID})
+	}
 	v, err := h.svc.ObtenerVenta(ctx, id)
 	if err != nil {
 		return nil, mapAppError(ctx, err)
