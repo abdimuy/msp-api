@@ -542,15 +542,57 @@ func TestBuscarVentas_SinLectorDeArchivo_HitsDeArchivoSeDescartan(t *testing.T) 
 	assert.Equal(t, a, res.Items[0].Venta.ID())
 }
 
-func TestBuscarVentas_ArchivoReaderErrorPropagates(t *testing.T) {
+func TestBuscarVentas_FalloDeArchivo_EnTodasDegradaAOrigenApp(t *testing.T) {
+	t.Parallel()
+	for _, origen := range []string{"", "todas"} {
+		h := newBuscarHarness(t)
+		a := *h.seedVenta(t)
+		c := *h.seedVenta(t)
+		h.svc = h.svc.WithArchivoResumenes(&fakeArchivoResumenReader{Err: errors.New("archivo down")})
+		conteo := &outbound.ConteoOrigen{App: 2, Archivo: 1}
+		h.index.Result = mixedResultado(100,
+			outbound.VentaSearchHit{ID: a, Origen: "app"},
+			outbound.VentaSearchHit{ID: uuid.New(), Origen: "archivo"},
+			outbound.VentaSearchHit{ID: c, Origen: "app"},
+		)
+		h.index.Result.ConteoOrigen = conteo
+
+		res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: origen, Limit: 3})
+		require.NoError(t, err, "origen=%q: Archivo must never break the app list (R17)", origen)
+		require.Len(t, res.Items, 2)
+		assert.Equal(t, a, res.Items[0].Venta.ID())
+		assert.Equal(t, c, res.Items[1].Venta.ID())
+		assert.Equal(t, "o3", res.NextCursor)
+		assert.Equal(t, conteo, res.ConteoOrigen)
+	}
+}
+
+func TestBuscarVentas_FalloDeArchivo_EnOrigenArchivoDevuelveError(t *testing.T) {
 	t.Parallel()
 	h := newBuscarHarness(t)
 	boom := errors.New("archivo down")
 	h.svc = h.svc.WithArchivoResumenes(&fakeArchivoResumenReader{Err: boom})
 	h.index.Result = mixedResultado(1, outbound.VentaSearchHit{ID: uuid.New(), Origen: "archivo"})
 
-	_, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{})
+	_, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: "archivo"})
 	require.ErrorIs(t, err, boom)
+}
+
+func TestBuscarVentas_Meili_CoincidenciasNilSeVuelvenVacias(t *testing.T) {
+	t.Parallel()
+	h := newBuscarHarness(t)
+	a := *h.seedVenta(t)
+	h.index.Result = outbound.VentasSearchResultado{
+		IDs:   []uuid.UUID{a},
+		Hits:  []outbound.VentaSearchHit{{ID: a, Origen: "app", Coincidencias: nil}},
+		Total: 1,
+	}
+
+	res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{})
+	require.NoError(t, err)
+	require.Len(t, res.Items, 1)
+	assert.NotNil(t, res.Items[0].Coincidencias)
+	assert.Empty(t, res.Items[0].Coincidencias)
 }
 
 func TestBuscarVentas_PasaOrigenYFiltrosAlIndice(t *testing.T) {

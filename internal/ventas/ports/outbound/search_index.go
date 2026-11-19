@@ -143,7 +143,11 @@ type VentasSearchResultado struct {
 	// result order. Archivo ids are bare uuids (the "archivo-" document-id
 	// prefix is stripped).
 	IDs []uuid.UUID
-	// Hits runs parallel to IDs: Hits[i].ID == IDs[i].
+	// Hits runs parallel to IDs: len(Hits) == len(IDs) and Hits[i].ID ==
+	// IDs[i]. Implementations must keep this invariant: the app layer
+	// hydrates the page by iterating Hits (it needs each hit's origen), so a
+	// hit missing from Hits never reaches the listing, while the cursor still
+	// advances by len(IDs). BuscarVentas logs a warning on a mismatch.
 	Hits []VentaSearchHit
 	// ConteoOrigen counts the matches per origen for the same query without
 	// the origen restriction. Nil when the count request failed.

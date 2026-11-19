@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -247,7 +248,16 @@ func (s *Service) BuscarVentas(ctx context.Context, in BuscarVentasInput) (Busca
 		return BuscarVentasResultado{}, err
 	}
 
-	items, err := s.hidratarHits(ctx, res.Hits)
+	if len(res.Hits) != len(res.IDs) {
+		// Port contract: Hits runs parallel to IDs. Hydration follows Hits, so
+		// a mismatch silently changes what the page shows — make it visible.
+		slog.WarnContext(ctx, "ventas.busqueda_hits_ids_desparejos",
+			"hits", len(res.Hits),
+			"ids", len(res.IDs),
+		)
+	}
+
+	items, err := s.hidratarHits(ctx, res.Hits, in.Origen)
 	if err != nil {
 		return BuscarVentasResultado{}, err
 	}
@@ -336,8 +346,9 @@ func buildVentasSearchQuery(in BuscarVentasInput, offset, limit int) outbound.Ve
 // hidratarHits hydrates each hit from its own source and re-emits them in
 // the hits' order. A hit with no row — indexed but since deleted, or an
 // Archivo hit with no reader wired — is dropped without disordering the
-// rest.
-func (s *Service) hidratarHits(ctx context.Context, hits []outbound.VentaSearchHit) ([]ResultadoVenta, error) {
+// rest. FindByIDs errors always propagate; Archivo reader errors propagate
+// only when the caller asked for origen "archivo" (see archivoResumenes).
+func (s *Service) hidratarHits(ctx context.Context, hits []outbound.VentaSearchHit, origen string) ([]ResultadoVenta, error) {
 	var appIDs, archivoIDs []uuid.UUID
 	for _, h := range hits {
 		if h.Origen == OrigenArchivo {
@@ -358,13 +369,9 @@ func (s *Service) hidratarHits(ctx context.Context, hits []outbound.VentaSearchH
 		}
 	}
 
-	var resumenes map[uuid.UUID]outbound.ArchivoResumen
-	if len(archivoIDs) > 0 && s.archivo != nil {
-		var err error
-		resumenes, err = s.archivo.Resumenes(ctx, archivoIDs)
-		if err != nil {
-			return nil, err
-		}
+	resumenes, err := s.archivoResumenes(ctx, archivoIDs, origen)
+	if err != nil {
+		return nil, err
 	}
 
 	items := make([]ResultadoVenta, 0, len(hits))
@@ -391,4 +398,28 @@ func (s *Service) hidratarHits(ctx context.Context, hits []outbound.VentaSearchH
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+// archivoResumenes hydrates the Archivo hits. Archivo must never break the
+// app sales list (R17): when the caller lists every origen ("" / "todas")
+// a reader failure is logged and the Archivo hits are treated as orphans
+// (dropped), so the app items, the cursor and the counts are unaffected. Only
+// an explicit origen "archivo" request surfaces the error, since nothing else
+// could be shown. A nil reader or no Archivo ids yields an empty map.
+func (s *Service) archivoResumenes(ctx context.Context, ids []uuid.UUID, origen string) (map[uuid.UUID]outbound.ArchivoResumen, error) {
+	if len(ids) == 0 || s.archivo == nil {
+		return map[uuid.UUID]outbound.ArchivoResumen{}, nil
+	}
+	resumenes, err := s.archivo.Resumenes(ctx, ids)
+	if err == nil {
+		return resumenes, nil
+	}
+	if origen == OrigenArchivo {
+		return nil, err
+	}
+	slog.WarnContext(ctx, "ventas.archivo_resumenes_fallo",
+		"ids", len(ids),
+		"error", err,
+	)
+	return map[uuid.UUID]outbound.ArchivoResumen{}, nil
 }
