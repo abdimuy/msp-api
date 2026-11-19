@@ -26,6 +26,8 @@ func TestPlanTexto(t *testing.T) {
 		{"parcialidad cero", sp("CREDITO"), "0", "SEMANAL", "LUNES", "Crédito · plan sin capturar"},
 		{"sin frecuencia", sp("CREDITO"), "150", "", "LUNES", "Crédito · plan sin capturar"},
 		{"contado", sp("CONTADO"), "150", "", "", "Contado"},
+		{"minusculas", sp("credito"), "150", "SEMANAL", "LUNES", "Crédito · $150 SEMANAL · LUNES"},
+		{"tipo desconocido", sp("  OTRO "), "0", "", "", "OTRO"},
 		{"nil", nil, "0", "", "", "—"},
 		{"decimales sin dia", sp("CREDITO"), "150.5", "MENSUAL", "", "Crédito · $150.50 MENSUAL"},
 	}

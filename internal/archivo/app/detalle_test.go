@@ -84,3 +84,29 @@ func TestObtenerImagen_OtroErrorDeStorageSePropaga(t *testing.T) {
 	_, isApp := apperror.As(err)
 	assert.False(t, isApp)
 }
+
+func TestObtenerVenta_ErrorDelLectorSePropaga(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("fb caido")
+	_, err := app.NewService(&fakeReader{err: boom}, &fakeStore{}).ObtenerVenta(context.Background(), uuid.New())
+	require.ErrorIs(t, err, boom)
+	_, isApp := apperror.As(err)
+	assert.False(t, isApp)
+}
+
+func TestObtenerImagen_ErrorDelLectorSePropaga(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("fb caido")
+	for name, r := range map[string]*fakeReader{
+		"obtener": {err: boom},
+		"imagen":  {found: true, imagenErr: boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, _, err := app.NewService(r, &fakeStore{}).ObtenerImagen(context.Background(), uuid.New(), "i")
+			require.ErrorIs(t, err, boom)
+			_, isApp := apperror.As(err)
+			assert.False(t, isApp)
+		})
+	}
+}

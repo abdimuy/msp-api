@@ -17,10 +17,12 @@ type fakeReader struct {
 	imagenOK   bool
 	resumenes  map[uuid.UUID]outbound.Venta
 	resumCalls int
+	err        error
+	imagenErr  error
 }
 
 func (f *fakeReader) Obtener(context.Context, uuid.UUID) (outbound.Venta, bool, error) {
-	return f.venta, f.found, nil
+	return f.venta, f.found, f.err
 }
 
 func (f *fakeReader) Resumenes(context.Context, []uuid.UUID) (map[uuid.UUID]outbound.Venta, error) {
@@ -33,7 +35,7 @@ func (*fakeReader) ListarParaIndice(context.Context, string, int) ([]outbound.Ve
 }
 
 func (f *fakeReader) Imagen(context.Context, uuid.UUID, string) (outbound.Imagen, bool, error) {
-	return f.imagen, f.imagenOK, nil
+	return f.imagen, f.imagenOK, f.imagenErr
 }
 
 type fakeStore struct {

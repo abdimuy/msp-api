@@ -3,11 +3,14 @@ package app_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abdimuy/msp-api/internal/archivo"
 	"github.com/abdimuy/msp-api/internal/archivo/app"
 	"github.com/abdimuy/msp-api/internal/archivo/ports/outbound"
 )
@@ -36,4 +39,37 @@ func TestResumenes_IdsVacios_NoLlamaAlReader(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got)
 	assert.Zero(t, r.resumCalls)
+}
+
+func TestResumenDe_CampoPorCampo(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	lat, lon := 19.4, -99.1
+	tipo := "CREDITO"
+	f := time.Date(2020, 5, 6, 7, 8, 9, 0, time.UTC)
+	v := outbound.Venta{
+		ID: id, NombreCliente: "Juan", Telefono: "555", Direccion: "Calle 9",
+		NumeroExterior: "12", Colonia: "Centro", Poblacion: "Pob", Ciudad: "Puebla",
+		CapturadoPorEmail: "c@x", ZonaClienteID: 7, Latitud: &lat, Longitud: &lon,
+		FechaVenta: f, TipoVenta: &tipo, PrecioTotal: decimal.RequireFromString("1234"),
+		Vendedores: []outbound.Vendedor{{Email: "v1@x", Nombre: "Ana"}, {Email: "v2@x", Nombre: "Luis"}},
+	}
+	got := archivo.ResumenDe(v, "Ana")
+	assert.Equal(t, id, got.ID)
+	assert.Equal(t, "Juan", got.NombreCliente)
+	assert.Equal(t, "555", got.Telefono)
+	assert.Equal(t, "Calle 9", got.Calle)
+	assert.Equal(t, "12", got.NumeroExterior)
+	assert.Equal(t, "Centro", got.Colonia)
+	assert.Equal(t, "Pob", got.Poblacion)
+	assert.Equal(t, "Puebla", got.Ciudad)
+	assert.Equal(t, "Ana", got.CapturadaPor)
+	assert.Equal(t, "c@x", got.CapturadoPorEmail)
+	assert.Equal(t, 7, got.ZonaClienteID)
+	assert.Equal(t, &lat, got.Latitud)
+	assert.Equal(t, &lon, got.Longitud)
+	assert.Equal(t, f, got.FechaVenta)
+	assert.Equal(t, &tipo, got.TipoVenta)
+	assert.True(t, decimal.RequireFromString("1234").Equal(got.PrecioTotal))
+	assert.Equal(t, []archivo.VendedorResumen{{Email: "v1@x", Nombre: "Ana"}, {Email: "v2@x", Nombre: "Luis"}}, got.Vendedores)
 }
