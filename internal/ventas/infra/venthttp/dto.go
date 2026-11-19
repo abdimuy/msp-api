@@ -416,7 +416,7 @@ type ListarVentasInput struct {
 	// Origen restricts the listing to the app ventas or to the read-only
 	// Archivo ventas; "todas" lists both. Without the search index only app
 	// ventas exist, so "archivo" yields an empty page there.
-	Origen string `query:"origen" enum:"todas,app,archivo" default:"todas" doc:"Origen de las ventas: todas, app (capturadas en la app) o archivo (ventas anteriores, solo consulta)"`
+	Origen string `query:"origen" enum:"todas,app,archivo" default:"app" doc:"Origen de las ventas: app (capturadas en la app; es el valor si se omite, por compatibilidad con el escritorio 1.27), todas o archivo (ventas anteriores, solo consulta)"`
 }
 
 // ─── Edit input wrappers ───────────────────────────────────────────────────

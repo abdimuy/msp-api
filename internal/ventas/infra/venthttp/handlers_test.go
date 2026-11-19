@@ -1639,6 +1639,28 @@ func TestListarVentas_OrigenLlegaAlIndice(t *testing.T) {
 	assert.Equal(t, "archivo", idx.query().Origen)
 }
 
+// Escritorio 1.27 no manda origen: sin el parametro el listado debe ser solo
+// de la app, para que esa version nunca vea filas de Archivo.
+func TestListarVentas_SinOrigen_ConsultaSoloApp(t *testing.T) {
+	t.Parallel()
+
+	idx := &fakeVentaIndex{}
+	r := listarConIndice(t, idx, fakeArchivoReader{})
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/ventas", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "app", idx.query().Origen)
+}
+
+func TestListarVentas_OrigenTodas_ConsultaMixta(t *testing.T) {
+	t.Parallel()
+
+	idx := &fakeVentaIndex{}
+	r := listarConIndice(t, idx, fakeArchivoReader{})
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/ventas?origen=todas", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, idx.query().Origen, "todas no filtra por origen")
+}
+
 func TestOpenAPI_ListarVentas_EsquemaDelItem(t *testing.T) {
 	t.Parallel()
 
