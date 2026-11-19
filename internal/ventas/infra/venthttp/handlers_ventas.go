@@ -15,6 +15,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	ventasapp "github.com/abdimuy/msp-api/internal/ventas/app"
 	"github.com/abdimuy/msp-api/internal/ventas/domain"
+	"github.com/abdimuy/msp-api/internal/ventas/ports/outbound"
 )
 
 // Handlers groups every Huma handler for the ventas module.
@@ -202,8 +203,9 @@ func (h *Handlers) CancelarVenta(ctx context.Context, in *CancelarVentaInput) (*
 // ListarVentas is the handler for GET /v2/ventas. Routes to Meilisearch when
 // a search index is wired to the Service (ventasapp.Service.BuscarVentas),
 // otherwise falls back to the Firebird keyset listing — the routing itself
-// lives entirely in the app layer so this handler and the route/DTO shape
-// stay unchanged either way.
+// lives entirely in the app layer. Each row carries its origen: app ventas
+// keep the full VentaDTO projection, Archivo ventas are projected from their
+// read-only summary with the app-only fields set to null.
 func (h *Handlers) ListarVentas(ctx context.Context, in *ListarVentasInput) (*ListarVentasOutput, error) {
 	cu, err := currentUserOrError(ctx)
 	if err != nil {
@@ -220,29 +222,147 @@ func (h *Handlers) ListarVentas(ctx context.Context, in *ListarVentasInput) (*Li
 	if err != nil {
 		return nil, mapAppError(err)
 	}
-	// Temporary bridge (Task 11): keep today's response shape by projecting
-	// only the app items; Archivo items are skipped until the mixed-origen
-	// HTTP shape lands (Task 12).
 	ventas := make([]*domain.Venta, 0, len(res.Items))
 	for _, it := range res.Items {
 		if it.Venta != nil {
 			ventas = append(ventas, it.Venta)
 		}
 	}
-	// Three resolver calls for the WHOLE page — never one per venta. Each
-	// batches the distinct ids across the page into a single query, before
-	// the projection loop. The listing used to pass nil names, which is why
-	// the desktop table showed raw UUIDs in the created_by / updated_by
-	// columns; every one of these is best-effort, so a failure degrades the
-	// decoration and never the listing.
+	// Three resolver calls for the WHOLE page — never one per venta — and
+	// only over the app ventas: Archivo rows have no zona name, usuario ids
+	// or fase timeline to resolve. Each batches the distinct ids into a
+	// single query and is best-effort, so a failure degrades the decoration
+	// and never the listing.
 	zonas := h.svc.NombresDeZonas(ctx, ventas)
 	nombres := h.svc.NombresDeUsuarios(ctx, pageActorIDs(ventas))
 	fases := h.svc.Fases(ctx, ventas)
-	items := make([]VentaDTO, 0, len(ventas))
-	for _, v := range ventas {
-		items = append(items, toVentaDTO(v, nombres, zonas, fases))
+	items := make([]VentaListadoItemDTO, 0, len(res.Items))
+	for _, it := range res.Items {
+		var item VentaListadoItemDTO
+		switch {
+		case it.Venta != nil:
+			item = toVentaListadoItem(toVentaDTO(it.Venta, nombres, zonas, fases))
+		case it.Archivo != nil:
+			item = archivoToListadoItem(*it.Archivo)
+		default:
+			continue
+		}
+		item.Coincidencias = toCoincidenciasDTO(it.Coincidencias)
+		item.AproximadaDetalle = it.AproximadaDetalle
+		items = append(items, item)
 	}
-	return &ListarVentasOutput{Body: ListResponse[VentaDTO]{Items: items, NextCursor: res.NextCursor}}, nil
+	return &ListarVentasOutput{Body: ListarVentasResponse{
+		Items:        items,
+		NextCursor:   res.NextCursor,
+		ConteoOrigen: toConteoOrigenDTO(res.ConteoOrigen),
+	}}, nil
+}
+
+// toVentaListadoItem wraps an app venta's DTO as a listing row: the shadowed
+// fields carry the same values the embedded VentaDTO holds, and precio_total
+// is the headline tier picked by ventasapp.TotalVaEnContado.
+func toVentaListadoItem(dto VentaDTO) VentaListadoItemDTO {
+	tipoVenta, estado, situacion, sincronizacion := dto.TipoVenta, dto.Estado, dto.Situacion, dto.Sincronizacion
+	gps := dto.GPS
+	precioTotal := dto.Montos.Anual
+	if ventasapp.TotalVaEnContado(dto.TipoVenta) {
+		precioTotal = dto.Montos.Contado
+	}
+	return VentaListadoItemDTO{
+		VentaDTO:       dto,
+		TipoVenta:      &tipoVenta,
+		Estado:         &estado,
+		Situacion:      &situacion,
+		Sincronizacion: &sincronizacion,
+		MicrosipFolio:  dto.MicrosipFolio,
+		GPS:            &gps,
+		Origen:         ventasapp.OrigenApp,
+		PrecioTotal:    precioTotal,
+	}
+}
+
+// archivoToListadoItem projects a read-only Archivo summary into the listing
+// row shape. The app-only fields (situacion, sincronizacion, microsip_folio,
+// estado) stay null; the total goes into the tier TotalVaEnContado picks for
+// the venta's tipo and the other two tiers are "0.00".
+func archivoToListadoItem(r outbound.ArchivoResumen) VentaListadoItemDTO {
+	total := r.PrecioTotal.StringFixed(moneyScale)
+	cero := decimal.Zero.StringFixed(moneyScale)
+	montos := MontosDTO{Anual: total, CortoPlazo: cero, Contado: cero}
+	if r.TipoVenta != nil && ventasapp.TotalVaEnContado(*r.TipoVenta) {
+		montos = MontosDTO{Anual: cero, CortoPlazo: cero, Contado: total}
+	}
+	vendedores := make([]VendedorDTO, 0, len(r.Vendedores))
+	for _, v := range r.Vendedores {
+		vendedores = append(vendedores, VendedorDTO{
+			ID: uuid.Nil.String(), UsuarioID: uuid.Nil.String(), Email: v.Email, Nombre: v.Nombre,
+		})
+	}
+	var gps *GPSDTO
+	if r.Latitud != nil && r.Longitud != nil {
+		gps = &GPSDTO{Latitud: *r.Latitud, Longitud: *r.Longitud}
+	}
+	return VentaListadoItemDTO{
+		VentaDTO: VentaDTO{
+			ID:      r.ID.String(),
+			Cliente: ClienteSnapshotDTO{Nombre: r.NombreCliente, Telefono: optionalString(r.Telefono)},
+			Direccion: DireccionDTO{
+				Calle:          r.Calle,
+				NumeroExterior: optionalString(r.NumeroExterior),
+				Colonia:        r.Colonia,
+				Poblacion:      r.Poblacion,
+				Ciudad:         r.Ciudad,
+			},
+			FechaVenta:      formatTime(r.FechaVenta),
+			Montos:          montos,
+			Combos:          []ComboDTO{},
+			Productos:       []ProductoDTO{},
+			Vendedores:      vendedores,
+			Imagenes:        []ImagenDTO{},
+			CreatedBy:       uuid.Nil.String(),
+			CreatedByNombre: r.CapturadaPor,
+			UpdatedBy:       uuid.Nil.String(),
+		},
+		TipoVenta:   r.TipoVenta,
+		GPS:         gps,
+		Origen:      ventasapp.OrigenArchivo,
+		PrecioTotal: total,
+	}
+}
+
+// optionalString returns nil for a blank string so optional snapshot fields
+// are omitted instead of rendered as "".
+func optionalString(s string) *string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return &s
+}
+
+// toCoincidenciasDTO projects the matched fields of a row. Always returns a
+// non-nil slice so the JSON carries [] and never null.
+func toCoincidenciasDTO(in []outbound.Coincidencia) []CoincidenciaDTO {
+	out := make([]CoincidenciaDTO, 0, len(in))
+	for _, c := range in {
+		segmentos := make([]SegmentoDTO, 0, len(c.Segmentos))
+		for _, sg := range c.Segmentos {
+			segmentos = append(segmentos, SegmentoDTO{Texto: sg.Texto, Coincide: sg.Coincide})
+		}
+		out = append(out, CoincidenciaDTO{
+			Campo: c.Campo, Segmentos: segmentos, Aproximada: c.Aproximada, Recortado: c.Recortado,
+		})
+	}
+	return out
+}
+
+// toConteoOrigenDTO projects the per-origen counts; both are null when the
+// index did not count (fallback path or a failed count request).
+func toConteoOrigenDTO(c *outbound.ConteoOrigen) ConteoOrigenDTO {
+	if c == nil {
+		return ConteoOrigenDTO{}
+	}
+	app, archivo := c.App, c.Archivo
+	return ConteoOrigenDTO{App: &app, Archivo: &archivo}
 }
 
 // RefrescarBusqueda is the handler for POST /v2/ventas/_search/refresh. It
@@ -329,6 +449,7 @@ func buildBuscarVentasInput(in *ListarVentasInput) (ventasapp.BuscarVentasInput,
 		SortOrder:         in.SortOrder,
 		Cursor:            in.Cursor,
 		Limit:             in.Limit,
+		Origen:            in.Origen,
 	}, nil
 }
 

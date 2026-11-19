@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1347,4 +1348,337 @@ func do(t *testing.T, r http.Handler, req *http.Request) *httptest.ResponseRecor
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
+}
+
+// ─── Listado con origen, coincidencias y conteo_origen ─────────────────────
+
+// fakeVentaIndex is an in-memory VentaSearchIndex: Buscar records the query
+// it received and answers with a canned result.
+type fakeVentaIndex struct {
+	mu        sync.Mutex
+	lastQuery ventasoutbound.VentasSearchQuery
+	res       ventasoutbound.VentasSearchResultado
+}
+
+func (f *fakeVentaIndex) Buscar(_ context.Context, q ventasoutbound.VentasSearchQuery) (ventasoutbound.VentasSearchResultado, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastQuery = q
+	return f.res, nil
+}
+
+func (f *fakeVentaIndex) Reconciliar(_ context.Context, _ []ventasoutbound.VentaSearchDoc) error {
+	return nil
+}
+
+func (f *fakeVentaIndex) IndexarUno(_ context.Context, _ ventasoutbound.VentaSearchDoc) error {
+	return nil
+}
+
+func (f *fakeVentaIndex) Eliminar(_ context.Context, _ uuid.UUID) error { return nil }
+
+func (f *fakeVentaIndex) query() ventasoutbound.VentasSearchQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastQuery
+}
+
+// fakeArchivoReader serves Archivo summaries from a map.
+type fakeArchivoReader struct {
+	resumenes map[uuid.UUID]ventasoutbound.ArchivoResumen
+}
+
+func (f fakeArchivoReader) Resumenes(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]ventasoutbound.ArchivoResumen, error) {
+	out := make(map[uuid.UUID]ventasoutbound.ArchivoResumen, len(ids))
+	for _, id := range ids {
+		if r, ok := f.resumenes[id]; ok {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+// archivoHit builds an Archivo search hit with no coincidencias.
+func archivoHit(id uuid.UUID) ventasoutbound.VentaSearchHit {
+	return ventasoutbound.VentaSearchHit{ID: id, Origen: "archivo", Coincidencias: []ventasoutbound.Coincidencia{}}
+}
+
+// listarConIndice wires a Service with the fake index and Archivo reader and
+// returns its router.
+func listarConIndice(t *testing.T, idx *fakeVentaIndex, reader fakeArchivoReader) http.Handler {
+	t.Helper()
+	svc, _, _ := testService()
+	svc.WithSearchIndex(idx).WithArchivoResumenes(reader)
+	return buildRouter(t, svc, fullPerms(uuid.New()))
+}
+
+// getListado runs GET target and decodes the body as generic JSON.
+func getListado(t *testing.T, r http.Handler, target string) map[string]any {
+	t.Helper()
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, target, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body
+}
+
+// itemsDe returns the items array of a decoded listing body.
+func itemsDe(t *testing.T, body map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := body["items"].([]any)
+	require.True(t, ok, "items no es un arreglo: %v", body["items"])
+	out := make([]map[string]any, 0, len(raw))
+	for _, it := range raw {
+		m, isMap := it.(map[string]any)
+		require.True(t, isMap)
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestListarVentas_ItemApp_TraeOrigenAppYCoincidenciasArregloVacio(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := testService()
+	r := buildRouter(t, svc, fullPerms(uuid.New()))
+	createRec := do(t, r, crearVentaMultipartRequest(t, validCreateBody()))
+	require.Equal(t, http.StatusCreated, createRec.Code, createRec.Body.String())
+
+	items := itemsDe(t, getListado(t, r, "/ventas"))
+	require.Len(t, items, 1)
+	it := items[0]
+	assert.Equal(t, "app", it["origen"])
+	assert.Equal(t, []any{}, it["coincidencias"])
+	v, present := it["aproximada_detalle"]
+	assert.True(t, present, "aproximada_detalle debe estar presente")
+	assert.Nil(t, v)
+	assert.Equal(t, "borrador", it["situacion"])
+	// CONTADO: the headline total is the contado tier (800).
+	assert.Equal(t, "800.00", it["precio_total"])
+}
+
+func TestListarVentas_ItemArchivo_CamposNullYLlenos(t *testing.T) {
+	t.Parallel()
+
+	credito, contado := uuid.New(), uuid.New()
+	lat, lng := 20.97, -89.62
+	tipoCredito, tipoContado := "CREDITO", "CONTADO"
+	fecha := time.Date(2024, 3, 5, 18, 30, 0, 0, time.UTC)
+	reader := fakeArchivoReader{resumenes: map[uuid.UUID]ventasoutbound.ArchivoResumen{
+		credito: {
+			ID: credito, NombreCliente: "JOSÉ LUIS GARCÍA RAMOS", Telefono: "9991234567",
+			Calle: "CALLE 60", NumeroExterior: "512", Colonia: "CENTRO", Poblacion: "MÉRIDA", Ciudad: "MÉRIDA",
+			CapturadaPor: "MARÍA PÉREZ", Latitud: &lat, Longitud: &lng, FechaVenta: fecha,
+			TipoVenta: &tipoCredito, PrecioTotal: decimal.RequireFromString("1234"),
+			Vendedores: []ventasoutbound.ArchivoVendedor{{Email: "juan@example.com", Nombre: "JUAN LÓPEZ"}},
+		},
+		contado: {
+			ID: contado, NombreCliente: "ANA RUIZ", FechaVenta: fecha,
+			TipoVenta: &tipoContado, PrecioTotal: decimal.RequireFromString("1234"),
+		},
+	}}
+	idx := &fakeVentaIndex{res: ventasoutbound.VentasSearchResultado{
+		IDs:   []uuid.UUID{credito, contado},
+		Hits:  []ventasoutbound.VentaSearchHit{archivoHit(credito), archivoHit(contado)},
+		Total: 2,
+	}}
+	r := listarConIndice(t, idx, reader)
+
+	items := itemsDe(t, getListado(t, r, "/ventas"))
+	require.Len(t, items, 2)
+
+	c := items[0]
+	assert.Equal(t, credito.String(), c["id"])
+	assert.Equal(t, "archivo", c["origen"])
+	for _, campo := range []string{"situacion", "sincronizacion", "microsip_folio", "estado"} {
+		v, present := c[campo]
+		assert.True(t, present, "%s debe estar presente", campo)
+		assert.Nil(t, v, "%s debe ser null", campo)
+	}
+	cliente, _ := c["cliente"].(map[string]any)
+	assert.Equal(t, "JOSÉ LUIS GARCÍA RAMOS", cliente["nombre"])
+	assert.Equal(t, "9991234567", cliente["telefono"])
+	dir, _ := c["direccion"].(map[string]any)
+	assert.Equal(t, "CALLE 60", dir["calle"])
+	assert.Equal(t, "512", dir["numero_exterior"])
+	assert.Equal(t, "CENTRO", dir["colonia"])
+	assert.Equal(t, "MÉRIDA", dir["poblacion"])
+	assert.Equal(t, "MÉRIDA", dir["ciudad"])
+	assert.Equal(t, map[string]any{"latitud": lat, "longitud": lng}, c["gps"])
+	assert.Equal(t, "2024-03-05T18:30:00Z", c["fecha_venta"])
+	assert.Equal(t, "CREDITO", c["tipo_venta"])
+	assert.Equal(t, map[string]any{"anual": "1234.00", "corto_plazo": "0.00", "contado": "0.00"}, c["montos"])
+	assert.Equal(t, "1234.00", c["precio_total"])
+	vendedores, _ := c["vendedores"].([]any)
+	require.Len(t, vendedores, 1)
+	assert.Equal(t, "JUAN LÓPEZ", vendedores[0].(map[string]any)["nombre"])
+	assert.Equal(t, "MARÍA PÉREZ", c["created_by_nombre"])
+	assert.InDelta(t, 0, c["version"], 0)
+	for _, lista := range []string{"combos", "productos", "imagenes"} {
+		assert.Equal(t, []any{}, c[lista], "%s debe ser []", lista)
+	}
+
+	k := items[1]
+	assert.Equal(t, map[string]any{"anual": "0.00", "corto_plazo": "0.00", "contado": "1234.00"}, k["montos"])
+	assert.Equal(t, "1234.00", k["precio_total"])
+	gps, present := k["gps"]
+	assert.True(t, present)
+	assert.Nil(t, gps, "sin latitud/longitud gps es null")
+}
+
+func TestListarVentas_ItemArchivo_TipoVentaNull(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.New()
+	reader := fakeArchivoReader{resumenes: map[uuid.UUID]ventasoutbound.ArchivoResumen{
+		id: {ID: id, NombreCliente: "ANA RUIZ", PrecioTotal: decimal.RequireFromString("50")},
+	}}
+	idx := &fakeVentaIndex{res: ventasoutbound.VentasSearchResultado{
+		IDs: []uuid.UUID{id}, Hits: []ventasoutbound.VentaSearchHit{archivoHit(id)}, Total: 1,
+	}}
+	items := itemsDe(t, getListado(t, listarConIndice(t, idx, reader), "/ventas"))
+	require.Len(t, items, 1)
+	v, present := items[0]["tipo_venta"]
+	assert.True(t, present)
+	assert.Nil(t, v)
+	assert.Equal(t, map[string]any{"anual": "50.00", "corto_plazo": "0.00", "contado": "0.00"}, items[0]["montos"])
+}
+
+func TestListarVentas_ConteoOrigen_NullSinMeili(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := testService()
+	r := buildRouter(t, svc, fullPerms(uuid.New()))
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/ventas", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		ConteoOrigen json.RawMessage `json:"conteo_origen"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.JSONEq(t, `{"app":null,"archivo":null}`, string(body.ConteoOrigen))
+}
+
+func TestListarVentas_ConteoOrigen_ConConteos(t *testing.T) {
+	t.Parallel()
+
+	idx := &fakeVentaIndex{res: ventasoutbound.VentasSearchResultado{
+		ConteoOrigen: &ventasoutbound.ConteoOrigen{App: 3, Archivo: 7},
+	}}
+	r := listarConIndice(t, idx, fakeArchivoReader{})
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/ventas?search=garcia", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		ConteoOrigen json.RawMessage `json:"conteo_origen"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.JSONEq(t, `{"app":3,"archivo":7}`, string(body.ConteoOrigen))
+}
+
+func TestListarVentas_CoincidenciaSerializaSegmentos(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.New()
+	reader := fakeArchivoReader{resumenes: map[uuid.UUID]ventasoutbound.ArchivoResumen{
+		id: {ID: id, NombreCliente: "JOSÉ LUIS GARCÍA RAMOS", PrecioTotal: decimal.RequireFromString("1")},
+	}}
+	hit := ventasoutbound.VentaSearchHit{ID: id, Origen: "archivo", Coincidencias: []ventasoutbound.Coincidencia{
+		{Campo: "cliente", Segmentos: []ventasoutbound.Segmento{
+			{Texto: "JOSÉ LUIS ", Coincide: false}, {Texto: "GARCÍA", Coincide: true}, {Texto: " RAMOS", Coincide: false},
+		}},
+		{Campo: "articulos", Recortado: true, Segmentos: []ventasoutbound.Segmento{
+			{Texto: "…", Coincide: false}, {Texto: "Comedor", Coincide: true}, {Texto: " 6 sillas…", Coincide: false},
+		}},
+	}}
+	idx := &fakeVentaIndex{res: ventasoutbound.VentasSearchResultado{
+		IDs: []uuid.UUID{id}, Hits: []ventasoutbound.VentaSearchHit{hit}, Total: 1,
+	}}
+	rec := do(t, listarConIndice(t, idx, reader), httptest.NewRequest(http.MethodGet, "/ventas?search=garcia", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		Items []struct {
+			ID                string          `json:"id"`
+			Origen            string          `json:"origen"`
+			Coincidencias     json.RawMessage `json:"coincidencias"`
+			AproximadaDetalle json.RawMessage `json:"aproximada_detalle"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Items, 1)
+	assert.Equal(t, "archivo", body.Items[0].Origen)
+	assert.JSONEq(t, `[
+		{"campo": "cliente", "segmentos": [{"texto": "JOSÉ LUIS ", "coincide": false}, {"texto": "GARCÍA", "coincide": true}, {"texto": " RAMOS", "coincide": false}], "aproximada": false, "recortado": false},
+		{"campo": "articulos", "segmentos": [{"texto": "…", "coincide": false}, {"texto": "Comedor", "coincide": true}, {"texto": " 6 sillas…", "coincide": false}], "aproximada": false, "recortado": true}
+	]`, string(body.Items[0].Coincidencias))
+	assert.JSONEq(t, `null`, string(body.Items[0].AproximadaDetalle))
+}
+
+func TestListarVentas_OrigenInvalido_422(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := testService()
+	r := buildRouter(t, svc, fullPerms(uuid.New()))
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/ventas?origen=x", nil))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+}
+
+func TestListarVentas_OrigenLlegaAlIndice(t *testing.T) {
+	t.Parallel()
+
+	idx := &fakeVentaIndex{}
+	r := listarConIndice(t, idx, fakeArchivoReader{})
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/ventas?origen=archivo", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "archivo", idx.query().Origen)
+}
+
+func TestOpenAPI_ListarVentas_EsquemaDelItem(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := testService()
+	r := chi.NewRouter()
+	venthttp.MountRouter(r, svc)
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
+	item, ok := doc.Components.Schemas["VentaListadoItemDTO"]
+	require.True(t, ok, "falta el esquema VentaListadoItemDTO")
+
+	var situacion struct {
+		Type any `json:"type"`
+	}
+	require.NoError(t, json.Unmarshal(item.Properties["situacion"], &situacion))
+	assert.Equal(t, []any{"string", "null"}, situacion.Type, "situacion debe ser nullable")
+
+	var origen struct {
+		Enum []string `json:"enum"`
+	}
+	require.NoError(t, json.Unmarshal(item.Properties["origen"], &origen))
+	assert.Equal(t, []string{"app", "archivo"}, origen.Enum)
+
+	count := 0
+	for _, name := range item.Required {
+		if name == "situacion" {
+			count++
+		}
+	}
+	assert.Equal(t, 1, count, "situacion aparece una sola vez en required")
+}
+
+func TestListarVentas_PermisoListarSigueExigido(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := testService()
+	cu := auth.CurrentUser{ID: uuid.New(), Permisos: []string{string(authdomain.PermVentasVer)}}
+	r := buildRouter(t, svc, cu)
+	rec := do(t, r, httptest.NewRequest(http.MethodGet, "/ventas", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }

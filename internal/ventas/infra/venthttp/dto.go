@@ -405,13 +405,18 @@ type ListarVentasInput struct {
 	// (see ventasapp.Service.BuscarVentas); on the Firebird-fallback path
 	// (no index configured) they are silently ignored so the endpoint keeps
 	// behaving exactly as it does today.
-	Q             string `query:"search"        doc:"Búsqueda de texto libre (nombre, teléfono, dirección, folio, vendedor); requiere el índice de búsqueda"`
+	Q             string `query:"search"        doc:"Búsqueda de texto libre (nombre, teléfono, folio, dirección, artículos); requiere el índice de búsqueda"`
 	ZonaClienteID string `query:"zona_cliente_id"                                                  doc:"Restringe a ventas de esta zona de Microsip (entero positivo); requiere el índice de búsqueda"`
 	VendedorEmail string `query:"vendedor_email"                                                   doc:"Restringe a ventas de este vendedor por email; requiere el índice de búsqueda"`
 	PrecioMin     string `query:"precio_min"                                                       doc:"Filtra precio_total >= precio_min; requiere el índice de búsqueda"`
 	PrecioMax     string `query:"precio_max"                                                       doc:"Filtra precio_total < precio_max; requiere el índice de búsqueda"`
 	SortBy        string `query:"sort_by"       enum:"fecha_venta,precio_total,nombre_cliente"     doc:"Columna de ordenamiento; requiere el índice de búsqueda"`
 	SortOrder     string `query:"sort_order"    enum:"asc,desc"                                     doc:"Orden de clasificación; requiere el índice de búsqueda"`
+
+	// Origen restricts the listing to the app ventas or to the read-only
+	// Archivo ventas; "todas" lists both. Without the search index only app
+	// ventas exist, so "archivo" yields an empty page there.
+	Origen string `query:"origen" enum:"todas,app,archivo" default:"todas" doc:"Origen de las ventas: todas, app (capturadas en la app) o archivo (ventas anteriores, solo consulta)"`
 }
 
 // ─── Edit input wrappers ───────────────────────────────────────────────────
@@ -481,9 +486,59 @@ type ReemplazarVendedoresInput struct {
 // ReemplazarVendedoresOutput wraps the response.
 type ReemplazarVendedoresOutput struct{ Body VentaDTO }
 
+// SegmentoDTO is a run of a matched field's text; Coincide marks the runs
+// that matched the query.
+type SegmentoDTO struct {
+	Texto    string `json:"texto"`
+	Coincide bool   `json:"coincide"`
+}
+
+// CoincidenciaDTO is one field of a listing row that matched the search.
+type CoincidenciaDTO struct {
+	Campo      string        `json:"campo"      doc:"Campo que coincidió: cliente, telefono, folio, direccion o articulos"`
+	Segmentos  []SegmentoDTO `json:"segmentos"  doc:"Texto del campo partido en tramos; coincide marca los tramos que coinciden con la búsqueda"`
+	Aproximada bool          `json:"aproximada" doc:"true cuando la coincidencia es por error de tecleo, no exacta"`
+	Recortado  bool          `json:"recortado"  doc:"true cuando el texto se recortó alrededor de la coincidencia"`
+}
+
+// ConteoOrigenDTO counts the matches per origen. Both counts are null when
+// the search index is not wired or could not count.
+type ConteoOrigenDTO struct {
+	App     *int `json:"app"     doc:"Ventas de la app que coinciden; null sin índice de búsqueda"`
+	Archivo *int `json:"archivo" doc:"Ventas de Archivo que coinciden; null sin índice de búsqueda"`
+}
+
+// VentaListadoItemDTO is one row of the ventas listing. It keeps the full
+// VentaDTO shape and SHADOWS the fields an Archivo venta does not have —
+// situacion, sincronizacion, microsip_folio, estado, tipo_venta and gps — so
+// they serialize as null on Archivo rows. encoding/json and Huma both let the
+// shallower field win, so each name appears once in the JSON and the schema.
+type VentaListadoItemDTO struct {
+	VentaDTO
+
+	TipoVenta         *string           `json:"tipo_venta"         enum:"CONTADO,CREDITO"                      doc:"Tipo de venta; null en ventas de Archivo sin tipo capturado"`
+	Estado            *string           `json:"estado"             enum:"active,deleted"                       doc:"Estado de la venta; null en ventas de Archivo"`
+	Situacion         *string           `json:"situacion"          enum:"borrador,revisada,aprobada,cancelada" doc:"Situación de la venta; null en ventas de Archivo"`
+	Sincronizacion    *string           `json:"sincronizacion"     enum:"pendiente,aplicada"                   doc:"Sincronización con Microsip; null en ventas de Archivo"`
+	MicrosipFolio     *string           `json:"microsip_folio"     maxLength:"9"                               doc:"Folio de Microsip; null cuando no hay folio y en ventas de Archivo"`
+	GPS               *GPSDTO           `json:"gps"                                                            doc:"Coordenadas de la venta; null en ventas de Archivo sin latitud/longitud"`
+	Origen            string            `json:"origen"             enum:"app,archivo"                          doc:"app = capturada en la app; archivo = venta anterior, solo consulta"`
+	Coincidencias     []CoincidenciaDTO `json:"coincidencias"                                                  doc:"Campos que coinciden con la búsqueda; vacío sin búsqueda o sin índice"`
+	AproximadaDetalle *string           `json:"aproximada_detalle"                                             doc:"Detalle de la primera coincidencia por error de tecleo; null cuando todas son exactas"`
+	PrecioTotal       string            `json:"precio_total"                                                   doc:"Total de la venta: contado en ventas de contado, anual en las demás"`
+}
+
+// ListarVentasResponse is the listing page: rows of both origenes plus the
+// per-origen counts.
+type ListarVentasResponse struct {
+	Items        []VentaListadoItemDTO `json:"items"`
+	NextCursor   string                `json:"next_cursor,omitempty"`
+	ConteoOrigen ConteoOrigenDTO       `json:"conteo_origen"`
+}
+
 // ListarVentasOutput is the cursor-paginated response.
 type ListarVentasOutput struct {
-	Body ListResponse[VentaDTO]
+	Body ListarVentasResponse
 }
 
 // ListResponse is the generic cursor-paginated envelope.
