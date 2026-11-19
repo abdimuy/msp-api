@@ -214,6 +214,7 @@ func provideVentasService(
 	searchIndex ventasoutbound.VentaSearchIndex,
 	vendedoresRoster ventasoutbound.VendedoresDeCamionetaResolver,
 	vendedoresUsuarios ventasoutbound.VendedorUsuarioEmailResolver,
+	archivoResumenes ventasoutbound.ArchivoResumenReader,
 	p *firebird.Pool,
 	cfg *config.Config,
 ) *ventasapp.Service {
@@ -231,7 +232,8 @@ func provideVentasService(
 		WithReactivarCliente(cfg.MicrosipVenta.ReactivarClienteEnabled).
 		WithZonaObligatoria(cfg.MicrosipVenta.ZonaObligatoria).
 		WithCiudadCatalogo(ventfb.NewCiudadCatalogoRepo(p), cfg.MicrosipVenta.CiudadCatalogo).
-		WithVendedoresDeCamioneta(vendedoresRoster, vendedoresUsuarios)
+		WithVendedoresDeCamioneta(vendedoresRoster, vendedoresUsuarios).
+		WithArchivoResumenes(archivoResumenes)
 	if searchIndex != nil {
 		svc = svc.WithSearchIndex(searchIndex)
 	}
