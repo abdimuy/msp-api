@@ -1313,23 +1313,25 @@ func TestSim_EVIS027_CommitAmbiguoConservaElArchivoYConfirma(t *testing.T) {
 // condicional; sin las dos DEBE romper I3-foto, como 06f2d937 (E-VIS-027).
 func TestSim_ControlPositivo_FotoTardiaSinDefensasEsCazada(t *testing.T) {
 	t.Parallel()
-	var g *Guion
+	var g Guion
+	encontrado := false
 	for _, c := range cargarGuiones(t) {
 		if c.Nombre == "foto-tardia-antes-de-la-marca" {
-			g = &c
+			g = c
+			encontrado = true
 		}
 	}
-	if g == nil {
+	if !encontrado {
 		t.Fatal("no está la semilla foto-tardia-antes-de-la-marca en testdata/semillas")
 	}
-	m, err := correrGuion(*g, opcionesMundo{sinRelectura: true}, nuevoMundo)
+	m, err := correrGuion(g, opcionesMundo{sinRelectura: true}, nuevoMundo)
 	if err != nil {
 		t.Fatalf("sin relectura la marca condicional debe cerrarla: %v\n%s", err, volcar(m.finales()))
 	}
 	if falta := faltantes(m.finales(), []string{"falla marca_condicional_sin_filas"}); len(falta) > 0 {
 		t.Fatalf("sin relectura la marca condicional no actuó:\n%s", volcar(m.finales()))
 	}
-	m, err = correrGuion(*g, opcionesMundo{sinRelectura: true, sinMarcaCondicional: true}, nuevoMundo)
+	m, err = correrGuion(g, opcionesMundo{sinRelectura: true, sinMarcaCondicional: true}, nuevoMundo)
 	var ei *InvarianteError
 	if err == nil || !asInv(err, &ei) || ei.Inv != "I3-foto" {
 		t.Fatalf("sin relectura ni marca condicional debe romper I3-foto; salió %v\n%s", err, volcar(m.finales()))
