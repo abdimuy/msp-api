@@ -109,21 +109,51 @@ func TestIndice_DocumentoWire(t *testing.T) {
 
 func TestIndice_QuitaMarcadoresPrivados(t *testing.T) {
 	t.Parallel()
+	pre, post := platformmeili.HighlightPreTag, platformmeili.HighlightPostTag
 	c := &fakeClient{}
 	ix := archivosearch.NewIndice(c, cfg)
-	d := doc("Juan")
-	d.Direccion = "Calle 1"
-	d.Articulos = "Sala"
-	d.Telefono = "555"
-	d.VendedorEmails = []string{"a@x.com"}
+	d := doc("Ju" + pre + "an" + post)
+	d.Direccion = pre + "Calle" + post + " 1"
+	d.Articulos = "Sa" + pre + "la"
+	d.Telefono = "5" + post + "55"
+	d.TipoVenta = pre + "contado" + post
+	d.VendedorEmails = []string{"a" + pre + "@x.com"}
 	require.NoError(t, ix.Upsert(context.Background(), []outbound.DocumentoIndice{d}))
+	raw := string(c.upserted[0])
+	assert.NotContains(t, raw, pre)
+	assert.NotContains(t, raw, post)
+	assert.NotContains(t, raw, `\ue000`)
+	assert.NotContains(t, raw, `\ue001`)
 	var out []map[string]any
 	require.NoError(t, json.Unmarshal(c.upserted[0], &out))
 	assert.Equal(t, "Juan", out[0]["nombre_cliente"])
 	assert.Equal(t, "Calle 1", out[0]["direccion"])
 	assert.Equal(t, "Sala", out[0]["articulos"])
 	assert.Equal(t, "555", out[0]["telefono"])
+	assert.Equal(t, "contado", out[0]["tipo_venta"])
 	assert.Equal(t, []any{"a@x.com"}, out[0]["vendedor_emails"])
+}
+
+func TestIndice_UpsertConcurrenteHaceUnSoloEnsure(t *testing.T) {
+	t.Parallel()
+	c := &fakeClient{}
+	ix := archivosearch.NewIndice(c, cfg)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			assert.NoError(t, ix.Upsert(context.Background(), []outbound.DocumentoIndice{doc("a")}))
+		}()
+	}
+	wg.Wait()
+	n := 0
+	for _, e := range c.events {
+		if e == "ensure" {
+			n++
+		}
+	}
+	assert.Equal(t, 1, n)
 }
 
 func TestIndice_NuncaBorra(t *testing.T) {

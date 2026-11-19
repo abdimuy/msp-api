@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,8 @@ import (
 
 // indexarPageSize is the keyset page size used when reading sales to index.
 const indexarPageSize = 500
+
+var errCursorNoAvanza = errors.New("archivo: cursor no avanza")
 
 // DocumentoDe projects a Venta to its search-index document.
 func DocumentoDe(v outbound.Venta) outbound.DocumentoIndice {
@@ -98,6 +101,10 @@ func (s *Service) IndexarArchivo(ctx context.Context) (int, error) {
 			return total, fmt.Errorf("archivo: subir página al índice: %w", err)
 		}
 		total += len(docs)
-		cursor = strings.ToUpper(pagina[len(pagina)-1].ID.String())
+		siguiente := strings.ToUpper(pagina[len(pagina)-1].ID.String())
+		if siguiente == cursor {
+			return total, errCursorNoAvanza
+		}
+		cursor = siguiente
 	}
 }

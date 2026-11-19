@@ -115,7 +115,7 @@ func (w *IndexadorArchivo) loop(ctx context.Context) {
 	}
 }
 
-// tick executes one pass pass, measuring elapsed time. Errors are
+// tick executes one pass, measuring elapsed time. Errors are
 // logged as warnings and the loop continues — a transient DB or
 // Meilisearch failure should not kill the worker.
 func (w *IndexadorArchivo) tick(ctx context.Context) {
@@ -124,6 +124,7 @@ func (w *IndexadorArchivo) tick(ctx context.Context) {
 	if err != nil {
 		w.logger.WarnContext(
 			ctx, "indexador_archivo.tick_failed",
+			slog.Int("docs", n),
 			slog.String("error", err.Error()),
 		)
 		return

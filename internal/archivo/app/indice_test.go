@@ -156,3 +156,16 @@ func TestIndexarArchivo_ErrorLeyendo_DevuelveTotalParcial(t *testing.T) {
 	assert.Equal(t, 2, n)
 	assert.Len(t, ix.docs, 2)
 }
+
+func TestIndexarArchivo_CursorNoAvanza_Error(t *testing.T) {
+	t.Parallel()
+	pg := []outbound.Venta{venta(id1)}
+	r := &pagedReader{pages: [][]outbound.Venta{pg, pg, pg, pg}}
+	ix := &fakeIndice{}
+	s := app.NewService(r, &fakeStore{}).WithIndice(ix)
+	n, err := s.IndexarArchivo(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cursor no avanza")
+	assert.Equal(t, 2, n)
+	assert.Equal(t, 2, r.callCount())
+}
