@@ -67,6 +67,8 @@ func VentaToSearchDoc(v *domain.Venta) outbound.VentaSearchDoc {
 		Direccion:      direccion,
 		Folio:          folio,
 		Vendedor:       vendedorNombre,
+		Origen:         "app",
+		Articulos:      articulosDe(v),
 		TipoVenta:      v.TipoVenta().String(),
 		Situacion:      v.Situacion().String(),
 		Sincronizacion: v.Sincronizacion().String(),
@@ -101,10 +103,34 @@ func vendedorFields(v *domain.Venta) (string, []string) {
 // precioTotalDe picks the MontoSnapshot tier that represents the sale's
 // headline price. See VentaToSearchDoc's doc comment for the rule.
 func precioTotalDe(v *domain.Venta) decimal.Decimal {
-	if v.TipoVenta() == domain.TipoVentaContado {
+	if TotalVaEnContado(v.TipoVenta().String()) {
 		return v.Montos().Contado()
 	}
 	return v.Montos().Anual()
+}
+
+// TotalVaEnContado reports whether a sale of the given tipo_venta shows its
+// Contado tier as the headline total (CONTADO) instead of Anual. Shared with
+// the Archivo item mapping so both origins pick the same tier.
+func TotalVaEnContado(tipoVenta string) bool {
+	return tipoVenta == domain.TipoVentaContado.String()
+}
+
+// articulosDe joins every producto articulo and combo nombre with " · " for
+// full-text search. Blank names are skipped.
+func articulosDe(v *domain.Venta) string {
+	var nombres []string
+	for p := range v.Productos() {
+		if n := strings.TrimSpace(p.Articulo()); n != "" {
+			nombres = append(nombres, n)
+		}
+	}
+	for c := range v.Combos() {
+		if n := strings.TrimSpace(c.Nombre()); n != "" {
+			nombres = append(nombres, n)
+		}
+	}
+	return strings.Join(nombres, " · ")
 }
 
 // nonEmptyDireccionParts filters out blank address components, preserving

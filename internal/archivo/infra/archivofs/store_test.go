@@ -62,6 +62,8 @@ func TestGet_Traversal_NoSirveFueraDeLaRaiz(t *testing.T) {
 		"archivo/..\\secreto.jpg", "archivo/sub/../../secreto.jpg",
 		"archivo/%2e%2e/secreto.jpg", "archivo/" + outside, "archivo//" + outside,
 		outside, "x/a.jpg", "a.jpg", "", "archivo/C:\\secreto.jpg", "archivo/a\x00.jpg",
+		"archivo/a.jpg.", "archivo/a.jpg ", "archivo/CON", "archivo/con.jpg", "archivo/NUL.txt",
+		"archivo/Prn.jpg", "archivo/AUX", "archivo/COM1.jpg", "archivo/lpt9", "archivo/LPT3.png",
 	} {
 		obj, err := st.Get(context.Background(), k)
 		if err == nil {
@@ -92,4 +94,45 @@ func TestGet_RaizVacia_NoEncontrado(t *testing.T) {
 	if !errors.Is(err, outbound.ErrObjetoNoEncontrado) {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func TestGet_EnlaceSimbolicoHaciaFuera_NoSeSirve(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root := filepath.Join(base, "uploads")
+	write(t, filepath.Join(root, "ok.jpg"), []byte("ok"))
+	outside := filepath.Join(base, "secreto.jpg")
+	write(t, outside, []byte("secreto"))
+	if err := os.Symlink(outside, filepath.Join(root, "enlace.jpg")); err != nil {
+		t.Skipf("symlinks no disponibles: %v", err)
+	}
+	st := archivofs.NewStore(root)
+	// control positivo: un archivo regular dentro de la raiz si se sirve
+	obj, err := st.Get(context.Background(), "archivo/ok.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = obj.Body.Close()
+	obj, err = st.Get(context.Background(), "archivo/enlace.jpg")
+	if err == nil {
+		_ = obj.Body.Close()
+		t.Fatal("enlace hacia fuera fue servido")
+	}
+	if !errors.Is(err, outbound.ErrObjetoNoEncontrado) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestGet_EnlaceDentroDeLaRaiz_SeSirve(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, filepath.Join(root, "real.jpg"), []byte("r"))
+	if err := os.Symlink(filepath.Join(root, "real.jpg"), filepath.Join(root, "alias.jpg")); err != nil {
+		t.Skipf("symlinks no disponibles: %v", err)
+	}
+	obj, err := archivofs.NewStore(root).Get(context.Background(), "archivo/alias.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = obj.Body.Close()
 }

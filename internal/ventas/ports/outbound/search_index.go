@@ -38,8 +38,14 @@ type VentaSearchDoc struct {
 	// Folio is the Microsip folio assigned once the venta is aplicada. Empty
 	// when still pendiente.
 	Folio string
-	// Vendedor is the concatenated names of the venta's vendedores.
+	// Vendedor is the concatenated names of the venta's vendedores. No longer
+	// searchable (filterable only through VendedorEmails).
 	Vendedor string
+	// Origen is "app" | "archivo". Empty is treated as "app" by the index.
+	Origen string
+	// Articulos is the searchable list of product and combo names joined by
+	// " · ".
+	Articulos string
 
 	// TipoVenta is domain.TipoVenta.String() ("CONTADO" | "CREDITO").
 	TipoVenta string

@@ -158,10 +158,12 @@ func (idx *MeilisearchVentaSearchIndex) Eliminar(ctx context.Context, id uuid.UU
 func mapDoc(d outbound.VentaSearchDoc) VentaDoc {
 	vd := VentaDoc{
 		ID:             d.ID.String(),
-		NombreCliente:  d.NombreCliente,
-		Telefono:       d.Telefono,
-		Direccion:      d.Direccion,
-		Folio:          d.Folio,
+		NombreCliente:  platformmeili.StripHighlightTags(d.NombreCliente),
+		Telefono:       platformmeili.StripHighlightTags(d.Telefono),
+		Direccion:      platformmeili.StripHighlightTags(d.Direccion),
+		Folio:          platformmeili.StripHighlightTags(d.Folio),
+		Articulos:      platformmeili.StripHighlightTags(d.Articulos),
+		Origen:         origenOrApp(d.Origen),
 		Vendedor:       d.Vendedor,
 		TipoVenta:      d.TipoVenta,
 		Situacion:      d.Situacion,
@@ -190,6 +192,14 @@ func mapDoc(d outbound.VentaSearchDoc) VentaDoc {
 	}
 
 	return vd
+}
+
+// origenOrApp defaults an empty origen to "app" so legacy callers keep working.
+func origenOrApp(o string) string {
+	if o == "" {
+		return "app"
+	}
+	return o
 }
 
 // vendedorEmailsOrEmpty guarantees a non-nil slice so the wire document

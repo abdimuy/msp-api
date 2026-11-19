@@ -4,6 +4,7 @@ package app_test
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -369,4 +370,29 @@ func TestOffsetCursorCodec(t *testing.T) {
 			require.ErrorIs(t, err, app.ErrVentaCursorInvalido, "cursor=%q", bad)
 		}
 	})
+}
+
+// ─── VentaToSearchDoc: articulos y origen ───────────────────────────────────
+
+func TestVentaToSearchDoc_IncluyeArticulosYOrigenApp(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	in, _ := validContadoInputConCombos(t)
+	v, err := h.svc.CrearVenta(t.Context(), in, uuid.New())
+	require.NoError(t, err)
+
+	doc := app.VentaToSearchDoc(v)
+	assert.Equal(t, "app", doc.Origen)
+	partes := strings.Split(doc.Articulos, " · ")
+	assert.Contains(t, partes, "Sillon Izquierdo")
+	assert.Contains(t, partes, "Sillon Derecho")
+	assert.Contains(t, partes, "Combo Sala")
+	assert.Equal(t, "Combo Sala", partes[len(partes)-1], "combos go after productos")
+}
+
+func TestTotalVaEnContado(t *testing.T) {
+	t.Parallel()
+	assert.True(t, app.TotalVaEnContado("CONTADO"))
+	assert.False(t, app.TotalVaEnContado("CREDITO"))
+	assert.False(t, app.TotalVaEnContado(""))
 }

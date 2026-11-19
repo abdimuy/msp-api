@@ -53,7 +53,14 @@ func (s *Store) Get(_ context.Context, key string) (outbound.Objeto, error) {
 		_ = f.Close()
 		return outbound.Objeto{}, fmt.Errorf("archivofs: stat imagen: %w", err)
 	}
-	if st.IsDir() {
+	if !st.Mode().IsRegular() {
+		_ = f.Close()
+		return outbound.Objeto{}, outbound.ErrObjetoNoEncontrado
+	}
+	// Symlinks/junctions: the opened file must resolve inside the resolved root.
+	realFull, err1 := filepath.EvalSymlinks(full)
+	realRoot, err2 := filepath.EvalSymlinks(root)
+	if err1 != nil || err2 != nil || !inside(realRoot, realFull) {
 		_ = f.Close()
 		return outbound.Objeto{}, outbound.ErrObjetoNoEncontrado
 	}
@@ -66,5 +73,23 @@ func bareName(n string) bool {
 	if n == "" || n == "." || n == ".." {
 		return false
 	}
-	return !strings.ContainsAny(n, "/\\:\x00")
+	if strings.ContainsAny(n, "/\\:\x00") || strings.HasSuffix(n, ".") || strings.HasSuffix(n, " ") {
+		return false
+	}
+	base, _, _ := strings.Cut(n, ".")
+	return !reservedDevice[strings.ToUpper(strings.TrimRight(base, " "))]
+}
+
+// reservedDevice lists Windows device names, reserved even with an extension.
+var reservedDevice = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true,
+	"COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true,
+	"LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+func inside(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }

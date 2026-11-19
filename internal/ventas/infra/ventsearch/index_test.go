@@ -423,3 +423,22 @@ func TestBuscar_PassesQueryOffsetLimit(t *testing.T) {
 	assert.Equal(t, int64(20), rec.searchParams.Offset)
 	assert.Equal(t, int64(10), rec.searchParams.Limit)
 }
+
+// TestReconciliar_NuncaBorraDocsDeArchivo (spec 5.2) is a pinning test: the
+// current code already never deletes during Reconciliar, so it passes from the
+// start. Its red is demonstrated in Task 16 Step 4(e).
+func TestReconciliar_NuncaBorraDocsDeArchivo(t *testing.T) {
+	t.Parallel()
+	rec := &recorder{}
+	idx := ventsearchmeili.NewMeilisearchVentaSearchIndexForTest(rec, "ventas")
+
+	err := idx.Reconciliar(context.Background(), []outbound.VentaSearchDoc{
+		{ID: uuid.New(), Origen: "app"},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, rec.deleteCalls, "Reconciliar must never delete documents")
+
+	// Positive control: the recorder does register a delete when one happens.
+	require.NoError(t, idx.Eliminar(context.Background(), uuid.New()))
+	assert.Len(t, rec.deleteCalls, 1)
+}
