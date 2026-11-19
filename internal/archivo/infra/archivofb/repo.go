@@ -21,6 +21,7 @@ import (
 const (
 	escalaVenta    = 0
 	escalaProducto = 0
+	escalaCantidad = 0 // CANTIDAD is INTEGER (RDB$FIELD_TYPE 8, scale 0)
 	escalaCombo    = 2
 )
 
@@ -57,7 +58,7 @@ func (r *Repo) Obtener(ctx context.Context, id uuid.UUID) (outbound.Venta, bool,
 	if err != nil {
 		return outbound.Venta{}, false, fmt.Errorf("archivofb: obtener venta: %w", err)
 	}
-	ventas, _, err := scanVentas(rows)
+	ventas, _, _, err := scanVentas(rows)
 	if err != nil {
 		return outbound.Venta{}, false, err
 	}
@@ -85,7 +86,7 @@ func (r *Repo) Resumenes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]ou
 		if err != nil {
 			return nil, fmt.Errorf("archivofb: resumenes: %w", err)
 		}
-		ventas, _, err := scanVentas(rows)
+		ventas, _, _, err := scanVentas(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -116,11 +117,11 @@ func (r *Repo) ListarParaIndice(ctx context.Context, despuesDeID string, limite 
 		if err != nil {
 			return nil, fmt.Errorf("archivofb: listar para indice: %w", err)
 		}
-		ventas, ultimoCrudo, err := scanVentas(rows)
+		ventas, ultimoCrudo, hayFilas, err := scanVentas(rows)
 		if err != nil {
 			return nil, err
 		}
-		if ultimoCrudo == "" {
+		if !hayFilas {
 			return nil, nil // end of table
 		}
 		if len(ventas) == 0 {
@@ -226,17 +227,21 @@ func (r *Repo) articulos(ctx context.Context, in string, args []any, m map[uuid.
 		if !ok {
 			continue
 		}
-		precios, err := decs(escalaProducto, cant, pl, pc, pco)
+		cantidad, err := decs(escalaCantidad, cant)
+		if err != nil {
+			return err
+		}
+		precios, err := decs(escalaProducto, pl, pc, pco)
 		if err != nil {
 			return err
 		}
 		v.Articulos = append(v.Articulos, outbound.Articulo{
 			ArticuloID:       int(artID.Int64),
 			Nombre:           decodeLegacyText(nombre),
-			Cantidad:         precios[0],
-			PrecioLista:      precios[1],
-			PrecioCortoPlazo: precios[2],
-			PrecioContado:    precios[3],
+			Cantidad:         cantidad[0],
+			PrecioLista:      precios[0],
+			PrecioCortoPlazo: precios[1],
+			PrecioContado:    precios[2],
 			ComboID:          strings.TrimSpace(decodeLegacyText(combo)),
 		})
 	}
@@ -363,14 +368,16 @@ func scanImagenes(rows *sql.Rows) ([]outbound.Imagen, [][]byte, error) {
 	return imgs, owners, rows.Err()
 }
 
-// scanVentas scans rows of ventaCols. It also returns the raw ID of the last
-// row read (parsable or not, "" if there were no rows). Rows whose ID is not a
-// UUID are skipped with a Warn log.
-func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, error) {
+// scanVentas scans rows of ventaCols. It also returns the raw, untrimmed ID of
+// the last row read (parsable or not) and whether any row was read at all, so
+// an empty or blank ID can never be mistaken for the end of the table. Rows
+// whose ID is not a UUID are skipped with a Warn log.
+func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, bool, error) {
 	defer func() { _ = rows.Close() }()
 	var (
 		out         []outbound.Venta
 		ultimoCrudo string
+		hayFilas    bool
 	)
 	for rows.Next() {
 		var (
@@ -383,10 +390,10 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, error) {
 		if err := rows.Scan(&id, &nombre, &fecha, &lat, &lon, &dir, &num, &col, &pob, &ciu,
 			&parc, &tel, &frec, &dia, &total, &meses, &corto, &enganche, &aval, &nota,
 			&email, &tipo, &zona); err != nil {
-			return nil, "", fmt.Errorf("archivofb: scan venta: %w", err)
+			return nil, "", false, fmt.Errorf("archivofb: scan venta: %w", err)
 		}
-		ultimoCrudo = strings.TrimSpace(string(id))
-		uid, err := uuid.Parse(ultimoCrudo)
+		ultimoCrudo, hayFilas = string(id), true
+		uid, err := uuid.Parse(strings.TrimSpace(ultimoCrudo))
 		if err != nil {
 			slog.Warn("archivofb: LOCAL_SALE_ID no es un UUID; se omite la venta",
 				"local_sale_id", ultimoCrudo, "error", err)
@@ -394,7 +401,7 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, error) {
 		}
 		montos, err := decs(escalaVenta, parc, total, enganche, corto)
 		if err != nil {
-			return nil, "", err
+			return nil, "", false, err
 		}
 		v := outbound.Venta{
 			ID:                uid,
@@ -427,7 +434,7 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, error) {
 		}
 		if fecha != nil {
 			if v.FechaVenta, err = firebird.ScanUTCTime(fecha); err != nil {
-				return nil, "", err
+				return nil, "", false, err
 			}
 		}
 		if tipo != nil {
@@ -436,7 +443,7 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, error) {
 		}
 		out = append(out, v)
 	}
-	return out, ultimoCrudo, rows.Err()
+	return out, ultimoCrudo, hayFilas, rows.Err()
 }
 
 func ventaDe(m map[uuid.UUID]*outbound.Venta, raw []byte) (*outbound.Venta, bool) {
