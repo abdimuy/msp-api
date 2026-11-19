@@ -37,11 +37,16 @@ func (s *Store) Get(_ context.Context, key string) (outbound.Objeto, error) {
 	root := filepath.Clean(s.root)
 	full := filepath.Join(root, name)
 	// Defence in depth: the joined path must stay strictly inside root.
-	rel, err := filepath.Rel(root, full)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if !inside(root, full) {
 		return outbound.Objeto{}, outbound.ErrObjetoNoEncontrado
 	}
-	f, err := os.Open(full) //nolint:gosec // G304: full is confined to root by bareName + Rel above.
+	return openRegularInside(root, full)
+}
+
+// openRegularInside opens full read-only and returns it only if it is a
+// regular file that, after resolving symlinks/junctions, is inside root.
+func openRegularInside(root, full string) (outbound.Objeto, error) {
+	f, err := os.Open(full) //nolint:gosec // G304: full is confined to root by bareName + inside in Get.
 	if err != nil {
 		if os.IsNotExist(err) {
 			return outbound.Objeto{}, outbound.ErrObjetoNoEncontrado
@@ -53,18 +58,19 @@ func (s *Store) Get(_ context.Context, key string) (outbound.Objeto, error) {
 		_ = f.Close()
 		return outbound.Objeto{}, fmt.Errorf("archivofs: stat imagen: %w", err)
 	}
-	if !st.Mode().IsRegular() {
-		_ = f.Close()
-		return outbound.Objeto{}, outbound.ErrObjetoNoEncontrado
-	}
-	// Symlinks/junctions: the opened file must resolve inside the resolved root.
-	realFull, err1 := filepath.EvalSymlinks(full)
-	realRoot, err2 := filepath.EvalSymlinks(root)
-	if err1 != nil || err2 != nil || !inside(realRoot, realFull) {
+	if !st.Mode().IsRegular() || !resolvesInside(root, full) {
 		_ = f.Close()
 		return outbound.Objeto{}, outbound.ErrObjetoNoEncontrado
 	}
 	return outbound.Objeto{Body: f, SizeBytes: st.Size()}, nil
+}
+
+// resolvesInside reports whether full, with symlinks resolved, stays inside
+// the resolved root.
+func resolvesInside(root, full string) bool {
+	realFull, err1 := filepath.EvalSymlinks(full)
+	realRoot, err2 := filepath.EvalSymlinks(root)
+	return err1 == nil && err2 == nil && inside(realRoot, realFull)
 }
 
 // bareName accepts only a plain file name: non-empty, no separators of either
