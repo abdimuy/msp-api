@@ -120,3 +120,17 @@ cmd/api/failedintent_wiring.go
 @permitir-nuevo internal/cobranza/ports/outbound/ubicacion_pago_repo.go # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
 @permitir-nuevo migrations-firebird/000071_ubicacion_robusta_metadatos.down.sql # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
 @permitir-nuevo migrations-firebird/000071_ubicacion_robusta_metadatos.up.sql # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
+# Archivo de ventas (2026-11-19), aprobado por el dueño: 13 modificaciones del buscador y el listado de ventas; solo lectura, no tocan montos, Microsip, outbox ni cobranza.
+@permitir internal/ventas/ports/outbound/search_index.go # Archivo de ventas (feat/ventas-archivo): origen, artículos, coincidencias, conteos y puerto de resúmenes de Archivo en el buscador; solo lectura, no toca montos
+@permitir internal/ventas/infra/ventsearch/document.go # Archivo de ventas (feat/ventas-archivo): campos origen y articulos del índice; vendedor deja de ser buscable (decisión del dueño)
+@permitir internal/ventas/infra/ventsearch/index.go # Archivo de ventas (feat/ventas-archivo): mapDoc copia origen y articulos y quita marcadores privados; sigue sin borrar documentos
+@permitir internal/ventas/infra/ventsearch/search_query.go # Archivo de ventas (feat/ventas-archivo): filtro de origen, resaltado de coincidencias y conteos por origen en una petición aparte
+@permitir internal/ventas/infra/ventsearch/document_test.go # Archivo de ventas (feat/ventas-archivo): pruebas de la configuración del índice y de mapDoc (solo prueba)
+@permitir internal/ventas/infra/ventsearch/index_test.go # Archivo de ventas (feat/ventas-archivo): pruebas de Buscar con origen, coincidencias y conteos, y de que Reconciliar nunca borra (solo prueba)
+@permitir internal/ventas/app/service.go # Archivo de ventas (feat/ventas-archivo): campo opcional del lector de resúmenes de Archivo para el listado; solo lectura
+@permitir internal/ventas/app/venta_search_doc.go # Archivo de ventas (feat/ventas-archivo): artículos y origen app en el documento de búsqueda; regla de casilla del total compartida, sin cambio de montos
+@permitir internal/ventas/app/buscar_ventas.go # Archivo de ventas (feat/ventas-archivo): el listado mezcla ventas de la app y de Archivo con coincidencias y conteos; solo lectura
+@permitir internal/ventas/app/buscar_ventas_test.go # Archivo de ventas (feat/ventas-archivo): pruebas de la mezcla, del filtro de origen y del documento de búsqueda (solo prueba)
+@permitir internal/ventas/infra/venthttp/dto.go # Archivo de ventas (feat/ventas-archivo): parámetro origen y forma nueva del listado (origen, coincidencias, conteo_origen)
+@permitir internal/ventas/infra/venthttp/handlers_ventas.go # Archivo de ventas (feat/ventas-archivo): ListarVentas arma filas de app y de Archivo; sin cambio en otras rutas
+@permitir internal/ventas/infra/venthttp/handlers_test.go # Archivo de ventas (feat/ventas-archivo): pruebas HTTP del listado con Archivo (solo prueba)
