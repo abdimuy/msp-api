@@ -10,6 +10,7 @@ import (
 type Service struct {
 	reader outbound.Reader
 	store  outbound.ImagenStore
+	indice outbound.Indice
 }
 
 var _ archivo.ResumenesReader = (*Service)(nil)
@@ -17,4 +18,11 @@ var _ archivo.ResumenesReader = (*Service)(nil)
 // NewService builds a Service.
 func NewService(reader outbound.Reader, store outbound.ImagenStore) *Service {
 	return &Service{reader: reader, store: store}
+}
+
+// WithIndice attaches the search index written by IndexarArchivo and returns
+// the Service. Without it IndexarArchivo is a no-op.
+func (s *Service) WithIndice(indice outbound.Indice) *Service {
+	s.indice = indice
+	return s
 }
