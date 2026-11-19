@@ -437,13 +437,23 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, bool, error) {
 				return nil, "", false, err
 			}
 		}
-		if tipo != nil {
-			s := decodeLegacyText(tipo)
-			v.TipoVenta = &s
-		}
+		v.TipoVenta = normalizarTipoVenta(tipo)
 		out = append(out, v)
 	}
 	return out, ultimoCrudo, hayFilas, rows.Err()
+}
+
+// normalizarTipoVenta trims and upper-cases TIPO_VENTA ("  contado " ->
+// "CONTADO"); NULL or blank gives nil.
+func normalizarTipoVenta(raw []byte) *string {
+	if raw == nil {
+		return nil
+	}
+	s := strings.ToUpper(strings.TrimSpace(decodeLegacyText(raw)))
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func ventaDe(m map[uuid.UUID]*outbound.Venta, raw []byte) (*outbound.Venta, bool) {

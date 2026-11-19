@@ -42,3 +42,33 @@ func TestMarcadores(t *testing.T) {
 	assert.Equal(t, 499, strings.Count(m, ","))
 	assert.Equal(t, 501, strings.Count(marcadores(501), "?"))
 }
+
+func TestNormalizarTipoVenta(t *testing.T) {
+	t.Parallel()
+
+	casos := []struct {
+		nombre string
+		raw    []byte
+		quiere *string
+	}{
+		{"null", nil, nil},
+		{"vacio", []byte(""), nil},
+		{"solo espacios", []byte("   "), nil},
+		{"minusculas con espacios", []byte(" contado "), strPtr("CONTADO")},
+		{"ya normal", []byte("CREDITO"), strPtr("CREDITO")},
+	}
+	for _, c := range casos {
+		t.Run(c.nombre, func(t *testing.T) {
+			t.Parallel()
+			got := normalizarTipoVenta(c.raw)
+			if c.quiere == nil {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, *c.quiere, *got)
+		})
+	}
+}
+
+func strPtr(s string) *string { return &s }
