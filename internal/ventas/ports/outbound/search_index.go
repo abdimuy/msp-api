@@ -193,6 +193,42 @@ type ConteoOrigen struct {
 	Archivo int
 }
 
+// ArchivoResumen is the read-only summary of one Archivo venta, enough to
+// render it as a row of the ventas listing. It lives here (not in
+// internal/archivo) so the ventas module never imports another module: the
+// composition root translates the Archivo module's own model into this shape.
+type ArchivoResumen struct {
+	ID             uuid.UUID
+	NombreCliente  string
+	Telefono       string
+	Calle          string
+	NumeroExterior string
+	Colonia        string
+	Poblacion      string
+	Ciudad         string
+	CapturadaPor   string
+	ZonaClienteID  int
+	Latitud        *float64
+	Longitud       *float64
+	FechaVenta     time.Time
+	TipoVenta      *string
+	PrecioTotal    decimal.Decimal
+	Vendedores     []ArchivoVendedor
+}
+
+// ArchivoVendedor is one vendedor of an Archivo venta.
+type ArchivoVendedor struct {
+	Email  string
+	Nombre string
+}
+
+// ArchivoResumenReader hydrates Archivo search hits by id.
+type ArchivoResumenReader interface {
+	// Resumenes returns the summaries of the requested ids. An id with no
+	// Archivo venta is simply absent from the map (not an error).
+	Resumenes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]ArchivoResumen, error)
+}
+
 // VentaSearchIndex is the outbound port for the Meilisearch ventas index. The
 // implementation lives in infra/ventsearch.
 type VentaSearchIndex interface {

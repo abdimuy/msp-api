@@ -216,9 +216,18 @@ func (h *Handlers) ListarVentas(ctx context.Context, in *ListarVentasInput) (*Li
 	if err != nil {
 		return nil, mapAppError(err)
 	}
-	page, err := h.svc.BuscarVentas(ctx, input)
+	res, err := h.svc.BuscarVentas(ctx, input)
 	if err != nil {
 		return nil, mapAppError(err)
+	}
+	// Temporary bridge (Task 11): keep today's response shape by projecting
+	// only the app items; Archivo items are skipped until the mixed-origen
+	// HTTP shape lands (Task 12).
+	ventas := make([]*domain.Venta, 0, len(res.Items))
+	for _, it := range res.Items {
+		if it.Venta != nil {
+			ventas = append(ventas, it.Venta)
+		}
 	}
 	// Three resolver calls for the WHOLE page — never one per venta. Each
 	// batches the distinct ids across the page into a single query, before
@@ -226,14 +235,14 @@ func (h *Handlers) ListarVentas(ctx context.Context, in *ListarVentasInput) (*Li
 	// the desktop table showed raw UUIDs in the created_by / updated_by
 	// columns; every one of these is best-effort, so a failure degrades the
 	// decoration and never the listing.
-	zonas := h.svc.NombresDeZonas(ctx, page.Items)
-	nombres := h.svc.NombresDeUsuarios(ctx, pageActorIDs(page.Items))
-	fases := h.svc.Fases(ctx, page.Items)
-	items := make([]VentaDTO, 0, len(page.Items))
-	for _, v := range page.Items {
+	zonas := h.svc.NombresDeZonas(ctx, ventas)
+	nombres := h.svc.NombresDeUsuarios(ctx, pageActorIDs(ventas))
+	fases := h.svc.Fases(ctx, ventas)
+	items := make([]VentaDTO, 0, len(ventas))
+	for _, v := range ventas {
 		items = append(items, toVentaDTO(v, nombres, zonas, fases))
 	}
-	return &ListarVentasOutput{Body: ListResponse[VentaDTO]{Items: items, NextCursor: page.NextCursor}}, nil
+	return &ListarVentasOutput{Body: ListResponse[VentaDTO]{Items: items, NextCursor: res.NextCursor}}, nil
 }
 
 // RefrescarBusqueda is the handler for POST /v2/ventas/_search/refresh. It

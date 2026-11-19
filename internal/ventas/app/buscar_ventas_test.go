@@ -2,9 +2,11 @@
 package app_test
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -240,7 +242,7 @@ func TestBuscarVentas_Meili_Hydration(t *testing.T) {
 
 		// Meili result order deliberately different from insertion order.
 		meiliOrder := []uuid.UUID{id2, id0, id1}
-		h.index.Result = outbound.VentasSearchResultado{IDs: meiliOrder, Total: 3}
+		h.index.Result = appResultado(meiliOrder, 3)
 
 		page, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{})
 		require.NoError(t, err)
@@ -250,8 +252,9 @@ func TestBuscarVentas_Meili_Hydration(t *testing.T) {
 
 		require.Len(t, page.Items, 3)
 		gotOrder := make([]uuid.UUID, len(page.Items))
-		for i, v := range page.Items {
-			gotOrder[i] = v.ID()
+		for i, it := range page.Items {
+			require.NotNil(t, it.Venta)
+			gotOrder[i] = it.Venta.ID()
 		}
 		assert.Equal(t, meiliOrder, gotOrder, "hydrated ventas must be reordered to Meili's result order")
 	})
@@ -264,14 +267,14 @@ func TestBuscarVentas_Meili_Hydration(t *testing.T) {
 		ghost := uuid.New() // never persisted — simulates indexed-but-deleted
 
 		meiliOrder := []uuid.UUID{id1, ghost, id0}
-		h.index.Result = outbound.VentasSearchResultado{IDs: meiliOrder, Total: 3}
+		h.index.Result = appResultado(meiliOrder, 3)
 
 		page, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{})
 		require.NoError(t, err)
 
 		require.Len(t, page.Items, 2)
-		assert.Equal(t, id1, page.Items[0].ID())
-		assert.Equal(t, id0, page.Items[1].ID())
+		assert.Equal(t, id1, page.Items[0].Venta.ID())
+		assert.Equal(t, id0, page.Items[1].Venta.ID())
 	})
 
 	t.Run("buscar_error_propagates", func(t *testing.T) {
@@ -288,7 +291,7 @@ func TestBuscarVentas_Meili_Hydration(t *testing.T) {
 	t.Run("findByIDs_error_propagates", func(t *testing.T) {
 		t.Parallel()
 		h := newBuscarHarness(t)
-		h.index.Result = outbound.VentasSearchResultado{IDs: []uuid.UUID{uuid.New()}, Total: 1}
+		h.index.Result = appResultado([]uuid.UUID{uuid.New()}, 1)
 		boom := errors.New("firebird down")
 		h.ventas.FindByIDsErr = boom
 
@@ -304,7 +307,7 @@ func TestBuscarVentas_Meili_NextCursor(t *testing.T) {
 		t.Parallel()
 		h := newBuscarHarness(t)
 		ids := []uuid.UUID{*h.seedVenta(t), *h.seedVenta(t)}
-		h.index.Result = outbound.VentasSearchResultado{IDs: ids, Total: 100}
+		h.index.Result = appResultado(ids, 100)
 
 		page, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Limit: 2})
 		require.NoError(t, err)
@@ -315,7 +318,7 @@ func TestBuscarVentas_Meili_NextCursor(t *testing.T) {
 		t.Parallel()
 		h := newBuscarHarness(t)
 		ids := []uuid.UUID{*h.seedVenta(t), *h.seedVenta(t)}
-		h.index.Result = outbound.VentasSearchResultado{IDs: ids, Total: 2}
+		h.index.Result = appResultado(ids, 2)
 
 		page, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Limit: 2})
 		require.NoError(t, err)
@@ -330,7 +333,7 @@ func TestBuscarVentas_Meili_NextCursor(t *testing.T) {
 		// the MaxTotalHitsVentas boundary, so no further cursor should be
 		// emitted even though "more" would otherwise exist.
 		offset := outbound.MaxTotalHitsVentas - 1
-		h.index.Result = outbound.VentasSearchResultado{IDs: ids, Total: outbound.MaxTotalHitsVentas + 1000}
+		h.index.Result = appResultado(ids, outbound.MaxTotalHitsVentas+1000)
 
 		page, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{
 			Limit:  1,
@@ -370,6 +373,242 @@ func TestOffsetCursorCodec(t *testing.T) {
 			require.ErrorIs(t, err, app.ErrVentaCursorInvalido, "cursor=%q", bad)
 		}
 	})
+}
+
+// ─── Origen app + archivo ───────────────────────────────────────────────────
+
+// fakeArchivoResumenReader is an in-memory outbound.ArchivoResumenReader. It
+// returns the configured resúmenes for the requested ids (ids it does not
+// know are simply absent) and records every call.
+type fakeArchivoResumenReader struct {
+	mu    sync.Mutex
+	Data  map[uuid.UUID]outbound.ArchivoResumen
+	Err   error
+	Calls [][]uuid.UUID
+}
+
+func (f *fakeArchivoResumenReader) Resumenes(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]outbound.ArchivoResumen, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, append([]uuid.UUID{}, ids...))
+	if f.Err != nil {
+		return nil, f.Err
+	}
+	out := make(map[uuid.UUID]outbound.ArchivoResumen, len(ids))
+	for _, id := range ids {
+		if r, ok := f.Data[id]; ok {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+// appResultado builds an index result whose every hit is origen "app", with
+// Hits parallel to IDs as the port contract requires.
+func appResultado(ids []uuid.UUID, total int) outbound.VentasSearchResultado {
+	hits := make([]outbound.VentaSearchHit, len(ids))
+	for i, id := range ids {
+		hits[i] = outbound.VentaSearchHit{ID: id, Origen: app.OrigenApp, Coincidencias: []outbound.Coincidencia{}}
+	}
+	return outbound.VentasSearchResultado{IDs: ids, Hits: hits, Total: total}
+}
+
+// mixedResultado builds an index result from (id, origen) pairs.
+func mixedResultado(total int, hits ...outbound.VentaSearchHit) outbound.VentasSearchResultado {
+	ids := make([]uuid.UUID, len(hits))
+	for i, h := range hits {
+		ids[i] = h.ID
+		if h.Coincidencias == nil {
+			hits[i].Coincidencias = []outbound.Coincidencia{}
+		}
+	}
+	return outbound.VentasSearchResultado{IDs: ids, Hits: hits, Total: total}
+}
+
+func TestBuscarVentas_OrigenInvalido(t *testing.T) {
+	t.Parallel()
+	for _, withIndex := range []bool{false, true} {
+		h := newHarness(t)
+		if withIndex {
+			h.svc = h.svc.WithSearchIndex(&fakeVentaSearchIndex{})
+		}
+		_, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: "x"})
+		require.ErrorIs(t, err, app.ErrVentaOrigenInvalido, "withIndex=%v", withIndex)
+	}
+	for _, ok := range []string{"", "todas", "app", "archivo"} {
+		h := newBuscarHarness(t)
+		_, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: ok})
+		require.NoError(t, err, "origen=%q", ok)
+	}
+}
+
+func TestBuscarVentas_Mezcla_PreservaOrdenDeRelevancia(t *testing.T) {
+	t.Parallel()
+	h := newBuscarHarness(t)
+	a := *h.seedVenta(t)
+	c := *h.seedVenta(t)
+	b := uuid.New()
+	reader := &fakeArchivoResumenReader{Data: map[uuid.UUID]outbound.ArchivoResumen{
+		b: {ID: b, NombreCliente: "Rosa María Hernández", PrecioTotal: decimal.NewFromInt(4500)},
+	}}
+	h.svc = h.svc.WithArchivoResumenes(reader)
+
+	detalle := "Escribiste “garcia” · se encontró “Gracia”"
+	coinB := []outbound.Coincidencia{{Campo: "cliente", Segmentos: []outbound.Segmento{{Texto: "Rosa", Coincide: true}}}}
+	h.index.Result = mixedResultado(3,
+		outbound.VentaSearchHit{ID: a, Origen: "app"},
+		outbound.VentaSearchHit{ID: b, Origen: "archivo", Coincidencias: coinB, AproximadaDetalle: &detalle},
+		outbound.VentaSearchHit{ID: c, Origen: "app"},
+	)
+
+	res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Q: "rosa"})
+	require.NoError(t, err)
+	require.Len(t, res.Items, 3)
+
+	assert.Equal(t, "app", res.Items[0].Origen)
+	require.NotNil(t, res.Items[0].Venta)
+	assert.Equal(t, a, res.Items[0].Venta.ID())
+	assert.Nil(t, res.Items[0].Archivo)
+	assert.NotNil(t, res.Items[0].Coincidencias)
+
+	assert.Equal(t, "archivo", res.Items[1].Origen)
+	assert.Nil(t, res.Items[1].Venta)
+	require.NotNil(t, res.Items[1].Archivo)
+	assert.Equal(t, b, res.Items[1].Archivo.ID)
+	assert.Equal(t, "Rosa María Hernández", res.Items[1].Archivo.NombreCliente)
+	assert.Equal(t, coinB, res.Items[1].Coincidencias)
+	require.NotNil(t, res.Items[1].AproximadaDetalle)
+	assert.Equal(t, detalle, *res.Items[1].AproximadaDetalle)
+
+	assert.Equal(t, "app", res.Items[2].Origen)
+	require.NotNil(t, res.Items[2].Venta)
+	assert.Equal(t, c, res.Items[2].Venta.ID())
+
+	// Each origen is hydrated only with its own ids.
+	require.Len(t, h.ventas.FindByIDsCalls, 1)
+	assert.ElementsMatch(t, []uuid.UUID{a, c}, h.ventas.FindByIDsCalls[0])
+	require.Len(t, reader.Calls, 1)
+	assert.Equal(t, []uuid.UUID{b}, reader.Calls[0])
+}
+
+func TestBuscarVentas_IdHuerfanoDelIndiceSeDescarta(t *testing.T) {
+	t.Parallel()
+	h := newBuscarHarness(t)
+	a := *h.seedVenta(t)
+	b := uuid.New()
+	ghostApp := uuid.New()
+	ghostArchivo := uuid.New()
+	h.svc = h.svc.WithArchivoResumenes(&fakeArchivoResumenReader{Data: map[uuid.UUID]outbound.ArchivoResumen{
+		b: {ID: b},
+	}})
+	h.index.Result = mixedResultado(100,
+		outbound.VentaSearchHit{ID: ghostApp, Origen: "app"},
+		outbound.VentaSearchHit{ID: a, Origen: "app"},
+		outbound.VentaSearchHit{ID: ghostArchivo, Origen: "archivo"},
+		outbound.VentaSearchHit{ID: b, Origen: "archivo"},
+	)
+
+	res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Limit: 4})
+	require.NoError(t, err)
+	require.Len(t, res.Items, 2)
+	assert.Equal(t, a, res.Items[0].Venta.ID())
+	assert.Equal(t, b, res.Items[1].Archivo.ID)
+	// The cursor advances by the page the index returned (4), not by the 2
+	// items that survived hydration — otherwise the next page would repeat
+	// hits (P13).
+	assert.Equal(t, "o4", res.NextCursor)
+
+	// Last page by total: the index returned all 4 remaining hits, so no
+	// cursor — counting the 2 survivors instead would wrongly emit one.
+	h.index.Result.Total = 4
+	res, err = h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Limit: 4})
+	require.NoError(t, err)
+	assert.Empty(t, res.NextCursor)
+}
+
+func TestBuscarVentas_SinLectorDeArchivo_HitsDeArchivoSeDescartan(t *testing.T) {
+	t.Parallel()
+	h := newBuscarHarness(t)
+	a := *h.seedVenta(t)
+	h.index.Result = mixedResultado(2,
+		outbound.VentaSearchHit{ID: uuid.New(), Origen: "archivo"},
+		outbound.VentaSearchHit{ID: a, Origen: "app"},
+	)
+
+	res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{})
+	require.NoError(t, err)
+	require.Len(t, res.Items, 1)
+	assert.Equal(t, "app", res.Items[0].Origen)
+	assert.Equal(t, a, res.Items[0].Venta.ID())
+}
+
+func TestBuscarVentas_ArchivoReaderErrorPropagates(t *testing.T) {
+	t.Parallel()
+	h := newBuscarHarness(t)
+	boom := errors.New("archivo down")
+	h.svc = h.svc.WithArchivoResumenes(&fakeArchivoResumenReader{Err: boom})
+	h.index.Result = mixedResultado(1, outbound.VentaSearchHit{ID: uuid.New(), Origen: "archivo"})
+
+	_, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{})
+	require.ErrorIs(t, err, boom)
+}
+
+func TestBuscarVentas_PasaOrigenYFiltrosAlIndice(t *testing.T) {
+	t.Parallel()
+	h := newBuscarHarness(t)
+	_, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: "archivo", Situacion: "aprobada"})
+	require.NoError(t, err)
+	assert.Equal(t, "archivo", h.index.LastQuery.Origen)
+	require.NotNil(t, h.index.LastQuery.Situacion)
+	assert.Equal(t, "aprobada", *h.index.LastQuery.Situacion)
+
+	for in, want := range map[string]string{"": "", "todas": "", "app": "app"} {
+		h := newBuscarHarness(t)
+		_, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: in})
+		require.NoError(t, err)
+		assert.Equal(t, want, h.index.LastQuery.Origen, "origen=%q", in)
+	}
+}
+
+func TestBuscarVentas_Fallback_OrigenArchivoDevuelveVacioSinConteo(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.seedVenta(t)
+
+	res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: "archivo"})
+	require.NoError(t, err)
+	assert.Empty(t, res.Items)
+	assert.Empty(t, res.NextCursor)
+	assert.Nil(t, res.ConteoOrigen)
+	assert.Equal(t, 0, h.ventas.ListCalls, "Firebird holds no archivo ventas — no listing")
+
+	for _, o := range []string{"", "todas", "app"} {
+		h := newHarness(t)
+		id := *h.seedVenta(t)
+		res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Origen: o})
+		require.NoError(t, err)
+		require.Len(t, res.Items, 1, "origen=%q", o)
+		assert.Equal(t, "app", res.Items[0].Origen)
+		assert.Equal(t, id, res.Items[0].Venta.ID())
+		assert.NotNil(t, res.Items[0].Coincidencias)
+		assert.Empty(t, res.Items[0].Coincidencias)
+		assert.Nil(t, res.ConteoOrigen)
+	}
+}
+
+func TestBuscarVentas_ConteoOrigenSePropaga(t *testing.T) {
+	t.Parallel()
+	h := newBuscarHarness(t)
+	h.index.Result = outbound.VentasSearchResultado{ConteoOrigen: &outbound.ConteoOrigen{App: 7, Archivo: 3}}
+	res, err := h.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Q: "x"})
+	require.NoError(t, err)
+	require.NotNil(t, res.ConteoOrigen)
+	assert.Equal(t, outbound.ConteoOrigen{App: 7, Archivo: 3}, *res.ConteoOrigen)
+
+	h2 := newBuscarHarness(t)
+	res2, err := h2.svc.BuscarVentas(t.Context(), app.BuscarVentasInput{Q: "x"})
+	require.NoError(t, err)
+	assert.Nil(t, res2.ConteoOrigen)
 }
 
 // ─── VentaToSearchDoc: articulos y origen ───────────────────────────────────
