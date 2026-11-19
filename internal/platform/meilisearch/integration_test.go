@@ -257,5 +257,5 @@ func TestIntegration_Search_DevuelveFormattedConMarcadores(t *testing.T) { //nol
 		Formatted map[string]string `json:"_formatted"` //nolint:tagliatelle // Meilisearch wire name
 	}
 	require.NoError(t, json.Unmarshal(res.Hits[0], &hit))
-	assert.Contains(t, hit.Formatted["nombre_cliente"], "GARCÍA")
+	assert.Contains(t, hit.Formatted["nombre_cliente"], "\ue000GARCÍA\ue001")
 }

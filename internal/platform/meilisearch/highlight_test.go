@@ -14,16 +14,16 @@ import (
 )
 
 const (
-	pre  = ""
-	post = ""
+	pre  = "\ue000"
+	post = "\ue001"
 	crop = "…"
 )
 
 func TestHighlightConstants(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "", platformmeili.HighlightPreTag)
-	assert.Equal(t, "", platformmeili.HighlightPostTag)
-	assert.Equal(t, "…", platformmeili.DefaultCropMarker)
+	assert.Equal(t, []rune{0xE000}, []rune(platformmeili.HighlightPreTag))
+	assert.Equal(t, []rune{0xE001}, []rune(platformmeili.HighlightPostTag))
+	assert.Equal(t, []rune{0x2026}, []rune(platformmeili.DefaultCropMarker))
 }
 
 func TestParseHighlighted(t *testing.T) {
@@ -168,8 +168,8 @@ func TestSearchParams_PasaHighlightYCropAlSDK(t *testing.T) {
 		CropMarker:            platformmeili.DefaultCropMarker,
 		CropLength:            8,
 	})
-	assert.Equal(t, "", body["highlightPreTag"])
-	assert.Equal(t, "", body["highlightPostTag"])
+	assert.Equal(t, "\ue000", body["highlightPreTag"])
+	assert.Equal(t, "\ue001", body["highlightPostTag"])
 	assert.Equal(t, []any{"nombre_cliente"}, body["attributesToHighlight"])
 	assert.Equal(t, []any{"productos"}, body["attributesToCrop"])
 	assert.InDelta(t, 8, body["cropLength"], 0)

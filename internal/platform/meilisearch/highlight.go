@@ -10,9 +10,9 @@ import (
 const (
 	// HighlightPreTag opens a highlighted match (U+E000, private use area so
 	// it cannot collide with indexed text once StripHighlightTags is applied).
-	HighlightPreTag = ""
+	HighlightPreTag = "\ue000"
 	// HighlightPostTag closes a highlighted match (U+E001).
-	HighlightPostTag = ""
+	HighlightPostTag = "\ue001"
 	// DefaultCropMarker is the ellipsis Meilisearch puts at cropped edges.
 	DefaultCropMarker = "…"
 )
