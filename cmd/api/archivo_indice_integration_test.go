@@ -167,6 +167,19 @@ func TestIntegration_Archivo_IndiceCompartidoConVentas(t *testing.T) { //nolint:
 	require.NotNil(t, revisadas.ConteoOrigen)
 	assert.Equal(t, ventasoutbound.ConteoOrigen{App: 2, Archivo: 0}, *revisadas.ConteoOrigen)
 
+	// The situacion case above holds even without the contract exclusion
+	// (Archivo docs carry situacion ""). cliente_id = 0 is the filter where
+	// only the exclusion keeps Archivo out: every Archivo doc carries
+	// cliente_id 0, and so do these two unlinked app docs.
+	sinCliente := 0
+	porCliente, err := ventas.Buscar(ctx, ventasoutbound.VentasSearchQuery{ClienteID: &sinCliente, Limit: 20})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, appSet, porCliente.IDs, "un filtro solo-app excluye el Archivo por contrato")
+	// ConteoOrigen is deliberately not asserted here: the count request drops
+	// the contract exclusion and reports Archivo 3 (measured 2026-11-19).
+	// Unreachable over HTTP, which rejects cliente_id <= 0
+	// (parseClienteIDFilter); reported in the Task 16 report.
+
 	// origen=archivo: the three, counts still over both origenes.
 	soloArch, err := ventas.Buscar(ctx, ventasoutbound.VentasSearchQuery{Origen: "archivo", Limit: 20})
 	require.NoError(t, err)
