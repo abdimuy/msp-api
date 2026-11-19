@@ -99,6 +99,10 @@ medido.**
 
 - Se agrega el campo `origen` (`app` | `archivo`) — filtrable — y `articulos` (texto) — buscable — al documento
   (`ventsearch/document.go`). Las ventas de la app también llevan `articulos`.
+- **`vendedor` deja de ser buscable** (decisión del dueño, 2026-11-19). Campos buscables finales, en este orden
+  de prioridad: `nombre_cliente`, `telefono`, `folio`, `direccion`, `articulos`. Para ventas de un vendedor
+  queda el filtro `vendedor_emails` (sin cambios). Esto cambia también el comportamiento actual para las ventas
+  de la app: escribir el nombre de un vendedor ya no las encuentra.
 - Los documentos de Archivo entran en la reconciliación periódica (ver §5.4-1). Su id en el índice es el mismo UUID (sin colisiones medidas). Su `situacion`,
   `sincronizacion` y `estado` quedan vacíos; los filtros actuales por situación deben **excluir** Archivo
   salvo que el filtro de origen lo pida explícitamente.
