@@ -556,6 +556,40 @@ linters:
           deny:
             - pkg: "github.com/abdimuy/msp-api/internal"
               desc: "archivo no puede alcanzar ventas, cobranza, microsip ni outbox: solo internal/archivo, internal/auth e internal/platform"
+            # Paquetes de plataforma que escriben datos adyacentes al dinero
+            # (E-ARC R9): outbox, idempotencia, intentos fallidos, eventos en
+            # proceso, mensajería. platform/firebird queda permitido (lectura).
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/outboxfb"
+              desc: "archivo es de solo lectura: no puede encolar en el outbox"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/idempotency"
+              desc: "archivo no tiene escrituras que deban ser idempotentes"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/failedintent"
+              desc: "archivo no captura intentos fallidos: no escribe"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/eventbus"
+              desc: "archivo no publica eventos de dominio: no escribe"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/whatsapp"
+              desc: "archivo no envía mensajes"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/shopspring/decimal
+            - github.com/abdimuy/msp-api/internal/platform
+            - github.com/abdimuy/msp-api/internal/auth
+            - github.com/abdimuy/msp-api/internal/archivo
+
+        # Código que no es de prueba: además, nada de helpers de siembra ni de
+        # pruebas (microsipseed escribe filas; sólo las pruebas lo usan, para
+        # leer zonas reales).
+        archivo-sin-dinero-prod:
+          list-mode: lax
+          files:
+            - "**/internal/archivo/**/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/microsipseed"
+              desc: "archivo (código de producción) no puede usar helpers de siembra que escriben"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/fbtestutil"
+              desc: "archivo (código de producción) no puede usar helpers de prueba"
           allow:
             - $gostd
             - github.com/google/uuid
