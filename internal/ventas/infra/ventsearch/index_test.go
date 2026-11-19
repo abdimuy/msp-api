@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -37,13 +39,17 @@ type recorder struct {
 
 	searchResult platformmeili.SearchResult
 	searchErr    error
-	// searchParams holds the FIRST Search call of a Buscar (the main
-	// request); searchCalls logs every call in order.
+	// Buscar runs the main and the count request concurrently, so Search
+	// state is guarded by mu. searchParams holds the main request (no
+	// facets), conteoParams the count request; searchCalls logs every call
+	// in arrival order (nondeterministic between the two).
+	mu           sync.Mutex
 	searchParams platformmeili.SearchParams
+	conteoParams platformmeili.SearchParams
 	searchCalls  []platformmeili.SearchParams
 	// searchFn, when set, answers each Search call instead of the canned
 	// searchResult/searchErr.
-	searchFn func(params platformmeili.SearchParams) (platformmeili.SearchResult, error)
+	searchFn func(ctx context.Context, params platformmeili.SearchParams) (platformmeili.SearchResult, error)
 }
 
 func (r *recorder) EnsureIndex(_ context.Context, cfg platformmeili.IndexConfig) error {
@@ -75,22 +81,28 @@ func (r *recorder) DeleteDocs(_ context.Context, indexUID string, ids []string) 
 }
 
 func (r *recorder) Search(
-	_ context.Context,
+	ctx context.Context,
 	indexUID string,
 	params platformmeili.SearchParams,
 ) (platformmeili.SearchResult, error) {
+	r.mu.Lock()
 	r.indexUID = indexUID
-	if len(r.searchCalls) == 0 {
+	if esConteo(params) {
+		r.conteoParams = params
+	} else {
 		r.searchParams = params
 	}
 	r.searchCalls = append(r.searchCalls, params)
-	if r.searchFn != nil {
-		return r.searchFn(params)
+	fn, res, err := r.searchFn, r.searchResult, r.searchErr
+	r.mu.Unlock()
+
+	if fn != nil {
+		return fn(ctx, params)
 	}
-	if r.searchErr != nil {
-		return platformmeili.SearchResult{}, r.searchErr
+	if err != nil {
+		return platformmeili.SearchResult{}, err
 	}
-	return r.searchResult, nil
+	return res, nil
 }
 
 // ── Reconciliar ───────────────────────────────────────────────────────────
@@ -521,15 +533,16 @@ func TestBuscar_FiltrosDeContratoExcluyenArchivo(t *testing.T) {
 	})
 }
 
+// esConteo identifies the count request: the main request never asks facets.
 func esConteo(p platformmeili.SearchParams) bool {
-	return p.Limit == 0 && len(p.Facets) > 0
+	return len(p.Facets) > 0
 }
 
 func TestBuscar_ConteosSiempreEnPeticionAparte(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
 	rec := &recorder{}
-	rec.searchFn = func(p platformmeili.SearchParams) (platformmeili.SearchResult, error) {
+	rec.searchFn = func(_ context.Context, p platformmeili.SearchParams) (platformmeili.SearchResult, error) {
 		if esConteo(p) {
 			return platformmeili.SearchResult{
 				FacetDistribution: map[string]map[string]int64{"origen": {"app": 7, "archivo": 3}},
@@ -545,7 +558,7 @@ func TestBuscar_ConteosSiempreEnPeticionAparte(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rec.searchCalls, 2)
 
-	principal, conteo := rec.searchCalls[0], rec.searchCalls[1]
+	principal, conteo := rec.searchParams, rec.conteoParams
 	assert.Nil(t, principal.Facets, "the main search never asks for facets")
 	assert.Equal(t, int64(20), principal.Limit)
 	assert.Contains(t, principal.Filter, `origen = "archivo"`)
@@ -570,15 +583,15 @@ func TestBuscar_ConteosSinFiltroDeContratoNiOrigen(t *testing.T) {
 	_, err := idx.Buscar(context.Background(), outbound.VentasSearchQuery{Situacion: strp("revisada")})
 	require.NoError(t, err)
 	require.Len(t, rec.searchCalls, 2)
-	assert.NotContains(t, rec.searchCalls[1].Filter, "origen")
-	assert.Contains(t, rec.searchCalls[1].Filter, `situacion = "revisada"`)
+	assert.NotContains(t, rec.conteoParams.Filter, "origen")
+	assert.Contains(t, rec.conteoParams.Filter, `situacion = "revisada"`)
 }
 
 func TestBuscar_PeticionDeConteosFalla_NoRompeLaBusqueda(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
 	rec := &recorder{}
-	rec.searchFn = func(p platformmeili.SearchParams) (platformmeili.SearchResult, error) {
+	rec.searchFn = func(_ context.Context, p platformmeili.SearchParams) (platformmeili.SearchResult, error) {
 		if esConteo(p) {
 			return platformmeili.SearchResult{}, errors.New("facet boom")
 		}
@@ -783,4 +796,63 @@ func TestBuscar_IDArchivoMalformado_ReturnsInternal(t *testing.T) {
 	var appErr *apperror.Error
 	require.ErrorAs(t, err, &appErr)
 	assert.Equal(t, apperror.KindInternal, appErr.Kind)
+}
+
+// The count request runs in parallel with the main one: the main request
+// waits until the count has started. A sequential implementation never
+// starts the count before the main returns, so it would time out here.
+func TestBuscar_ConteoCorreEnParaleloConLaPrincipal(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	conteoEmpezo := make(chan struct{})
+	rec := &recorder{}
+	rec.searchFn = func(_ context.Context, p platformmeili.SearchParams) (platformmeili.SearchResult, error) {
+		if esConteo(p) {
+			close(conteoEmpezo)
+			return platformmeili.SearchResult{
+				FacetDistribution: map[string]map[string]int64{"origen": {"app": 1}},
+			}, nil
+		}
+		select {
+		case <-conteoEmpezo:
+		case <-time.After(5 * time.Second):
+			return platformmeili.SearchResult{}, errors.New("count request did not run in parallel")
+		}
+		return platformmeili.SearchResult{Hits: []json.RawMessage{rawHit(t, id.String())}}, nil
+	}
+	idx := ventsearchmeili.NewMeilisearchVentaSearchIndexForTest(rec, "ventas")
+
+	res, err := idx.Buscar(context.Background(), outbound.VentasSearchQuery{Q: "juan"})
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{id}, res.IDs)
+	require.NotNil(t, res.ConteoOrigen)
+	assert.Equal(t, 1, res.ConteoOrigen.App)
+}
+
+// When the main request fails Buscar returns its error without waiting for
+// the count, and the in-flight count is cancelled (no leaked goroutine).
+func TestBuscar_PrincipalFalla_CancelaElConteo(t *testing.T) {
+	t.Parallel()
+	conteoCancelado := make(chan struct{})
+	rec := &recorder{}
+	rec.searchFn = func(ctx context.Context, p platformmeili.SearchParams) (platformmeili.SearchResult, error) {
+		if esConteo(p) {
+			<-ctx.Done()
+			close(conteoCancelado)
+			return platformmeili.SearchResult{}, ctx.Err()
+		}
+		return platformmeili.SearchResult{}, platformmeili.ErrMeilisearchTransient
+	}
+	idx := ventsearchmeili.NewMeilisearchVentaSearchIndexForTest(rec, "ventas")
+
+	_, err := idx.Buscar(context.Background(), outbound.VentasSearchQuery{Q: "juan"})
+	var appErr *apperror.Error
+	require.ErrorAs(t, err, &appErr)
+	assert.Equal(t, apperror.KindServiceUnavailable, appErr.Kind)
+
+	select {
+	case <-conteoCancelado:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the count request was not cancelled after the main request failed")
+	}
 }

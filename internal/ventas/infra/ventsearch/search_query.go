@@ -69,8 +69,9 @@ var campoPublico = map[string]string{"nombre_cliente": "cliente"}
 // clause comes from filtroPrincipal (explicit Origen, or the contract
 // exclusion of Archivo when an app-only filter is set).
 //
-// Counts: always a separate request (Limit 0, Facets ["origen"]) with the same
-// filter minus every origen clause; the main request never asks for facets. A
+// Counts: always a separate request, run in parallel with the main one
+// (Limit 0, Facets ["origen"]) with the same filter minus every origen clause;
+// the main request never asks for facets. A
 // failed count request leaves ConteoOrigen nil and the search goes on.
 //
 // Sort logic:
@@ -95,13 +96,26 @@ func (idx *MeilisearchVentaSearchIndex) Buscar(
 		Sort:   buildSort(q),
 	}
 	if q.Q != "" {
-		params.AttributesToHighlight = highlightAttributes
+		params.AttributesToHighlight = slices.Clone(highlightAttributes)
 		params.HighlightPreTag = platformmeili.HighlightPreTag
 		params.HighlightPostTag = platformmeili.HighlightPostTag
-		params.AttributesToCrop = cropAttributes
+		params.AttributesToCrop = slices.Clone(cropAttributes)
 		params.CropLength = cropLength
 		params.CropMarker = platformmeili.DefaultCropMarker
 	}
+
+	// The count request is independent of the main one, so it runs in
+	// parallel. countCtx is cancelled on every return path (defer), which
+	// stops an in-flight count when the main request or a hit fails; the
+	// channel is buffered so the goroutine never blocks on send and cannot
+	// leak even when nobody receives.
+	countCtx, cancelCount := context.WithCancel(ctx)
+	defer cancelCount()
+	conteoCh := make(chan conteoResult, 1)
+	go func() {
+		conteo, err := idx.contarPorOrigen(countCtx, q)
+		conteoCh <- conteoResult{conteo: conteo, err: err}
+	}()
 
 	result, err := idx.client.Search(ctx, idx.indexName, params)
 	if err != nil {
@@ -134,20 +148,35 @@ func (idx *MeilisearchVentaSearchIndex) Buscar(
 		total = outbound.MaxTotalHitsVentas
 	}
 
+	// A failed count never breaks the search: ConteoOrigen stays nil.
+	conteo := <-conteoCh
+	if conteo.err != nil {
+		slog.WarnContext(ctx, "ventas.search_conteo_origen_failed",
+			slog.String("index", idx.indexName),
+			slog.String("error", conteo.err.Error()),
+		)
+	}
+
 	return outbound.VentasSearchResultado{
 		IDs:          ids,
 		Hits:         hits,
-		ConteoOrigen: idx.contarPorOrigen(ctx, q),
+		ConteoOrigen: conteo.conteo,
 		Total:        total,
 	}, nil
 }
 
-// contarPorOrigen runs the separate facet request. Returns nil (and logs a
-// warning) when it fails, so the search itself never breaks over the counts.
+// conteoResult carries the outcome of the parallel count request.
+type conteoResult struct {
+	conteo *outbound.ConteoOrigen
+	err    error
+}
+
+// contarPorOrigen runs the separate facet request: same query and filter
+// minus every origen clause, Limit 0, Facets ["origen"].
 func (idx *MeilisearchVentaSearchIndex) contarPorOrigen(
 	ctx context.Context,
 	q outbound.VentasSearchQuery,
-) *outbound.ConteoOrigen {
+) (*outbound.ConteoOrigen, error) {
 	res, err := idx.client.Search(ctx, idx.indexName, platformmeili.SearchParams{
 		Query:  q.Q,
 		Filter: strings.Join(baseClauses(q), " AND "),
@@ -155,17 +184,13 @@ func (idx *MeilisearchVentaSearchIndex) contarPorOrigen(
 		Facets: []string{facetOrigen},
 	})
 	if err != nil {
-		slog.WarnContext(ctx, "ventas.search_conteo_origen_failed",
-			slog.String("index", idx.indexName),
-			slog.String("error", err.Error()),
-		)
-		return nil
+		return nil, err
 	}
 	dist := res.FacetDistribution[facetOrigen]
 	return &outbound.ConteoOrigen{
 		App:     int(dist[origenApp]),
 		Archivo: int(dist[origenArchivo]),
-	}
+	}, nil
 }
 
 // rawHitDoc is the subset of a hit Buscar reads.
