@@ -540,6 +540,26 @@ linters:
             - github.com/abdimuy/msp-api/internal/platform
             - github.com/abdimuy/msp-api/internal/canal
 
+        # archivo is NOT a "sealed" module under ADR 0009: it needs the
+        # permissions of `auth`, so internal/auth is allowed. Its reason for
+        # being isolated is the anti-goal of the spec: the Archivo must never
+        # reach ventas, cobranza, microsip or the outbox. Not added to
+        # `make check-sealed` (same situation as `visitas`, Makefile:26-30).
+        archivo-sin-dinero:
+          list-mode: lax
+          files:
+            - "**/internal/archivo/**/*.go"
+          deny:
+            - pkg: "github.com/abdimuy/msp-api/internal"
+              desc: "archivo no puede alcanzar ventas, cobranza, microsip ni outbox: solo internal/archivo, internal/auth e internal/platform"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/shopspring/decimal
+            - github.com/abdimuy/msp-api/internal/platform
+            - github.com/abdimuy/msp-api/internal/auth
+            - github.com/abdimuy/msp-api/internal/archivo
+
         # ── La plataforma de captura no sabe de módulos ──────────────
         # Es la regla que sostiene la inversión del puerto ResumenExtractor.
         # `internal/platform/failedintent` declara el puerto; ventas y cobranza
