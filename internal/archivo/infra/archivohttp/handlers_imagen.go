@@ -4,9 +4,11 @@ package archivohttp
 import (
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -45,7 +47,7 @@ func (h *Handlers) obtenerImagenHandler(w http.ResponseWriter, r *http.Request) 
 
 	img, obj, err := h.svc.ObtenerImagen(ctx, ventaID, imgID)
 	if err != nil {
-		writeAppError(w, err)
+		writeAppError(r, w, err)
 		return
 	}
 	defer func() { _ = obj.Body.Close() }()
@@ -53,14 +55,42 @@ func (h *Handlers) obtenerImagenHandler(w http.ResponseWriter, r *http.Request) 
 	etag := `"` + imgID + `"`
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", imagenCacheControl)
-	if match := r.Header.Get("If-None-Match"); match != "" && match == etag {
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	w.Header().Set("Content-Type", img.Mime)
+	w.Header().Set("Content-Type", safeContentType(img.Mime))
 	w.Header().Set("Content-Length", strconv.FormatInt(obj.SizeBytes, 10))
 	if _, copyErr := io.Copy(w, obj.Body); copyErr != nil {
 		slog.WarnContext(ctx, "archivo.imagen_stream_failed",
 			"venta_id", ventaID, "imagen_id", imgID, "error", copyErr)
 	}
+}
+
+var allowedMimes = map[string]struct{}{
+	"image/jpeg": {}, "image/png": {}, "image/webp": {}, "image/heic": {}, "image/gif": {},
+}
+
+// safeContentType returns the mime type only when it is an allowed image
+// type; anything else is served as opaque bytes.
+func safeContentType(raw string) string {
+	mt, _, err := mime.ParseMediaType(strings.TrimSpace(raw))
+	if err == nil {
+		if _, ok := allowedMimes[strings.ToLower(mt)]; ok {
+			return strings.ToLower(mt)
+		}
+	}
+	return "application/octet-stream"
+}
+
+// etagMatches implements the weak comparison of If-None-Match (RFC 7232):
+// "*", comma lists and W/ prefixes.
+func etagMatches(header, etag string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || strings.TrimPrefix(part, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }

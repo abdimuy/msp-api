@@ -3,10 +3,10 @@ package archivohttp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"io"
+	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -41,12 +41,13 @@ func requirePerm(cu auth.CurrentUser, perms ...auth.Permission) error {
 }
 
 // mapAppError translates a typed apperror.Error into a huma.StatusError.
-func mapAppError(err error) error {
+func mapAppError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
 	var ae *apperror.Error
 	if !errors.As(err, &ae) {
+		slog.ErrorContext(ctx, "archivo.error_interno", "error", err)
 		return huma.NewError(http.StatusInternalServerError, "ocurrió un error interno")
 	}
 	return huma.NewError(ae.Kind.HTTPStatus(), ae.Message,
@@ -57,17 +58,35 @@ func mapAppError(err error) error {
 func writePlainError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, `{"status":`+strconv.Itoa(status)+
-		`,"title":"`+http.StatusText(status)+
-		`","detail":"`+message+
-		`","errors":[{"message":"code=`+code+`"}]}`)
+	body, err := json.Marshal(plainError{
+		Status: status,
+		Title:  http.StatusText(status),
+		Detail: message,
+		Errors: []plainErrorDetail{{Message: "code=" + code}},
+	})
+	if err != nil {
+		return
+	}
+	_, _ = w.Write(body)
 }
 
-func writeAppError(w http.ResponseWriter, err error) {
+func writeAppError(r *http.Request, w http.ResponseWriter, err error) {
 	var ae *apperror.Error
 	if errors.As(err, &ae) {
 		writePlainError(w, ae.Kind.HTTPStatus(), ae.Code, ae.Message)
 		return
 	}
+	slog.ErrorContext(r.Context(), "archivo.error_interno", "error", err, "path", r.URL.Path)
 	writePlainError(w, http.StatusInternalServerError, "internal_error", "ocurrió un error interno")
+}
+
+type plainErrorDetail struct {
+	Message string `json:"message"`
+}
+
+type plainError struct {
+	Status int                `json:"status"`
+	Title  string             `json:"title"`
+	Detail string             `json:"detail"`
+	Errors []plainErrorDetail `json:"errors"`
 }

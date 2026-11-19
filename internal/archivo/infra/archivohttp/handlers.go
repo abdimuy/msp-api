@@ -34,13 +34,11 @@ func (h *Handlers) ObtenerVenta(ctx context.Context, in *ObtenerVentaInput) (*Ob
 	if err := requirePerm(cu, auth.PermVentasVer); err != nil {
 		return nil, err
 	}
-	id, err := uuid.Parse(in.ID)
-	if err != nil {
-		return nil, mapAppError(app.ErrVentaArchivoNoEncontrada)
-	}
+	// format:"uuid" guarantees the parse; Huma answers 422 otherwise.
+	id := uuid.MustParse(in.ID)
 	v, err := h.svc.ObtenerVenta(ctx, id)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &ObtenerVentaOutput{Body: toDetalleDTO(v)}, nil
 }

@@ -2,6 +2,7 @@
 package archivohttp_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -81,4 +82,48 @@ func TestObtenerImagenArchivo_ImgIdConTraversal_NoTocaStorage(t *testing.T) {
 		"/ventas/archivo/11111111-2222-3333-4444-555555555555/imagenes/..%2F..%2Fx")
 	assert.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, rec.Code)
 	assert.Zero(t, st.calls)
+}
+
+func mimeServed(t *testing.T, mimeIn string) string {
+	t.Helper()
+	rd := imgReader()
+	rd.imagen.Mime = mimeIn
+	rec := get(router(rd, &fakeStore{}, withVer()), imgPath)
+	require.Equal(t, http.StatusOK, rec.Code)
+	return rec.Header().Get("Content-Type")
+}
+
+func TestObtenerImagenArchivo_ContentTypePermitido(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "image/png", mimeServed(t, "image/png"))
+	assert.Equal(t, "image/jpeg", mimeServed(t, "IMAGE/JPEG; charset=x"))
+	assert.Equal(t, "application/octet-stream", mimeServed(t, "text/html"))
+	assert.Equal(t, "application/octet-stream", mimeServed(t, ""))
+}
+
+func TestObtenerImagenArchivo_IfNoneMatch_WeakListaYComodin(t *testing.T) {
+	t.Parallel()
+	h := router(imgReader(), &fakeStore{}, withVer())
+	for _, v := range []string{`W/"img-1"`, `"x", "img-1-no", "img-1"`, `"x", W/"img-1"`, `*`} {
+		if v == `"x", "img-1-no", "img-1"` {
+			v = `"x", "otro", "img-1"`
+		}
+		assert.Equal(t, http.StatusNotModified, get(h, imgPath, "If-None-Match", v).Code, v)
+	}
+	assert.Equal(t, http.StatusOK, get(h, imgPath, "If-None-Match", `"otro"`).Code)
+}
+
+func TestObtenerImagenArchivo_304NoSaltaAuth(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, http.StatusUnauthorized, get(router(imgReader(), &fakeStore{}, nil), imgPath, "If-None-Match", `"img-1"`).Code)
+	assert.Equal(t, http.StatusForbidden, get(router(imgReader(), &fakeStore{}, &auth.CurrentUser{}), imgPath, "If-None-Match", `"img-1"`).Code)
+}
+
+func TestWritePlainError_MensajeConComillasEsJSONValido(t *testing.T) {
+	t.Parallel()
+	rd := imgReader()
+	rd.imagenOK = false
+	rec := get(router(rd, &fakeStore{}, withVer()), "/ventas/archivo/11111111-2222-3333-4444-555555555555/imagenes/a%22b")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.True(t, json.Valid(rec.Body.Bytes()))
 }
