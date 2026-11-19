@@ -126,17 +126,71 @@ type VentasSearchQuery struct {
 	Offset int
 	// Limit is the maximum number of results to return. Default 50 if zero.
 	Limit int
+
+	// Origen restricts to one writer of the shared index: "app" | "archivo".
+	// Empty means both. Archivo ventas carry none of Situacion,
+	// Sincronizacion, Estado or ClienteID, so setting any of those excludes
+	// them by contract.
+	Origen string
 }
 
 // VentasSearchResultado is the result of a VentaSearchIndex.Buscar call. It
-// carries ordered IDs only — the read path hydrates each venta by ID from
-// Firebird to keep the VentaDTO contract byte-identical.
+// carries ordered IDs — the read path hydrates each venta by ID from Firebird
+// (app) or from the Archivo reader — plus the per-hit origen and highlighted
+// matches, and the per-origen counts.
 type VentasSearchResultado struct {
-	// IDs is the page of matched venta IDs, in Meilisearch result order.
+	// IDs is the page of matched venta IDs (both origenes), in Meilisearch
+	// result order. Archivo ids are bare uuids (the "archivo-" document-id
+	// prefix is stripped).
 	IDs []uuid.UUID
+	// Hits runs parallel to IDs: Hits[i].ID == IDs[i].
+	Hits []VentaSearchHit
+	// ConteoOrigen counts the matches per origen for the same query without
+	// the origen restriction. Nil when the count request failed.
+	ConteoOrigen *ConteoOrigen
 	// Total is the estimated total number of hits for this query, clamped to
 	// MaxTotalHitsVentas.
 	Total int
+}
+
+// VentaSearchHit is one search hit: its id, origen and highlighted matches.
+type VentaSearchHit struct {
+	// ID is the venta id (bare uuid for both origenes).
+	ID uuid.UUID
+	// Origen is "app" | "archivo".
+	Origen string
+	// Coincidencias lists the fields that matched the query, in
+	// searchable-attribute order. Never nil; empty when Q is empty.
+	Coincidencias []Coincidencia
+	// AproximadaDetalle describes the first approximate (typo) match, e.g.
+	// Escribiste “garcia” · se encontró “Gracia”. Nil when every match is
+	// exact.
+	AproximadaDetalle *string
+}
+
+// Coincidencia is one field that matched the query.
+type Coincidencia struct {
+	// Campo is the public field name ("cliente", "telefono", "folio",
+	// "direccion", "articulos").
+	Campo string
+	// Segmentos is the field text split into matching and non-matching runs.
+	Segmentos []Segmento
+	// Aproximada is true when some highlighted word is a typo match.
+	Aproximada bool
+	// Recortado is true when the text was cropped around the match.
+	Recortado bool
+}
+
+// Segmento is a run of field text; Coincide marks the highlighted runs.
+type Segmento struct {
+	Texto    string
+	Coincide bool
+}
+
+// ConteoOrigen is the number of matches per origen.
+type ConteoOrigen struct {
+	App     int
+	Archivo int
 }
 
 // VentaSearchIndex is the outbound port for the Meilisearch ventas index. The
