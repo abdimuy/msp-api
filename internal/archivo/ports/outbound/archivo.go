@@ -79,13 +79,14 @@ const imagenPrefijo = "/uploads/ventas-locales/"
 
 // ImagenKey maps a raw IMG_PATH to a storage key ("archivo/<file>"). It only
 // accepts paths under /uploads/ventas-locales/ whose remainder is a non-empty
-// bare file name (no "/", "\", ".." or NUL); otherwise it returns ("", false).
+// bare file name (no "/", "\", ":", "..", ".", NUL or edge whitespace; Windows-safe); otherwise it returns ("", false).
 func ImagenKey(imgPath string) (string, bool) {
 	resto, ok := strings.CutPrefix(imgPath, imagenPrefijo)
 	if !ok || resto == "" {
 		return "", false
 	}
-	if strings.ContainsAny(resto, "/\\\x00") || strings.Contains(resto, "..") {
+	if strings.ContainsAny(resto, "/\\:\x00") || strings.Contains(resto, "..") ||
+		resto == "." || strings.TrimSpace(resto) != resto {
 		return "", false
 	}
 	return "archivo/" + resto, true

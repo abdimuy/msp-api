@@ -17,6 +17,11 @@ func TestImagenKey(t *testing.T) {
 		{"subdirectorio", "/uploads/ventas-locales/a/b.jpg", "", false},
 		{"backslash", "/uploads/ventas-locales/a\\b.jpg", "", false},
 		{"sin nombre", "/uploads/ventas-locales/", "", false},
+		{"solo punto", "/uploads/ventas-locales/.", "", false},
+		{"ads", "/uploads/ventas-locales/a.jpg:s", "", false},
+		{"unidad", "/uploads/ventas-locales/C:x", "", false},
+		{"espacio inicial", "/uploads/ventas-locales/ a.jpg", "", false},
+		{"espacio final", "/uploads/ventas-locales/a.jpg ", "", false},
 		{"nul", "/uploads/ventas-locales/a\x00b.jpg", "", false},
 	}
 	for _, tc := range tests {
