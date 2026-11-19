@@ -32,6 +32,8 @@ import (
 	cobranzaoutbound "github.com/abdimuy/msp-api/internal/cobranza/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 
+	archivoapp "github.com/abdimuy/msp-api/internal/archivo/app"
+	"github.com/abdimuy/msp-api/internal/archivo/infra/archivohttp"
 	microsipapp "github.com/abdimuy/msp-api/internal/microsip/app"
 	"github.com/abdimuy/msp-api/internal/microsip/infra/microsiphttp"
 
@@ -178,6 +180,7 @@ func provideRootHandler(
 	cobranzaVentasRepo cobranzaoutbound.VentasRepo,
 	cobranzaClock cobranzaoutbound.Clock,
 	microsipSvc *microsipapp.Service,
+	archivoSvc *archivoapp.Service,
 	inventarioSvc *inventarioapp.Service,
 	analyticsSvc *analyticsapp.Service,
 	clientesSvc *clientesapp.Service,
@@ -275,6 +278,16 @@ func provideRootHandler(
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
 			microsiphttp.MountRouter(r, microsipSvc)
+		})
+
+		// Archivo de ventas (legacy "ventas locales") — read-only GETs under
+		// /ventas/archivo/*. Authn only (permission inside the handlers), no
+		// idempotency and no failed-intent capture (no writes). Mounted in its
+		// own group so ventas' idempotency/capture never see it; chi's static
+		// segment "archivo" wins over ventas' /ventas/{id}.
+		r.Group(func(r chi.Router) {
+			r.Use(skipAuthForPublicDocs(authn.Handler))
+			archivohttp.MountRouter(r, archivoSvc)
 		})
 
 		// Inventario admin endpoints — GET /traspasos/{id}, GET /traspasos?venta_id=,

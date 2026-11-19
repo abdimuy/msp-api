@@ -69,6 +69,7 @@ type Config struct {
 	LLM            LLM
 	Sync           Sync
 	Storage        Storage
+	Archivo        Archivo
 	ImageProcessor ImageProcessor
 	Microsip       Microsip
 	MicrosipVenta  MicrosipVenta
@@ -454,6 +455,15 @@ func (i ImageProcessor) validate() error {
 // object storage is intentionally not part of this configuration.
 type Storage struct {
 	Dir string `env:"STORAGE_DIR" envDefault:"./var/uploads"`
+}
+
+// Archivo holds configuration of the read-only archivo module (legacy
+// "ventas locales"). Its photos are NOT copied: they are read in place from
+// the folder the old Node backend wrote them to (ruling R13).
+type Archivo struct {
+	// FotosDir is the folder holding the legacy photos. Optional: empty means
+	// not configured and every photo shows as "no disponible".
+	FotosDir string `env:"ARCHIVO_FOTOS_DIR" envDefault:""`
 }
 
 // App holds general app settings.
