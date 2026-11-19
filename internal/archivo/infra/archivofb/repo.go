@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -12,6 +13,15 @@ import (
 
 	"github.com/abdimuy/msp-api/internal/archivo/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
+)
+
+// Scales of the NUMERIC columns, measured on dev (RDB$FIELDS) on 2026-11-19:
+// MSP_LOCAL_SALE and MSP_LOCAL_SALE_PRODUCT money columns are NUMERIC(12,0);
+// MSP_LOCAL_SALE_COMBO prices are NUMERIC(15,2).
+const (
+	escalaVenta    = 0
+	escalaProducto = 0
+	escalaCombo    = 2
 )
 
 // loteMax is the maximum number of ids per IN (...) list.
@@ -47,7 +57,7 @@ func (r *Repo) Obtener(ctx context.Context, id uuid.UUID) (outbound.Venta, bool,
 	if err != nil {
 		return outbound.Venta{}, false, fmt.Errorf("archivofb: obtener venta: %w", err)
 	}
-	ventas, err := scanVentas(rows)
+	ventas, _, err := scanVentas(rows)
 	if err != nil {
 		return outbound.Venta{}, false, err
 	}
@@ -75,7 +85,7 @@ func (r *Repo) Resumenes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]ou
 		if err != nil {
 			return nil, fmt.Errorf("archivofb: resumenes: %w", err)
 		}
-		ventas, err := scanVentas(rows)
+		ventas, _, err := scanVentas(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -87,30 +97,46 @@ func (r *Repo) Resumenes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]ou
 }
 
 // ListarParaIndice returns up to limite sales with ID > despuesDeID, ordered
-// by ID ascending (keyset pagination).
+// by ID ascending (keyset pagination). The cursor is trimmed and upper-cased.
+//
+// A row whose LOCAL_SALE_ID is not a valid UUID is skipped with a Warn log and
+// never blocks the indexer: if a whole page is made of such rows the query
+// advances past them internally, so a non-empty page always means progress and
+// an empty result always means the end. Bad rows that trail a page are seen
+// (and logged) again by the next call, which starts after the last good ID.
 func (r *Repo) ListarParaIndice(ctx context.Context, despuesDeID string, limite int) ([]outbound.Venta, error) {
 	if limite <= 0 {
 		return nil, nil
 	}
-	rows, err := r.q(ctx).QueryContext(ctx,
-		fmt.Sprintf(`SELECT FIRST %d `+ventaCols+` FROM MSP_LOCAL_SALE WHERE LOCAL_SALE_ID > ? ORDER BY LOCAL_SALE_ID`, limite),
-		despuesDeID)
-	if err != nil {
-		return nil, fmt.Errorf("archivofb: listar para indice: %w", err)
+	cursor := strings.ToUpper(strings.TrimSpace(despuesDeID))
+	for {
+		rows, err := r.q(ctx).QueryContext(ctx,
+			fmt.Sprintf(`SELECT FIRST %d `+ventaCols+` FROM MSP_LOCAL_SALE WHERE LOCAL_SALE_ID > ? ORDER BY LOCAL_SALE_ID`, limite),
+			cursor)
+		if err != nil {
+			return nil, fmt.Errorf("archivofb: listar para indice: %w", err)
+		}
+		ventas, ultimoCrudo, err := scanVentas(rows)
+		if err != nil {
+			return nil, err
+		}
+		if ultimoCrudo == "" {
+			return nil, nil // end of table
+		}
+		if len(ventas) == 0 {
+			cursor = ultimoCrudo // only unparsable rows: step past them
+			continue
+		}
+		m := make(map[uuid.UUID]outbound.Venta, len(ventas))
+		if err := r.completar(ctx, ventas, m); err != nil {
+			return nil, err
+		}
+		out := make([]outbound.Venta, 0, len(ventas))
+		for _, v := range ventas {
+			out = append(out, m[v.ID])
+		}
+		return out, nil
 	}
-	ventas, err := scanVentas(rows)
-	if err != nil {
-		return nil, err
-	}
-	m := make(map[uuid.UUID]outbound.Venta, len(ventas))
-	if err := r.completar(ctx, ventas, m); err != nil {
-		return nil, err
-	}
-	out := make([]outbound.Venta, 0, len(ventas))
-	for _, v := range ventas {
-		out = append(out, m[v.ID])
-	}
-	return out, nil
 }
 
 // Imagen finds one image of a sale.
@@ -181,7 +207,8 @@ func (r *Repo) cargarHijos(ctx context.Context, m map[uuid.UUID]*outbound.Venta,
 func (r *Repo) articulos(ctx context.Context, in string, args []any, m map[uuid.UUID]*outbound.Venta) error {
 	rows, err := r.q(ctx).QueryContext(ctx, `SELECT LOCAL_SALE_ID, ARTICULO_ID, ARTICULO, CANTIDAD,
  PRECIO_LISTA, PRECIO_CORTO_PLAZO, PRECIO_CONTADO, COMBO_ID
- FROM MSP_LOCAL_SALE_PRODUCT WHERE LOCAL_SALE_ID IN (`+in+`)`, args...)
+ FROM MSP_LOCAL_SALE_PRODUCT WHERE LOCAL_SALE_ID IN (`+in+`)
+ ORDER BY LOCAL_SALE_ID, ARTICULO_ID, ARTICULO`, args...)
 	if err != nil {
 		return fmt.Errorf("archivofb: articulos: %w", err)
 	}
@@ -190,7 +217,7 @@ func (r *Repo) articulos(ctx context.Context, in string, args []any, m map[uuid.
 		var (
 			vid, nombre, combo []byte
 			artID              sql.NullInt64
-			cant, pl, pc, pco  sql.NullString
+			cant, pl, pc, pco  any
 		)
 		if err := rows.Scan(&vid, &artID, &nombre, &cant, &pl, &pc, &pco, &combo); err != nil {
 			return fmt.Errorf("archivofb: scan articulo: %w", err)
@@ -199,13 +226,17 @@ func (r *Repo) articulos(ctx context.Context, in string, args []any, m map[uuid.
 		if !ok {
 			continue
 		}
+		precios, err := decs(escalaProducto, cant, pl, pc, pco)
+		if err != nil {
+			return err
+		}
 		v.Articulos = append(v.Articulos, outbound.Articulo{
 			ArticuloID:       int(artID.Int64),
 			Nombre:           decodeLegacyText(nombre),
-			Cantidad:         dec(cant),
-			PrecioLista:      dec(pl),
-			PrecioCortoPlazo: dec(pc),
-			PrecioContado:    dec(pco),
+			Cantidad:         precios[0],
+			PrecioLista:      precios[1],
+			PrecioCortoPlazo: precios[2],
+			PrecioContado:    precios[3],
 			ComboID:          strings.TrimSpace(decodeLegacyText(combo)),
 		})
 	}
@@ -215,7 +246,8 @@ func (r *Repo) articulos(ctx context.Context, in string, args []any, m map[uuid.
 func (r *Repo) combos(ctx context.Context, in string, args []any, m map[uuid.UUID]*outbound.Venta) error {
 	rows, err := r.q(ctx).QueryContext(ctx, `SELECT LOCAL_SALE_ID, COMBO_ID, NOMBRE_COMBO,
  PRECIO_LISTA, PRECIO_CORTO_PLAZO, PRECIO_CONTADO
- FROM MSP_LOCAL_SALE_COMBO WHERE LOCAL_SALE_ID IN (`+in+`)`, args...)
+ FROM MSP_LOCAL_SALE_COMBO WHERE LOCAL_SALE_ID IN (`+in+`)
+ ORDER BY LOCAL_SALE_ID, COMBO_ID`, args...)
 	if err != nil {
 		return fmt.Errorf("archivofb: combos: %w", err)
 	}
@@ -223,7 +255,7 @@ func (r *Repo) combos(ctx context.Context, in string, args []any, m map[uuid.UUI
 	for rows.Next() {
 		var (
 			vid, cid, nombre []byte
-			pl, pc, pco      sql.NullString
+			pl, pc, pco      any
 		)
 		if err := rows.Scan(&vid, &cid, &nombre, &pl, &pc, &pco); err != nil {
 			return fmt.Errorf("archivofb: scan combo: %w", err)
@@ -232,12 +264,16 @@ func (r *Repo) combos(ctx context.Context, in string, args []any, m map[uuid.UUI
 		if !ok {
 			continue
 		}
+		precios, err := decs(escalaCombo, pl, pc, pco)
+		if err != nil {
+			return err
+		}
 		v.Combos = append(v.Combos, outbound.Combo{
 			ComboID:          strings.TrimSpace(decodeLegacyText(cid)),
 			Nombre:           decodeLegacyText(nombre),
-			PrecioLista:      dec(pl),
-			PrecioCortoPlazo: dec(pc),
-			PrecioContado:    dec(pco),
+			PrecioLista:      precios[0],
+			PrecioCortoPlazo: precios[1],
+			PrecioContado:    precios[2],
 		})
 	}
 	return rows.Err()
@@ -245,7 +281,8 @@ func (r *Repo) combos(ctx context.Context, in string, args []any, m map[uuid.UUI
 
 func (r *Repo) vendedores(ctx context.Context, in string, args []any, m map[uuid.UUID]*outbound.Venta) error {
 	rows, err := r.q(ctx).QueryContext(ctx, `SELECT LOCAL_SALE_ID, VENDEDOR_EMAIL, NOMBRE_VENDEDOR
- FROM MSP_LOCAL_SALE_VENDEDOR WHERE LOCAL_SALE_ID IN (`+in+`)`, args...)
+ FROM MSP_LOCAL_SALE_VENDEDOR WHERE LOCAL_SALE_ID IN (`+in+`)
+ ORDER BY LOCAL_SALE_ID, VENDEDOR_EMAIL`, args...)
 	if err != nil {
 		return fmt.Errorf("archivofb: vendedores: %w", err)
 	}
@@ -269,7 +306,7 @@ func (r *Repo) vendedores(ctx context.Context, in string, args []any, m map[uuid
 
 func (r *Repo) imagenes(ctx context.Context, in string, args []any, m map[uuid.UUID]*outbound.Venta) error {
 	rows, err := r.q(ctx).QueryContext(ctx, `SELECT ID, IMG_PATH, IMG_MIME, FECHA_SUBIDA, LOCAL_SALE_ID
- FROM MSP_LOCAL_SALE_IMAGES WHERE LOCAL_SALE_ID IN (`+in+`) ORDER BY FECHA_SUBIDA, ID`, args...)
+ FROM MSP_LOCAL_SALE_IMAGES WHERE LOCAL_SALE_ID IN (`+in+`) ORDER BY LOCAL_SALE_ID, FECHA_SUBIDA, ID`, args...)
 	if err != nil {
 		return fmt.Errorf("archivofb: imagenes: %w", err)
 	}
@@ -326,25 +363,38 @@ func scanImagenes(rows *sql.Rows) ([]outbound.Imagen, [][]byte, error) {
 	return imgs, owners, rows.Err()
 }
 
-func scanVentas(rows *sql.Rows) ([]outbound.Venta, error) {
+// scanVentas scans rows of ventaCols. It also returns the raw ID of the last
+// row read (parsable or not, "" if there were no rows). Rows whose ID is not a
+// UUID are skipped with a Warn log.
+func scanVentas(rows *sql.Rows) ([]outbound.Venta, string, error) {
 	defer func() { _ = rows.Close() }()
-	var out []outbound.Venta
+	var (
+		out         []outbound.Venta
+		ultimoCrudo string
+	)
 	for rows.Next() {
 		var (
 			id, nombre, dir, num, col, pob, ciu, tel, frec, dia, aval, nota, email, tipo []byte
 			fecha                                                                        any
 			lat, lon                                                                     sql.NullFloat64
-			parc, total, enganche, corto                                                 sql.NullString
+			parc, total, enganche, corto                                                 any
 			meses, zona                                                                  sql.NullInt64
 		)
 		if err := rows.Scan(&id, &nombre, &fecha, &lat, &lon, &dir, &num, &col, &pob, &ciu,
 			&parc, &tel, &frec, &dia, &total, &meses, &corto, &enganche, &aval, &nota,
 			&email, &tipo, &zona); err != nil {
-			return nil, fmt.Errorf("archivofb: scan venta: %w", err)
+			return nil, "", fmt.Errorf("archivofb: scan venta: %w", err)
 		}
-		uid, err := uuid.Parse(strings.TrimSpace(string(id)))
+		ultimoCrudo = strings.TrimSpace(string(id))
+		uid, err := uuid.Parse(ultimoCrudo)
 		if err != nil {
-			return nil, fmt.Errorf("archivofb: LOCAL_SALE_ID invalido %q: %w", id, err)
+			slog.Warn("archivofb: LOCAL_SALE_ID no es un UUID; se omite la venta",
+				"local_sale_id", ultimoCrudo, "error", err)
+			continue
+		}
+		montos, err := decs(escalaVenta, parc, total, enganche, corto)
+		if err != nil {
+			return nil, "", err
 		}
 		v := outbound.Venta{
 			ID:                uid,
@@ -361,10 +411,10 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, error) {
 			DiaCobranza:       decodeLegacyText(dia),
 			CapturadoPorEmail: decodeLegacyText(email),
 			ZonaClienteID:     int(zona.Int64),
-			PrecioTotal:       dec(total),
-			Enganche:          dec(enganche),
-			Parcialidad:       dec(parc),
-			MontoCortoPlazo:   dec(corto),
+			PrecioTotal:       montos[1],
+			Enganche:          montos[2],
+			Parcialidad:       montos[0],
+			MontoCortoPlazo:   montos[3],
 			PlazoCortoMeses:   int(meses.Int64),
 		}
 		if lat.Valid {
@@ -377,7 +427,7 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, error) {
 		}
 		if fecha != nil {
 			if v.FechaVenta, err = firebird.ScanUTCTime(fecha); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 		}
 		if tipo != nil {
@@ -386,7 +436,7 @@ func scanVentas(rows *sql.Rows) ([]outbound.Venta, error) {
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	return out, ultimoCrudo, rows.Err()
 }
 
 func ventaDe(m map[uuid.UUID]*outbound.Venta, raw []byte) (*outbound.Venta, bool) {
@@ -398,16 +448,20 @@ func ventaDe(m map[uuid.UUID]*outbound.Venta, raw []byte) (*outbound.Venta, bool
 	return v, ok
 }
 
-// dec converts a NUMERIC scanned as string; NULL or unparsable gives zero.
-func dec(s sql.NullString) decimal.Decimal {
-	if !s.Valid {
-		return decimal.Zero
+// decs converts NUMERIC values scanned as any with firebird.ScanNullDecimal
+// at the given column scale; NULL gives zero and errors are propagated.
+func decs(escala int, raws ...any) ([]decimal.Decimal, error) {
+	out := make([]decimal.Decimal, len(raws))
+	for i, raw := range raws {
+		nd, err := firebird.ScanNullDecimal(raw, escala)
+		if err != nil {
+			return nil, fmt.Errorf("archivofb: monto: %w", err)
+		}
+		if nd.Valid {
+			out[i] = nd.Decimal
+		}
 	}
-	d, err := decimal.NewFromString(strings.TrimSpace(s.String))
-	if err != nil {
-		return decimal.Zero
-	}
-	return d
+	return out, nil
 }
 
 func marcadores(n int) string {

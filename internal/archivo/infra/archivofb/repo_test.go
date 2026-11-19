@@ -51,7 +51,7 @@ func sembrarVenta(ctx context.Context, t *testing.T, q firebird.Querier, s semil
   CIUDAD, PARCIALIDAD, TELEFONO, FREC_PAGO, DIA_COBRANZA, PRECIO_TOTAL, TIEMPO_A_CORTO_PLAZOMESES,
   MONTO_A_CORTO_PLAZO, ENGANCHE, AVAL_O_RESPONSABLE, NOTA, USER_EMAIL, TIPO_VENTA, ZONA_CLIENTE_ID)
  VALUES (?, ?, ?, 18.5, -98.5, 'CALLE 5 DE MAYO', '12', 'CENTRO', 'ACATLAN', 'PUEBLA', ?, '2441234567',
-  'SEMANAL', 'LUNES', 5000, 3, 4500, ?, 'MARIA LOPEZ', 'NOTA', 'vendedor@msp.test', ?, ?)`,
+  'SEMANAL', 'LUNES', 9400, 3, 4500, ?, 'MARIA LOPEZ', 'NOTA', 'vendedor@msp.test', ?, ?)`,
 		s.id, s.nombre, firebird.ToWallClock(time.Date(2024, 3, 4, 15, 0, 0, 0, time.UTC)), s.parc, s.engan, s.tipo, zona)
 	require.NoError(t, err, "sembrando venta")
 }
@@ -99,7 +99,7 @@ func TestRepo_Obtener_MapeaTodo(t *testing.T) {
 		assert.Equal(t, "vendedor@msp.test", v.CapturadoPorEmail)
 		assert.Equal(t, 3, v.PlazoCortoMeses)
 		assert.Equal(t, "4500", v.MontoCortoPlazo.String())
-		assert.Equal(t, "5000", v.PrecioTotal.String())
+		assert.Equal(t, "9400", v.PrecioTotal.String())
 		assert.Equal(t, "150", v.Parcialidad.String())
 		assert.Equal(t, "500", v.Enganche.String())
 		assert.Equal(t, microsipseed.PrimeraZona(t, q), v.ZonaClienteID)
@@ -108,6 +108,8 @@ func TestRepo_Obtener_MapeaTodo(t *testing.T) {
 		require.NotNil(t, v.Latitud)
 		assert.InDelta(t, 18.5, *v.Latitud, 1e-9)
 		assert.Equal(t, time.UTC, v.FechaVenta.Location())
+		assert.True(t, v.FechaVenta.Equal(time.Date(2024, 3, 4, 15, 0, 0, 0, time.UTC)),
+			"instante UTC exacto, obtuvo %s", v.FechaVenta)
 		require.Len(t, v.Articulos, 2)
 		var combos int
 		for _, a := range v.Articulos {
@@ -185,6 +187,15 @@ func TestRepo_Resumenes_UnaConsultaPorLote(t *testing.T) {
 			strings.ToUpper(ids[0].String()))
 		require.NoError(t, err)
 
+		_, err = q.ExecContext(ctx, `INSERT INTO MSP_LOCAL_SALE_IMAGES (ID, LOCAL_SALE_ID, IMG_PATH, IMG_MIME, FECHA_SUBIDA)
+ VALUES ('img-r', ?, '/uploads/ventas-locales/r.jpg', 'image/jpeg', '2024-03-05 10:00:00')`, strings.ToUpper(ids[0].String()))
+		require.NoError(t, err)
+		// Control: the image exists and Obtener does return it.
+		completa, ok, err := repo.Obtener(ctx, ids[0])
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, completa.Imagenes, 1)
+
 		m, err := repo.Resumenes(ctx, append(ids, uuid.New()))
 		require.NoError(t, err)
 		require.Len(t, m, 3)
@@ -201,11 +212,11 @@ func TestRepo_ListarParaIndice_KeysetSinSaltosNiRepetidos(t *testing.T) {
 		repo := archivofb.NewRepo(pool)
 
 		var sembrados []string
-		for i := 1; i <= 5; i++ {
+		for i := 5; i >= 1; i-- { // reverse insertion order: only ORDER BY can sort them
 			s := nuevaSemilla(fmt.Sprintf("KEYSET %d", i))
 			s.id = fmt.Sprintf("FFFFFFF0-0000-4000-8000-00000000000%d", i)
 			sembrarVenta(ctx, t, q, s)
-			sembrados = append(sembrados, s.id)
+			sembrados = append([]string{s.id}, sembrados...)
 		}
 
 		cursor := "FFFFFFF0-0000-4000-8000-000000000000"
@@ -255,5 +266,55 @@ func TestRepo_Imagen(t *testing.T) {
 		_, ok, err = repo.Imagen(ctx, uuid.MustParse(b.id), "img-x")
 		require.NoError(t, err)
 		assert.False(t, ok)
+	})
+}
+
+func TestRepo_ListarParaIndice_CursorEnMinusculasYConEspacios(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		for i := 1; i <= 2; i++ {
+			s := nuevaSemilla("MINUSCULAS")
+			s.id = fmt.Sprintf("FFFFFFF3-0000-4000-8000-00000000000%d", i)
+			sembrarVenta(ctx, t, q, s)
+		}
+		vs, err := archivofb.NewRepo(pool).ListarParaIndice(ctx, " fffffff3-0000-4000-8000-000000000000 ", 5)
+		require.NoError(t, err)
+		require.Len(t, vs, 2)
+		assert.Equal(t, "FFFFFFF3-0000-4000-8000-000000000001", strings.ToUpper(vs[0].ID.String()))
+	})
+}
+
+// A LOCAL_SALE_ID that is not a UUID must not stop the indexer: it is skipped
+// and the cursor chain still reaches the rows after it.
+func TestRepo_ListarParaIndice_IdInvalidoNoBloquea(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		ids := []string{
+			"FFFFFFF4-0000-4000-8000-000000000001",
+			"FFFFFFF4-0000-4000-8000-00000000000X", // not a UUID
+			"FFFFFFF4-0000-4000-8000-00000000000Y", // not a UUID
+			"FFFFFFF4-0000-4000-8000-000000000002",
+		}
+		for i, id := range ids {
+			s := nuevaSemilla(fmt.Sprintf("BAD %d", i))
+			s.id = id
+			sembrarVenta(ctx, t, q, s)
+		}
+		cursor := "FFFFFFF4-0000-4000-8000-000000000000"
+		var vistos []string
+		for range 10 {
+			vs, err := archivofb.NewRepo(pool).ListarParaIndice(ctx, cursor, 1)
+			require.NoError(t, err)
+			if len(vs) == 0 {
+				break
+			}
+			cursor = strings.ToUpper(vs[len(vs)-1].ID.String())
+			vistos = append(vistos, cursor)
+		}
+		assert.Equal(t, []string{ids[0], ids[3]}, vistos)
 	})
 }
