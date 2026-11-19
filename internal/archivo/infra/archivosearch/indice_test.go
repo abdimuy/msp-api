@@ -97,7 +97,7 @@ func TestIndice_DocumentoWire(t *testing.T) {
 	ix := archivosearch.NewIndice(c, cfg)
 	require.NoError(t, ix.Upsert(context.Background(), []outbound.DocumentoIndice{doc("Juan")}))
 	require.Len(t, c.upserted, 1)
-	want := `[{"id":"aaaaaaaa-0000-0000-0000-000000000001","nombre_cliente":"Juan","telefono":"555",` +
+	want := `[{"id":"archivo-aaaaaaaa-0000-0000-0000-000000000001","nombre_cliente":"Juan","telefono":"555",` +
 		`"direccion":"Calle 1","folio":"","vendedor":"","articulos":"Sala · Mesa","origen":"archivo",` +
 		`"tipo_venta":"contado","situacion":"","sincronizacion":"","zona_cliente_id":7,` +
 		`"vendedor_emails":[],"cliente_id":0,"estado":"","fecha_venta_ts":1583298367,` +
@@ -167,4 +167,16 @@ func TestIndice_NuncaBorra(t *testing.T) {
 	// Positive control: the counter does move when DeleteDocs is called.
 	require.NoError(t, c.DeleteDocs(context.Background(), "ventas", []string{"x"}))
 	assert.Equal(t, 1, c.deleteN)
+}
+
+func TestIndice_IdNuncaEsElUuidSinPrefijo(t *testing.T) {
+	t.Parallel()
+	c := &fakeClient{}
+	ix := archivosearch.NewIndice(c, cfg)
+	d := doc("a")
+	require.NoError(t, ix.Upsert(context.Background(), []outbound.DocumentoIndice{d}))
+	var out []map[string]any
+	require.NoError(t, json.Unmarshal(c.upserted[0], &out))
+	assert.NotEqual(t, d.ID.String(), out[0]["id"])
+	assert.Equal(t, "archivo-"+d.ID.String(), out[0]["id"])
 }

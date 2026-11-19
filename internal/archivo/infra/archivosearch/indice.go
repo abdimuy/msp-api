@@ -5,6 +5,7 @@ package archivosearch
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,10 @@ import (
 )
 
 const moneyScale int32 = 2
+
+// idPrefijo namespaces Archivo documents inside the shared ventas index so a
+// legacy LOCAL_SALE_ID equal to an app venta id can never overwrite it (R14).
+const idPrefijo = "archivo-"
 
 // Documento is the wire document. The JSON tags must stay identical to
 // ventsearch.VentaDoc (depguard forbids importing it; a test elsewhere pins
@@ -96,7 +101,7 @@ func mapDoc(d outbound.DocumentoIndice) Documento {
 		emails = append(emails, strip(e))
 	}
 	doc := Documento{
-		ID:             d.ID.String(),
+		ID:             idPrefijo + strings.ToLower(d.ID.String()),
 		NombreCliente:  strip(d.NombreCliente),
 		Telefono:       strip(d.Telefono),
 		Direccion:      strip(d.Direccion),
