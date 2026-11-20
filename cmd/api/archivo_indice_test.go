@@ -43,7 +43,7 @@ func TestVentasArchivoAdapter_TraduceCadaCampo(t *testing.T) {
 	lleno := uuid.New()
 	vacio := uuid.New()
 	lat, lon := 18.46, -97.39
-	tipo := "CREDITO"
+	tipo, desc := "CREDITO", "IMAGEN 1"
 	fecha := time.Date(2024, 3, 9, 15, 4, 5, 0, time.UTC)
 	inner := &fakeResumenesReader{out: map[uuid.UUID]archivo.Resumen{
 		lleno: {
@@ -56,6 +56,10 @@ func TestVentasArchivoAdapter_TraduceCadaCampo(t *testing.T) {
 			Vendedores: []archivo.VendedorResumen{
 				{Email: "luis@example.com", Nombre: "Luis Pérez"},
 				{Email: "rosa@example.com", Nombre: "Rosa Díaz"},
+			},
+			Imagenes: []archivo.ImagenResumen{
+				{ID: "img-1", Descripcion: &desc, Mime: "image/jpeg", Fecha: fecha},
+				{ID: "img-2", Mime: "image/png", Fecha: fecha},
 			},
 		},
 		vacio: {ID: vacio},
@@ -77,6 +81,10 @@ func TestVentasArchivoAdapter_TraduceCadaCampo(t *testing.T) {
 			{Email: "luis@example.com", Nombre: "Luis Pérez"},
 			{Email: "rosa@example.com", Nombre: "Rosa Díaz"},
 		},
+		Imagenes: []ventasoutbound.ArchivoImagen{
+			{ID: "img-1", Descripcion: &desc, Mime: "image/jpeg", Fecha: fecha},
+			{ID: "img-2", Mime: "image/png", Fecha: fecha},
+		},
 	}
 	assert.Equal(t, want, got[lleno])
 
@@ -92,6 +100,8 @@ func TestVentasArchivoAdapter_TraduceCadaCampo(t *testing.T) {
 	assert.Nil(t, got[vacio].TipoVenta)
 	assert.NotNil(t, got[vacio].Vendedores, "vendedores vacíos salen como slice vacío, no nil")
 	assert.Empty(t, got[vacio].Vendedores)
+	assert.NotNil(t, got[vacio].Imagenes, "fotos vacías salen como slice vacío, no nil")
+	assert.Empty(t, got[vacio].Imagenes)
 }
 
 func TestVentasArchivoAdapter_PropagaElError(t *testing.T) {

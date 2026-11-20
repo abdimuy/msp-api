@@ -1469,6 +1469,7 @@ func TestListarVentas_ItemArchivo_CamposNullYLlenos(t *testing.T) {
 	credito, contado := uuid.New(), uuid.New()
 	lat, lng := 20.97, -89.62
 	tipoCredito, tipoContado := "CREDITO", "CONTADO"
+	descFoto := "IMAGEN 1"
 	fecha := time.Date(2024, 3, 5, 18, 30, 0, 0, time.UTC)
 	reader := fakeArchivoReader{resumenes: map[uuid.UUID]ventasoutbound.ArchivoResumen{
 		credito: {
@@ -1477,6 +1478,10 @@ func TestListarVentas_ItemArchivo_CamposNullYLlenos(t *testing.T) {
 			CapturadaPor: "MARÍA PÉREZ", Latitud: &lat, Longitud: &lng, FechaVenta: fecha,
 			TipoVenta: &tipoCredito, PrecioTotal: decimal.RequireFromString("1234"),
 			Vendedores: []ventasoutbound.ArchivoVendedor{{Email: "juan@example.com", Nombre: "JUAN LÓPEZ"}},
+			Imagenes: []ventasoutbound.ArchivoImagen{
+				{ID: "img-1", Descripcion: &descFoto, Mime: "image/jpeg", Fecha: time.Date(2024, 3, 4, 10, 0, 0, 0, time.UTC)},
+				{ID: "img-2", Mime: "image/png", Fecha: time.Date(2024, 3, 5, 11, 30, 0, 0, time.UTC)},
+			},
 		},
 		contado: {
 			ID: contado, NombreCliente: "ANA RUIZ", FechaVenta: fecha,
@@ -1522,11 +1527,27 @@ func TestListarVentas_ItemArchivo_CamposNullYLlenos(t *testing.T) {
 	assert.Equal(t, "JUAN LÓPEZ", vendedores[0].(map[string]any)["nombre"])
 	assert.Equal(t, "MARÍA PÉREZ", c["created_by_nombre"])
 	assert.InDelta(t, 0, c["version"], 0)
-	for _, lista := range []string{"combos", "productos", "imagenes"} {
+	for _, lista := range []string{"combos", "productos"} {
 		assert.Equal(t, []any{}, c[lista], "%s debe ser []", lista)
 	}
+	imagenes, _ := c["imagenes"].([]any)
+	require.Len(t, imagenes, 2)
+	i1, _ := imagenes[0].(map[string]any)
+	assert.Equal(t, "img-1", i1["id"])
+	assert.Equal(t, "archivo", i1["storage_kind"])
+	assert.Empty(t, i1["storage_key"])
+	assert.Equal(t, "image/jpeg", i1["mime"])
+	assert.InDelta(t, 0, i1["size_bytes"], 0)
+	assert.Equal(t, "IMAGEN 1", i1["descripcion"])
+	assert.Equal(t, "2024-03-04T10:00:00Z", i1["created_at"])
+	assert.Equal(t, "2024-03-04T10:00:00Z", i1["updated_at"])
+	i2, _ := imagenes[1].(map[string]any)
+	assert.Equal(t, "img-2", i2["id"])
+	assert.Nil(t, i2["descripcion"])
+	assert.Equal(t, "2024-03-05T11:30:00Z", i2["created_at"])
 
 	k := items[1]
+	assert.Equal(t, []any{}, k["imagenes"], "sin fotos sale [] y no null")
 	assert.Equal(t, map[string]any{"anual": "0.00", "corto_plazo": "0.00", "contado": "1234.00"}, k["montos"])
 	assert.Equal(t, "1234.00", k["precio_total"])
 	gps, present := k["gps"]

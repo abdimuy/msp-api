@@ -200,7 +200,55 @@ func TestRepo_Resumenes_UnaConsultaPorLote(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, m, 3)
 		assert.Len(t, m[ids[0]].Vendedores, 1)
-		assert.Empty(t, m[ids[0]].Imagenes)
+		// Resumenes now carries the images (one query per batch).
+		require.Len(t, m[ids[0]].Imagenes, 1)
+		assert.Equal(t, "img-r", m[ids[0]].Imagenes[0].ID)
+		assert.Empty(t, m[ids[1]].Imagenes)
+	})
+}
+
+func TestRepo_Resumenes_ImagenesDeVariasVentasEnOrdenDelDetalle(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		repo := archivofb.NewRepo(pool)
+
+		a, b, vacia := nuevaSemilla("CLIENTE A"), nuevaSemilla("CLIENTE B"), nuevaSemilla("CLIENTE C")
+		for _, s := range []semilla{a, b, vacia} {
+			sembrarVenta(ctx, t, q, s)
+		}
+		ins := func(id, venta, path, desc, ts string) {
+			_, err := q.ExecContext(ctx, `INSERT INTO MSP_LOCAL_SALE_IMAGES (ID, LOCAL_SALE_ID, IMG_PATH, IMG_MIME, IMG_DESC, FECHA_SUBIDA)
+ VALUES (?, ?, ?, 'image/jpeg', ?, ?)`, id, venta, path, desc, ts)
+			require.NoError(t, err)
+		}
+		// Inserted out of order on purpose: the order must be FECHA_SUBIDA, ID.
+		ins("a-2", a.id, "/uploads/ventas-locales/a2.jpg", "IMAGEN 2", "2024-03-05 10:00:00")
+		ins("a-1", a.id, "/uploads/ventas-locales/a1.jpg", "IMAGEN 1", "2024-03-04 10:00:00")
+		ins("b-1", b.id, "/uploads/ventas-locales/b1.jpg", "", "2024-03-04 09:00:00")
+
+		ids := []uuid.UUID{uuid.MustParse(a.id), uuid.MustParse(b.id), uuid.MustParse(vacia.id)}
+		m, err := repo.Resumenes(ctx, ids)
+		require.NoError(t, err)
+
+		// Control: Obtener (the detail) returns the same order and ids.
+		detalle, ok, err := repo.Obtener(ctx, ids[0])
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, detalle.Imagenes, 2)
+
+		require.Len(t, m[ids[0]].Imagenes, 2)
+		for i := range detalle.Imagenes {
+			assert.Equal(t, detalle.Imagenes[i].ID, m[ids[0]].Imagenes[i].ID)
+		}
+		assert.Equal(t, "a-1", m[ids[0]].Imagenes[0].ID)
+		require.NotNil(t, m[ids[0]].Imagenes[0].Descripcion)
+		assert.Equal(t, "IMAGEN 1", *m[ids[0]].Imagenes[0].Descripcion)
+		require.Len(t, m[ids[1]].Imagenes, 1)
+		assert.Equal(t, "b-1", m[ids[1]].Imagenes[0].ID)
+		assert.Nil(t, m[ids[1]].Imagenes[0].Descripcion, "IMG_DESC vacio => nil")
+		assert.Empty(t, m[ids[2]].Imagenes)
 	})
 }
 

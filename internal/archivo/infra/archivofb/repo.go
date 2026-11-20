@@ -72,7 +72,8 @@ func (r *Repo) Obtener(ctx context.Context, id uuid.UUID) (outbound.Venta, bool,
 	return ventas[0], true, nil
 }
 
-// Resumenes returns the sales found among ids (without images). Missing ids
+// Resumenes returns the sales found among ids, with their images loaded by
+// one query per batch of at most loteMax ids (never one per sale). Missing ids
 // are simply absent from the map.
 func (r *Repo) Resumenes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]outbound.Venta, error) {
 	out := make(map[uuid.UUID]outbound.Venta, len(ids))
@@ -90,7 +91,7 @@ func (r *Repo) Resumenes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]ou
 		if err != nil {
 			return nil, err
 		}
-		if err := r.completar(ctx, ventas, out); err != nil {
+		if err := r.completar(ctx, ventas, out, true); err != nil {
 			return nil, err
 		}
 	}
@@ -129,7 +130,7 @@ func (r *Repo) ListarParaIndice(ctx context.Context, despuesDeID string, limite 
 			continue
 		}
 		m := make(map[uuid.UUID]outbound.Venta, len(ventas))
-		if err := r.completar(ctx, ventas, m); err != nil {
+		if err := r.completar(ctx, ventas, m, false); err != nil {
 			return nil, err
 		}
 		out := make([]outbound.Venta, 0, len(ventas))
@@ -143,7 +144,7 @@ func (r *Repo) ListarParaIndice(ctx context.Context, despuesDeID string, limite 
 // Imagen finds one image of a sale.
 func (r *Repo) Imagen(ctx context.Context, ventaID uuid.UUID, imgID string) (outbound.Imagen, bool, error) {
 	rows, err := r.q(ctx).QueryContext(ctx,
-		`SELECT ID, IMG_PATH, IMG_MIME, FECHA_SUBIDA FROM MSP_LOCAL_SALE_IMAGES
+		`SELECT ID, IMG_PATH, IMG_MIME, IMG_DESC, FECHA_SUBIDA FROM MSP_LOCAL_SALE_IMAGES
  WHERE LOCAL_SALE_ID = ? AND ID = ?`, strings.ToUpper(ventaID.String()), imgID)
 	if err != nil {
 		return outbound.Imagen{}, false, fmt.Errorf("archivofb: imagen: %w", err)
@@ -158,13 +159,14 @@ func (r *Repo) Imagen(ctx context.Context, ventaID uuid.UUID, imgID string) (out
 	return imgs[0], true, nil
 }
 
-// completar loads index children for ventas and stores them in out.
-func (r *Repo) completar(ctx context.Context, ventas []outbound.Venta, out map[uuid.UUID]outbound.Venta) error {
+// completar loads index children (and images when conImagenes) for ventas and
+// stores them in out.
+func (r *Repo) completar(ctx context.Context, ventas []outbound.Venta, out map[uuid.UUID]outbound.Venta, conImagenes bool) error {
 	m := make(map[uuid.UUID]*outbound.Venta, len(ventas))
 	for i := range ventas {
 		m[ventas[i].ID] = &ventas[i]
 	}
-	if err := r.cargarHijos(ctx, m, false); err != nil {
+	if err := r.cargarHijos(ctx, m, conImagenes); err != nil {
 		return err
 	}
 	for _, v := range ventas {
@@ -310,7 +312,7 @@ func (r *Repo) vendedores(ctx context.Context, in string, args []any, m map[uuid
 }
 
 func (r *Repo) imagenes(ctx context.Context, in string, args []any, m map[uuid.UUID]*outbound.Venta) error {
-	rows, err := r.q(ctx).QueryContext(ctx, `SELECT ID, IMG_PATH, IMG_MIME, FECHA_SUBIDA, LOCAL_SALE_ID
+	rows, err := r.q(ctx).QueryContext(ctx, `SELECT ID, IMG_PATH, IMG_MIME, IMG_DESC, FECHA_SUBIDA, LOCAL_SALE_ID
  FROM MSP_LOCAL_SALE_IMAGES WHERE LOCAL_SALE_ID IN (`+in+`) ORDER BY LOCAL_SALE_ID, FECHA_SUBIDA, ID`, args...)
 	if err != nil {
 		return fmt.Errorf("archivofb: imagenes: %w", err)
@@ -327,7 +329,7 @@ func (r *Repo) imagenes(ctx context.Context, in string, args []any, m map[uuid.U
 	return nil
 }
 
-// scanImagenes expects columns ID, IMG_PATH, IMG_MIME, FECHA_SUBIDA[, LOCAL_SALE_ID].
+// scanImagenes expects columns ID, IMG_PATH, IMG_MIME, IMG_DESC, FECHA_SUBIDA[, LOCAL_SALE_ID].
 func scanImagenes(rows *sql.Rows) ([]outbound.Imagen, [][]byte, error) {
 	defer func() { _ = rows.Close() }()
 	cols, err := rows.Columns()
@@ -340,11 +342,11 @@ func scanImagenes(rows *sql.Rows) ([]outbound.Imagen, [][]byte, error) {
 	)
 	for rows.Next() {
 		var (
-			id, path, mime, owner []byte
-			fecha                 any
+			id, path, mime, desc, owner []byte
+			fecha                       any
 		)
-		dest := []any{&id, &path, &mime, &fecha}
-		if len(cols) == 5 {
+		dest := []any{&id, &path, &mime, &desc, &fecha}
+		if len(cols) == 6 {
 			dest = append(dest, &owner)
 		}
 		if err := rows.Scan(dest...); err != nil {
@@ -357,7 +359,12 @@ func scanImagenes(rows *sql.Rows) ([]outbound.Imagen, [][]byte, error) {
 				return nil, nil, err
 			}
 		}
+		var descripcion *string
+		if d := decodeLegacyText(desc); desc != nil && d != "" {
+			descripcion = &d
+		}
 		imgs = append(imgs, outbound.Imagen{
+			Descripcion: descripcion,
 			ID:          strings.TrimSpace(decodeLegacyText(id)),
 			Mime:        decodeLegacyText(mime),
 			FechaSubida: ts,

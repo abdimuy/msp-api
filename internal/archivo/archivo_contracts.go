@@ -21,6 +21,16 @@ type Resumen struct {
 	TipoVenta                                                          *string
 	PrecioTotal                                                        decimal.Decimal
 	Vendedores                                                         []VendedorResumen
+	Imagenes                                                           []ImagenResumen
+}
+
+// ImagenResumen is the metadata (never bytes) of a photo that can be opened
+// through the Archivo image endpoint. Descripcion is nil when empty.
+type ImagenResumen struct {
+	ID          string
+	Descripcion *string
+	Mime        string
+	Fecha       time.Time
 }
 
 // VendedorResumen is a salesperson of a Resumen.

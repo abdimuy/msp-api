@@ -62,10 +62,12 @@ type Imagen struct {
 	ID, Mime    string
 	FechaSubida time.Time
 	Path        string
+	Descripcion *string // IMG_DESC; nil when empty
 }
 
 // Reader reads legacy sales. Resumenes and ListarParaIndice fill Articulos,
-// Combos (names only, for the index) and Vendedores, but not Imagenes.
+// Combos (names only, for the index) and Vendedores; Resumenes also fills
+// Imagenes (one query per batch), ListarParaIndice does not.
 // ListarParaIndice is keyset-paginated by LOCAL_SALE_ID ascending (at most
 // limite rows); the cursor is the last ID in upper case, as stored.
 type Reader interface {

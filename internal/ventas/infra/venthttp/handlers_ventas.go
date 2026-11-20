@@ -298,6 +298,16 @@ func archivoToListadoItem(r outbound.ArchivoResumen) VentaListadoItemDTO {
 			ID: uuid.Nil.String(), UsuarioID: uuid.Nil.String(), Email: v.Email, Nombre: v.Nombre,
 		})
 	}
+	imagenes := make([]ImagenDTO, 0, len(r.Imagenes))
+	for _, im := range r.Imagenes {
+		// Same rule as the Archivo detail: RFC3339 UTC.
+		f := im.Fecha.UTC().Format(time.RFC3339)
+		imagenes = append(imagenes, ImagenDTO{
+			ID: im.ID, StorageKind: "archivo", Mime: im.Mime, Descripcion: im.Descripcion,
+			CreatedAt: f, UpdatedAt: f,
+			CreatedBy: uuid.Nil.String(), UpdatedBy: uuid.Nil.String(),
+		})
+	}
 	var gps *GPSDTO
 	if r.Latitud != nil && r.Longitud != nil {
 		gps = &GPSDTO{Latitud: *r.Latitud, Longitud: *r.Longitud}
@@ -323,7 +333,7 @@ func archivoToListadoItem(r outbound.ArchivoResumen) VentaListadoItemDTO {
 			Combos:          []ComboDTO{},
 			Productos:       []ProductoDTO{},
 			Vendedores:      vendedores,
-			Imagenes:        []ImagenDTO{},
+			Imagenes:        imagenes,
 			CreatedBy:       uuid.Nil.String(),
 			CreatedByNombre: r.CapturadaPor,
 			UpdatedBy:       uuid.Nil.String(),

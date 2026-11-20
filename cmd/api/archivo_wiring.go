@@ -111,6 +111,10 @@ func (a *ventasArchivoAdapter) Resumenes(ctx context.Context, ids []uuid.UUID) (
 		for _, v := range r.Vendedores {
 			vend = append(vend, ventasoutbound.ArchivoVendedor{Email: v.Email, Nombre: v.Nombre})
 		}
+		imgs := make([]ventasoutbound.ArchivoImagen, 0, len(r.Imagenes))
+		for _, im := range r.Imagenes {
+			imgs = append(imgs, ventasoutbound.ArchivoImagen{ID: im.ID, Descripcion: im.Descripcion, Mime: im.Mime, Fecha: im.Fecha})
+		}
 		out[id] = ventasoutbound.ArchivoResumen{
 			ID:             r.ID,
 			NombreCliente:  r.NombreCliente,
@@ -128,6 +132,7 @@ func (a *ventasArchivoAdapter) Resumenes(ctx context.Context, ids []uuid.UUID) (
 			TipoVenta:      r.TipoVenta,
 			PrecioTotal:    r.PrecioTotal,
 			Vendedores:     vend,
+			Imagenes:       imgs,
 		}
 	}
 	return out, nil

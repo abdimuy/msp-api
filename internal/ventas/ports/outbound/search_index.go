@@ -218,6 +218,16 @@ type ArchivoResumen struct {
 	TipoVenta      *string
 	PrecioTotal    decimal.Decimal
 	Vendedores     []ArchivoVendedor
+	Imagenes       []ArchivoImagen
+}
+
+// ArchivoImagen is the metadata of one photo of an Archivo venta (no bytes).
+// ID is the value accepted by GET /v2/ventas/archivo/{id}/imagenes/{img_id}.
+type ArchivoImagen struct {
+	ID          string
+	Descripcion *string
+	Mime        string
+	Fecha       time.Time
 }
 
 // ArchivoVendedor is one vendedor of an Archivo venta.
