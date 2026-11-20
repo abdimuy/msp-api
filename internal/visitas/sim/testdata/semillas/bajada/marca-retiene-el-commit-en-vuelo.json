@@ -1,0 +1,54 @@
+{
+  "nombre": "marca-retiene-el-commit-en-vuelo",
+  "por": "E-VIS-013: un COMMIT que aterriza 10 s después de la autocomprobación (menos de N/2, sin reestampa) con otra visita estampada después y ya confirmada. La marca ahora − N retiene a las dos; sin la marca el teléfono pasa el cursor y la primera aterriza debajo (I-bajada).",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar"
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        100
+      ],
+      "aterriza_ms": 10000
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 2000
+    },
+    {
+      "accion": "ajena"
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 5000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 5000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 60000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "aterriza=18:00:10.100"
+  ]
+}

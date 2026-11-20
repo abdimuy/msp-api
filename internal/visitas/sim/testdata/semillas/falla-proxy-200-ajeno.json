@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-proxy-200-ajeno",
+  "por": "un proxy contesta 200 con otro id: no se suelta",
+  "semilla": 1020,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "proxy_200_ajeno"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "proxy_200_ajeno"
+      ]
+    }
+  ],
+  "exige": [
+    "falla proxy_200_ajeno"
+  ],
+  "pendientes_antes_de_drenar": 1
+}

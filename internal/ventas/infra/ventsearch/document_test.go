@@ -29,11 +29,16 @@ func TestDefaultIndexConfig_UIDAndPrimaryKey(t *testing.T) {
 func TestDefaultIndexConfig_SearchableAttributes(t *testing.T) {
 	t.Parallel()
 	cfg := ventsearchmeili.DefaultIndexConfig("ventas")
-	require.NotEmpty(t, cfg.SearchableAttributes)
-	for _, expected := range []string{"nombre_cliente", "telefono", "direccion", "folio", "vendedor"} {
-		assert.Contains(t, cfg.SearchableAttributes, expected,
-			"searchable must include %q", expected)
-	}
+	// Order matters (attribute ranking); vendedor is no longer searchable.
+	assert.Equal(t,
+		[]string{"nombre_cliente", "telefono", "folio", "direccion", "articulos"},
+		cfg.SearchableAttributes)
+}
+
+func TestDefaultIndexConfig_OrigenEsFiltrable(t *testing.T) {
+	t.Parallel()
+	cfg := ventsearchmeili.DefaultIndexConfig("ventas")
+	assert.Contains(t, cfg.FilterableAttributes, "origen")
 }
 
 func TestDefaultIndexConfig_FilterableAttributes(t *testing.T) {
@@ -251,4 +256,44 @@ func TestMapDoc_RealTimes_PresentOnWire(t *testing.T) {
 	require.Contains(t, wire, "created_at_ts")
 	assert.InDelta(t, float64(fecha.Unix()), wire["fecha_venta_ts"], 0, "epoch-seconds on wire")
 	assert.InDelta(t, float64(created.Unix()), wire["created_at_ts"], 0, "epoch-seconds on wire")
+}
+
+func TestMapDoc_OrigenVacioSeVuelveApp(t *testing.T) {
+	t.Parallel()
+	got := ventsearchmeili.MapDocForTest(outbound.VentaSearchDoc{ID: uuid.New()})
+	assert.Equal(t, "app", got.Origen)
+
+	got = ventsearchmeili.MapDocForTest(outbound.VentaSearchDoc{ID: uuid.New(), Origen: "archivo"})
+	assert.Equal(t, "archivo", got.Origen)
+}
+
+func TestMapDoc_CopiaArticulosYOrigen(t *testing.T) {
+	t.Parallel()
+	got := ventsearchmeili.MapDocForTest(outbound.VentaSearchDoc{
+		ID:        uuid.New(),
+		Origen:    "app",
+		Articulos: "Refrigerador · Estufa",
+	})
+	assert.Equal(t, "app", got.Origen)
+	assert.Equal(t, "Refrigerador · Estufa", got.Articulos)
+}
+
+// TestMapDoc_QuitaMarcadoresPrivadosDeLosTextos: user data must never forge a
+// highlight (R6); the private-use markers are removed from every searchable text.
+func TestMapDoc_QuitaMarcadoresPrivadosDeLosTextos(t *testing.T) {
+	t.Parallel()
+	pre, post := "\ue000", "\ue001"
+	got := ventsearchmeili.MapDocForTest(outbound.VentaSearchDoc{
+		ID:            uuid.New(),
+		NombreCliente: "JU" + pre + "AN" + post,
+		Telefono:      pre + "2381234567",
+		Folio:         "A" + post + "1",
+		Direccion:     "Calle " + pre + "Sur" + post,
+		Articulos:     pre + "Sala" + post + " · Mesa",
+	})
+	assert.Equal(t, "JUAN", got.NombreCliente)
+	assert.Equal(t, "2381234567", got.Telefono)
+	assert.Equal(t, "A1", got.Folio)
+	assert.Equal(t, "Calle Sur", got.Direccion)
+	assert.Equal(t, "Sala · Mesa", got.Articulos)
 }

@@ -33,6 +33,8 @@ import (
 	cobranzaoutbound "github.com/abdimuy/msp-api/internal/cobranza/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/eventbus"
 
+	archivoapp "github.com/abdimuy/msp-api/internal/archivo/app"
+	"github.com/abdimuy/msp-api/internal/archivo/infra/archivohttp"
 	microsipapp "github.com/abdimuy/msp-api/internal/microsip/app"
 	"github.com/abdimuy/msp-api/internal/microsip/infra/microsiphttp"
 
@@ -179,6 +181,7 @@ func provideRootHandler(
 	cobranzaVentasRepo cobranzaoutbound.VentasRepo,
 	cobranzaClock cobranzaoutbound.Clock,
 	microsipSvc *microsipapp.Service,
+	archivoSvc *archivoapp.Service,
 	inventarioSvc *inventarioapp.Service,
 	analyticsSvc *analyticsapp.Service,
 	clientesSvc *clientesapp.Service,
@@ -192,6 +195,11 @@ func provideRootHandler(
 ) RootHandler {
 	r := chi.NewRouter()
 
+	// Body limits of POST /v2/visitas (E-VIS-020): the root limit, a guard
+	// before the capture and the route's own limit inside it come from one
+	// place so they cannot disagree. See visitas_tope.go.
+	visitasTopes := topesDeVisitas(cfg, fiCapturas.Visitas)
+
 	// Middleware applied to every request. otelMiddleware sits outermost so
 	// every other middleware runs inside a server span; RequestID then adds
 	// the request_id attribute the access log correlates against.
@@ -202,7 +210,9 @@ func provideRootHandler(
 		middleware.AccessLog,
 		middleware.SecurityHeaders,
 		middleware.CORS(cfg.HTTP.CORSOrigins),
-		middleware.BodyLimit(int64(cfg.HTTP.MaxBodySizeMB)*1024*1024),
+		// HTTP_MAX_BODY_SIZE_MB for every route except POST /v2/visitas,
+		// which needs room to read an oversized visita whole (E-VIS-020).
+		limiteDeCuerpoRaiz(cfg, visitasTopes),
 		middleware.Timeout(cfg.HTTP.WriteTimeout),
 		// Version gate sits in the ROOT chain, which puts it ahead of every
 		// per-module failed-intent capture — otherwise a fleet of outdated
@@ -270,6 +280,16 @@ func provideRootHandler(
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
 			microsiphttp.MountRouter(r, microsipSvc)
+		})
+
+		// Archivo de ventas (legacy "ventas locales") — read-only GETs under
+		// /ventas/archivo/*. Authn only (permission inside the handlers), no
+		// idempotency and no failed-intent capture (no writes). Mounted in its
+		// own group so ventas' idempotency/capture never see it; chi's static
+		// segment "archivo" wins over ventas' /ventas/{id}.
+		r.Group(func(r chi.Router) {
+			r.Use(skipAuthForPublicDocs(authn.Handler))
+			archivohttp.MountRouter(r, archivoSvc)
 		})
 
 		// Inventario admin endpoints — GET /traspasos/{id}, GET /traspasos?venta_id=,
@@ -363,6 +383,10 @@ func provideRootHandler(
 			// Same split as ventas and cobranza: one instance outside
 			// authn, one inside it. Kept from main — it is what production
 			// runs, and it is what makes a 401 leave a captured intent.
+			//
+			// Before the pair: what the capture could not store whole is
+			// rejected with 413 and no row, so the phone keeps it (E-VIS-020).
+			r.Use(visitasTopes.fueraDeLaCaptura())
 			r.Use(visitasCapture.OutsideAuth, authn.Handler, visitasCapture.InsideAuth)
 			// WithSSE also mounts GET
 			// /v2/visitas/sync/visitas/zona/{zona_id}/stream — a route of its
@@ -371,8 +395,14 @@ func provideRootHandler(
 			// arrived on and ignores the event name, so multiplexing would
 			// make every old phone re-sync cobranza on every visit; a separate
 			// path they never open makes their exposure zero by construction.
+			// The route's own limit sits INSIDE the capture: over it, 413 with
+			// the whole visita in MSP_FAILED_INTENTS (E-VIS-020).
+			// WithCapacidades: GET /v2/visitas/capacidades answers
+			// compromisos from VISITAS_COMPROMISOS_ENABLED (spec §5.2.1).
 			visitashttp.MountRouter(r, visitasSvc,
-				visitashttp.WithSSE(eventBus, cfg.Visitas, logger))
+				visitashttp.WithSSE(eventBus, cfg.Visitas, logger),
+				visitashttp.WithCapacidades(cfg.Visitas),
+				visitasTopes.opcionDeMontaje())
 		})
 
 		// Garantías — autenticación común y autorización dentro de app.

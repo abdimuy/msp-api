@@ -261,3 +261,240 @@ func TestMultipart_SkippedWhenNoBlobConfigured(t *testing.T) {
 
 	assert.Equal(t, 0, store.count(), "multipart must be skipped when Blob is nil")
 }
+
+// ---------------------------------------------------------------------------
+// E-VIS-024 (b): a multipart row is the whole request, or it says it is not.
+// ---------------------------------------------------------------------------
+
+// lectorQueFalla yields data and then fails with err instead of io.EOF: a
+// client that hung up, a ReadTimeout, or the root BodyLimit cutting the body.
+type lectorQueFalla struct {
+	data []byte
+	err  error
+}
+
+func (l *lectorQueFalla) Read(p []byte) (int, error) {
+	if len(l.data) == 0 {
+		return 0, l.err
+	}
+	n := copy(p, l.data)
+	l.data = l.data[n:]
+	return n, nil
+}
+
+func multipartBody(t *testing.T, payload []byte) ([]byte, string) {
+	t.Helper()
+	req := buildMultipartRequest(t, payload)
+	b, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	return b, req.Header.Get("Content-Type")
+}
+
+func handlerConCodigo(code int, leer bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if leer {
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+		w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, problemBody422)
+	})
+}
+
+// A handler that rejects without reading the body (a permissions 403, an
+// early validation) must leave the WHOLE request in the blob: the capture
+// reads what the handler left. Same for pagos and ventas.
+func TestMultipart_EVIS024_HandlerQueNoLeeDejaElBlobCompletoConCabecera(t *testing.T) {
+	t.Parallel()
+	for _, ruta := range []string{"/v2/ventas", "/v2/cobranza/pagos"} {
+		t.Run(ruta, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeStore{}
+			blobs := newFakeBlobStore()
+			cfg := newMultipartTestConfig(store, blobs)
+			cfg.PathPrefixes = []string{ruta}
+			mw := failedintent.CaptureMiddleware(cfg)
+
+			body, ct := multipartBody(t, bytes.Repeat([]byte{0xFF}, 64<<10))
+			req := httptest.NewRequest(http.MethodPost, ruta, bytes.NewReader(body))
+			req.Header.Set("Content-Type", ct)
+			rw := httptest.NewRecorder()
+			mw(handlerConCodigo(http.StatusForbidden, false)).ServeHTTP(rw, req)
+
+			require.Equal(t, 1, store.count())
+			got := store.first()
+			assert.False(t, got.BodyTruncated)
+			assert.Equal(t, body, blobs.blobBytes(got.BodyBlobPath), "the blob is the whole request")
+			assert.Equal(t, got.ID.String(), rw.Header().Get(failedintent.HeaderIntentCaptured))
+			assert.Equal(t, http.StatusForbidden, rw.Code)
+		})
+	}
+}
+
+// A body that fails mid-read keeps what arrived, marked truncated, and the
+// response carries no confirmation.
+func TestMultipart_EVIS024_ErrorDeLecturaConservaLoQueLlegoTruncadoYSinCabecera(t *testing.T) {
+	t.Parallel()
+	store := &fakeStore{}
+	blobs := newFakeBlobStore()
+	mw := failedintent.CaptureMiddleware(newMultipartTestConfig(store, blobs))
+
+	body, ct := multipartBody(t, bytes.Repeat([]byte{0xFF}, 64<<10))
+	llego := body[:len(body)/2]
+	req := httptest.NewRequest(http.MethodPost, "/v2/ventas",
+		&lectorQueFalla{data: append([]byte(nil), llego...), err: errors.New("conexión cortada")})
+	req.Header.Set("Content-Type", ct)
+	rw := httptest.NewRecorder()
+	mw(handlerConCodigo(http.StatusUnprocessableEntity, true)).ServeHTTP(rw, req)
+
+	require.Equal(t, 1, store.count())
+	got := store.first()
+	assert.True(t, got.BodyTruncated, "the row says it is not whole")
+	require.NotEmpty(t, got.BodyBlobPath, "what arrived is kept")
+	assert.Equal(t, llego, blobs.blobBytes(got.BodyBlobPath))
+	assert.Empty(t, rw.Header().Get(failedintent.HeaderIntentCaptured))
+}
+
+// lectorQueFallaUnaVez fails once and would then go on yielding data. After a
+// read error the stream is not trusted: the capture must not keep reading it
+// and present the result as whole.
+type lectorQueFallaUnaVez struct {
+	antes, despues []byte
+	fallo          bool
+}
+
+func (l *lectorQueFallaUnaVez) Read(p []byte) (int, error) {
+	if len(l.antes) > 0 {
+		n := copy(p, l.antes)
+		l.antes = l.antes[n:]
+		return n, nil
+	}
+	if !l.fallo {
+		l.fallo = true
+		return 0, errors.New("timeout pasajero")
+	}
+	if len(l.despues) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, l.despues)
+	l.despues = l.despues[n:]
+	return n, nil
+}
+
+// E-VIS-024: once a read failed, the capture does not drain the rest. A
+// stream that "recovers" after an error is not evidence that nothing was
+// lost; the row stays truncated and unconfirmed.
+func TestMultipart_EVIS024_TrasUnErrorDeLecturaNoSigueLeyendo(t *testing.T) {
+	t.Parallel()
+	store := &fakeStore{}
+	blobs := newFakeBlobStore()
+	mw := failedintent.CaptureMiddleware(newMultipartTestConfig(store, blobs))
+
+	body, ct := multipartBody(t, bytes.Repeat([]byte{0xFF}, 64<<10))
+	mitad := len(body) / 2
+	req := httptest.NewRequest(http.MethodPost, "/v2/ventas", &lectorQueFallaUnaVez{
+		antes: append([]byte(nil), body[:mitad]...), despues: append([]byte(nil), body[mitad:]...),
+	})
+	req.Header.Set("Content-Type", ct)
+	rw := httptest.NewRecorder()
+	mw(handlerConCodigo(http.StatusUnprocessableEntity, true)).ServeHTTP(rw, req)
+
+	require.Equal(t, 1, store.count())
+	got := store.first()
+	assert.True(t, got.BodyTruncated, "a failed read makes the row incomplete")
+	assert.Equal(t, body[:mitad], blobs.blobBytes(got.BodyBlobPath), "only what arrived before the error")
+	assert.Empty(t, rw.Header().Get(failedintent.HeaderIntentCaptured))
+}
+
+// The invariant, over every way a handler can treat the body: with the
+// header, the blob is the request byte for byte.
+func TestMultipart_EVIS024_ConCabeceraElBlobEsLaPeticionEntera(t *testing.T) {
+	t.Parallel()
+	casos := map[string]struct {
+		code  int
+		leer  bool
+		corte bool
+	}{
+		"403 de permisos sin leer":   {http.StatusForbidden, false, false},
+		"422 tras leer":              {http.StatusUnprocessableEntity, true, false},
+		"422 sin leer":               {http.StatusUnprocessableEntity, false, false},
+		"500 tras lectura fallida":   {http.StatusInternalServerError, true, true},
+		"403 sin leer, cuerpo corto": {http.StatusForbidden, false, true},
+	}
+	for nombre, c := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeStore{}
+			blobs := newFakeBlobStore()
+			cfg := newMultipartTestConfig(store, blobs)
+			cfg.PathPrefixes = []string{"/v2/cobranza/pagos"}
+			mw := failedintent.CaptureMiddleware(cfg)
+
+			body, ct := multipartBody(t, bytes.Repeat([]byte{0xD8}, 32<<10))
+			var lector io.Reader = bytes.NewReader(body)
+			if c.corte {
+				lector = &lectorQueFalla{data: append([]byte(nil), body[:len(body)/3]...), err: errors.New("timeout")}
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v2/cobranza/pagos", lector)
+			req.Header.Set("Content-Type", ct)
+			rw := httptest.NewRecorder()
+			mw(handlerConCodigo(c.code, c.leer)).ServeHTTP(rw, req)
+
+			require.Equal(t, 1, store.count())
+			got := store.first()
+			if rw.Header().Get(failedintent.HeaderIntentCaptured) != "" {
+				assert.False(t, got.BodyTruncated)
+				assert.Equal(t, body, blobs.blobBytes(got.BodyBlobPath), "confirmed ⇒ whole")
+			} else {
+				assert.True(t, got.BodyTruncated, "unconfirmed here only because it is not whole")
+			}
+			assert.Equal(t, !c.corte, rw.Header().Get(failedintent.HeaderIntentCaptured) != "",
+				"whole ⇒ confirmed; cut ⇒ not")
+		})
+	}
+}
+
+// Instance outside the auth chain (CaptureStatuses): a 403 user_inactive
+// whose body fails mid-read keeps what arrived, truncated, never confirmed
+// (owner decision C, 2026-10-17). A 401 keeps nothing on disk: until the 401
+// stops being captured at all, its partial body is not retained.
+func TestMultipart_EVIS024_InstanciaDeAfueraConLecturaFallida(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		nombre string
+		code   int
+		blob   bool
+	}{
+		{"403 conserva lo que llego", http.StatusForbidden, true},
+		{"401 no deja nada en disco", http.StatusUnauthorized, false},
+	} {
+		t.Run(c.nombre, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeStore{}
+			blobs := newFakeBlobStore()
+			cfg := newMultipartTestConfig(store, blobs)
+			cfg.CaptureStatuses = []int{http.StatusUnauthorized, http.StatusForbidden}
+			mw := failedintent.CaptureMiddleware(cfg)
+
+			body, ct := multipartBody(t, bytes.Repeat([]byte{0xAB}, 64<<10))
+			llego := body[:len(body)/2]
+			req := httptest.NewRequest(http.MethodPost, "/v2/ventas",
+				&lectorQueFalla{data: append([]byte(nil), llego...), err: errors.New("conexión cortada")})
+			req.Header.Set("Content-Type", ct)
+			rw := httptest.NewRecorder()
+			mw(handlerConCodigo(c.code, false)).ServeHTTP(rw, req)
+
+			require.Equal(t, 1, store.count())
+			got := store.first()
+			assert.True(t, got.BodyTruncated)
+			assert.Empty(t, rw.Header().Get(failedintent.HeaderIntentCaptured), "the outside instance never confirms")
+			if c.blob {
+				require.NotEmpty(t, got.BodyBlobPath)
+				assert.Equal(t, llego, blobs.blobBytes(got.BodyBlobPath))
+			} else {
+				assert.Empty(t, got.BodyBlobPath)
+				assert.Equal(t, 0, blobs.blobCount(), "0 B on disk")
+			}
+		})
+	}
+}

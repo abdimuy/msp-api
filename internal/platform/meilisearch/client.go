@@ -65,6 +65,19 @@ type SearchParams struct {
 	Limit int64
 	// Facets is the list of attributes for which to compute facet distributions.
 	Facets []string
+
+	// AttributesToHighlight lists attributes returned highlighted in
+	// _formatted. Empty means no highlighting is requested.
+	AttributesToHighlight []string
+	// AttributesToCrop lists attributes cropped around the match in _formatted.
+	AttributesToCrop []string
+	// HighlightPreTag and HighlightPostTag wrap each highlighted match.
+	HighlightPreTag  string
+	HighlightPostTag string
+	// CropMarker replaces the cropped text at the edges.
+	CropMarker string
+	// CropLength is the number of words kept when cropping.
+	CropLength int64
 }
 
 // SearchResult carries the response from a search request in a

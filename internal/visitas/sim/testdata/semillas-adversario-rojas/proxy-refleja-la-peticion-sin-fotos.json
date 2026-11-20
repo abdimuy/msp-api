@@ -1,0 +1,12 @@
+{
+  "nombre": "proxy-refleja-la-peticion-sin-fotos",
+  "por": "E-VIS-033 (agente adversario, Tarea 19). Una visita SIN fotos se confirma con el eco del 2xx y sin GET (Tarea 11). El eco no es prueba del servidor: el id viaja en la propia petición, así que un intermediario que conteste 200 con el cuerpo que recibió (eco del body) hace confirmar una visita que el servidor nunca vio. I3 en la marca. La reconciliación inversa la devuelve a pendiente al día siguiente si by-ids contesta (verde tras drenar), pero mientras tanto la pantalla la da por entregada. Plausibilidad SUPUESTA: nadie ha visto un intermediario así en la flota.",
+  "semilla": 3033,
+  "rompe": "I3",
+  "acciones": [
+    {"accion": "capturar", "m": 0},
+    {"accion": "proxy_refleja"},
+    {"accion": "intentar", "fallas": ["ninguna"]}
+  ],
+  "exige": ["falla proxy_refleja_peticion", "marca_confirmada"]
+}

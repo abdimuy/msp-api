@@ -73,6 +73,14 @@ func genTierPrices(t *rapid.T, prefix string) (decimal.Decimal, decimal.Decimal,
 		genNonNegativeDecimal2(t, prefix+"corto"),
 		genNonNegativeDecimal2(t, prefix+"contado"),
 	}
+	// Every tier > 0: since E-VEN-007/E-VEN-008 a line needs the price of
+	// the tier its venta is applied at (anual in crédito, contado in
+	// contado), and these generators feed both tipos.
+	for i := range drawn {
+		if drawn[i].IsZero() {
+			drawn[i] = decimal.New(1, -2)
+		}
+	}
 	slices.SortFunc(drawn, func(a, b decimal.Decimal) int { return a.Cmp(b) })
 	return drawn[2], drawn[1], drawn[0]
 }

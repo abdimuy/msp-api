@@ -595,3 +595,89 @@ fila el botón de alta responde `403` aunque todo lo demás esté verde.
   y no existe en producción). En producción el respaldo en caliente es `gbak`
   contra `MUEBLERA_SNP.FDB` — la forma está en el runbook de pruebas §3. Un
   despliegue con migración sí lo pide.
+
+---
+
+## 13. Ventas de Archivo: antes de publicar
+
+Checklist para el despliegue del API que agrega las ventas de Archivo (la app
+vieja, tablas `MSP_LOCAL_SALE*`) al listado y al buscador de Ventas Locales.
+**Desplegar y publicar es sólo del dueño.** Los pasos §1–§11 no cambian; esto
+va antes y después de ellos. Este cambio **no lleva migración** y **no copia ni
+mueve fotos** (ruling R13: el API las lee en sitio, sólo lectura). Evidencia:
+`E-VEN-016`, `E-VEN-017` y lo pendiente en `E-VEN-018`
+([`../evidencia/ventas.md`](../evidencia/ventas.md)).
+
+**Antes de desplegar**
+
+1. La enmienda de `scripts/guardia-aislamiento.lista` (13 rutas `@permitir` de
+   ventas; commit `90b98a20` en el `main` local) debe estar en el `main` de
+   **origin** antes de desplegar. **Todavía no está subida**: sin eso la guardia
+   rechaza los archivos de ventas del cambio.
+2. El dueño localiza en el servidor la carpeta que contiene los archivos de
+   `/uploads/ventas-locales/` del backend Node. **La ruta está pendiente del
+   dueño**; sin ella las fotos de Archivo salen como "no disponible" y el resto
+   funciona.
+3. Medición de sólo lectura en producción (pendiente, `E-VEN-018`): copiar al
+   servidor `scripts/medicion/archivo-fotos.sql`,
+   `scripts/medicion/archivo-fotos-prod.bat` y
+   `scripts/ops/verificar-fotos-archivo.ps1` (el `.bat` busca el `.ps1` en
+   `..\ops\`), y correr `archivo-fotos-prod.bat "<carpeta del paso 2>"` con
+   `ISC_USER`/`ISC_PASSWORD` puestos en la consola. Anotar de
+   `archivo-fotos.out`: `FILAS_VENTAS`, `ULTIMA_FECHA_VENTA`, `FILAS_IMAGENES`,
+   el inventario de columnas (¿existe `MONTO_CONTADO`? en dev **no**; ¿el
+   `CHARSET_ID` del texto es 0 = NONE como en dev?) y los dos chequeos de
+   formato de ids: (a) `VENTAS_ID_NO_MAYUSCULAS` debe ser **0** y las muestras
+   de `LOCAL_SALE_ID` deben ser UUID en mayúsculas (el API busca con el id en
+   mayúsculas); (b) `IMAGENES_ID_FORMATO_RARO` debe ser **0** y las muestras de
+   `ID` de imagen deben ser UUID de 36 caracteres. **Si cualquiera difiere,
+   detener el despliegue** (el listado no encontraría las ventas o las fotos
+   darían 404) y revisar antes de continuar. **Leer primero si hay
+   `SQLSTATE` en la salida**: un bloque vacío puede ser un error.
+4. De `archivo-fotos-verificacion.out`: con archivo / sin archivo / ruta no
+   válida / archivos de la carpeta sin fila. El dueño decide si el faltante es
+   aceptable **antes** de publicar. El script no escribe nada y sale 0 aunque
+   falten fotos (2 si la salida de isql trae un error).
+5. Agregar a `C:\msp-api\run.bat` la línea
+   `set ARCHIVO_FOTOS_DIR=<carpeta del paso 2>` (no hay `.env` en producción,
+   §1). Al arrancar, el log dice `archivo: fotos leídas en sitio` con la ruta;
+   si dice `no configurado` o `la carpeta no existe`, la variable está mal.
+6. Avisar a la oficina: **buscar por nombre de vendedor deja de funcionar**
+   (el vendedor ya no es campo de búsqueda; el filtro por vendedor sigue).
+
+**Al arrancar (ventana esperada)**
+
+7. Los settings nuevos del índice `ventas` (`origen` filtrable, `articulos`
+   buscable, `vendedor` fuera) los aplica el primer tick del trabajador de
+   ventas o del indexador de Archivo. Cambiar `searchableAttributes` hace que
+   Meilisearch **reindexe todo el índice**: es asíncrono y puede tardar hasta
+   ~5 minutos, con la búsqueda degradada mientras tanto. Hasta que termine, el
+   listado con filtros de situación/sincronización/estado/cliente puede
+   responder error y `conteo_origen` sale `null` (los conteos van en una
+   petición aparte que no tumba el listado, R4). Es esperado; no reiniciar por
+   eso.
+8. Cada búsqueda del listado hace ahora **dos peticiones a Meilisearch en
+   paralelo** (la página y los conteos por origen). Vigilar la latencia en el
+   log los primeros minutos.
+9. **Correr un refresh completo de ventas** (`POST /v2/ventas/_search/refresh`,
+   o esperar a que el trabajador de reconciliación complete una pasada, cada
+   `MEILISEARCH_SYNC_INTERVAL`) **antes de confiar en los conteos de la App**:
+   los documentos viejos no traen `origen` ni `articulos` hasta que se vuelven
+   a subir. Mientras, siguen apareciendo como App (el filtro es
+   `origen != "archivo"`), pero el conteo `app` sale corto y buscar por
+   artículo no los encuentra.
+10. Ese refresh **no** refresca el Archivo: el indexador de Archivo corre solo,
+    al arrancar y cada `MEILISEARCH_SYNC_INTERVAL`. En el log:
+    `indexador_archivo.tick_done docs=<n>`; `docs` debe acercarse a
+    `FILAS_VENTAS` del paso 3. `indexador_archivo.tick_failed` es un aviso y el
+    trabajador sigue.
+
+**Después**
+
+11. El escritorio se publica **después** del API (§8), nunca antes, y **justo
+    después**: el escritorio nuevo manda `origen` explícito (por defecto
+    `todas`) y es el que muestra Archivo.
+11b. El escritorio 1.27 ya publicado sigue funcionando: no manda `origen`, y un
+    `origen` ausente significa `app`, así que nunca ve filas de Archivo.
+12. Espacio en disco: el API no escribe fotos de Archivo, así que el destino no
+    crece; basta con que la carpeta del paso 2 siga existiendo.

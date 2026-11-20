@@ -596,3 +596,277 @@ entre 25 y 40 m.
   constante y por eso no podía fallar.
 - **Caduca si:** cambia la generación de teléfonos de la flota, o el GPS pasa a
   guardarse con otra precisión
+
+---
+
+> Identificadores `E-COB-040…044` reservados para «Captura nunca se pierde»
+> (verificado con `git grep` en todas las `refs/heads` el 2026-10-20:
+> `E-COB-039` es el último usado, en `docs/cobranza-watermark-mon-state`).
+
+### E-COB-040 · El reenvío de un pago con el mismo comprobante borraba el archivo del original
+
+- **Nivel:** MEDIDO (el defecto) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  MEDICIÓN EN EMULADOR (Q5/Q8) Y COMPUERTA ANTES — rama `feat/captura-servidor`,
+  sin integrar
+- **Medido el defecto:** 2026-10-18, dev, `WithTestTransaction`, commit
+  `fb633b5` (`TestMedicionCaptura_Pago_ReenvioConElMismoComprobante_HoyBorraElBlob`):
+  reenvío con el mismo `id_0` → 200, una fila en `MSP_PAGOS_IMAGENES` y el
+  archivo **ya no existe**. Control positivo: tras el primer envío el archivo sí
+  estaba. Re-derivado por la compuerta ANTES `ae84f8d` (Q1 SOSTIENE).
+- **Causa (LEÍDO, `crear_pago_con_imagenes.go` antes del arreglo :123-135):**
+  la llave es determinista (`pagos/<pago>/<imagen><ext>`,
+  `cobranzahttp/multipart_helpers.go:41`); `storeAllBlobs` la sobrescribía
+  antes del `INSERT` y la rama `errIdempotentReplay` (y cualquier error
+  posterior) llamaba `cleanupBlobs` sobre esa misma llave.
+- **Arreglo:** `CrearPagoConImagenes` resuelve la réplica con `FindByID`
+  **antes** de validar y de escribir blobs (`pagoExistente`); la limpieza de
+  error pasa por `cleanupBlobsSinFila`, que no borra una llave que nombre una
+  fila persistida de ese pago (cubre la carrera en que los dos envíos fallan el
+  pre-chequeo). Si las filas no se pueden leer, no borra nada.
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_040_*` (4, unitarias; la
+  de `LecturaDeFilasFalla` mata el mutante C8 de la compuerta DESPUÉS
+  2026-10-20, que quitaba el `return` tras el error de lectura) y
+  `TestCaptura_E_COB_040_Pago_ReenvioConElMismoComprobante_ConservaElBlob`
+  (Firebird dev, rollback; antes `..._HoyBorraElBlob`).
+- **Sin verificar:** producción (el `.bat` de `E-COB-037` mide filas sin
+  archivo, no la causa); el `Commit` que falla en el cliente pero confirmó en el
+  servidor sigue borrando (es `E-COB-037`, línea t01-blobs, no se toca aquí).
+- **Caduca si:** la llave del comprobante deja de ser determinista o el
+  teléfono deja de mandar `id_<n>` estable.
+
+### E-COB-041 · El reintento del pago que saldó la venta recibía 422 y dejaba una fila falsa en la bandeja
+
+- **Nivel:** MEDIDO (el defecto) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  MEDICIÓN EN EMULADOR (Q5/Q8) Y COMPUERTA ANTES
+- **Medido el defecto:** 2026-10-19, dev (`e-app-083/medicion.md` S1, hallazgo
+  colateral, con el escritor de Microsip simulado): reintento del mismo UUID
+  tras saldar → `422 pago_saldo_insuficiente` + `X-Intent-Captured`, fila
+  `new` en `MSP_FAILED_INTENTS` que sólo cierra una persona. Control: un pago
+  parcial reintentado sí recibía 200. Compuerta ANTES ante083 condición C2.
+- **Causa (LEÍDO):** `validateCargo` corría antes del atajo idempotente
+  (`crear_pago_con_imagenes.go:93` vs `:189` antes del arreglo). Lo mismo con
+  `validateFechaHoraPago`: un reintento de más de 30 días habría recibido
+  `pago_fecha_muy_antigua` (LEÍDO; la prueba unitaria lo fija).
+- **Arreglo:** la réplica (`pagoReenviado`) va primero. Devuelve el pago
+  original si el cliente coincide; con otro cliente es `E-COB-043`. Un cuerpo
+  distinto con el MISMO cliente sigue recibiendo el original (Q6, riesgo
+  aceptado por el dueño 2026-10-20: sólo se compara el cliente).
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_041_*` (3) ·
+  `TestE2E_E_COB_041_ReintentoDelPagoQueSaldo_EsReplicaYNoDejaFilaEnLaBandeja`
+  · `TestCaptura_E_COB_041_Pago_ReenvioTrasSaldar_EsReplica` (antes
+  `TestMedicionCaptura_Pago_ReenvioTrasSaldar`, que fijaba el 422).
+- **Sin verificar:** producción con el escritor real (el saldo en cero se
+  simuló con un abono sembrado, INFERIDO para prod).
+
+### E-COB-042 · El 422 sobre una venta saldada no se distinguía del abono de más
+
+- **Nivel:** MEDIDO (el defecto) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  MEDICIÓN EN EMULADOR (Q5/Q8) Y COMPUERTA ANTES
+- **Medido:** `e-app-083/medicion.md` S1: mismo cuerpo
+  `code=pago_saldo_insuficiente` para saldada y para abono de más.
+- **Arreglo, aditivo:** con saldo ≤ 0 se devuelve `ErrPagoVentaSaldada`, que
+  **conserva el código** `pago_saldo_insuficiente` (el teléfono —rama de
+  condonación rechazada `PendingPaymentsWorker.kt:450`— y
+  `failedintent.codeFromHumaDetails`, que toma el PRIMER `code=`, dependen de
+  él) y añade una **segunda** entrada `errors[]`: `motivo=venta_saldada`
+  (`cobranzahttp/auth.go` `mapAppError`). Mensaje: "la venta ya está saldada".
+- **Por qué no un código nuevo `venta_saldada`:** cambiaría el contrato con el
+  teléfono en producción (LEÍDO, arriba); se deja al dueño si se quiere.
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_042_VentaSaldada_MismoCodigoConMotivo`
+  · `TestMapAppError_E_COB_042_*` (sin Firebird: revertir `auth.go` o invertir
+  el orden la pone roja, MEDIDO 2026-10-20) ·
+  `TestE2E_E_COB_042_VentaSaldada_MismoCodigoYMotivo` (incluye la fila de
+  la bandeja con `ERROR_CODE=pago_saldo_insuficiente`).
+- **Dependencia:** `X-Intent-Captured` sólo con cuerpo completo es
+  `E-VIS-024` (`c13ce47`, en `feat/visitas-p1-envio`); no se duplica aquí.
+
+### E-COB-043 · Mismo UUID con otro cliente recibía 200 con el pago original
+
+- **Nivel:** MEDIDO (el defecto, por la compuerta DESPUÉS 2026-10-20, dev, con
+  control positivo: mismo UUID con otro `cliente_id` → 200 con el original
+  tras `6ba3051`) · **Estado:** IMPLEMENTADO, PENDIENTE DE MEDICIÓN EN
+  EMULADOR (Q5/Q8) Y COMPUERTA ANTES
+- **Por qué importa (LEÍDO):** ante un 200 el teléfono hace `markDone` sin
+  comparar; el seguro de la decisión 4 del dueño ("sólo se compara el
+  cliente") nunca se activaba para pagos.
+- **Arreglo:** `pagoReenviado` (pre-chequeo) y la rama `errIdempotentReplay`
+  (carrera) comparan `cliente_id`; si difiere → `409 pago_id_en_uso`
+  (`ErrPagoIDEnUso`, conflicto, no 422 de validación), sin blobs ni Microsip.
+  Abono y condonación comparten el camino (sólo cambia `forma_cobro_id`).
+- **Guardada por:** `TestCrearPagoConImagenes_E_COB_043_*` (2) ·
+  `TestE2E_E_COB_043_MismoUUIDOtroCliente_409YLaFilaNoLaCierraElExito`
+  (abono y condonación).
+- **Pendiente en el teléfono:** que el 409 `pago_id_en_uso` lleve a "Un envío
+  no coincide con la oficina" (T4); hoy el worker hace GET ante HttpException.
+
+### E-COB-044 · El éxito de una clave no cierra un conflicto de identidad en la bandeja
+
+- **Nivel:** MEDIDO (dev, 2026-10-20) · **Estado:** IMPLEMENTADO, PENDIENTE DE
+  COMPUERTA ANTES
+- **Qué:** `MarkResolvedByKeys` (usado por `cerrarPorExito` y por el janitor)
+  cerraba cualquier fila `new` con la misma ruta y clave. Tras `E-COB-043`, el
+  reenvío del cuerpo ORIGINAL (200) habría cerrado la fila del envío que no
+  coincide. Ahora excluye `ERROR_CODE LIKE '%_id_en_uso'` (pago y venta).
+- **Guardada por:** `TestMarkResolvedByKeys_E_COB_044_NoCierraUnConflictoDeIdentidad`
+  (control positivo: un `pago_saldo_insuficiente` con la misma ruta sí se
+  cierra) y la e2e de `E-COB-043`. Rojo al quitar la condición: MEDIDO.
+
+## Ubicación robusta de pagos (frente 4, 2026-10-30)
+
+Diseño: `~/Documents/msp-gestion/visitas-desempeno/ubicacion/diseno.md` §6 (opción D) y la
+compuerta ANTES ronda 2 (`antes-a2-servidor.md`, condiciones C1..C8). Todo lo
+MEDIDO de abajo es **dev** (Firebird 4.0.2, `mueblera-firebird`), 2026-10-30,
+con la prueba que se nombra y con el rojo al revertir que se dice. **Producción
+no se midió ni se tocó** (C8 queda para el dueño).
+
+### E-COB-050 · PATCH /pagos/{id}/ubicacion completa la ubicación escribiendo SOLO MSP_PAGOS_RECIBIDOS
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO EN EL ÁRBOL, SIN COMMIT
+  (la guardia de aislamiento veda `internal/cobranza/**` y no hay `@permitir`),
+  PENDIENTE DE COMPUERTA DESPUÉS Y DE C8
+- **Qué hace:** `PATCH /v2/cobranza/pagos/{id}/ubicacion`, cuerpo `lat`, `lon`,
+  `precision_m`, `fix_at`, `origen` (`antes|despues`), todos obligatorios. Una
+  transacción corta en WAIT: `SELECT … WITH LOCK` → lectura → decisión pura
+  (`domain.DecidirUbicacion`) → `UPDATE` condicional → C2 → commit. Sin
+  coordenada efectiva escribe coordenadas y metadatos; con la misma (±1e-5°)
+  completa solo los metadatos vacíos; con otra, 409 sin escribir. 200 repetible,
+  404, 409 `pago_ubicacion_distinta`, 422, 503 `pago_ubicacion_no_confirmada`.
+  El cuerpo del POST NO cambia (DisallowUnknownFields).
+- **Nunca escribe:** DOCTOS_CC, FECHA, IMPORTE, DOCTO_CC_ID, IMPTE_DOCTO_CC_ID
+  (C1). `UPDATED_AT`/`UPDATED_BY` van como parámetros desde Go.
+- **Guardada por:** `TestUbicacionPago_E_COB_050_*` (ventfb, Firebird),
+  `TestConstruirUpdateUbicacion_E_COB_050_*`, `TestEjecutarPlanUbicacion_E_COB_050_*`,
+  `TestCompletarUbicacionPago_E_COB_050_*` (app), `TestPatchUbicacionPago_E_COB_050_*`
+  (HTTP, golden byte a byte) y `TestPostPagos_E_COB_050_ElCuerpoDelPostNoAceptaCamposNuevos`.
+  Rojo al revertir MEDIDO (api-frente4.md, tabla de mutantes a, c, e, h, i).
+- **Límites conocidos, SIN resolver:** (1) no valida que el pago sea del cobrador
+  autenticado, igual que E-VIS-115 (el POST y `GET /pagos/{id}` tampoco lo hacen;
+  CREATED_BY se guarda pero ninguna política lo lee); no se inventó política.
+  (2) El capturador de intentos fallidos (`failedintent`, prefijo
+  `/v2/cobranza/pagos`, métodos POST/PATCH/PUT, statuses ≥ 400) capturará
+  también los 404/409/422/503 esperados de este PATCH (LEÍDO,
+  `failedintent.go` `defaults()`/`shouldCapture`); NO medido; decisión del dueño
+  antes de desplegar (el cableado está vedado por la guardia).
+
+### E-COB-051 · Un UPDATE de ubicación en MSP_PAGOS_RECIBIDOS no toca dinero y mueve el cursor del pago una vez
+
+- **Nivel:** MEDIDO (dev, prueba con rollback) · **Estado:** IMPLEMENTADO, PENDIENTE
+  DE COMPUERTA DESPUÉS
+- **Medido:** antes/después del PATCH sobre un abono sembrado con `microsipseed`:
+  `MSP_SALDOS_VENTAS` (SALDO, FECHA_ULT_PAGO, UPDATED_AT, TX_ID),
+  `MSP_SALDOS_CHANGELOG`, importe y fecha del pago, `DOCTOS_CC` (FECHA, LAT, LON),
+  `MSP_PAGOS_RECIBIDOS` (IMPORTE, FECHA, DOCTO_CC_ID, IMPTE_DOCTO_CC_ID) y
+  `MSP_CFG_SYNC_EPOCH` (N y suma): **iguales**. `MSP_PAGOS_VENTAS.TX_ID` pasa a la
+  transacción del PATCH, `UPDATED_AT` avanza y `MSP_PAGOS_CHANGELOG` +1. Segundo
+  PATCH idéntico: nada se mueve (E-COB-053). **Control positivo:** en la misma
+  prueba, `UPDATE DOCTOS_CC SET LAT` sí mueve `MSP_SALDOS_VENTAS` y su changelog.
+- **Guardada por:** `TestUbicacionPago_E_COB_051_AplicadoNoTocaDineroYMueveElCursorUnaVez`.
+  Rojo al escribir también DOCTOS_CC: MEDIDO (mutante c).
+- **Sin medir:** producción; si Cxc.exe o el legado Node leen `MSP_CHANGE_LOG`
+  (crece 1 fila por PATCH efectivo).
+
+### E-COB-052 · C2: si el recálculo del pago no corrió en la transacción del PATCH, el PATCH falla
+
+- **Nivel:** MEDIDO (dev, dos conexiones) · **Estado:** IMPLEMENTADO
+- **Medido:** con la fila de `MSP_PAGOS_VENTAS` del pago tomada por otra
+  transacción y el PATCH en NO WAIT, el `UPDATE` responde "1 fila" (el trigger
+  se traga el conflicto, MEDIDO por la compuerta ANTES) pero `TX_ID` no es el de
+  la transacción: el repo devuelve `pago_ubicacion_no_confirmada` (503), nada
+  queda escrito. **Control positivo:** la misma fila sin bloqueo pasa C2.
+- **Guardada por:** `TestUbicacionPago_E_COB_052_C2_FilaDeCacheBloqueadaEnNoWaitFalla`.
+  Rojo al quitar la verificación: MEDIDO (mutante b; la prueba escribió y su
+  cleanup condicional restauró la fila, verificado con un conteo).
+- **Sin medir:** el caso "el otro hace COMMIT mientras el recálculo espera" (exige
+  un commit en una base desechable); el repo en WAIT (el modo real) no pasa por
+  esta rama salvo que ese caso trague el error, que C2 cubriría igual.
+
+### E-COB-053 · C4: sin nada que completar no se emite ningún UPDATE
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO
+- **Por qué:** un UPDATE de 1 fila re-entrega el pago aunque no cambie nada
+  (X6b de la compuerta ANTES). `DecidirUbicacion` devuelve `AccionNada` y el repo
+  no ejecuta SQL.
+- **Guardada por:** la segunda mitad de E-COB-051 (TX_ID de la caché sigue en 1),
+  `TestDecidirUbicacion_E_COB_050_E_COB_053_*`, `TestProperty_DecidirUbicacion_E_COB_050_Idempotente`.
+  Rojo al emitir el UPDATE sin cambio: MEDIDO (mutante e).
+
+### E-COB-054 · La proyección entrega la coordenada de MSP_PAGOS_RECIBIDOS cuando DOCTOS_CC no trae un par válido
+
+- **Nivel:** MEDIDO en dev; **producción SIN medir (C8)** · **Estado:** IMPLEMENTADO
+- **Qué cambia:** `selectPagoColsP` agrega DOS columnas al final (LAT y LON de la
+  misma fila MIN(ID) de MSP_PAGOS_RECIBIDOS por IMPTE_DOCTO_CC_ID, subconsultas
+  escalares); `pagoFromClause` y el digest no cambian; el par se decide en Go
+  (`coordenadasDelPago`: par de DOCTOS_CC si ambos válidos con `scanCoordinate`;
+  si no, el de RECIBIDOS; si no, nil). El WHERE de lo entregado no cambia, no se
+  sube `sync_epoch`.
+- **Medido:** paridad de VALOR sync = by-ids en seis combinaciones (dc válido/pr
+  NULL; dc NULL/pr válido; dc '0'/'0.0'/pr válido; dc válido/pr distinto gana dc;
+  dc con la mitad vacía no se mezcla con pr; nada válido); tras el PATCH el pago
+  vuelve a entregarse por encima del cursor anterior CON la coordenada; digest
+  N, XOR y SUM idénticos. Pruebas previas de paridad de ids, `TestSync_GoldenSnapshot`
+  y los goldens E-INF-030 de pagos y ventas siguen verdes.
+- **Guardada por:** `TestUbicacionPago_E_COB_054_*`. Rojo al quitar el fallback:
+  MEDIDO (mutante d: 4 de 7 subcasos y la prueba de llegada).
+- **Sin medir:** el caso lápida (pago sin DOCTOS_CC y con RECIBIDOS); el conteo de
+  producción de la consulta de S11 (C8) y el desfase de la caché (C8).
+
+### E-COB-055 · C6: el PATCH detrás de un bloqueo ajeno tiene techo y no cancela el contexto
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO
+- **Qué:** `firebird.WithStatementTimeout` (5 s en producción): el SERVIDOR corta
+  la sentencia (`firebird_timeout`, 503) y deja sana la conexión; no hay
+  `context.WithTimeout` a mitad de sentencia (envenena el pool).
+- **Medido:** con la fila de `MSP_PAGOS_RECIBIDOS` bloqueada con `WITH LOCK` por otra
+  conexión (liberada a los 4 s) y techo de 1 s, el PATCH fue cortado a los
+  1.28 s con `firebird_timeout` (503) y no escribió. **Control positivo:** sin
+  techo esperaría los 4 s y escribiría.
+- **Guardada por:** `TestUbicacionPago_E_COB_055_C6_ElPatchEnWaitTieneTecho`.
+- **Sin medir:** el rojo al revertir (no hay mutante limpio: quitar el techo hace
+  esperar al desbloqueo y la prueba falla por `assert.Less`/`ErrorAs`, pero no
+  se corrió); el techo de 5 s bajo carga real.
+
+### E-COB-056 · La ficha de desempeño decide la coordenada del abono por par y con el cero inválido
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO
+- **Antes:** `primeraCoordenada` por componente y aceptando "0": un `DOCTOS_CC '0'`
+  le ganaba a una captura válida. **Ahora:** `parCoordenadas` = misma regla que la
+  proyección del sync. Una fila con par válido en DOCTOS_CC no cambia.
+- **Guardada por:** `TestActividadesRepo_E_COB_056_CoordenadaPorParConCeroInvalido`
+  (5 casos); las 14 pruebas previas de `TestActividadesRepo_*` siguen verdes.
+  Rojo al volver a la regla por componente: MEDIDO (mutante f, 3 de 5).
+
+### E-COB-057 · El detalle de pago de clientes usa la misma regla y el comentario "DOCTOS_CC has no LAT/LON" era falso
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO, **cambio visible para oficina**
+  (decide el dueño)
+- **Qué cambia:** `queryPagoDetalle` lee `p.LAT, p.LON` de DOCTOS_CC (VARCHAR(100);
+  la columna existe, la compuerta ANTES midió 736,862 pagos con coordenada). Un
+  pago de oficina con coordenada en DOCTOS_CC y sin captura de la app pasa de
+  "sin ubicación" a mostrarla; un par de RECIBIDOS con '0' deja de mostrarse como
+  (0,0). El `origen` NO cambia: sigue saliendo solo de las columnas MSP_*.
+- **Guardada por:** `TestClientesRepo_ObtenerPagoDetalle_E_COB_057_CoordenadaPorPar`
+  (6 casos). Rojo al quitar DOCTOS_CC del detalle: MEDIDO (mutante g).
+
+### E-COB-058 · Propiedades de la decisión de ubicación
+
+- **Nivel:** MEDIDO (unitario, `rapid`) · **Estado:** IMPLEMENTADO
+- `DecidirUbicacion`: idempotente (aplicar dos veces = una), nunca sobrescribe una
+  coordenada existente, monótona, la tolerancia es exacta en enteros de 1e-7° (100
+  unidades coinciden, 101 no). `ValidarUbicacionPago`: nunca acepta NaN/Inf, fuera
+  de rango ni 0,0.
+- **Guardada por:** `TestProperty_DecidirUbicacion_E_COB_050_*`,
+  `TestProperty_ValidarUbicacionPago_E_COB_050_*`, `TestDecidirUbicacion_E_COB_050_E_COB_053_Casos`.
+  Rojo al hacer que sobrescriba: MEDIDO (mutante h).
+
+### E-COB-059 · Migración 000071
+
+- **Nivel:** MEDIDO (forma, y dev) · **Estado:** APLICADA EN DEV, NUNCA EN PRODUCCIÓN
+- Seis `ALTER TABLE … ADD` nullable (`UBICACION_PRECISION_M NUMERIC(7,2)`,
+  `UBICACION_FIX_AT TIMESTAMP`, `UBICACION_ORIGEN VARCHAR(10)` ASCII) en
+  MSP_PAGOS_RECIBIDOS y MSP_VISITAS. Sin DEFAULT, trigger, CHECK ni procedimiento
+  (CLAUDE.md §1). Aplicada en dev tras `make fb-snapshot NAME=antes-ubic-000071`;
+  `fb-migrate-down` + `fb-migrate-up` verificados.
+- **Guardada por:** `TestMigracion000071_E_COB_059_*` (forma del up y del down,
+  con control positivo de lo prohibido). El código de visitas NO se tocó: las
+  columnas de MSP_VISITAS quedan listas para E-VIS-117 (extensión del PATCH de
+  visitas), que no forma parte de este frente.

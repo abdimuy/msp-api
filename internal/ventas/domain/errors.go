@@ -20,6 +20,16 @@ var (
 		"venta_not_found",
 		"venta no encontrada",
 	)
+	// ErrVentaIDEnUso is returned when a create arrives with the id of an
+	// existing venta whose cliente differs from the request's: it is not a
+	// replay of the same capture, so the original is not returned as if it
+	// were. 409 like the primary-key violation it replaces, but raised before
+	// any blob is written, so the original's evidence is never touched.
+	// E-VEN-012.
+	ErrVentaIDEnUso = apperror.NewConflict(
+		"venta_id_en_uso",
+		"ya existe una venta con este identificador para otro cliente",
+	)
 	// ErrVentaYaCancelada is returned when attempting to cancel a venta that
 	// is already canceled.
 	ErrVentaYaCancelada = apperror.NewConflict(
@@ -615,12 +625,42 @@ var (
 		"los precios capturados de la línea deben ir de menor a mayor: contado, corto plazo y anual",
 	)
 	// ErrMontoTierOrderInvalid is the same rule applied to the venta header
-	// totals derived from the lines. Reachable when a venta captured before
-	// the rule existed is hydrated and edited: its stored lines skip
-	// validation, so the impossible order surfaces only in the recomputed
-	// totals.
+	// totals derived from the lines. Reachable on creation, not only on edit:
+	// a line with a zero tier passes its own check but drags that tier's
+	// total down, so a CONTADO venta mixing a combo 0/0/C with a producto
+	// that carries its three catalog prices is rejected here (E-VEN-005). It
+	// is also reachable when a venta captured before the rule existed is
+	// hydrated and edited, since its stored lines skip validation.
 	ErrMontoTierOrderInvalid = apperror.NewValidation(
 		"monto_tier_order_invalid",
 		"los totales de la venta son imposibles: los montos capturados deben ir de menor a mayor: contado, corto plazo y anual",
+	)
+	// ErrPrecioAnualCreditoRequerido rejects a CREDITO venta whose loose
+	// producto line or combo has precio_anual = 0. A crédito venta is applied
+	// to Microsip at the anual price (venta_writer.go unitPrice /
+	// comboUnitPrice), so a zero anual ships the article at $0: measured in
+	// dev, 2026-10-16, a crédito venta with a 0/0/100 line was accepted and
+	// applied with that line at $0, and one whose only line was 0/0/1000 was
+	// accepted and then failed at apply (E-VEN-007). Combo children are not
+	// checked: their value lives in the parent combo price.
+	ErrPrecioAnualCreditoRequerido = apperror.NewValidation(
+		"precio_anual_credito_requerido",
+		"en una venta a crédito cada producto y cada combo debe llevar precio anual mayor a cero",
+	)
+	// ErrPrecioContadoRequerido rejects a CONTADO venta whose loose producto
+	// line or combo has precio_contado = 0: Microsip applies a contado venta
+	// at the contado price, so the line would go out for free (E-VEN-008).
+	ErrPrecioContadoRequerido = apperror.NewValidation(
+		"precio_contado_requerido",
+		"en una venta de contado cada producto y cada combo debe llevar precio de contado mayor a cero",
+	)
+	// ErrLineaPrecioCeroAlAplicar is the writer-level last line of defense:
+	// no priced DOCTOS_PV_DET line (ROL='N' or ROL='J') may be written with
+	// price 0. It catches what the domain rules cannot see, e.g. a combo
+	// child flattened to ROL='N' with its own 0 price when juegos are off
+	// (E-VEN-009).
+	ErrLineaPrecioCeroAlAplicar = apperror.NewValidation(
+		"linea_precio_cero_al_aplicar",
+		"no se puede aplicar a microsip una línea con precio cero",
 	)
 )

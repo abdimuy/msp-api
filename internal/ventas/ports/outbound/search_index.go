@@ -38,8 +38,14 @@ type VentaSearchDoc struct {
 	// Folio is the Microsip folio assigned once the venta is aplicada. Empty
 	// when still pendiente.
 	Folio string
-	// Vendedor is the concatenated names of the venta's vendedores.
+	// Vendedor is the concatenated names of the venta's vendedores. No longer
+	// searchable (filterable only through VendedorEmails).
 	Vendedor string
+	// Origen is "app" | "archivo". Empty is treated as "app" by the index.
+	Origen string
+	// Articulos is the searchable list of product and combo names joined by
+	// " · ".
+	Articulos string
 
 	// TipoVenta is domain.TipoVenta.String() ("CONTADO" | "CREDITO").
 	TipoVenta string
@@ -120,17 +126,121 @@ type VentasSearchQuery struct {
 	Offset int
 	// Limit is the maximum number of results to return. Default 50 if zero.
 	Limit int
+
+	// Origen restricts to one writer of the shared index: "app" | "archivo".
+	// Empty means both. Archivo ventas carry none of Situacion,
+	// Sincronizacion, Estado or ClienteID, so setting any of those excludes
+	// them by contract.
+	Origen string
 }
 
 // VentasSearchResultado is the result of a VentaSearchIndex.Buscar call. It
-// carries ordered IDs only — the read path hydrates each venta by ID from
-// Firebird to keep the VentaDTO contract byte-identical.
+// carries ordered IDs — the read path hydrates each venta by ID from Firebird
+// (app) or from the Archivo reader — plus the per-hit origen and highlighted
+// matches, and the per-origen counts.
 type VentasSearchResultado struct {
-	// IDs is the page of matched venta IDs, in Meilisearch result order.
+	// IDs is the page of matched venta IDs (both origenes), in Meilisearch
+	// result order. Archivo ids are bare uuids (the "archivo-" document-id
+	// prefix is stripped).
 	IDs []uuid.UUID
+	// Hits runs parallel to IDs: len(Hits) == len(IDs) and Hits[i].ID ==
+	// IDs[i]. Implementations must keep this invariant: the app layer
+	// hydrates the page by iterating Hits (it needs each hit's origen), so a
+	// hit missing from Hits never reaches the listing, while the cursor still
+	// advances by len(IDs). BuscarVentas logs a warning on a mismatch.
+	Hits []VentaSearchHit
+	// ConteoOrigen counts the matches per origen for the same query without
+	// the origen restriction. Nil when the count request failed.
+	ConteoOrigen *ConteoOrigen
 	// Total is the estimated total number of hits for this query, clamped to
 	// MaxTotalHitsVentas.
 	Total int
+}
+
+// VentaSearchHit is one search hit: its id, origen and highlighted matches.
+type VentaSearchHit struct {
+	// ID is the venta id (bare uuid for both origenes).
+	ID uuid.UUID
+	// Origen is "app" | "archivo".
+	Origen string
+	// Coincidencias lists the fields that matched the query, in
+	// searchable-attribute order. Never nil; empty when Q is empty.
+	Coincidencias []Coincidencia
+	// AproximadaDetalle describes the first approximate (typo) match, e.g.
+	// Escribiste “garcia” · se encontró “Gracia”. Nil when every match is
+	// exact.
+	AproximadaDetalle *string
+}
+
+// Coincidencia is one field that matched the query.
+type Coincidencia struct {
+	// Campo is the public field name ("cliente", "telefono", "folio",
+	// "direccion", "articulos").
+	Campo string
+	// Segmentos is the field text split into matching and non-matching runs.
+	Segmentos []Segmento
+	// Aproximada is true when some highlighted word is a typo match.
+	Aproximada bool
+	// Recortado is true when the text was cropped around the match.
+	Recortado bool
+}
+
+// Segmento is a run of field text; Coincide marks the highlighted runs.
+type Segmento struct {
+	Texto    string
+	Coincide bool
+}
+
+// ConteoOrigen is the number of matches per origen.
+type ConteoOrigen struct {
+	App     int
+	Archivo int
+}
+
+// ArchivoResumen is the read-only summary of one Archivo venta, enough to
+// render it as a row of the ventas listing. It lives here (not in
+// internal/archivo) so the ventas module never imports another module: the
+// composition root translates the Archivo module's own model into this shape.
+type ArchivoResumen struct {
+	ID             uuid.UUID
+	NombreCliente  string
+	Telefono       string
+	Calle          string
+	NumeroExterior string
+	Colonia        string
+	Poblacion      string
+	Ciudad         string
+	CapturadaPor   string
+	ZonaClienteID  int
+	Latitud        *float64
+	Longitud       *float64
+	FechaVenta     time.Time
+	TipoVenta      *string
+	PrecioTotal    decimal.Decimal
+	Vendedores     []ArchivoVendedor
+	Imagenes       []ArchivoImagen
+}
+
+// ArchivoImagen is the metadata of one photo of an Archivo venta (no bytes).
+// ID is the value accepted by GET /v2/ventas/archivo/{id}/imagenes/{img_id}.
+type ArchivoImagen struct {
+	ID          string
+	Descripcion *string
+	Mime        string
+	Fecha       time.Time
+}
+
+// ArchivoVendedor is one vendedor of an Archivo venta.
+type ArchivoVendedor struct {
+	Email  string
+	Nombre string
+}
+
+// ArchivoResumenReader hydrates Archivo search hits by id.
+type ArchivoResumenReader interface {
+	// Resumenes returns the summaries of the requested ids. An id with no
+	// Archivo venta is simply absent from the map (not an error).
+	Resumenes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]ArchivoResumen, error)
 }
 
 // VentaSearchIndex is the outbound port for the Meilisearch ventas index. The

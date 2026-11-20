@@ -9,11 +9,14 @@ import (
 	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/platform/httpdispatch"
 	visitasapp "github.com/abdimuy/msp-api/internal/visitas/app"
+	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
 // Handlers holds the visitas HTTP handlers.
 type Handlers struct {
 	svc *visitasapp.Service
+	// compromisos es lo que GET /visitas/capacidades responde (spec §5.2.1).
+	compromisos bool
 }
 
 // NewHandlers builds a Handlers wired against the given service.
@@ -79,30 +82,30 @@ func (h *Handlers) CrearVisita(ctx context.Context, in *CrearVisitaInput) (*Crea
 		}
 	}()
 	if decodeErr != nil {
-		return nil, mapAppError(decodeErr)
+		return nil, mapAppError(ctx, decodeErr)
 	}
 
 	visitaID, err := parseVisitaID(decoded.Body.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 
 	if in.IdempotencyKey != "" && in.IdempotencyKey != decoded.Body.ID && !httpdispatch.IsInternal(ctx) {
-		return nil, mapAppError(
+		return nil, mapAppError(ctx,
 			apperror.NewValidation("idempotency_key_mismatch", "Idempotency-Key debe coincidir con body.id"),
 		)
 	}
 
 	fecha, err := time.Parse(time.RFC3339, decoded.Body.Fecha)
 	if err != nil {
-		return nil, mapAppError(
+		return nil, mapAppError(ctx,
 			apperror.NewValidation("visita_fecha_invalida", "fecha no es una fecha-hora RFC3339 válida").WithError(err),
 		)
 	}
 
 	lat, lng, err := requireCoordenadas(decoded.Body)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 
 	appIn := visitasapp.RegistrarVisitaInput{
@@ -118,11 +121,17 @@ func (h *Handlers) CrearVisita(ctx context.Context, in *CrearVisitaInput) (*Crea
 		ZonaClienteID:  decoded.Body.ZonaClienteID,
 		ClienteID:      decoded.Body.ClienteID,
 		ImpteDoctoCCID: decoded.Body.ImpteDoctoCCID,
+
+		PromesaVentaID:       decoded.Body.PromesaVentaID,
+		PromesaFecha:         decoded.Body.PromesaFecha,
+		PromesaMontoCentavos: decoded.Body.PromesaMontoCentavos,
+		CitaFecha:            decoded.Body.CitaFecha,
+		CitaHora:             decoded.Body.CitaHora,
 	}
 
 	visita, err := h.svc.RegistrarVisitaConImagenes(ctx, appIn, decoded.Uploads, cu.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	return &CrearVisitaOutput{Body: toVisitaDTO(visita)}, nil
 }
@@ -168,6 +177,11 @@ func requireCoordenadas(body CrearVisitaBody) (float64, float64, error) {
 // loads and serializes normally, because the repo rehydrates without
 // validating (domain.RehydrateVisita). Enforcing the catalogue here would
 // break exactly the legacy rows this endpoint exists to expose.
+//
+// The body also carries imagen_ids — the photos confirmed in
+// MSP_VISITAS_IMAGENES whose file is on disk (E-VIS-022) — so the phone can prove the visita arrived COMPLETE
+// before releasing it (spec visitas §4.2-3). A failure reading the photos is
+// an error, never a 200 with an empty list.
 func (h *Handlers) ObtenerVisita(ctx context.Context, in *ObtenerVisitaInput) (*ObtenerVisitaOutput, error) {
 	cu, err := currentUserOrError(ctx)
 	if err != nil {
@@ -179,19 +193,56 @@ func (h *Handlers) ObtenerVisita(ctx context.Context, in *ObtenerVisitaInput) (*
 
 	visitaID, err := parseVisitaID(in.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 
-	visita, err := h.svc.ObtenerVisita(ctx, visitaID)
+	visita, ids, err := h.svc.ObtenerVisitaConImagenIDs(ctx, visitaID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
-	return &ObtenerVisitaOutput{Body: toVisitaDTO(visita)}, nil
+	return &ObtenerVisitaOutput{Body: VisitaDetalleDTO{
+		VisitaDTO: toVisitaDTO(visita),
+		UpdatedAt: updatedAtDe(visita),
+		ImagenIDs: idsComoTexto(ids),
+	}}, nil
+}
+
+// AplicarUbicacion handles PATCH /visitas/{id}/ubicacion (E-VIS-114).
+//
+// The phone calls it after it obtained a location for a visit it had already
+// uploaded at 0,0. It never creates or reopens a visit and never moves a
+// location that is already set; an already-located visit answers 200 with the
+// stored values. The permission is the same as the write side.
+//
+// Known limit (E-VIS-115): it does not check that the visit belongs to the
+// authenticated collector; resolved together with the zone/user authorization
+// model (E-VIS-068).
+func (h *Handlers) AplicarUbicacion(ctx context.Context, in *AplicarUbicacionInput) (*AplicarUbicacionOutput, error) {
+	cu, err := currentUserOrError(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := requirePerm(cu, auth.PermCobranzaVerPagos); err != nil {
+		return nil, err
+	}
+	visitaID, err := parseVisitaID(in.ID)
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+	if in.Body.Lat == nil || in.Body.Lng == nil {
+		return nil, mapAppError(ctx, domain.ErrVisitaUbicacionInvalida)
+	}
+	visita, err := h.svc.AplicarUbicacionTardia(ctx, visitaID, *in.Body.Lat, *in.Body.Lng)
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+	return &AplicarUbicacionOutput{Body: toVisitaDTO(visita)}, nil
 }
 
 // ─── Compile-time handler signature checks ────────────────────────────────────
 
 var (
-	_ func(context.Context, *CrearVisitaInput) (*CrearVisitaOutput, error)     = (*Handlers)(nil).CrearVisita
-	_ func(context.Context, *ObtenerVisitaInput) (*ObtenerVisitaOutput, error) = (*Handlers)(nil).ObtenerVisita
+	_ func(context.Context, *CrearVisitaInput) (*CrearVisitaOutput, error)           = (*Handlers)(nil).CrearVisita
+	_ func(context.Context, *AplicarUbicacionInput) (*AplicarUbicacionOutput, error) = (*Handlers)(nil).AplicarUbicacion
+	_ func(context.Context, *ObtenerVisitaInput) (*ObtenerVisitaOutput, error)       = (*Handlers)(nil).ObtenerVisita
 )

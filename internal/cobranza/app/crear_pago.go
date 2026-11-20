@@ -107,6 +107,12 @@ func (s *Service) validateCargo(ctx context.Context, cargoDoctoCCID int, importe
 		return domain.ErrPagoCargoCancelado
 	}
 	if importe.GreaterThan(saldo.Saldo()) {
+		// Same code either way; the saldada case carries motivo=venta_saldada
+		// so the office and the phone can tell it from an abono de más
+		// (E-COB-042).
+		if !saldo.Saldo().IsPositive() {
+			return domain.ErrPagoVentaSaldada
+		}
 		return domain.ErrPagoSaldoInsuficiente
 	}
 	return nil

@@ -59,6 +59,7 @@ func TestAllPermissions_NonEmpty(t *testing.T) {
 		domain.PermReactivacionLeer,
 		domain.PermReactivacionAdministrar,
 		domain.PermDesempenoVer,
+		domain.PermVisitasAsignarTareas,
 	}
 	got := make(map[domain.Permission]struct{}, len(perms))
 	for _, p := range perms {

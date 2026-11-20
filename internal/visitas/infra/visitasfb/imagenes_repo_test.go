@@ -322,3 +322,76 @@ func TestE2E_VisitasImagenes_ListYPertenencia(t *testing.T) {
 		assert.Empty(t, vacia)
 	})
 }
+
+// ─── ReemplazarStorageImagen (E-VIS-004) ───────────────────────────────────
+
+// TestE2E_VisitasImagenes_EVIS004_ReemplazarStorageEsCondicionalALaClaveVieja
+// fija el UPDATE de la reparación: cambia archivo y auditoría de
+// actualización SOLO si la fila sigue apuntando a la clave que leyó el
+// llamador. Una clave vieja que ya no coincide —otro intento repuso la foto
+// primero— o una visita ajena dan ErrImagenStorageCambiado y no tocan nada.
+//
+//nolint:paralleltest // serial: shares rollback-only tx.
+func TestE2E_VisitasImagenes_EVIS004_ReemplazarStorageEsCondicionalALaClaveVieja(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		repo := newVisitasRepo(pool)
+		v := buildValidVisita(t)
+		require.NoError(t, repo.Insert(ctx, v))
+
+		creado := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+		vieja := "visitas/" + v.ID().String() + "/foto.jpg"
+		img := attachImagen(t, v, vieja, func(p *domain.AdjuntarImagenParams) { p.Now = creado })
+		require.NoError(t, repo.InsertImagen(ctx, v.ID(), img))
+
+		type filaImagen struct {
+			key, updatedBy   string
+			size             int64
+			updated, created time.Time
+		}
+		leer := func() filaImagen {
+			var f filaImagen
+			var updRaw, creRaw any
+			q := firebird.GetQuerier(ctx, pool.DB)
+			require.NoError(t, q.QueryRowContext(ctx,
+				"SELECT STORAGE_KEY, SIZE_BYTES, UPDATED_BY, UPDATED_AT, CREATED_AT FROM MSP_VISITAS_IMAGENES WHERE ID = ?",
+				img.ID().String()).Scan(&f.key, &f.size, &f.updatedBy, &updRaw, &creRaw))
+			var err error
+			f.updated, err = firebird.ScanUTCTime(updRaw)
+			require.NoError(t, err)
+			f.created, err = firebird.ScanUTCTime(creRaw)
+			require.NoError(t, err)
+			f.key, f.updatedBy = strings.TrimSpace(f.key), strings.TrimSpace(f.updatedBy)
+			return f
+		}
+
+		repuesto := time.Date(2026, 10, 17, 18, 30, 0, 0, time.UTC)
+		reponedor := uuid.New()
+		nueva := "visitas/" + v.ID().String() + "/foto-0123456789abcdef.jpg"
+		storage, err := domain.NewImagenStorage(domain.StorageKindFilesystem, nueva)
+		require.NoError(t, err)
+		require.NoError(t, img.ReponerArchivo(domain.ReponerArchivoParams{
+			Storage: storage, Mime: domain.MimeJPEG, SizeBytes: 4096, By: reponedor, Now: repuesto,
+		}))
+
+		require.NoError(t, repo.ReemplazarStorageImagen(ctx, v.ID(), img, vieja))
+		fila := leer()
+		assert.Equal(t, nueva, fila.key)
+		assert.Equal(t, int64(4096), fila.size)
+		assert.Equal(t, reponedor.String(), fila.updatedBy)
+		assert.True(t, fila.updated.Equal(repuesto), "UPDATED_AT viene de Go: %v", fila.updated)
+		assert.True(t, fila.created.Equal(creado), "CREATED_AT no se toca: %v", fila.created)
+
+		// La clave vieja ya no coincide: otro intento ya repuso la foto.
+		err = repo.ReemplazarStorageImagen(ctx, v.ID(), img, vieja)
+		require.ErrorIs(t, err, domain.ErrImagenStorageCambiado)
+
+		// Una visita ajena tampoco toca la fila.
+		err = repo.ReemplazarStorageImagen(ctx, uuid.New(), img, nueva)
+		require.ErrorIs(t, err, domain.ErrImagenStorageCambiado)
+
+		assert.Equal(t, nueva, leer().key, "los dos intentos fallidos no cambiaron nada")
+	})
+}

@@ -1,0 +1,32 @@
+{
+  "nombre": "mut-imagen-ids-sin-exists",
+  "por": "contraejemplo al listar imagen_ids sin mirar el disco (E-VIS-022)",
+  "semilla": 0,
+  "prob": {
+    "archivo_tras_commit": 0.01
+  },
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "capturar",
+      "si": true
+    },
+    {
+      "accion": "intentar",
+      "n": 1
+    },
+    {
+      "accion": "reconciliar_pendientes"
+    },
+    {
+      "accion": "intentar"
+    }
+  ],
+  "exige": [
+    "falla archivo_tras_commit",
+    "marca_confirmada"
+  ]
+}

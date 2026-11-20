@@ -1,0 +1,26 @@
+{
+  "nombre": "falla-by-ids",
+  "por": "una tanda de by-ids fallida no decide nada",
+  "semilla": 1002,
+  "acciones": [
+    {
+      "accion": "capturar"
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "perder_respuesta"
+      ]
+    },
+    {
+      "accion": "reconciliar_pendientes"
+    }
+  ],
+  "exige": [
+    "falla by_ids_falla"
+  ],
+  "prob": {
+    "by_ids_falla": 1.0
+  },
+  "pendientes_antes_de_drenar": 1
+}

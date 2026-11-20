@@ -110,6 +110,10 @@ type Service struct {
 	// keyset listing (ListarVentas) — the pre-Meilisearch behavior is
 	// preserved exactly until the index is wired at the composition root.
 	searchIndex outbound.VentaSearchIndex
+	// archivo is optional. Production wires it via WithArchivoResumenes so
+	// BuscarVentas can hydrate the Archivo hits of the shared index. When
+	// nil, Archivo hits are treated as orphans and dropped from the page.
+	archivo outbound.ArchivoResumenReader
 	// vendedoresRoster / vendedoresUsuarios let the SERVER decide a venta's
 	// vendedores from the camioneta's roster instead of trusting the list the
 	// phone computed. Both are optional and BOTH are required for the feature
@@ -201,6 +205,14 @@ func (s *Service) WithNombreReader(r outbound.ClienteNombreReader) *Service {
 // Returns s for fluent wiring at the composition root.
 func (s *Service) WithSearchIndex(idx outbound.VentaSearchIndex) *Service {
 	s.searchIndex = idx
+	return s
+}
+
+// WithArchivoResumenes attaches the ArchivoResumenReader that hydrates the
+// Archivo hits of BuscarVentas. Returns s for fluent wiring at the
+// composition root.
+func (s *Service) WithArchivoResumenes(r outbound.ArchivoResumenReader) *Service {
+	s.archivo = r
 	return s
 }
 

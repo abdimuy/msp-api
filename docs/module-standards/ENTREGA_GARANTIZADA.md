@@ -83,10 +83,21 @@ intento y confirma la custodia con:
 X-Intent-Captured: <uuid del intento>
 ```
 
-**La cabecera se emite sólo cuando `Store.Save` devolvió nil.** Si el save
-falla —el caso del pool trabado, donde la petición falla *y* la captura falla a
-la vez— se omite, y el teléfono reintenta. Emitirla sin custodia real es
-precisamente el defecto que pierde dinero.
+**La cabecera significa custodia COMPLETA: la fila se guardó *y* contiene la
+petición entera.** Se emite sólo cuando `Store.Save` devolvió nil **y** la fila
+no está truncada (`BodyTruncated = false`). Si el save falla —el caso del pool
+trabado, donde la petición falla *y* la captura falla a la vez— se omite, y el
+teléfono reintenta. Emitirla sin custodia real es precisamente el defecto que
+pierde dinero.
+
+Una fila incompleta se guarda igual (la oficina la ve) pero **nunca** se
+confirma (E-VIS-024): un JSON más largo que el tope de captura, un blob que no
+se pudo guardar, o un multipart que no llegó a su fin —el cliente colgó, el
+`ReadTimeout` del servidor saltó a media subida, el `BodyLimit` lo cortó—. En el
+último caso se conserva en disco lo que llegó. Un handler que rechaza **sin
+leer** el cuerpo (un 403 de permisos, una validación temprana) no deja la fila
+incompleta: la captura lee lo que falte antes de guardar, así que la fila queda
+entera y sí se confirma.
 
 Detalle de implementación que hay que respetar: en un 4xx/5xx el
 `captureWriter` **retiene** el estado y el cuerpo en lugar de reenviarlos,
@@ -147,6 +158,10 @@ Servidor:
   inexistente, **con el token del rol que captura**.
 - Un 4xx provocado devuelve `X-Intent-Captured`; **con el store forzado a
   fallar, la cabecera no aparece.**
+- Un cuerpo cortado a media subida (medio cierre, `ReadTimeout`) deja la fila
+  truncada con lo que llegó y **sin** `X-Intent-Captured`; un handler que
+  rechaza sin leer deja el blob byte por byte igual a lo enviado, con cabecera
+  (E-VIS-024).
 
 Teléfono:
 

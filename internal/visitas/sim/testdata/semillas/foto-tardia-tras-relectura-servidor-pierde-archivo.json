@@ -1,0 +1,13 @@
+{
+  "nombre": "foto-tardia-tras-relectura-servidor-pierde-archivo",
+  "por": "contraejemplo de rapid (2026-10-17): una foto entra entre la relectura y el UPDATE condicional (0 filas, la visita sigue pendiente) y después el servidor pierde el archivo de la foto que sí viajó. Estampando solo cuando el UPDATE confirma, el teléfono conserva el archivo y el reenvío lo repara. Estampando antes del UPDATE se pierde la foto (TestSim_ControlPositivo_EstamparAntesDeLaMarcaCondicionalEsCazado). E-VIS-027.",
+  "semilla": 2003,
+  "acciones": [
+    {"accion": "capturar", "m": 1},
+    {"accion": "foto_tardia_tras_relectura"},
+    {"accion": "intentar", "fallas": ["ninguna"]},
+    {"accion": "borrar_archivo"},
+    {"accion": "intentar", "fallas": ["ninguna"]}
+  ],
+  "exige": ["falla foto_tardia_tras_relectura", "falla marca_condicional_sin_filas", "falla archivo_borrado", "envio intento=2 multipart=1", "marca_confirmada"]
+}

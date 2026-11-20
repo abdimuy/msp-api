@@ -1,0 +1,28 @@
+{
+  "nombre": "falla-orden-c-h11-a-se-cancela",
+  "por": "orden (c) de H11 (E-VIS-004): A queda retenido en su transacción con los INSERT hechos; B se bloquea en el candado; A se cancela; B confirma",
+  "semilla": 1016,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "retener:en_tx:cancela"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "retener:en_tx",
+    "retenida_resuelta_por_candado sigue=0",
+    "marca_confirmada"
+  ]
+}

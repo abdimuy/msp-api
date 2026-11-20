@@ -1,0 +1,11 @@
+{
+  "nombre": "foto-sin-archivo-no-bloquea",
+  "por": "una foto pendiente sin archivo local no viaja y no bloquea la confirmación tras un 2xx con eco (msp-app-kt 06f2d937, tras2xx con comprobantes.enviadas)",
+  "semilla": 2002,
+  "acciones": [
+    {"accion": "capturar", "m": 1, "k": 1},
+    {"accion": "intentar", "fallas": ["ninguna"]}
+  ],
+  "exige": ["marca_confirmada"],
+  "pendientes_antes_de_drenar": 0
+}

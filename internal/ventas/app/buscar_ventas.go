@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -44,6 +45,18 @@ var ErrVentaCursorInvalido = apperror.NewValidation(
 	"venta_cursor_invalido",
 	"el cursor de paginación no es válido",
 )
+
+// Origen values accepted in BuscarVentasInput.Origen and reported in
+// ResultadoVenta.Origen. OrigenTodas (or empty) lists both origenes.
+const (
+	OrigenTodas   = "todas"
+	OrigenApp     = "app"
+	OrigenArchivo = "archivo"
+)
+
+// ErrVentaOrigenInvalido is returned when BuscarVentasInput.Origen is not
+// empty and not one of OrigenTodas/OrigenApp/OrigenArchivo.
+var ErrVentaOrigenInvalido = apperror.NewValidation("venta_origen_invalido", "origen no válido")
 
 // defaultVentasSearchLimit and maxVentasSearchLimit bound
 // BuscarVentasInput.Limit on the Meilisearch path, mirroring the [1,500]
@@ -159,46 +172,144 @@ type BuscarVentasInput struct {
 	// Cursor decodes to an integer offset via decodeOffsetCursor.
 	Cursor string
 	Limit  int
+
+	// Origen restricts the listing to one origen: OrigenApp or OrigenArchivo.
+	// Empty or OrigenTodas means both. Any other value is rejected with
+	// ErrVentaOrigenInvalido.
+	Origen string
 }
 
-// BuscarVentas returns a page of ventas matching in. When no VentaSearchIndex
-// is wired (s.searchIndex == nil) it falls back to the existing Firebird
-// keyset listing (ListarVentas), mapping only the filters the fallback
-// understands and ignoring the Meili-only fields — this preserves today's
-// GET /v2/ventas behavior exactly. When an index is wired, it queries
-// Meilisearch for the matching ids, hydrates them from Firebird via
-// FindByIDs, and reorders the result to match the search engine's ranking —
-// Firebird's IN-query does not preserve id order.
-func (s *Service) BuscarVentas(ctx context.Context, in BuscarVentasInput) (outbound.Page[*domain.Venta], error) {
+// ResultadoVenta is one row of the ventas listing. Exactly one of Venta
+// (Origen == OrigenApp) or Archivo (Origen == OrigenArchivo) is set.
+type ResultadoVenta struct {
+	Origen  string
+	Venta   *domain.Venta
+	Archivo *outbound.ArchivoResumen
+	// Coincidencias lists the fields that matched the query. Never nil;
+	// empty on the Firebird fallback path and when the query is empty.
+	Coincidencias []outbound.Coincidencia
+	// AproximadaDetalle describes the first typo match. Nil when every match
+	// is exact (always nil on the fallback path).
+	AproximadaDetalle *string
+}
+
+// BuscarVentasResultado is a page of the ventas listing.
+type BuscarVentasResultado struct {
+	Items      []ResultadoVenta
+	NextCursor string
+	// ConteoOrigen counts the matches per origen. Nil on the fallback path
+	// and when the index could not count.
+	ConteoOrigen *outbound.ConteoOrigen
+}
+
+// validVentaOrigen reports whether origen is empty or one of the three
+// accepted values.
+func validVentaOrigen(origen string) bool {
+	switch origen {
+	case "", OrigenTodas, OrigenApp, OrigenArchivo:
+		return true
+	default:
+		return false
+	}
+}
+
+// BuscarVentas returns a page of ventas matching in, mixing both origenes
+// (app ventas from Firebird and Archivo ventas) in the order the index ranks
+// them. When no VentaSearchIndex is wired (s.searchIndex == nil) it falls
+// back to the Firebird keyset listing (ListarVentas), mapping only the
+// filters the fallback understands — Firebird holds no Archivo ventas, so
+// origen "archivo" yields an empty page there. When an index is wired, it
+// queries Meilisearch for the matching hits, hydrates the app ones via
+// FindByIDs and the Archivo ones via the ArchivoResumenReader, and re-emits
+// them in the index's order — neither source preserves id order.
+func (s *Service) BuscarVentas(ctx context.Context, in BuscarVentasInput) (BuscarVentasResultado, error) {
 	if !validVentaSortBy(in.SortBy) {
-		return outbound.Page[*domain.Venta]{}, ErrVentaSortByInvalido
+		return BuscarVentasResultado{}, ErrVentaSortByInvalido
 	}
 	if !validVentaSortOrder(in.SortOrder) {
-		return outbound.Page[*domain.Venta]{}, ErrVentaSortOrderInvalido
+		return BuscarVentasResultado{}, ErrVentaSortOrderInvalido
+	}
+	if !validVentaOrigen(in.Origen) {
+		return BuscarVentasResultado{}, ErrVentaOrigenInvalido
 	}
 
 	if s.searchIndex == nil {
-		return s.ListarVentas(ctx, ListarVentasInput{
-			Pagination: outbound.ListParams{Cursor: in.Cursor, PageSize: in.Limit},
-			Filters: outbound.ListVentasFilters{
-				Desde:             in.Desde,
-				Hasta:             in.Hasta,
-				VendedorUsuarioID: in.VendedorUsuarioID,
-				ClienteID:         in.ClienteID,
-				TipoVenta:         in.TipoVenta,
-				Situacion:         in.Situacion,
-				Sincronizacion:    in.Sincronizacion,
-				IncluirCanceladas: in.IncluirCanceladas,
-			},
-		})
+		return s.buscarVentasFallback(ctx, in)
 	}
 
 	offset, err := decodeOffsetCursor(in.Cursor)
 	if err != nil {
-		return outbound.Page[*domain.Venta]{}, err
+		return BuscarVentasResultado{}, err
 	}
 	limit := clampVentasSearchLimit(in.Limit)
 
+	res, err := s.searchIndex.Buscar(ctx, buildVentasSearchQuery(in, offset, limit))
+	if err != nil {
+		return BuscarVentasResultado{}, err
+	}
+
+	if len(res.Hits) != len(res.IDs) {
+		// Port contract: Hits runs parallel to IDs. Hydration follows Hits, so
+		// a mismatch silently changes what the page shows — make it visible.
+		slog.WarnContext(ctx, "ventas.busqueda_hits_ids_desparejos",
+			"hits", len(res.Hits),
+			"ids", len(res.IDs),
+		)
+	}
+
+	items, err := s.hidratarHits(ctx, res.Hits, in.Origen)
+	if err != nil {
+		return BuscarVentasResultado{}, err
+	}
+
+	// The cursor advances by the page the INDEX returned (len(res.IDs)), not
+	// by the items that survived hydration: dropping an orphan must not make
+	// the next page repeat hits (P13).
+	var nextCursor string
+	nextOffset := offset + limit
+	if offset+len(res.IDs) < res.Total && nextOffset < outbound.MaxTotalHitsVentas {
+		nextCursor = encodeOffsetCursor(nextOffset)
+	}
+
+	return BuscarVentasResultado{Items: items, NextCursor: nextCursor, ConteoOrigen: res.ConteoOrigen}, nil
+}
+
+// buscarVentasFallback serves BuscarVentas from the Firebird keyset listing
+// when no index is wired. Every item is an app venta with no coincidencias.
+func (s *Service) buscarVentasFallback(ctx context.Context, in BuscarVentasInput) (BuscarVentasResultado, error) {
+	if in.Origen == OrigenArchivo {
+		return BuscarVentasResultado{Items: []ResultadoVenta{}}, nil
+	}
+	page, err := s.ListarVentas(ctx, ListarVentasInput{
+		Pagination: outbound.ListParams{Cursor: in.Cursor, PageSize: in.Limit},
+		Filters: outbound.ListVentasFilters{
+			Desde:             in.Desde,
+			Hasta:             in.Hasta,
+			VendedorUsuarioID: in.VendedorUsuarioID,
+			ClienteID:         in.ClienteID,
+			TipoVenta:         in.TipoVenta,
+			Situacion:         in.Situacion,
+			Sincronizacion:    in.Sincronizacion,
+			IncluirCanceladas: in.IncluirCanceladas,
+		},
+	})
+	if err != nil {
+		return BuscarVentasResultado{}, err
+	}
+	items := make([]ResultadoVenta, 0, len(page.Items))
+	for _, v := range page.Items {
+		items = append(items, ResultadoVenta{
+			Origen:        OrigenApp,
+			Venta:         v,
+			Coincidencias: []outbound.Coincidencia{},
+		})
+	}
+	return BuscarVentasResultado{Items: items, NextCursor: page.NextCursor}, nil
+}
+
+// buildVentasSearchQuery maps the input to the index query. "todas" is sent
+// as the empty origen (no restriction).
+func buildVentasSearchQuery(in BuscarVentasInput, offset, limit int) outbound.VentasSearchQuery {
 	q := outbound.VentasSearchQuery{
 		Q:                 in.Q,
 		ZonaClienteID:     in.ZonaClienteID,
@@ -214,6 +325,9 @@ func (s *Service) BuscarVentas(ctx context.Context, in BuscarVentasInput) (outbo
 		Offset:            offset,
 		Limit:             limit,
 	}
+	if in.Origen != OrigenTodas {
+		q.Origen = in.Origen
+	}
 	if in.TipoVenta != "" {
 		tipoVenta := in.TipoVenta
 		q.TipoVenta = &tipoVenta
@@ -226,42 +340,86 @@ func (s *Service) BuscarVentas(ctx context.Context, in BuscarVentasInput) (outbo
 		sincronizacion := in.Sincronizacion
 		q.Sincronizacion = &sincronizacion
 	}
-
-	res, err := s.searchIndex.Buscar(ctx, q)
-	if err != nil {
-		return outbound.Page[*domain.Venta]{}, err
-	}
-
-	ventas, err := s.ventas.FindByIDs(ctx, res.IDs)
-	if err != nil {
-		return outbound.Page[*domain.Venta]{}, err
-	}
-
-	ordered := reorderVentasByIDs(ventas, res.IDs)
-
-	var nextCursor string
-	nextOffset := offset + limit
-	if offset+len(res.IDs) < res.Total && nextOffset < outbound.MaxTotalHitsVentas {
-		nextCursor = encodeOffsetCursor(nextOffset)
-	}
-
-	return outbound.Page[*domain.Venta]{Items: ordered, NextCursor: nextCursor}, nil
+	return q
 }
 
-// reorderVentasByIDs re-emits the hydrated ventas in the exact order given by
-// ids (the Meilisearch result order). An id with no hydrated venta — indexed
-// but since deleted from Firebird — is silently dropped without disordering
-// the rest.
-func reorderVentasByIDs(ventas []*domain.Venta, ids []uuid.UUID) []*domain.Venta {
-	byID := make(map[uuid.UUID]*domain.Venta, len(ventas))
-	for _, v := range ventas {
-		byID[v.ID()] = v
-	}
-	ordered := make([]*domain.Venta, 0, len(ids))
-	for _, id := range ids {
-		if v, ok := byID[id]; ok {
-			ordered = append(ordered, v)
+// hidratarHits hydrates each hit from its own source and re-emits them in
+// the hits' order. A hit with no row — indexed but since deleted, or an
+// Archivo hit with no reader wired — is dropped without disordering the
+// rest. FindByIDs errors always propagate; Archivo reader errors propagate
+// only when the caller asked for origen "archivo" (see archivoResumenes).
+func (s *Service) hidratarHits(ctx context.Context, hits []outbound.VentaSearchHit, origen string) ([]ResultadoVenta, error) {
+	var appIDs, archivoIDs []uuid.UUID
+	for _, h := range hits {
+		if h.Origen == OrigenArchivo {
+			archivoIDs = append(archivoIDs, h.ID)
+		} else {
+			appIDs = append(appIDs, h.ID)
 		}
 	}
-	return ordered
+
+	ventasByID := make(map[uuid.UUID]*domain.Venta, len(appIDs))
+	if len(appIDs) > 0 {
+		ventas, err := s.ventas.FindByIDs(ctx, appIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range ventas {
+			ventasByID[v.ID()] = v
+		}
+	}
+
+	resumenes, err := s.archivoResumenes(ctx, archivoIDs, origen)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]ResultadoVenta, 0, len(hits))
+	for _, h := range hits {
+		item := ResultadoVenta{Coincidencias: h.Coincidencias, AproximadaDetalle: h.AproximadaDetalle}
+		if item.Coincidencias == nil {
+			item.Coincidencias = []outbound.Coincidencia{}
+		}
+		if h.Origen == OrigenArchivo {
+			r, ok := resumenes[h.ID]
+			if !ok {
+				continue
+			}
+			item.Origen = OrigenArchivo
+			item.Archivo = &r
+		} else {
+			v, ok := ventasByID[h.ID]
+			if !ok {
+				continue
+			}
+			item.Origen = OrigenApp
+			item.Venta = v
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// archivoResumenes hydrates the Archivo hits. Archivo must never break the
+// app sales list (R17): when the caller lists every origen ("" / "todas")
+// a reader failure is logged and the Archivo hits are treated as orphans
+// (dropped), so the app items, the cursor and the counts are unaffected. Only
+// an explicit origen "archivo" request surfaces the error, since nothing else
+// could be shown. A nil reader or no Archivo ids yields an empty map.
+func (s *Service) archivoResumenes(ctx context.Context, ids []uuid.UUID, origen string) (map[uuid.UUID]outbound.ArchivoResumen, error) {
+	if len(ids) == 0 || s.archivo == nil {
+		return map[uuid.UUID]outbound.ArchivoResumen{}, nil
+	}
+	resumenes, err := s.archivo.Resumenes(ctx, ids)
+	if err == nil {
+		return resumenes, nil
+	}
+	if origen == OrigenArchivo {
+		return nil, err
+	}
+	slog.WarnContext(ctx, "ventas.archivo_resumenes_fallo",
+		"ids", len(ids),
+		"error", err,
+	)
+	return map[uuid.UUID]outbound.ArchivoResumen{}, nil
 }

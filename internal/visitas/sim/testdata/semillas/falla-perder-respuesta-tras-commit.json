@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-perder-respuesta-tras-commit",
+  "por": "el servidor confirmó y la respuesta se perdió; el reenvío es replay",
+  "semilla": 1018,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "perder_respuesta"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla perder_respuesta",
+    "marca_confirmada"
+  ]
+}

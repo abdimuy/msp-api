@@ -146,6 +146,12 @@ const (
 	// PermDesempenoVer grants read access to the "Desempeño de cobradores"
 	// screen: tablero, jornada, actividad de la zona y cuentas de la semana.
 	PermDesempenoVer Permission = "desempeno:ver"
+
+	// PermVisitasAsignarTareas grants assigning and cancelling office tareas
+	// "visitar esta venta" for the cobradores of a zona (P3, DA-13). It is
+	// synced at boot and granted to super_admin; granting it to other roles
+	// is a manual decision of the owner in MSP_ROLES_PERMISOS.
+	PermVisitasAsignarTareas Permission = "visitas:asignar_tareas"
 )
 
 // PermissionMeta is a catalog entry pairing a permission code with the
@@ -241,6 +247,8 @@ func AllPermissions() []PermissionMeta {
 		{PermGarantiasCerrar, "entregar, cerrar y cancelar garantías", categoriaGarantias},
 
 		{PermDesempenoVer, "ver el desempeño de cobradores (tablero, jornada, actividad y cuentas)", categoriaDesempeno},
+
+		{PermVisitasAsignarTareas, "asignar y cancelar visitas a cobradores", categoriaCobranza},
 	}
 	sort.Slice(perms, func(i, j int) bool { return perms[i].Code < perms[j].Code })
 	return perms

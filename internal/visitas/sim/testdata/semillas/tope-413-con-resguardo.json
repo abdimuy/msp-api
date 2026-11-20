@@ -1,0 +1,22 @@
+{
+  "nombre": "tope-413-con-resguardo",
+  "por": "413 visita_body_too_large con la visita entera en la bandeja (E-VIS-020)",
+  "semilla": 1028,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "n": 1,
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "http=413",
+    "marca_resguardada"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-perder-peticion",
+  "por": "la petición no llega; el reintento la entrega",
+  "semilla": 1017,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "perder_peticion"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla perder_peticion",
+    "marca_confirmada"
+  ]
+}

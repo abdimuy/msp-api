@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/abdimuy/msp-api/internal/microsip"
 	microsipapp "github.com/abdimuy/msp-api/internal/microsip/app"
+	microsipdomain "github.com/abdimuy/msp-api/internal/microsip/domain"
 	"github.com/abdimuy/msp-api/internal/microsip/infra/microsipfb"
 	microsipoutbound "github.com/abdimuy/msp-api/internal/microsip/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/config"
@@ -12,7 +13,11 @@ import (
 // provideMicrosipAlmacenRepo builds the Firebird-backed AlmacenRepo with
 // the configured price-list IDs interpolated into the article query.
 func provideMicrosipAlmacenRepo(cfg *config.Config, p *firebird.Pool) microsipoutbound.AlmacenRepo {
-	return microsipfb.NewAlmacenRepo(p, cfg.Microsip.PriceListIDs)
+	return microsipfb.NewAlmacenRepo(p, cfg.Microsip.PriceListIDs, microsipdomain.TiposPrecio{
+		Contado:    cfg.Microsip.PrecioTipoContado,
+		CortoPlazo: cfg.Microsip.PrecioTipoCortoPlazo,
+		LargoPlazo: cfg.Microsip.PrecioTipoLargoPlazo,
+	})
 }
 
 // provideMicrosipZonaRepo builds the Firebird-backed ZonaClienteRepo.

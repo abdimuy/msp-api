@@ -163,6 +163,10 @@ func registerReadOperations(api huma.API, h *Handlers) {
 		"Sync incremental de ventas enriquecidas por zona",
 		"Devuelve un page de ventas (saldo + cliente + dirección + contrato) modificadas desde el cursor server_ts. Pensado para alimentar la app móvil de cobranza en una sola request por zona."), h.SyncVentasPorZona)
 
+	huma.Register(api, op(tag, "cobranza-dia-de-cobro", http.MethodGet, "/dia-de-cobro",
+		"Día de cobro por zona",
+		"Solo lectura. Por venta de la zona (mismo conjunto que /sync/ventas/zona): el día que acordó el vendedor y la estimación de en qué día de la semana suele pagar (últimos 10 pagos cobrados con la app dentro de 6 meses, mínimo 4). Ventas sin acordado ni estimación no se envían."), h.DiaDeCobro)
+
 	// Reconcile digest + IDs endpoints — point-in-time correctness contract for
 	// the mobile app cache. SSE (commit 7) is latency-only; these are the source
 	// of truth for drift detection.

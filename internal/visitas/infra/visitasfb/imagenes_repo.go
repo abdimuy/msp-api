@@ -28,6 +28,17 @@ INSERT INTO MSP_VISITAS_IMAGENES (
 	?, ?, ?, ?, ?
 )`
 
+// reemplazarStorageImagenSQL is the repair of E-VIS-004. The WHERE on the old
+// STORAGE_KEY makes it a compare-and-set: two retries repairing the same photo
+// cannot overwrite each other's key, and the loser learns it from the row
+// count. UPDATED_AT/UPDATED_BY are bound from the domain's audit, never
+// computed in SQL (CLAUDE.md §1).
+const reemplazarStorageImagenSQL = `
+UPDATE MSP_VISITAS_IMAGENES
+SET STORAGE_KIND = ?, STORAGE_KEY = ?, MIME = ?, SIZE_BYTES = ?,
+    UPDATED_AT = ?, UPDATED_BY = ?
+WHERE ID = ? AND VISITA_ID = ? AND STORAGE_KEY = ?`
+
 const findImagenIDsSQL = `
 SELECT ID
 FROM MSP_VISITAS_IMAGENES
@@ -74,6 +85,43 @@ func (r *Repo) InsertImagen(ctx context.Context, visitaID uuid.UUID, img *domain
 				return domain.ErrImagenYaExiste
 			}
 			return mapped
+		}
+		return nil
+	})
+}
+
+// ReemplazarStorageImagen implements the E-VIS-004 repair; see
+// reemplazarStorageImagenSQL. One affected row is success; zero means the row
+// no longer points at claveAnterior (or is not visitaID's) and maps to
+// [domain.ErrImagenStorageCambiado].
+func (r *Repo) ReemplazarStorageImagen(
+	ctx context.Context, visitaID uuid.UUID, img *domain.Imagen, claveAnterior string,
+) error {
+	return firebird.RunInTx(ctx, r.pool.DB, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		aud := img.Audit()
+		storage := img.Storage()
+		res, err := q.ExecContext(
+			ctx, reemplazarStorageImagenSQL,
+			storage.Kind().String(),
+			storage.Key(),
+			img.Mime(),
+			img.SizeBytes(),
+			firebird.ToWallClock(aud.UpdatedAt()),
+			aud.UpdatedBy().String(),
+			img.ID().String(),
+			visitaID.String(),
+			claveAnterior,
+		)
+		if err != nil {
+			return firebird.MapError(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return firebird.MapError(err)
+		}
+		if n == 0 {
+			return domain.ErrImagenStorageCambiado
 		}
 		return nil
 	})

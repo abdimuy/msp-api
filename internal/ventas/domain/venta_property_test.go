@@ -110,11 +110,14 @@ func TestCrearVenta_RandomValidContado_Property(t *testing.T) {
 		// venta, which is what this property is about. The presence is drawn
 		// once for the whole venta — see drawTierPresence.
 		presencia := drawTierPresence(t)
+		// A CONTADO venta needs precio_contado > 0 on every loose line and
+		// combo (E-VEN-008): contado is always present and every draw >= 1.
+		presencia.contado = true
 		anual, corto, contado := descendingTiers(
 			presencia,
-			rapid.Int64Range(0, 999999).Draw(t, "anual"),
-			rapid.Int64Range(0, 999999).Draw(t, "corto"),
-			rapid.Int64Range(0, 999999).Draw(t, "contado"),
+			rapid.Int64Range(1, 999999).Draw(t, "anual"),
+			rapid.Int64Range(1, 999999).Draw(t, "corto"),
+			rapid.Int64Range(1, 999999).Draw(t, "contado"),
 		)
 		lat := rapid.Float64Range(-90, 90).Draw(t, "lat")
 		lng := rapid.Float64Range(-180, 180).Draw(t, "lng")

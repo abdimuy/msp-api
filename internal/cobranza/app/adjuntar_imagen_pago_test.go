@@ -30,6 +30,7 @@ type fakePagosImagenesRepo struct {
 	insertErr error
 	deleteErr error
 	findErr   error
+	listErr   error // if set, ListImagenes returns this error always
 }
 
 // compile-time check: fakePagosImagenesRepo must satisfy the port.
@@ -94,6 +95,9 @@ func (f *fakePagosImagenesRepo) esDe(pagoID, imagenID uuid.UUID) bool {
 }
 
 func (f *fakePagosImagenesRepo) ListImagenes(_ context.Context, pagoID uuid.UUID) ([]*domain.Imagen, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	ids := f.byPago[pagoID]
 	out := make([]*domain.Imagen, 0, len(ids))
 	for _, id := range ids {

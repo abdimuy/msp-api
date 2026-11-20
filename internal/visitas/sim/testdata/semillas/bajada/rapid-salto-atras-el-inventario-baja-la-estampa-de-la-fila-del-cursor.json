@@ -1,0 +1,66 @@
+{
+  "nombre": "rapid-salto-atras-el-inventario-baja-la-estampa-de-la-fila-del-cursor",
+  "por": "Encontrada por rapid (2026-10-19, -rapid.checks=20000 -rapid.steps=200, 8,041 casos): una fila ya bajada con la estampa del cursor se rellena (5.2.3) después de un salto de reloj de -60 s; la versión nueva queda estampada por DEBAJO del cursor (hueco declarado salto_reloj) y el inventario la rescata. La fila del cursor queda con UPDATED_AT menor que el cursor: el verificador de I6 exigía estampa >= cursor y era demasiado estricto; I6 exige que la fila esté aplicada.",
+  "semilla": 0,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "cual": 411,
+      "promesa": true
+    },
+    {
+      "accion": "reenvio_viejo",
+      "cual": 303,
+      "trabajo_ms": [
+        2680,
+        72,
+        2788
+      ],
+      "aterriza_ms": 41974
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 58,
+      "d_ms": 15000
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 58,
+      "d_ms": 15000
+    },
+    {
+      "accion": "bajar",
+      "cual": 248,
+      "limite": 2,
+      "paginas": 2
+    },
+    {
+      "accion": "salto_reloj",
+      "cual": 74,
+      "d_ms": -60000
+    },
+    {
+      "accion": "reenvio_distinto",
+      "cual": 860,
+      "trabajo_ms": [
+        1797,
+        1043,
+        730
+      ]
+    },
+    {
+      "accion": "avanzar",
+      "cual": 254,
+      "d_ms": 30000
+    },
+    {
+      "accion": "inventario",
+      "cual": 717
+    }
+  ],
+  "exige": [
+    "salto_reloj d=-1m0s",
+    "relleno_bloques",
+    "rescatada_declarada=salto_reloj"
+  ]
+}

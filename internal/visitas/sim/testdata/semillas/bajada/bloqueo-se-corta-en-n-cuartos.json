@@ -1,0 +1,41 @@
+{
+  "nombre": "bloqueo-se-corta-en-n-cuartos",
+  "por": "E-VIS-057: un candado ajeno corta el primer intento a N/4 y el segundo entra; otra escritura del mismo id mientras la primera no aterriza también espera N/4 y reintenta.",
+  "semilla": 7000,
+  "acciones": [
+    {
+      "accion": "capturar"
+    },
+    {
+      "accion": "enviar",
+      "bloqueos": 1,
+      "trabajo_ms": [
+        100,
+        100,
+        100
+      ],
+      "aterriza_ms": 20000
+    },
+    {
+      "accion": "enviar",
+      "trabajo_ms": [
+        100,
+        100,
+        100
+      ]
+    },
+    {
+      "accion": "avanzar",
+      "d_ms": 80000
+    },
+    {
+      "accion": "bajar",
+      "limite": 5,
+      "paginas": 2
+    }
+  ],
+  "exige": [
+    "motivo=bloqueo_tiempo_agotado",
+    "intentos=2 commit=ok"
+  ]
+}

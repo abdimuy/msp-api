@@ -1,0 +1,27 @@
+{
+  "nombre": "falla-get-perdido",
+  "por": "201 con fotos y el GET de existencia se pierde: reintenta",
+  "semilla": 1013,
+  "acciones": [
+    {
+      "accion": "capturar",
+      "m": 1
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "get_perdido"
+      ]
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "ninguna"
+      ]
+    }
+  ],
+  "exige": [
+    "falla get_perdido",
+    "marca_confirmada"
+  ]
+}

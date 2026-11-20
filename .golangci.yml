@@ -125,6 +125,9 @@ linters:
     misspell:
       ignore-rules:
         - inventario
+        # Campo "descripcion" de las fotos (IMG_DESC), vocabulario del dominio.
+        - descripcion
+        - Descripcion
         - clientes
         - Clientes
         - transito
@@ -252,6 +255,8 @@ linters:
           alias: ventasoutbound
         - pkg: github.com/abdimuy/msp-api/internal/cobranza/infra/failedintents
           alias: cobranzafailedintents
+        - pkg: github.com/abdimuy/msp-api/internal/visitas/infra/failedintents
+          alias: visitasfailedintents
         - pkg: github.com/abdimuy/msp-api/internal/cobranza/app
           alias: cobranzaapp
         - pkg: github.com/abdimuy/msp-api/internal/cobranza/infra/ventfb
@@ -264,6 +269,12 @@ linters:
           alias: microsip
         - pkg: github.com/abdimuy/msp-api/internal/microsip/app
           alias: microsipapp
+        - pkg: github.com/abdimuy/msp-api/internal/archivo/app
+          alias: archivoapp
+        - pkg: github.com/abdimuy/msp-api/internal/archivo/ports/outbound
+          alias: archivooutbound
+        - pkg: github.com/abdimuy/msp-api/internal/microsip/domain
+          alias: microsipdomain
         - pkg: github.com/abdimuy/msp-api/internal/microsip/ports/outbound
           alias: microsipoutbound
         - pkg: github.com/abdimuy/msp-api/internal/inventario/app
@@ -360,6 +371,14 @@ linters:
           alias: visitasfb
         - pkg: github.com/abdimuy/msp-api/internal/visitas/infra/visitashttp
           alias: visitashttp
+        - pkg: github.com/abdimuy/msp-api/internal/semanas/domain
+          alias: semanasdomain
+        - pkg: github.com/abdimuy/msp-api/internal/semanas/ports/outbound
+          alias: semanasoutbound
+        - pkg: github.com/abdimuy/msp-api/internal/semanas/infra/semanasfb
+          alias: semanasfb
+        - pkg: github.com/abdimuy/msp-api/internal/semanas/app
+          alias: semanasapp
         - pkg: github.com/abdimuy/msp-api/internal/desempeno/app
           alias: desempenoapp
         - pkg: github.com/abdimuy/msp-api/internal/desempeno/domain
@@ -453,6 +472,7 @@ linters:
             - github.com/abdimuy/msp-api/internal/garantias/domain
             - github.com/abdimuy/msp-api/internal/visitas/domain
             - github.com/abdimuy/msp-api/internal/desempeno/domain
+            - github.com/abdimuy/msp-api/internal/semanas/domain
             - github.com/abdimuy/msp-api/internal/flota/domain
             - github.com/abdimuy/msp-api/internal/canal/domain
 
@@ -526,6 +546,60 @@ linters:
             - github.com/shopspring/decimal
             - github.com/abdimuy/msp-api/internal/platform
             - github.com/abdimuy/msp-api/internal/canal
+
+        # archivo is NOT a "sealed" module under ADR 0009: it needs the
+        # permissions of `auth`, so internal/auth is allowed. Its reason for
+        # being isolated is the anti-goal of the spec: the Archivo must never
+        # reach ventas, cobranza, microsip or the outbox. Not added to
+        # `make check-sealed` (same situation as `visitas`, Makefile:26-30).
+        archivo-sin-dinero:
+          list-mode: lax
+          files:
+            - "**/internal/archivo/**/*.go"
+          deny:
+            - pkg: "github.com/abdimuy/msp-api/internal"
+              desc: "archivo no puede alcanzar ventas, cobranza, microsip ni outbox: solo internal/archivo, internal/auth e internal/platform"
+            # Paquetes de plataforma que escriben datos adyacentes al dinero
+            # (E-ARC R9): outbox, idempotencia, intentos fallidos, eventos en
+            # proceso, mensajería. platform/firebird queda permitido (lectura).
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/outboxfb"
+              desc: "archivo es de solo lectura: no puede encolar en el outbox"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/idempotency"
+              desc: "archivo no tiene escrituras que deban ser idempotentes"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/failedintent"
+              desc: "archivo no captura intentos fallidos: no escribe"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/eventbus"
+              desc: "archivo no publica eventos de dominio: no escribe"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/whatsapp"
+              desc: "archivo no envía mensajes"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/shopspring/decimal
+            - github.com/abdimuy/msp-api/internal/platform
+            - github.com/abdimuy/msp-api/internal/auth
+            - github.com/abdimuy/msp-api/internal/archivo
+
+        # Código que no es de prueba: además, nada de helpers de siembra ni de
+        # pruebas (microsipseed escribe filas; sólo las pruebas lo usan, para
+        # leer zonas reales).
+        archivo-sin-dinero-prod:
+          list-mode: lax
+          files:
+            - "**/internal/archivo/**/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/microsipseed"
+              desc: "archivo (código de producción) no puede usar helpers de siembra que escriben"
+            - pkg: "github.com/abdimuy/msp-api/internal/platform/fbtestutil"
+              desc: "archivo (código de producción) no puede usar helpers de prueba"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/shopspring/decimal
+            - github.com/abdimuy/msp-api/internal/platform
+            - github.com/abdimuy/msp-api/internal/auth
+            - github.com/abdimuy/msp-api/internal/archivo
 
         # ── La plataforma de captura no sabe de módulos ──────────────
         # Es la regla que sostiene la inversión del puerto ResumenExtractor.

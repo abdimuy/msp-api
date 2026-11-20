@@ -131,6 +131,12 @@ func appOptions() []fx.Option {
 			provideMicrosipCiudadRepo,
 			provideMicrosipService,
 			provideMicrosipCatalogo,
+			provideArchivoReader,
+			provideArchivoStore,
+			provideArchivoIndice,
+			provideArchivoService,
+			provideArchivoIndexador,
+			provideVentasArchivoResumenes,
 			provideCobranzaSaldosRepo,
 			provideCobranzaPagosRepo,
 			provideCobranzaVentasRepo,
@@ -144,6 +150,9 @@ func appOptions() []fx.Option {
 			provideCobranzaSaldosReconcileRepo,
 			provideCobranzaErrorsRepo,
 			provideCobranzaSyncEpochRepo,
+			provideCobranzaDiaCobroRepo,
+			provideVentasDiasAcordadosReader,
+			provideCobranzaDiasAcordados,
 			provideCobranzaClock,
 			provideCobranzaReconcilerConfig,
 			provideCobranzaPagosRecibidosRepo,
@@ -231,6 +240,8 @@ func appOptions() []fx.Option {
 			provideFlotaRosterReader,
 			provideFlotaService,
 			provideFlotaSnapshotWorker,
+			// Semanas module — vigilante del espejo (apagado por defecto).
+			provideSemanasVigilante,
 			// Visitas module.
 			provideVisitasClock,
 			provideVisitasRepoConcrete,
@@ -238,6 +249,9 @@ func appOptions() []fx.Option {
 			provideVisitasImagenesRepo,
 			provideVisitasStorage,
 			provideVisitasService,
+			// Despertador FCM de tareas (P3 Tarea 6); lo inyecta el servicio
+			// de tareas. Sin consumidor, fx no lo construye.
+			provideVisitasAvisador,
 			// Desempeño de cobradores (solo lectura).
 			provideDesempenoService,
 			provideRootHandler,
@@ -265,8 +279,10 @@ func appOptions() []fx.Option {
 			registerClientesDirectoryReconcileWorkerLifecycle,
 			registerVentasSearchBootstrapLifecycle,
 			registerVentasReconcileWorkerLifecycle,
+			registerArchivoIndexadorLifecycle,
 			registerReactivacionEnvioWorkerLifecycle,
 			registerFlotaSnapshotWorkerLifecycle,
+			registerSemanasVigilanteLifecycle,
 			registerHTTPLifecycle,
 			registerProbes,
 		),

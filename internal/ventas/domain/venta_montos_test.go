@@ -398,6 +398,9 @@ func TestRecomputarMontos_Property_SumInvariant(t *testing.T) {
 		// One tier presence for the whole venta: standalones and combos share
 		// it, so the header sums stay in a possible order. See drawTierPresence.
 		presencia := drawTierPresence(rt)
+		// A CONTADO venta needs precio_contado > 0 on every loose line and
+		// combo (E-VEN-008): contado is always present and every draw >= 1.
+		presencia.contado = true
 
 		standalones := make([]lineItem, numStandalone)
 		standaloneDTOs := make([]domain.CrearVentaProductoInput, numStandalone)
@@ -405,9 +408,9 @@ func TestRecomputarMontos_Property_SumInvariant(t *testing.T) {
 		for i := range numStandalone {
 			a, c, k := descendingTiers(
 				presencia,
-				rapid.Int64Range(0, 99_999_999).Draw(rt, "sa_a"),
-				rapid.Int64Range(0, 99_999_999).Draw(rt, "sa_c"),
-				rapid.Int64Range(0, 99_999_999).Draw(rt, "sa_k"),
+				rapid.Int64Range(1, 99_999_999).Draw(rt, "sa_a"),
+				rapid.Int64Range(1, 99_999_999).Draw(rt, "sa_c"),
+				rapid.Int64Range(1, 99_999_999).Draw(rt, "sa_k"),
 			)
 			q := rapid.Int64Range(1, 10_000).Draw(rt, "sa_q")
 			anual := decimal.New(a, -2) // e.g. 123456 → 1234.56
@@ -431,9 +434,9 @@ func TestRecomputarMontos_Property_SumInvariant(t *testing.T) {
 		for i := range numCombos {
 			ca, cc, ck := descendingTiers(
 				presencia,
-				rapid.Int64Range(0, 99_999_999).Draw(rt, "co_a"),
-				rapid.Int64Range(0, 99_999_999).Draw(rt, "co_c"),
-				rapid.Int64Range(0, 99_999_999).Draw(rt, "co_k"),
+				rapid.Int64Range(1, 99_999_999).Draw(rt, "co_a"),
+				rapid.Int64Range(1, 99_999_999).Draw(rt, "co_c"),
+				rapid.Int64Range(1, 99_999_999).Draw(rt, "co_k"),
 			)
 			cq := rapid.Int64Range(1, 10_000).Draw(rt, "co_q")
 			anual := decimal.New(ca, -2)

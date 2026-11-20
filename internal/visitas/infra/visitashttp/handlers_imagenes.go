@@ -3,7 +3,6 @@ package visitashttp
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abdimuy/msp-api/internal/auth"
-	"github.com/abdimuy/msp-api/internal/platform/apperror"
 	"github.com/abdimuy/msp-api/internal/visitas/domain"
 )
 
@@ -59,11 +57,11 @@ func (h *Handlers) ListarImagenesVisita(ctx context.Context, in *ListarImagenesV
 	}
 	visitaID, err := parseVisitaID(in.ID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	imgs, err := h.svc.ListarImagenesVisita(ctx, visitaID)
 	if err != nil {
-		return nil, mapAppError(err)
+		return nil, mapAppError(ctx, err)
 	}
 	out := make([]ImagenVisitaDTO, 0, len(imgs))
 	for _, img := range imgs {
@@ -101,12 +99,9 @@ func (h *Handlers) obtenerImagenVisita(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.svc.ObtenerImagenVisita(ctx, visitaID, imagenID)
 	if err != nil {
-		var ae *apperror.Error
-		if errors.As(err, &ae) {
-			writePlainErrorVisitas(w, ae.Kind.HTTPStatus(), ae.Code, ae.Message)
-			return
-		}
-		writePlainErrorVisitas(w, http.StatusInternalServerError, "internal_error", "ocurrió un error interno")
+		// E-VIS-110: same rule as the Huma routes — internal text goes to the log.
+		status, code, message := errorPublico(ctx, err)
+		writePlainErrorVisitas(w, status, code, message)
 		return
 	}
 	defer func() { _ = res.Body.Close() }()

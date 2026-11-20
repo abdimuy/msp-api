@@ -33,6 +33,7 @@ var (
 		"opt out of Meilisearch-backed search)")
 	errLLMBaseURLRequired       = errors.New("config: LLM_BASE_URL is required when LLM_ENABLED=true")
 	errMicrosipVentaJuegosLinea = errors.New("config: invalid MICROSIP_VENTA_JUEGOS_* configuration")
+	errMicrosipPrecioTipos      = errors.New("config: invalid MICROSIP_PRECIO_TIPO_* configuration")
 	errWhatsAppCredsRequired    = errors.New("config: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID and " +
 		"WHATSAPP_BUSINESS_ACCOUNT_ID are all required when WHATSAPP_ENABLED=true")
 )
@@ -68,6 +69,7 @@ type Config struct {
 	LLM            LLM
 	Sync           Sync
 	Storage        Storage
+	Archivo        Archivo
 	ImageProcessor ImageProcessor
 	Microsip       Microsip
 	MicrosipVenta  MicrosipVenta
@@ -207,6 +209,30 @@ type Microsip struct {
 	// list configurable means a future business decision to swap price
 	// lists does not require a recompile.
 	PriceListIDs []int `env:"MICROSIP_PRICE_LIST_IDS" envSeparator:"," envDefault:"42,8437,6925"`
+	// PrecioTipo* map each commercial tier to its PRECIO_EMPRESA_ID so the
+	// article prices are classified by ID (stable) and not by NOMBRE (free
+	// text): precios_ordenados goes contado → corto plazo → largo plazo, and
+	// the legacy precios string keeps contado last for the old APKs
+	// (E-INF-017). Dev names: 8437 "Precio 1 Meses", 6925 "Precio 4 Meses",
+	// 42 "Precio de lista".
+	PrecioTipoContado    int `env:"MICROSIP_PRECIO_TIPO_CONTADO"     envDefault:"8437"`
+	PrecioTipoCortoPlazo int `env:"MICROSIP_PRECIO_TIPO_CORTO_PLAZO" envDefault:"6925"`
+	PrecioTipoLargoPlazo int `env:"MICROSIP_PRECIO_TIPO_LARGO_PLAZO" envDefault:"42"`
+}
+
+// validate rejects a tier map that would misclassify prices: a non-positive
+// ID, or two tiers sharing one ID (the second would never be reported).
+func (m Microsip) validate() error {
+	ids := []int{m.PrecioTipoContado, m.PrecioTipoCortoPlazo, m.PrecioTipoLargoPlazo}
+	for _, id := range ids {
+		if id <= 0 {
+			return fmt.Errorf("%w: MICROSIP_PRECIO_TIPO_* must all be > 0 (got %v)", errMicrosipPrecioTipos, ids)
+		}
+	}
+	if ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] {
+		return fmt.Errorf("%w: MICROSIP_PRECIO_TIPO_* must be distinct (got %v)", errMicrosipPrecioTipos, ids)
+	}
+	return nil
 }
 
 // MicrosipVenta holds runtime knobs for materializing an aplicada venta into
@@ -310,6 +336,36 @@ type Visitas struct {
 	// comment. Clients and proxies silently drop the ping; it only exists to
 	// keep the TCP connection alive through idle timeouts.
 	SSEPingEvery time.Duration `env:"VISITAS_SSE_PING_INTERVAL" envDefault:"25s"`
+	// CompromisosEnabled is what GET /v2/visitas/capacidades answers as
+	// "compromisos" (contrato de visitas 3, spec §5.2.1). Default false: a
+	// phone only sends promesa/cita once this is on, so the server can ship
+	// first and the flag flips in its own step (spec §11). The body accepts
+	// the five fields either way.
+	CompromisosEnabled bool `env:"VISITAS_COMPROMISOS_ENABLED" envDefault:"false"`
+	// VentanaBajadaDias is V of DA-3: how far back the visitas download
+	// channel reaches (P2 Tarea 10). Changing it changes the channel's WHERE,
+	// so it OBLIGES bumping the 'visitas' row of MSP_CFG_SYNC_EPOCH in the
+	// same deploy (COBRANZA-SYNC.md §3) — otherwise rows that now qualify sit
+	// below every phone's cursor and never arrive.
+	VentanaBajadaDias int `env:"VISITAS_BAJADA_VENTANA_DIAS" envDefault:"92"`
+	// RetrasoBajada is N of the download's safe mark (spec §5.4.4,
+	// E-VIS-056): a row is delivered only when UPDATED_AT ≤ now − N, and the
+	// writer rolls back a transaction whose stamp is N/2 old, waits on a lock
+	// at most N/4 and stamps again after a COMMIT that returned N/2 late. It
+	// delays WHEN a row arrives, not WHICH rows a zona gets, so it does not
+	// oblige a sync_epoch bump by itself. Reader and writer read it from the
+	// same process.
+	RetrasoBajada time.Duration `env:"VISITAS_BAJADA_RETRASO" envDefault:"30s"`
+	// TareasFCMEnabled turns on the FCM v1 alarm clock for the tareas channel
+	// (spec §6.4, P3 Tarea 6): after the COMMIT of crear/cancelar a tarea,
+	// one data message {"tipo":"sync"} goes to topic zona-<id>. Default
+	// false. It is only an alarm clock — the phone always pulls — so off
+	// costs latency (the 15-minute periodic brings the tarea), never data.
+	TareasFCMEnabled bool `env:"TAREAS_FCM_ENABLED" envDefault:"false"`
+	// FCMCredentialsFile is the path of the service-account JSON the owner
+	// installs on the server. Empty, or a file that does not load, falls back
+	// to the null avisador and the API boots anyway.
+	FCMCredentialsFile string `env:"FCM_CREDENTIALS_FILE"`
 }
 
 // Reactivacion holds runtime knobs for the reactivación (R7) module's canal
@@ -399,6 +455,15 @@ func (i ImageProcessor) validate() error {
 // object storage is intentionally not part of this configuration.
 type Storage struct {
 	Dir string `env:"STORAGE_DIR" envDefault:"./var/uploads"`
+}
+
+// Archivo holds configuration of the read-only archivo module (legacy
+// "ventas locales"). Its photos are NOT copied: they are read in place from
+// the folder the old Node backend wrote them to (ruling R13).
+type Archivo struct {
+	// FotosDir is the folder holding the legacy photos. Optional: empty means
+	// not configured and every photo shows as "no disponible".
+	FotosDir string `env:"ARCHIVO_FOTOS_DIR" envDefault:""`
 }
 
 // App holds general app settings.
@@ -763,6 +828,7 @@ func (c *Config) validate() error {
 		c.Storage.validate,
 		c.ImageProcessor.validate,
 		c.MicrosipVenta.validate,
+		c.Microsip.validate,
 		c.WhatsApp.validate,
 	} {
 		if err := validate(); err != nil {

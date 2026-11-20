@@ -46,6 +46,7 @@ import (
 	"github.com/abdimuy/msp-api/internal/visitas/app"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasfb"
 	"github.com/abdimuy/msp-api/internal/visitas/infra/visitashttp"
+	"github.com/abdimuy/msp-api/internal/visitas/infra/visitasstorage"
 	visitasoutbound "github.com/abdimuy/msp-api/internal/visitas/ports/outbound"
 )
 
@@ -76,6 +77,19 @@ func (a *visitasE2EStorageAdapter) Delete(ctx context.Context, key string) error
 	return a.inner.Delete(ctx, key)
 }
 
+// Exists goes through visitasstorage.ExistsViaGet — the SAME function the
+// production adapter in cmd/api/visitas_wiring.go calls — so this test
+// adapter cannot drift from production.
+func (a *visitasE2EStorageAdapter) Exists(ctx context.Context, key string) (bool, error) {
+	return visitasstorage.ExistsViaGet(ctx, key, func(ctx context.Context, key string) (io.ReadCloser, error) {
+		obj, err := a.inner.Get(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		return obj.Body, nil
+	})
+}
+
 // multipartE2EEnv is everything a multipart E2E test needs: the mounted
 // router, the storage root on disk, and the pool for raw verification queries.
 type multipartE2EEnv struct {
@@ -93,7 +107,7 @@ func newMultipartE2EEnv(txCtx context.Context, t *testing.T, pool *firebird.Pool
 	fsProvider, err := storage.NewFilesystemProvider(dir)
 	require.NoError(t, err)
 
-	repo := visitasfb.New(pool)
+	repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 	svc := app.NewService(
 		repo,
 		visitasoutbound.ProductionClock{},
@@ -135,6 +149,18 @@ func countImagenes(ctx context.Context, t *testing.T, pool *firebird.Pool, visit
 	require.NoError(t, q.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM MSP_VISITAS_IMAGENES WHERE VISITA_ID = ?", visitaID.String()).Scan(&n))
 	return n
+}
+
+// storageKeyDeLaFoto reads STORAGE_KEY of the single imagen row of visitaID.
+// Since E-VIS-004 the key carries a per-request nonce, so tests read it from
+// the row instead of rebuilding it.
+func storageKeyDeLaFoto(ctx context.Context, t *testing.T, pool *firebird.Pool, visitaID uuid.UUID) string {
+	t.Helper()
+	q := firebird.GetQuerier(ctx, pool.DB)
+	var key string
+	require.NoError(t, q.QueryRowContext(ctx,
+		"SELECT STORAGE_KEY FROM MSP_VISITAS_IMAGENES WHERE VISITA_ID = ?", visitaID.String()).Scan(&key))
+	return strings.TrimSpace(key)
 }
 
 func countVisitas(ctx context.Context, t *testing.T, pool *firebird.Pool, visitaID uuid.UUID) int {
@@ -189,7 +215,8 @@ func TestE2E_VisitasMultipart_LosDosContentTypesContraFirebird(t *testing.T) {
 		assert.Equal(t, 1, countImagenes(ctx, t, pool, mpID))
 
 		// ── The blob is really on disk, at the documented key ─────────────
-		key := "visitas/" + mpID.String() + "/" + imgID + ".jpg"
+		key := storageKeyDeLaFoto(ctx, t, pool, mpID)
+		assert.Regexp(t, claveConNonce(mpID.String(), imgID, ".jpg"), key, "E-VIS-004: clave con nonce")
 		onDisk := filepath.Join(env.storageDir, filepath.FromSlash(key))
 		data, err := os.ReadFile(onDisk) //nolint:gosec // path is built from a temp dir + two UUIDs.
 		require.NoError(t, err, "the photo must exist at %s", key)
@@ -229,9 +256,6 @@ func TestE2E_VisitasMultipart_ReintentoConFotoNoDuplicaNiHuerfana(t *testing.T) 
 		imgID := uuid.NewString()
 		body, ct := buildMultipart(t, e2eVisitaJSON(visitaID, clienteID),
 			[]testImagen{jpeg(imgID, "puerta")})
-		key := "visitas/" + visitaID.String() + "/" + imgID + ".jpg"
-		onDisk := filepath.Join(env.storageDir, filepath.FromSlash(key))
-
 		post := func() *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPost, "/visitas", bytes.NewReader(body))
 			req.Header.Set("Content-Type", ct)
@@ -242,6 +266,9 @@ func TestE2E_VisitasMultipart_ReintentoConFotoNoDuplicaNiHuerfana(t *testing.T) 
 
 		first := post()
 		require.Equal(t, http.StatusCreated, first.Code, "body=%s", first.Body.String())
+		key := storageKeyDeLaFoto(ctx, t, pool, visitaID)
+		assert.Regexp(t, claveConNonce(visitaID.String(), imgID, ".jpg"), key, "E-VIS-004: clave con nonce")
+		onDisk := filepath.Join(env.storageDir, filepath.FromSlash(key))
 		require.FileExists(t, onDisk)
 
 		second := post()
@@ -348,7 +375,7 @@ func TestE2E_VisitasMultipart_UnaVisitaRechazadaConFotoSeCaptura(t *testing.T) {
 		dir := t.TempDir()
 		fsProvider, err := storage.NewFilesystemProvider(dir)
 		require.NoError(t, err)
-		repo := visitasfb.New(pool)
+		repo := visitasfb.New(pool, visitasoutbound.ProductionClock{})
 		svc := app.NewService(repo, visitasoutbound.ProductionClock{},
 			app.WithImagenes(repo, &visitasE2EStorageAdapter{inner: fsProvider}, firebird.NewTxManager(pool.DB)))
 

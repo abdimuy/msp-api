@@ -47,9 +47,15 @@ type VentaDoc struct {
 	// Searchable.
 	Folio string `json:"folio"`
 
-	// Vendedor is the concatenated names of the venta's vendedores.
-	// Searchable.
+	// Articulos is the product and combo names joined by " · ". Searchable.
+	Articulos string `json:"articulos"`
+
+	// Vendedor is the concatenated names of the venta's vendedores. Display
+	// only: no longer searchable.
 	Vendedor string `json:"vendedor"`
+
+	// Origen is "app" | "archivo". Filterable.
+	Origen string `json:"origen"`
 
 	// ── Filterable ───────────────────────────────────────────────────────
 
@@ -132,9 +138,9 @@ var defaultRankingRules = []string{
 var searchableAttributes = []string{
 	"nombre_cliente",
 	"telefono",
-	"direccion",
 	"folio",
-	"vendedor",
+	"direccion",
+	"articulos",
 }
 
 // filterableAttributes lists every attribute that can appear in filter
@@ -149,6 +155,7 @@ var filterableAttributes = []string{
 	"estado",
 	"fecha_venta_ts",
 	"precio_total",
+	"origen",
 }
 
 // sortableAttributes lists every attribute that can appear in sort clauses.

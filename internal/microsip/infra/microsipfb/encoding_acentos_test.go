@@ -102,7 +102,7 @@ func TestAlmacenRepo_Listar_NombresAcentuadosIntactos(t *testing.T) {
 	requireFBEnv(t)
 	t.Parallel()
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := microsipfb.NewAlmacenRepo(pool, []int{42})
+	repo := microsipfb.NewAlmacenRepo(pool, []int{42}, tiposDev)
 
 	ctx := context.Background()
 	almacenes, err := repo.Listar(ctx)
@@ -169,7 +169,7 @@ func TestAlmacenRepo_ListarArticulos_BuscaPorAcento(t *testing.T) {
 	requireFBEnv(t)
 	t.Parallel()
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := microsipfb.NewAlmacenRepo(pool, []int{42})
+	repo := microsipfb.NewAlmacenRepo(pool, []int{42}, tiposDev)
 
 	ctx := context.Background()
 	q := firebird.GetQuerier(ctx, pool.DB)

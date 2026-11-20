@@ -1,0 +1,20 @@
+{
+  "nombre": "falla-cuerpo-200-truncado",
+  "por": "200 sin cuerpo: no hay eco; decide el GET de existencia",
+  "semilla": 1010,
+  "acciones": [
+    {
+      "accion": "capturar"
+    },
+    {
+      "accion": "intentar",
+      "fallas": [
+        "cuerpo_200_truncado"
+      ]
+    }
+  ],
+  "exige": [
+    "falla cuerpo_200_truncado",
+    "marca_confirmada"
+  ]
+}

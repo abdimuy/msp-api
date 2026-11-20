@@ -38,6 +38,8 @@ func clearAmbientEnv(t *testing.T) {
 		"WHATSAPP_BUSINESS_ACCOUNT_ID", "WHATSAPP_APP_SECRET",
 		"WHATSAPP_API_VERSION", "WHATSAPP_TIMEOUT", "WHATSAPP_BASE_URL",
 		"FB_SLOW_QUERY_THRESHOLD", "DESEMPENO_STATEMENT_TIMEOUT", "HTTP_WRITE_TIMEOUT",
+		"VISITAS_COMPROMISOS_ENABLED", "VISITAS_BAJADA_VENTANA_DIAS", "VISITAS_BAJADA_RETRASO",
+		"TAREAS_FCM_ENABLED", "FCM_CREDENTIALS_FILE",
 	} {
 		t.Setenv(k, "")
 	}
@@ -455,4 +457,33 @@ func TestLoad_DesempenoStatementTimeout_ValidExplicitDoesNotWarn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 40*time.Second, cfg.Desempeno.StatementTimeout, "sin tope HTTP cualquier valor >= 1 s vale")
 	assert.Empty(t, buf.String())
+}
+
+func TestLoad_E_INF_017_PrecioTipos_Defaults(t *testing.T) { //nolint:paralleltest // uses t.Setenv
+	setMinimal(t)
+	for _, k := range []string{"MICROSIP_PRECIO_TIPO_CONTADO", "MICROSIP_PRECIO_TIPO_CORTO_PLAZO", "MICROSIP_PRECIO_TIPO_LARGO_PLAZO"} {
+		t.Setenv(k, "")
+	}
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 8437, cfg.Microsip.PrecioTipoContado)
+	assert.Equal(t, 6925, cfg.Microsip.PrecioTipoCortoPlazo)
+	assert.Equal(t, 42, cfg.Microsip.PrecioTipoLargoPlazo)
+}
+
+func TestLoad_E_INF_017_PrecioTipos_Rechaza(t *testing.T) { //nolint:paralleltest // uses t.Setenv
+	for name, env := range map[string][2]string{
+		"repetido":  {"MICROSIP_PRECIO_TIPO_CORTO_PLAZO", "8437"},
+		"cero":      {"MICROSIP_PRECIO_TIPO_LARGO_PLAZO", "0"},
+		"negativo":  {"MICROSIP_PRECIO_TIPO_CONTADO", "-1"},
+		"largo=cor": {"MICROSIP_PRECIO_TIPO_LARGO_PLAZO", "6925"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setMinimal(t)
+			t.Setenv(env[0], env[1])
+			_, err := config.Load()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "MICROSIP_PRECIO_TIPO_")
+		})
+	}
 }

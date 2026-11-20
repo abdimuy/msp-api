@@ -121,6 +121,211 @@ var (
 		"imagen no encontrada",
 	)
 
+	// ─── Campos base INTEGER (E-VIS-045, E-VIS-046) ─────────────────────────.
+	//
+	// CLIENTE_ID, COBRADOR_ID, FORMA_COBRO_ID, ZONA_CLIENTE_ID e
+	// IMPTE_DOCTO_CC_ID son INTEGER (int32) en MSP_VISITAS. Un valor que no
+	// cabe llegaba al INSERT y el servidor lo rechazaba (-303): HTTP 500, que
+	// el teléfono reintenta para siempre. Un dato que nunca va a caber es un
+	// 422 con su código, resguardado en la bandeja. Un código por campo porque
+	// la respuesta HTTP solo lleva el código, no el campo.
+
+	// ErrVisitaClienteIDFueraDeRango: cliente_id > MaxInt32 (<= 0 sigue siendo
+	// ErrVisitaClienteRequerido).
+	ErrVisitaClienteIDFueraDeRango = apperror.NewValidation(
+		"visita_cliente_id_out_of_range",
+		"el id del cliente no es válido",
+	)
+
+	// ErrVisitaCobradorIDFueraDeRango: cobrador_id fuera de int32.
+	ErrVisitaCobradorIDFueraDeRango = apperror.NewValidation(
+		"visita_cobrador_id_out_of_range",
+		"el id del cobrador no es válido",
+	)
+
+	// ErrVisitaFormaCobroIDFueraDeRango: forma_cobro_id fuera de int32.
+	ErrVisitaFormaCobroIDFueraDeRango = apperror.NewValidation(
+		"visita_forma_cobro_id_out_of_range",
+		"la forma de cobro no es válida",
+	)
+
+	// ErrVisitaZonaClienteIDFueraDeRango: zona_cliente_id fuera de int32.
+	ErrVisitaZonaClienteIDFueraDeRango = apperror.NewValidation(
+		"visita_zona_cliente_id_out_of_range",
+		"la zona del cliente no es válida",
+	)
+
+	// ErrVisitaImpteDoctoCCIDFueraDeRango: impte_docto_cc_id fuera de int32.
+	ErrVisitaImpteDoctoCCIDFueraDeRango = apperror.NewValidation(
+		"visita_impte_docto_cc_id_out_of_range",
+		"el pago vinculado a la visita no es válido",
+	)
+
+	// ─── Compromiso (promesa y cita, spec §5.2.2) ──────────────────────────.
+
+	// ErrFechaCivilInvalida: la cadena no es exactamente "YYYY-MM-DD" con un
+	// día que existe. Interno de ParseFechaCivil; los bloques lo traducen al
+	// código de su campo (ErrVisitaPromesaFechaInvalida, ErrVisitaCitaInvalida).
+	ErrFechaCivilInvalida = apperror.NewValidation(
+		"fecha_civil_invalida",
+		"la fecha no es válida",
+	)
+
+	// ErrHoraCivilInvalida: la cadena no es exactamente "HH:MM" en 00:00–23:59.
+	ErrHoraCivilInvalida = apperror.NewValidation(
+		"hora_civil_invalida",
+		"la hora no es válida",
+	)
+
+	// ErrVisitaPromesaFechaInvalida: promesa_fecha no es "YYYY-MM-DD" válida.
+	ErrVisitaPromesaFechaInvalida = apperror.NewValidation(
+		"visita_promesa_fecha_invalida",
+		"la fecha de la promesa no es válida",
+	)
+
+	// ErrVisitaPromesaIncompleta: llegó algún promesa_* sin promesa_fecha
+	// (DA-16: una promesa sin fecha no es compromiso).
+	ErrVisitaPromesaIncompleta = apperror.NewValidation(
+		"visita_promesa_incompleta",
+		"la promesa necesita fecha",
+	)
+
+	// ErrVisitaPromesaMontoInvalido: promesa_monto_centavos <= 0.
+	ErrVisitaPromesaMontoInvalido = apperror.NewValidation(
+		"visita_promesa_monto_invalido",
+		"el monto prometido debe ser mayor a cero",
+	)
+
+	// ErrVisitaPromesaVentaInvalida: promesa_venta_id <= 0 o que no cabe en
+	// INTEGER (> MaxInt32; PROMESA_VENTA_ID es int32).
+	ErrVisitaPromesaVentaInvalida = apperror.NewValidation(
+		"visita_promesa_venta_invalida",
+		"la venta de la promesa no es válida",
+	)
+
+	// ErrVisitaCitaIncompleta: llegó cita_hora sin cita_fecha.
+	ErrVisitaCitaIncompleta = apperror.NewValidation(
+		"visita_cita_incompleta",
+		"la hora de la cita necesita fecha",
+	)
+
+	// ErrVisitaCitaInvalida: cita_fecha o cita_hora mal formadas.
+	ErrVisitaCitaInvalida = apperror.NewValidation(
+		"visita_cita_invalida",
+		"la fecha u hora de la cita no es válida",
+	)
+
+	// ErrVisitaCompromisoDistinto: reenvío del mismo id con un bloque presente
+	// en el servidor y DISTINTO en la petición (tabla 5.2.3). 422 y no 409 por
+	// DA-1: un 409 el teléfono lo reintenta para siempre; con 422 suelta, la
+	// petición queda resguardada y la oficina decide.
+	ErrVisitaCompromisoDistinto = apperror.NewValidation(
+		"visita_compromiso_distinto",
+		"esta visita ya tiene otro compromiso registrado",
+	)
+
+	// ─── Tarea de oficina (spec §6.1, §6.2; plan P3 Tarea 3) ────────────────.
+
+	// ErrTareaIDRequerido: el UUID de la tarea es cero. Lo genera el
+	// escritorio al abrir el formulario y es la llave de idempotencia.
+	ErrTareaIDRequerido = apperror.NewValidation(
+		"tarea_id_requerido",
+		"el id de la tarea es obligatorio",
+	)
+
+	// ErrTareaVentaInvalida: venta_id <= 0 o fuera de INTEGER (int32).
+	ErrTareaVentaInvalida = apperror.NewValidation(
+		"tarea_venta_invalida",
+		"la venta de la tarea no es válida",
+	)
+
+	// ErrTareaClienteInvalido: cliente_id <= 0 o fuera de int32.
+	ErrTareaClienteInvalido = apperror.NewValidation(
+		"tarea_cliente_invalido",
+		"el cliente de la tarea no es válido",
+	)
+
+	// ErrTareaZonaInvalida: zona_cliente_id <= 0 o fuera de int32.
+	ErrTareaZonaInvalida = apperror.NewValidation(
+		"tarea_zona_invalida",
+		"la zona de la tarea no es válida",
+	)
+
+	// ErrTareaUsuarioRequerido: el usuario que asigna es cero.
+	ErrTareaUsuarioRequerido = apperror.NewValidation(
+		"tarea_usuario_requerido",
+		"el usuario que asigna la tarea es obligatorio",
+	)
+
+	// ErrTareaFechaInvalida: la fecha no es "YYYY-MM-DD" con un día que existe.
+	ErrTareaFechaInvalida = apperror.NewValidation(
+		"tarea_fecha_invalida",
+		"la fecha de la tarea no es válida",
+	)
+
+	// ErrTareaFechaPasada: la fecha es anterior a hoy (civil). La oficina
+	// está en línea y corrige en el acto (spec §6.2).
+	ErrTareaFechaPasada = apperror.NewValidation(
+		"tarea_fecha_pasada",
+		"la fecha de la tarea ya pasó",
+	)
+
+	// ErrTareaHoraInvalida: la hora no es "HH:MM" en 00:00–23:59.
+	ErrTareaHoraInvalida = apperror.NewValidation(
+		"tarea_hora_invalida",
+		"la hora de la tarea no es válida",
+	)
+
+	// ErrTareaNotaDemasiadoLarga: la nota pasa de 500 caracteres
+	// (MSP_TAREAS_VISITA.NOTA es VARCHAR(500) UTF8).
+	ErrTareaNotaDemasiadoLarga = apperror.NewValidation(
+		"tarea_nota_demasiado_larga",
+		"la nota no puede pasar de 500 caracteres",
+	)
+
+	// ErrTareaReemplazaASiMisma: reemplaza_a es el mismo id de la tarea.
+	ErrTareaReemplazaASiMisma = apperror.NewValidation(
+		"tarea_reemplaza_a_si_misma",
+		"la tarea no puede reemplazarse a sí misma",
+	)
+
+	// ErrTareaContenidoDistinto: el mismo id ya existe con otro contenido
+	// (Tarea.MismoContenido). 422: el escritorio no reintenta.
+	ErrTareaContenidoDistinto = apperror.NewValidation(
+		"tarea_contenido_distinto",
+		"esta tarea ya existe con otros datos",
+	)
+
+	// ErrTareaYaExisteSinComparar: el INSERT chocó con la llave primaria pero
+	// la tarea guardada no se pudo leer para compararla (E-VIS-107). 409: el
+	// escritorio reintenta con el mismo id y cae en la regla de reenvío (201
+	// si es el mismo contenido, tarea_contenido_distinto si no). Nunca sale el
+	// sentinel interno del repositorio.
+	ErrTareaYaExisteSinComparar = apperror.NewConflict(
+		"tarea_already_exists",
+		"la tarea ya existe",
+	)
+
+	// ErrTareaReemplazaInexistente: reemplaza_a no es una tarea guardada. Lo
+	// produce la capa de aplicación, que es la que puede buscarla.
+	ErrTareaReemplazaInexistente = apperror.NewValidation(
+		"tarea_reemplaza_inexistente",
+		"la tarea que se reemplaza no existe",
+	)
+
+	// ErrTareaVentaNoEncontrada: la venta no existe en Microsip. Lo produce la
+	// capa de aplicación.
+	ErrTareaVentaNoEncontrada = apperror.NewValidation(
+		"tarea_venta_no_encontrada",
+		"la venta no existe",
+	)
+
+	// ErrTareaNoEncontrada: cancelar una tarea que no existe (404).
+	ErrTareaNoEncontrada = apperror.NewNotFound(
+		"tarea_no_encontrada",
+		"la tarea no existe",
+	)
+
 	// ─── Imagen (hija de Visita) ───────────────────────────────────────────.
 
 	// ErrImagenIDRequerido is returned when the imagen UUID is the zero value.
@@ -184,5 +389,47 @@ var (
 	ErrImagenYaExiste = apperror.NewConflict(
 		"visita_imagen_ya_existe",
 		"la imagen con ese id ya existe",
+	)
+
+	// ErrImagenIDDeOtraVisita is returned when a request carries an imagen
+	// UUID that is already a photo of ANOTHER visita (E-VIS-051). The PK of
+	// MSP_VISITAS_IMAGENES is ID alone (migration 000063), so the INSERT
+	// collides like a retry would; unlike a retry it must NOT be absorbed:
+	// answering 2xx without the photo makes the phone let go of it. It is a
+	// 422, NOT a 409: the v3 phone retries every 409 forever before looking at
+	// X-Intent-Captured (msp-app-kt UploadDecision.kt:36,72). A 422 with
+	// X-Intent-Captured is RESGUARDADA there (UploadDecision.kt:75,
+	// DecisionDeEnvio.kt:70, PendingVisitsWorker.kt:291-296), like
+	// visita_compromiso_distinto.
+	ErrImagenIDDeOtraVisita = apperror.NewValidation(
+		"visita_imagen_id_de_otra_visita",
+		"el id de la foto ya pertenece a otra visita",
+	)
+
+	// ErrImagenStorageCambiado is returned by ReemplazarStorageImagen when the
+	// row no longer points at the key the caller read (E-VIS-004): another
+	// attempt already put the photo back first. Like ErrImagenYaExiste the
+	// caller absorbs it — the photo is on disk, just not under this attempt's
+	// key.
+	ErrImagenStorageCambiado = apperror.NewConflict(
+		"visita_imagen_storage_cambiado",
+		"el archivo de la imagen ya fue repuesto por otro intento",
+	)
+
+	// ErrVisitaEscrituraReintentosAgotados is returned when every attempt of
+	// a write on MSP_VISITAS was rolled back by the stamp self-check (spec
+	// §5.4.4, E-VIS-056): the transaction lived N/2 or more past the instant
+	// stamped as UPDATED_AT, or a statement waited on a lock past N/4.
+	// Nothing was committed — each attempt rolled back for certain — so it is
+	// a 503: the phone keeps the visita and retries. The failed-intent
+	// capture middleware still keeps the request in the tray (decision (a) of
+	// the coordinator, 2026-10-18); the code is the filter for that tray row
+	// (runbook del canario P1). With APK 2.20.0 the phone marks the visita
+	// done after 10 such 5xx and deletes it later (PendingVisitsWorker.kt
+	// 133-146 at 44fe4593), so for that APK the protection is the office
+	// re-injecting it from the tray.
+	ErrVisitaEscrituraReintentosAgotados = apperror.NewServiceUnavailable(
+		"visita_escritura_reintentos_agotados",
+		"no se pudo guardar la visita a tiempo, intente de nuevo",
 	)
 )
