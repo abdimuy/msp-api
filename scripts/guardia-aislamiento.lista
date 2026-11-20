@@ -120,6 +120,43 @@ cmd/api/failedintent_wiring.go
 @permitir-nuevo internal/cobranza/ports/outbound/ubicacion_pago_repo.go # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
 @permitir-nuevo migrations-firebird/000071_ubicacion_robusta_metadatos.down.sql # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
 @permitir-nuevo migrations-firebird/000071_ubicacion_robusta_metadatos.up.sql # Ubicacion robusta (feat/ubicacion-robusta) E-COB-050..059; ANTES a2 PARCIAL con C1..C8; DESPUES pendiente; merge/despliegue bloqueados hasta C8 en produccion
+# Día de cobro (2026-11-11), autorizado por el dueño: solo archivos nuevos de lectura; service.go, routes.go y cobranza_wiring.go ya tienen @permitir.
+@permitir-nuevo internal/cobranza/app/dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/app/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/domain/dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/domain/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/clients/ventas_dias_acordados.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/clients/ventas_dias_acordados_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/dto_dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/handlers_dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/cobranzahttp/handlers_dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/ventfb/dia_cobro_repo.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/infra/ventfb/dia_cobro_repo_integration_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/cobranza/ports/outbound/dia_cobro.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/ventas/infra/ventfb/dias_acordados_reader.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/ventas/infra/ventfb/dias_acordados_reader_test.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+@permitir-nuevo internal/ventas/ventas_contracts.go # Dia de cobro (feat/dia-de-cobro), endpoint de solo lectura sobre caches; autorizado por el dueno 2026-11-11; no toca el sync
+# Día de cobro (2026-11-11), autorizado por el dueño: modificar los mismos 15 archivos que ya se permitió crear.
+@permitir internal/cobranza/app/dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/app/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/domain/dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/domain/dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/clients/ventas_dias_acordados.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/clients/ventas_dias_acordados_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/cobranzahttp/dto_dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/cobranzahttp/handlers_dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/cobranzahttp/handlers_dia_cobro_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/ventfb/dia_cobro_repo.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/infra/ventfb/dia_cobro_repo_integration_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/cobranza/ports/outbound/dia_cobro.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/ventas/infra/ventfb/dias_acordados_reader.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/ventas/infra/ventfb/dias_acordados_reader_test.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+@permitir internal/ventas/ventas_contracts.go # Dia de cobro (feat/dia-de-cobro): arreglos de la revision independiente; autorizado por el dueno 2026-11-11; solo lectura, no toca el sync
+# Nombre del cliente sin acentos (2026-11-11), autorizado por el dueño: solo el nombre; aval, nota y dirección conservan acentos.
+@permitir internal/ventas/domain/cliente_snapshot.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
+@permitir internal/ventas/domain/cliente_snapshot_test.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
+@permitir-nuevo internal/ventas/domain/nombre_sin_acentos.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
+@permitir-nuevo internal/ventas/domain/nombre_sin_acentos_test.go # Nombre del cliente sin acentos (fix/nombre-sin-acentos); autorizado por el dueno 2026-11-11; solo texto, no toca montos
 # Archivo de ventas (2026-11-19), aprobado por el dueño: 13 modificaciones del buscador y el listado de ventas; solo lectura, no tocan montos, Microsip, outbox ni cobranza.
 @permitir internal/ventas/ports/outbound/search_index.go # Archivo de ventas (feat/ventas-archivo): origen, artículos, coincidencias, conteos y puerto de resúmenes de Archivo en el buscador; solo lectura, no toca montos
 @permitir internal/ventas/infra/ventsearch/document.go # Archivo de ventas (feat/ventas-archivo): campos origen y articulos del índice; vendedor deja de ser buscable (decisión del dueño)
