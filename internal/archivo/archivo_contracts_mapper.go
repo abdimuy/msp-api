@@ -9,13 +9,11 @@ func ResumenDe(v outbound.Venta, capturadaPor string) Resumen {
 	for _, x := range v.Vendedores {
 		vend = append(vend, VendedorResumen{Email: x.Email, Nombre: x.Nombre})
 	}
-	// Same rule as the image endpoint: a path that does not map to a storage
-	// key can never be opened, so it is not listed either.
+	// Same list and order as the detail (toDetalleDTO): the desktop opens the
+	// detail at the index picked in the preview, so nothing is dropped here
+	// (a bad path simply fails when the blob is opened, as in the detail).
 	imgs := make([]ImagenResumen, 0, len(v.Imagenes))
 	for _, im := range v.Imagenes {
-		if _, ok := outbound.ImagenKey(im.Path); !ok {
-			continue
-		}
 		imgs = append(imgs, ImagenResumen{ID: im.ID, Descripcion: im.Descripcion, Mime: im.Mime, Fecha: im.FechaSubida})
 	}
 	return Resumen{
