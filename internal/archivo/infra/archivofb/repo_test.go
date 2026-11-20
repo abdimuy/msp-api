@@ -252,6 +252,27 @@ func TestRepo_Resumenes_ImagenesDeVariasVentasEnOrdenDelDetalle(t *testing.T) {
 	})
 }
 
+func TestRepo_Resumenes_ImagenDescripcionWin1252Decodificada(t *testing.T) {
+	requireFBEnv(t)
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		q := firebird.GetQuerier(ctx, pool.DB)
+		repo := archivofb.NewRepo(pool)
+		s := nuevaSemilla("CLIENTE W")
+		sembrarVenta(ctx, t, q, s)
+		_, err := q.ExecContext(ctx, `INSERT INTO MSP_LOCAL_SALE_IMAGES (ID, LOCAL_SALE_ID, IMG_PATH, IMG_MIME, IMG_DESC, FECHA_SUBIDA)
+ VALUES ('img-w', ?, '/uploads/ventas-locales/w.jpg', 'image/jpeg', ?, '2024-03-04 10:00:00')`,
+			s.id, win1252("FACHADA DEL DOMICILIO \u00d1"))
+		require.NoError(t, err)
+		id := uuid.MustParse(s.id)
+		m, err := repo.Resumenes(ctx, []uuid.UUID{id})
+		require.NoError(t, err)
+		require.Len(t, m[id].Imagenes, 1)
+		require.NotNil(t, m[id].Imagenes[0].Descripcion)
+		assert.Equal(t, "FACHADA DEL DOMICILIO Ñ", *m[id].Imagenes[0].Descripcion)
+	})
+}
+
 func TestRepo_ListarParaIndice_KeysetSinSaltosNiRepetidos(t *testing.T) {
 	requireFBEnv(t)
 	pool := fbtestutil.NewTestFirebirdPool(t)
