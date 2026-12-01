@@ -55,9 +55,14 @@ import (
 type roundTripCase struct {
 	name        string
 	clienteName string
-	calle       string
-	poblacion   string
-	nota        string
+	// wantNombre is clienteName as stored: ALL CAPS and, since fe815a49
+	// (production 2026-11-11), without accents — Ñ is kept. Written out by
+	// hand so the test does not reuse the code it checks. Calle, poblacion
+	// and nota keep their accents and are still compared with ToUpper.
+	wantNombre string
+	calle      string
+	poblacion  string
+	nota       string
 }
 
 // TestE2E_Encoding_UTF8_RoundTrip exercises a wide spectrum of Unicode through
@@ -70,6 +75,7 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 		{
 			name:        "spanish_accents",
 			clienteName: "Sofía Hernández Núñez",
+			wantNombre:  "SOFIA HERNANDEZ NUÑEZ",
 			calle:       "Calle Niño Artillero",
 			poblacion:   "Mérida",
 			nota:        "entrega después del jueves; cliente con preferencia",
@@ -77,6 +83,7 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 		{
 			name:        "win1252_punctuation",
 			clienteName: "Cliente — Histórico",
+			wantNombre:  "CLIENTE — HISTORICO",
 			calle:       "Av. ‘Las Palmas’ #42",
 			poblacion:   "“Centro”",
 			nota:        "Costo: €1,500 — promoción —",
@@ -84,6 +91,7 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 		{
 			name:        "emoji",
 			clienteName: "Mariana 🎉 Promo",
+			wantNombre:  "MARIANA 🎉 PROMO",
 			calle:       "Calle 🌮 Taco 42",
 			poblacion:   "CDMX",
 			nota:        "Cliente VIP 🚀🔥",
@@ -91,6 +99,7 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 		{
 			name:        "cyrillic",
 			clienteName: "Иван Петров",
+			wantNombre:  "ИВАН ПЕТРОВ",
 			calle:       "улица Ленина 5",
 			poblacion:   "Москва",
 			nota:        "Доставка завтра",
@@ -98,6 +107,7 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 		{
 			name:        "cjk",
 			clienteName: "山田 太郎",
+			wantNombre:  "山田 太郎",
 			calle:       "東京都渋谷区道玄坂",
 			poblacion:   "東京",
 			nota:        "明日配達してください",
@@ -105,6 +115,7 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 		{
 			name:        "mixed_script",
 			clienteName: "Café 北京 ✓",
+			wantNombre:  "CAFE 北京 ✓",
 			calle:       "Calle 文学 №7",
 			poblacion:   "Mérida",
 			nota:        "Pagó €1,500 — al contado. 確認済み 🎉",
@@ -139,8 +150,8 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 
 				var created venthttp.VentaDTO
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
-				assert.Equal(t, strings.ToUpper(tc.clienteName), created.Cliente.Nombre,
-					"POST response must echo cliente.nombre folded to ALL CAPS")
+				assert.Equal(t, tc.wantNombre, created.Cliente.Nombre,
+					"POST response must echo cliente.nombre in ALL CAPS without accents")
 
 				req = httptest.NewRequest(http.MethodGet, "/ventas/"+body.ID, nil)
 				rec = httptest.NewRecorder()
@@ -149,7 +160,7 @@ func TestE2E_Encoding_UTF8_RoundTrip(t *testing.T) {
 
 				var got venthttp.VentaDTO
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-				assert.Equal(t, strings.ToUpper(tc.clienteName), got.Cliente.Nombre, "cliente.nombre must round-trip up to the ALL-CAPS fold")
+				assert.Equal(t, tc.wantNombre, got.Cliente.Nombre, "cliente.nombre must round-trip as ALL CAPS without accents")
 				assert.Equal(t, strings.ToUpper(tc.calle), got.Direccion.Calle, "direccion.calle must round-trip up to the ALL-CAPS fold")
 				assert.Equal(t, strings.ToUpper(tc.poblacion), got.Direccion.Poblacion, "direccion.poblacion must round-trip up to the ALL-CAPS fold")
 				require.NotNil(t, got.Nota, "nota must be present in GET response")

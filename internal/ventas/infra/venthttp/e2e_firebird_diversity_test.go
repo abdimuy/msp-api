@@ -224,8 +224,10 @@ func TestE2E_Firebird_Diversity(t *testing.T) {
 			}
 
 			got := postAndGet(t, body)
-			// Folded to ALL CAPS by the domain (Microsip convention).
-			assert.Equal(t, "MARÍA NÚÑEZ ÑAÑEZ", got.Cliente.Nombre, "heavy-accent nombre must round-trip")
+			// Folded to ALL CAPS by the domain (Microsip convention). The cliente's
+			// own name also loses its accents since fe815a49 (Ñ kept); the aval and
+			// the direccion keep them.
+			assert.Equal(t, "MARIA NUÑEZ ÑAÑEZ", got.Cliente.Nombre, "heavy-accent nombre must round-trip without accents, Ñ kept")
 			require.NotNil(t, got.Cliente.Aval)
 			assert.Equal(t, "ÁNGEL JIMÉNEZ ÁVILA", *got.Cliente.Aval, "aval heavy-accent must round-trip")
 			assert.Equal(t, "CALLE DEL CAÑÓN", got.Direccion.Calle, "calle with heavy accents must round-trip")

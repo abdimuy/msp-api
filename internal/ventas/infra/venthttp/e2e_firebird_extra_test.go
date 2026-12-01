@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 
@@ -1191,8 +1190,8 @@ func TestE2E_Firebird_UnicodeEdgeCases(t *testing.T) {
 				"emoji must be accepted by UTF-8 columns: %s", rec.Body.String())
 			var created venthttp.VentaDTO
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
-			// Folded to ALL CAPS by the domain (Microsip convention).
-			assert.Equal(t, "JOSÉ 🎉", created.Cliente.Nombre, "emoji must round-trip exactly")
+			// ALL CAPS and, since fe815a49, without accents; the emoji survives.
+			assert.Equal(t, "JOSE 🎉", created.Cliente.Nombre, "emoji must round-trip exactly")
 		})
 
 		t.Run("NUL byte rejected with 422", func(t *testing.T) {
@@ -1209,8 +1208,8 @@ func TestE2E_Firebird_UnicodeEdgeCases(t *testing.T) {
 				"WIN1252-representable accents must succeed: %s", rec.Body.String())
 			var created venthttp.VentaDTO
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
-			// Folded to ALL CAPS by the domain (Microsip convention).
-			assert.Equal(t, strings.ToUpper(nombre), created.Cliente.Nombre, "must round-trip exactly")
+			// ALL CAPS and, since fe815a49, without accents; Ñ is kept.
+			assert.Equal(t, "MULLER ÑOÑO PEREZ", created.Cliente.Nombre, "must round-trip without accents, Ñ kept")
 		})
 	})
 }
