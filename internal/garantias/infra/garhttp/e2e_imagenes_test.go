@@ -159,6 +159,37 @@ func TestE2EImagenes_SubirDescargarYReintentar(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, detalleRec.Code,
 			detalleRec.Body.String())
-		require.Contains(t, detalleRec.Body.String(), clave)
+
+		var detalleRaw map[string]any
+		require.NoError(t, json.Unmarshal(detalleRec.Body.Bytes(), &detalleRaw),
+			detalleRec.Body.String())
+		eventosRaw, ok := detalleRaw["eventos"].([]any)
+		require.True(t, ok, "el detalle debe contener eventos")
+
+		eventoEncontrado := false
+		for _, item := range eventosRaw {
+			ev, isMap := item.(map[string]any)
+			require.True(t, isMap)
+			if ev["id"] != eventoID.String() {
+				continue
+			}
+
+			eventoEncontrado = true
+			imagenesEvento, hasImgs := ev["imagenes"].([]any)
+			require.True(t, hasImgs, "el evento debe incluir el arreglo imagenes")
+			require.Len(t, imagenesEvento, 1)
+
+			img, isImgMap := imagenesEvento[0].(map[string]any)
+			require.True(t, isImgMap)
+			require.Equal(t, clave, img["id"])
+			require.Equal(t, "evidencia", img["tipo"])
+			require.Equal(t, "foto E2E", img["descripcion"])
+			require.Equal(t, url, img["url"])
+
+			_, tieneHuella := img["huella"]
+			require.False(t, tieneHuella, "la imagen en el detalle no debe exponer huella")
+		}
+		require.True(t, eventoEncontrado, "el detalle debe incluir el evento sembrado")
+		require.NotContains(t, detalleRec.Body.String(), `"huella"`)
 	})
 }

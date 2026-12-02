@@ -7,7 +7,6 @@ import (
 )
 
 // ObtenerCatalogos devuelve los catálogos disponibles para el módulo de garantías.
-// ObtenerCatalogos devuelve los catalogos disponibles del modulo de garantias.
 func (h *Handlers) ObtenerCatalogos(
 	ctx context.Context,
 	_ *ObtenerCatalogosRequest,
