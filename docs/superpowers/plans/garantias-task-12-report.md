@@ -820,7 +820,7 @@ ok  	github.com/abdimuy/msp-api/internal/garantias/infra/garhttp	0.136s
 
 ## 6. No entregado en este PR
 
-- **Parte 2 (`sistema-cobro-web`):** módulo `garantiasOficina`, pruebas de capa API/componentes, pisos de cobertura desktop, mutantes **F1–F11** y pruebas manuales con capturas. Según las indicaciones de revisión del PR #36, se atiende jueves y viernes en `sistema-cobro-web` ([#1](https://github.com/abdimuy/msp-api/pull/1)).
+- **Parte 2 (`sistema-cobro-web`):** módulo `garantiasOficina`, pruebas de capa API/componentes, pisos de cobertura desktop, mutantes **F1–F11** y pruebas manuales con capturas. Según las indicaciones de revisión del PR #36, se atiende jueves y viernes en `sistema-cobro-web` ([#1](https://github.com/abdimuy/sistema-cobro-web/pull/1)).
 
 ---
 
