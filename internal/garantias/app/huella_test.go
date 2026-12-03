@@ -70,7 +70,9 @@ func TestHuellaDe_CubreTodosLosComandos(t *testing.T) {
 // and mutates one field at a time: every field except ClaveIdempotencia must
 // change the fingerprint. The key is the one exception because it is blanked
 // before hashing — the same request under two key spellings is the same
-// request.
+// request. The other is EntregarCmd.FirmaContentType: production replaces the
+// declared type with the one the signature bytes carry, so a relabelled file
+// is the same delivery (HuellaDeParaPruebas computes what production does).
 func TestHuellaDe_TodosLosCamposCuentan(t *testing.T) {
 	t.Parallel()
 	for nombre, cero := range comandosDePrueba() {
@@ -92,7 +94,9 @@ func TestHuellaDe_TodosLosCamposCuentan(t *testing.T) {
 				campo.Set(mutarCampo(campo))
 
 				huella := app.HuellaDeParaPruebas(base.Interface())
-				if campoName := base.Type().Field(i).Name; campoName == "ClaveIdempotencia" {
+				campoName := base.Type().Field(i).Name
+				if campoName == "ClaveIdempotencia" ||
+					(nombre == "EntregarCmd" && campoName == "FirmaContentType") {
 					if huella != huellaBase {
 						t.Errorf("cambiar %s no debe cambiar la huella: %s != %s", campoName, huella, huellaBase)
 					}

@@ -274,8 +274,9 @@ func folioDeRespuesta(t *testing.T, rec *httptest.ResponseRecorder) garhttp.Gara
 }
 
 // tarea10AplicadaHTTP comprueba las cuatro columnas que la tarea 10 añade y
-// que habilitan las aserciones de huella, auditoría e imagen. Sin ellas, esas
-// aserciones se omiten; el resto del e2e corre contra la base tal como está.
+// que habilitan las aserciones de huella, auditoría e imagen. La migración
+// 000071 ya está en main, así que su ausencia es un fallo de la prueba, no un
+// motivo para omitir esas aserciones en silencio.
 func tarea10AplicadaHTTP(ctx context.Context, t *testing.T, pool *firebird.Pool) bool {
 	t.Helper()
 
@@ -466,7 +467,7 @@ func TestE2EHTTP_PisoEntregaCierraYReintenta(t *testing.T) {
 			// blob y las dos rutas del reintento y del conflicto se borraron.
 			require.Len(t, blobsFirma(t, ent.storage), 1)
 		} else {
-			t.Log("reintento y huella no verificados: falta la tarea 10 (migración 000071)")
+			t.Fatalf("reintento y huella sin verificar: falta la migración 000071 en la base")
 		}
 
 		ent.jsonOK(ctx, t, "/garantias/"+id+"/cerrar", clave(), ent.cuerpo(map[string]any{
@@ -488,8 +489,7 @@ func TestE2EHTTP_PisoEntregaCierraYReintenta(t *testing.T) {
 		require.Equal(t, domain.TipoEventoFolioCerrado, evs[len(evs)-1].Tipo())
 
 		if !tarea10AplicadaHTTP(ctx, t, ent.pool) {
-			t.Log("auditoría GPS e imagen de firma no verificadas: falta la tarea 10")
-			return
+			t.Fatalf("auditoría GPS e imagen de firma sin verificar: falta la migración 000071 en la base")
 		}
 
 		cerrado := eventoFolio(t, evs, domain.TipoEventoFolioCerrado)
@@ -608,8 +608,7 @@ func TestE2EHTTP_ClientePorProveedorConDesvio(t *testing.T) {
 		require.InDelta(t, latRecoleccion, *recolectado.GPSLat(), 1e-9)
 
 		if !tarea10AplicadaHTTP(ctx, t, ent.pool) {
-			t.Log("auditoría GPS no verificada: falta la tarea 10")
-			return
+			t.Fatalf("auditoría GPS sin verificar: falta la migración 000071 en la base")
 		}
 
 		cerrado := eventoFolio(t, evs, domain.TipoEventoFolioCerrado)
@@ -721,8 +720,7 @@ func TestE2EHTTP_ClientePorTallerSinDesvio(t *testing.T) {
 		require.NoError(t, err)
 
 		if !tarea10AplicadaHTTP(ctx, t, ent.pool) {
-			t.Log("auditoría GPS no verificada: falta la tarea 10")
-			return
+			t.Fatalf("auditoría GPS sin verificar: falta la migración 000071 en la base")
 		}
 
 		cerrado := eventoFolio(t, evs, domain.TipoEventoFolioCerrado)
