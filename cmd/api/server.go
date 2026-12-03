@@ -199,6 +199,8 @@ type v2RouterDeps struct {
 // /v2/_admin/failed-intents endpoints. The returned http.Handler is then
 // wrapped by provideHTTPServer; splitting the two lets the failedintent
 // replay dispatcher receive the router via fx.Invoke.
+//
+//nolint:funlen // wiring function — the v2RouterDeps literal lists every module once, in mount order.
 func provideRootHandler(
 	cfg *config.Config,
 	health *healthcheck.Service,
