@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.uber.org/fx"
@@ -156,13 +157,48 @@ func (s *httpServer) Stop(ctx context.Context) error {
 	return s.srv.Shutdown(shutdownCtx)
 }
 
+// v2RouterDeps agrupa las dependencias que montan la superficie /v2 sobre el
+// router chi. Extraído de provideRootHandler para que las pruebas de arranque y
+// montaje ejecuten exactamente la misma construcción que producción.
+type v2RouterDeps struct {
+	cfg                *config.Config
+	authSvc            *authapp.Service
+	authFirebase       outbound.FirebaseClient
+	authUsuarios       outbound.UsuarioRepo
+	idemStore          idempotency.Store
+	ventasSvc          *ventasapp.Service
+	fiCapturas         failedIntentCapturas
+	fiSvc              *failedintenthttp.Service
+	cobranzaSvc        *cobranzaapp.Service
+	cobranzaReconciler *cobranzaapp.Reconciler
+	cobranzaErrors     cobranzaoutbound.ErrorsRepo
+	eventBus           *eventbus.Bus
+	cobranzaPagosRepo  cobranzaoutbound.PagosRepo
+	cobranzaVentasRepo cobranzaoutbound.VentasRepo
+	cobranzaClock      cobranzaoutbound.Clock
+	microsipSvc        *microsipapp.Service
+	archivoSvc         *archivoapp.Service
+	inventarioSvc      *inventarioapp.Service
+	analyticsSvc       *analyticsapp.Service
+	clientesSvc        *clientesapp.Service
+	rutasSvc           *rutasapp.Service
+	configSvc          *configapp.Service
+	reactivacionSvc    *reactivacionapp.Service
+	visitasSvc         *visitasapp.Service
+	// visitasTopes son los límites de cuerpo de POST /v2/visitas (E-VIS-020).
+	// provideRootHandler los calcula una sola vez porque también alimentan el
+	// límite raíz; el grupo de visitas los recibe de aquí para que no difieran.
+	visitasTopes  topesVisitas
+	desempenoSvc  *desempenoapp.Service
+	garantiasHTTP garhttp.Deps
+	logger        *slog.Logger
+}
+
 // provideRootHandler assembles the chi router with the standard middleware
 // stack, platform endpoints, the protected /v2 module routes, and the admin
 // /v2/_admin/failed-intents endpoints. The returned http.Handler is then
 // wrapped by provideHTTPServer; splitting the two lets the failedintent
 // replay dispatcher receive the router via fx.Invoke.
-//
-//nolint:funlen // wiring function — splitting it would just hide the structural mount order from one obvious place.
 func provideRootHandler(
 	cfg *config.Config,
 	health *healthcheck.Service,
@@ -228,10 +264,56 @@ func provideRootHandler(
 	r.Get("/readyz", health.Readiness)
 	r.Get("/version", versionHandler)
 
+	_ = mountV2Routes(r, v2RouterDeps{
+		cfg:                cfg,
+		authSvc:            authSvc,
+		authFirebase:       authFirebase,
+		authUsuarios:       authUsuarios,
+		idemStore:          idemStore,
+		ventasSvc:          ventasSvc,
+		fiCapturas:         fiCapturas,
+		fiSvc:              fiSvc,
+		cobranzaSvc:        cobranzaSvc,
+		cobranzaReconciler: cobranzaReconciler,
+		cobranzaErrors:     cobranzaErrors,
+		eventBus:           eventBus,
+		cobranzaPagosRepo:  cobranzaPagosRepo,
+		cobranzaVentasRepo: cobranzaVentasRepo,
+		cobranzaClock:      cobranzaClock,
+		microsipSvc:        microsipSvc,
+		archivoSvc:         archivoSvc,
+		inventarioSvc:      inventarioSvc,
+		analyticsSvc:       analyticsSvc,
+		clientesSvc:        clientesSvc,
+		rutasSvc:           rutasSvc,
+		configSvc:          configSvc,
+		reactivacionSvc:    reactivacionSvc,
+		visitasSvc:         visitasSvc,
+		visitasTopes:       visitasTopes,
+		desempenoSvc:       desempenoSvc,
+		garantiasHTTP:      garantiasHTTP,
+		logger:             logger,
+	})
+
+	return RootHandler(r)
+}
+
+// mountV2Routes monta todos los módulos de la superficie /v2 sobre r usando la
+// misma pila de middlewares de autenticación, idempotencia y captura de
+// producción, y devuelve la instancia Huma de garantías para introspección en
+// pruebas de arranque.
+//
+//nolint:funlen // wiring function — splitting it would just hide the structural mount order from one obvious place.
+func mountV2Routes(r chi.Router, d v2RouterDeps) huma.API {
+	cfg := d.cfg
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+
 	// Shared chi middlewares for protected modules under /v2.
-	authn := authhttp.NewAuthnMiddleware(authFirebase, authUsuarios, authSvc)
+	authn := authhttp.NewAuthnMiddleware(d.authFirebase, d.authUsuarios, d.authSvc)
 	idem := idempotency.Middleware(idempotency.Config{
-		Store:      idemStore,
+		Store:      d.idemStore,
 		TTL:        24 * time.Hour,
 		Methods:    []string{http.MethodPost, http.MethodPatch},
 		RequireKey: false,
@@ -241,13 +323,15 @@ func provideRootHandler(
 	// only become middlewares. Each module gets a PAIR — one outside the
 	// auth chain for the 401 authn answers on its own, one inside it for
 	// everything else. See captureAroundAuth for why one is not enough.
-	ventasCapture := captureAroundAuth(fiCapturas.Ventas)
-	cobranzaCapture := captureAroundAuth(fiCapturas.Cobranza)
-	visitasCapture := captureAroundAuth(fiCapturas.Visitas)
+	ventasCapture := captureAroundAuth(d.fiCapturas.Ventas)
+	cobranzaCapture := captureAroundAuth(d.fiCapturas.Cobranza)
+	visitasCapture := captureAroundAuth(d.fiCapturas.Visitas)
+
+	var garantiasAPI huma.API
 
 	// API surface. Module routers mount under /v2.
 	r.Route("/v2", func(r chi.Router) {
-		authhttp.MountRouter(r, authSvc, authFirebase, authUsuarios, idemStore)
+		authhttp.MountRouter(r, d.authSvc, d.authFirebase, d.authUsuarios, d.idemStore)
 
 		// Ventas routes share the authentication, idempotency, and
 		// failed-intent capture chi middlewares; per-route authorization
@@ -269,7 +353,7 @@ func provideRootHandler(
 				ventasCapture.InsideAuth,
 				idem,
 			)
-			venthttp.MountRouter(r, ventasSvc)
+			venthttp.MountRouter(r, d.ventasSvc)
 		})
 
 		// Microsip catalog endpoints — read-only listings of almacenes,
@@ -279,7 +363,7 @@ func provideRootHandler(
 		// router so the docs-bypass skip still applies for /v2/docs etc.
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			microsiphttp.MountRouter(r, microsipSvc)
+			microsiphttp.MountRouter(r, d.microsipSvc)
 		})
 
 		// Archivo de ventas (legacy "ventas locales") — read-only GETs under
@@ -289,7 +373,7 @@ func provideRootHandler(
 		// segment "archivo" wins over ventas' /ventas/{id}.
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			archivohttp.MountRouter(r, archivoSvc)
+			archivohttp.MountRouter(r, d.archivoSvc)
 		})
 
 		// Inventario admin endpoints — GET /traspasos/{id}, GET /traspasos?venta_id=,
@@ -298,7 +382,7 @@ func provideRootHandler(
 		// (read-only). No failed-intent capture (no writes).
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			invhttp.MountRouter(r, inventarioSvc)
+			invhttp.MountRouter(r, d.inventarioSvc)
 		})
 
 		// Analytics endpoints — authn only; permission enforced inside handlers.
@@ -309,7 +393,7 @@ func provideRootHandler(
 		// bare /winback paths, so the /analytics prefix lives here).
 		r.Route("/analytics", func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			analyticshttp.MountRouter(r, analyticsSvc)
+			analyticshttp.MountRouter(r, d.analyticsSvc)
 		})
 
 		// Clientes hub endpoints — read-only Customer 360. Authn only (no
@@ -320,7 +404,7 @@ func provideRootHandler(
 		// /v2/clientes/{id}/ventas/{doctoPvId}, /v2/clientes/_search/refresh.
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			clienteshttp.MountRouter(r, clientesSvc)
+			clienteshttp.MountRouter(r, d.clientesSvc)
 		})
 
 		// Rutas listing endpoint — read-only, authn only (no idempotency, no
@@ -330,7 +414,7 @@ func provideRootHandler(
 		// Final path: GET /v2/rutas.
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			rutashttp.MountRouter(r, rutasSvc)
+			rutashttp.MountRouter(r, d.rutasSvc)
 		})
 
 		// Config endpoints — vendedores administration (task 3 adds
@@ -342,7 +426,7 @@ func provideRootHandler(
 		// Final paths: GET/PUT/DELETE /v2/config/vendedores[...].
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			confighttp.MountRouter(r, configSvc)
+			confighttp.MountRouter(r, d.configSvc)
 		})
 
 		// Reactivación endpoints (R7) — read-only cohorte/atribución plus an admin
@@ -354,7 +438,7 @@ func provideRootHandler(
 		// GET /v2/reactivacion/atribucion, POST /v2/reactivacion/cohorte/construir.
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			reactivacionhttp.MountRouter(r, reactivacionSvc)
+			reactivacionhttp.MountRouter(r, d.reactivacionSvc)
 		})
 
 		// Reactivación — store-side machine-to-machine ingest (Task 10). The
@@ -366,7 +450,7 @@ func provideRootHandler(
 		// MountTiendaRouter itself; see that function's doc comment. Final
 		// path: POST /v2/reactivacion/tienda/mensaje-entrante.
 		r.Group(func(r chi.Router) {
-			reactivacionhttp.MountTiendaRouter(r, reactivacionSvc, reactivacionhttp.TiendaConfig{
+			reactivacionhttp.MountTiendaRouter(r, d.reactivacionSvc, reactivacionhttp.TiendaConfig{
 				SharedToken: cfg.Canal.SharedToken,
 				AllowedIPs:  splitAllowedIPs(cfg.Canal.TiendaAllowedIPs),
 			})
@@ -386,7 +470,7 @@ func provideRootHandler(
 			//
 			// Before the pair: what the capture could not store whole is
 			// rejected with 413 and no row, so the phone keeps it (E-VIS-020).
-			r.Use(visitasTopes.fueraDeLaCaptura())
+			r.Use(d.visitasTopes.fueraDeLaCaptura())
 			r.Use(visitasCapture.OutsideAuth, authn.Handler, visitasCapture.InsideAuth)
 			// WithSSE also mounts GET
 			// /v2/visitas/sync/visitas/zona/{zona_id}/stream — a route of its
@@ -399,10 +483,10 @@ func provideRootHandler(
 			// the whole visita in MSP_FAILED_INTENTS (E-VIS-020).
 			// WithCapacidades: GET /v2/visitas/capacidades answers
 			// compromisos from VISITAS_COMPROMISOS_ENABLED (spec §5.2.1).
-			visitashttp.MountRouter(r, visitasSvc,
-				visitashttp.WithSSE(eventBus, cfg.Visitas, logger),
+			visitashttp.MountRouter(r, d.visitasSvc,
+				visitashttp.WithSSE(d.eventBus, cfg.Visitas, d.logger),
 				visitashttp.WithCapacidades(cfg.Visitas),
-				visitasTopes.opcionDeMontaje())
+				d.visitasTopes.opcionDeMontaje())
 		})
 
 		// Garantías — autenticación común y autorización dentro de app.
@@ -410,7 +494,7 @@ func provideRootHandler(
 		// propia idempotencia de dominio mediante ClaveIdempotencia.
 		r.Group(func(r chi.Router) {
 			r.Use(skipAuthForPublicDocs(authn.Handler))
-			garhttp.MountRouter(r, garantiasHTTP)
+			garantiasAPI = garhttp.MountRouter(r, d.garantiasHTTP)
 		})
 
 		// Desempeño de cobradores — solo lectura, authn únicamente (sin
@@ -426,7 +510,7 @@ func provideRootHandler(
 			// Tope de sentencia de Firebird por debajo del Timeout HTTP: el
 			// driver ignora la cancelación, así que sin él la sentencia
 			// seguía corriendo después del 503 (config.Desempeno).
-			desempenohttp.MountRouter(r, desempenoSvc,
+			desempenohttp.MountRouter(r, d.desempenoSvc,
 				desempenohttp.WithStatementTimeout(cfg.Desempeno.StatementTimeout))
 		})
 
@@ -444,15 +528,15 @@ func provideRootHandler(
 			// 401 and leave nothing behind.
 			r.Use(cobranzaCapture.OutsideAuth, authn.Handler, cobranzaCapture.InsideAuth)
 			cobranzahttp.MountReadRouter(
-				r, cobranzaSvc, eventBus, cfg.Cobranza, logger,
-				cobranzaPagosRepo, cobranzaVentasRepo, cobranzaClock,
+				r, d.cobranzaSvc, d.eventBus, cfg.Cobranza, d.logger,
+				d.cobranzaPagosRepo, d.cobranzaVentasRepo, d.cobranzaClock,
 			)
 		})
 
 		// Cobranza admin endpoints — authn only; no failed-intent capture.
 		r.Route("/_admin/saldos", func(r chi.Router) {
 			r.Use(authn.Handler)
-			cobranzahttp.MountAdminRouter(r, cobranzaSvc, cobranzaReconciler, cobranzaErrors)
+			cobranzahttp.MountAdminRouter(r, d.cobranzaSvc, d.cobranzaReconciler, d.cobranzaErrors)
 		})
 
 		// Admin endpoints for failed-intent inspection / replay / resolution.
@@ -460,7 +544,7 @@ func provideRootHandler(
 		// live inside failedintenthttp.MountRouter.
 		r.Route("/_admin/failed-intents", func(r chi.Router) {
 			r.Use(authn.Handler)
-			failedintenthttp.MountRouter(r, fiSvc)
+			failedintenthttp.MountRouter(r, d.fiSvc)
 		})
 
 		// Self-service endpoint: lets the authenticated user query their own
@@ -468,11 +552,11 @@ func provideRootHandler(
 		// because the handler scopes results to the calling user's id.
 		r.Route("/me/failed-intents", func(r chi.Router) {
 			r.Use(authn.Handler)
-			failedintenthttp.MountMeRouter(r, fiSvc)
+			failedintenthttp.MountMeRouter(r, d.fiSvc)
 		})
 	})
 
-	return RootHandler(r)
+	return garantiasAPI
 }
 
 // provideHTTPServer wraps the assembled root handler in an *http.Server with

@@ -513,10 +513,10 @@ test-mutation-visitas-app: ## Run mutation testing on visitas/app only (gate 80%
 test-mutation-garantias: test-mutation-garantias-domain test-mutation-garantias-app ## Run mutation testing on garantias
 
 test-mutation-garantias-domain: ## Run mutation testing on garantias/domain (80% eficacia + 90% evaluados)
-	$(GREMLINS_GATE) ./internal/garantias/domain 80 90
+	$(GREMLINS_TMPDIR) $(GREMLINS_GATE) ./internal/garantias/domain 80 90
 
 test-mutation-garantias-app: ## Run mutation testing on garantias/app (80% eficacia + 90% evaluados)
-	$(GREMLINS_GATE) ./internal/garantias/app 80 90
+	$(GREMLINS_TMPDIR) $(GREMLINS_GATE) ./internal/garantias/app 80 90
 
 # NOMUTANTS y no un piso: este paquete es plomería de `context` (envuelve el
 # RouteContext de chi) y no tiene un solo operador mutable, así que gremlins
