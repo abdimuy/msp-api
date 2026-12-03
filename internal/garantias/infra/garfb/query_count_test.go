@@ -325,6 +325,9 @@ func TestEsClaveDuplicada_DistingueRestriccionReal(t *testing.T) {
 			nullableString(evento.Huella()),
 			evento.DistanciaEntregaM(),
 			enumPtrArg(evento.AuditoriaGPS()),
+			// Un ORDEN_EVENTO libre: la única restricción que puede chocar
+			// es la de la clave.
+			99,
 		)
 		require.Error(t, err)
 		require.True(t, esClaveDuplicada(err))
@@ -506,7 +509,7 @@ func TestEventoRepo_RoundTripHuellaDistanciaYAuditoriaGPS(t *testing.T) {
 		tx, err := firebird.RequireTx(ctx)
 		require.NoError(t, err)
 
-		require.NoError(t, insertarEvento(ctx, tx, evento))
+		require.NoError(t, insertarEvento(ctx, tx, evento, 2))
 
 		got, err := eventoRepo.ObtenerPorClaveIdempotencia(ctx, clave)
 		require.NoError(t, err)

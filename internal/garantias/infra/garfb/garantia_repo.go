@@ -72,8 +72,9 @@ func (r *GarantiaRepo) Crear(ctx context.Context, g *domain.Garantia) error {
 		}
 	}
 
-	for _, e := range g.EventosPendientesForRepo() {
-		if err := insertarEvento(ctx, tx, e); err != nil {
+	// A new folio has no events yet: its timeline starts at 1.
+	for i, e := range g.EventosPendientesForRepo() {
+		if err := insertarEvento(ctx, tx, e, i+1); err != nil {
 			return err
 		}
 	}
@@ -149,10 +150,8 @@ func (r *GarantiaRepo) Guardar(ctx context.Context, g *domain.Garantia) error {
 		}
 	}
 
-	for _, e := range g.EventosPendientesForRepo() {
-		if err := insertarEvento(ctx, tx, e); err != nil {
-			return err
-		}
+	if err := insertarEventosNuevos(ctx, tx, g); err != nil {
+		return err
 	}
 
 	for _, img := range g.ImagenesPendientesForRepo() {
@@ -371,10 +370,56 @@ func insertarArticulo(
 	return nil
 }
 
+// insertarEventosNuevos writes the aggregate's pending events after the
+// folio's last ORDEN_EVENTO. Guardar calls it after its UPDATE locked the folio
+// row (on top of ObtenerParaActualizar's WITH LOCK), so a concurrent command on
+// the same folio waits instead of reading the same maximum; the unique index
+// UQ_MSP_GA_EVENTO_ORDEN rejects a duplicate if that ever fails.
+func insertarEventosNuevos(ctx context.Context, q firebird.Querier, g *domain.Garantia) error {
+	eventos := g.EventosPendientesForRepo()
+	if len(eventos) == 0 {
+		return nil
+	}
+
+	ultimo, err := ultimoOrdenEvento(ctx, q, g.ID())
+	if err != nil {
+		return err
+	}
+
+	for i, e := range eventos {
+		if err := insertarEvento(ctx, q, e, ultimo+i+1); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// ultimoOrdenEvento returns the highest ORDEN_EVENTO of the folio, or 0 when
+// it has none numbered (a folio whose events all predate migración 000073).
+func ultimoOrdenEvento(
+	ctx context.Context,
+	q firebird.Querier,
+	garantiaID uuid.UUID,
+) (int, error) {
+	var ultimo sql.NullInt64
+	if err := q.QueryRowContext(ctx, maxOrdenEventoSQL, garantiaID.String()).Scan(&ultimo); err != nil {
+		return 0, firebird.MapError(err)
+	}
+
+	if !ultimo.Valid {
+		return 0, nil
+	}
+
+	return int(ultimo.Int64), nil
+}
+
+// insertarEvento writes one event with its position in the folio timeline.
 func insertarEvento(
 	ctx context.Context,
 	q firebird.Querier,
 	e *domain.Evento,
+	orden int,
 ) error {
 	_, err := q.ExecContext(
 		ctx,
@@ -398,6 +443,7 @@ func insertarEvento(
 		nullableString(e.Huella()),
 		e.DistanciaEntregaM(),
 		enumPtrArg(e.AuditoriaGPS()),
+		orden,
 	)
 	if err != nil {
 		if esClaveDuplicada(err) {

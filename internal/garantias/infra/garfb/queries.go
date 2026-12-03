@@ -189,19 +189,33 @@ INSERT INTO MSP_GA_EVENTO (
 	CLAVE_IDEMPOTENCIA,
 	HUELLA,
 	DISTANCIA_ENTREGA_M,
-	AUDITORIA_GPS
+	AUDITORIA_GPS,
+	ORDEN_EVENTO
 ) VALUES (
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )`
 
+// maxOrdenEventoSQL reads the last event number of one folio. Guardar runs it
+// after the folio row is locked (ObtenerParaActualizar's WITH LOCK, and its own
+// UPDATE of that row), so two commands on the same folio cannot read the same
+// maximum. MAX over no numbered rows is NULL; Go turns that into 0.
+const maxOrdenEventoSQL = `
+SELECT MAX(ORDEN_EVENTO)
+FROM MSP_GA_EVENTO
+WHERE GARANTIA_ID = ?`
+
 // listarEventosPorGarantiaSQL returns the folio timeline in the order the port
-// promises: device time, then creation time, then insertion order. The ID is a
-// random UUID, so using it as the last key would scatter events that share both
-// timestamps in an arbitrary order. RDB$DB_KEY points at the physical slot the
-// row was written to, which on this append-only table is the order the command
-// wrote them in. It is a physical address, not a logical sequence: a rebuilt
-// table or a sweep could renumber it, so a causal sequence column would be the
-// durable fix; until then it is the only ordering key the schema offers.
+// promises: device time, then creation time, then the order the events were
+// written. That last key is ORDEN_EVENTO, the per-folio number Go assigns when
+// it writes them (migración 000073). It replaces RDB$DB_KEY, a physical
+// address that a backup/restore or a sweep can change.
+//
+// Rows written before 000073 have ORDEN_EVENTO NULL. On a tie of both
+// timestamps NULLS FIRST puts them before the numbered ones: numbering started
+// with the migration, so a numbered event was written after every old one of
+// its folio. Between two old rows the last key is ID: a random UUID, so it
+// settles an exact tie arbitrarily, but always the same way — the most those
+// rows can offer once the physical address is gone.
 const listarEventosPorGarantiaSQL = `
 SELECT
 	ID,
@@ -225,7 +239,7 @@ SELECT
 	AUDITORIA_GPS
 FROM MSP_GA_EVENTO
 WHERE GARANTIA_ID = ?
-ORDER BY DEVICE_CREATED_AT, CREATED_AT, RDB$DB_KEY`
+ORDER BY DEVICE_CREATED_AT, CREATED_AT, ORDEN_EVENTO NULLS FIRST, ID`
 
 const obtenerEventoPorClaveIdempotenciaSQL = `
 SELECT
