@@ -208,6 +208,59 @@ func TestHuellaDe_SinClaveIdempotencia(t *testing.T) {
 	}
 }
 
+// TestHuellaDe_VigenciaHastaPunteroEnUTC pins the *time.Time case of the
+// fingerprint with AbrirGarantiaCmd.VigenciaHasta: the same instant written in
+// -06:00 and in UTC is the same request, one second apart is not, and hashing
+// never writes through the caller's pointer (the time keeps its zone and its
+// value, and the field keeps the same pointer).
+func TestHuellaDe_VigenciaHastaPunteroEnUTC(t *testing.T) {
+	t.Parallel()
+	mexico := time.FixedZone("CST", -6*60*60)
+	local := time.Date(2027, 3, 14, 18, 30, 15, 0, mexico)
+	enUTC := local.UTC()
+	unSegundoDespues := local.Add(time.Second)
+
+	base := app.AbrirGarantiaCmd{
+		Description:       "Sala de tres piezas con el resorte vencido",
+		ClaveIdempotencia: clave(),
+		DeviceCreatedAt:   time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC),
+	}
+	conVigencia := func(v *time.Time) app.AbrirGarantiaCmd {
+		cmd := base
+		cmd.VigenciaHasta = v
+		return cmd
+	}
+
+	cmdLocal := conVigencia(&local)
+	huellaLocal := app.HuellaDeParaPruebas(cmdLocal)
+	huellaUTC := app.HuellaDeParaPruebas(conVigencia(&enUTC))
+	huellaOtra := app.HuellaDeParaPruebas(conVigencia(&unSegundoDespues))
+
+	if huellaLocal == "" {
+		t.Fatal("la huella no debe salir vacia")
+	}
+	if huellaLocal != huellaUTC {
+		t.Errorf("el mismo instante en -06:00 y en UTC debe dar la misma huella: %s != %s",
+			huellaLocal, huellaUTC)
+	}
+	if huellaLocal == huellaOtra {
+		t.Error("un segundo de diferencia en VigenciaHasta debe dar otra huella")
+	}
+
+	if cmdLocal.VigenciaHasta != &local {
+		t.Error("la huella reemplazo el puntero VigenciaHasta del comando original")
+	}
+	if got := cmdLocal.VigenciaHasta.Location(); got != mexico {
+		t.Errorf("VigenciaHasta cambio de zona: %v, want %v", got, mexico)
+	}
+	if _, offset := cmdLocal.VigenciaHasta.Zone(); offset != -6*60*60 {
+		t.Errorf("VigenciaHasta cambio de desfase: %d, want %d", offset, -6*60*60)
+	}
+	if !cmdLocal.VigenciaHasta.Equal(time.Date(2027, 3, 15, 0, 30, 15, 0, time.UTC)) {
+		t.Errorf("VigenciaHasta cambio de valor: %v", *cmdLocal.VigenciaHasta)
+	}
+}
+
 // camposDeComandos parses every non-test .go file of the app package and
 // returns the exported *Cmd structs with their field names, in declaration
 // order.

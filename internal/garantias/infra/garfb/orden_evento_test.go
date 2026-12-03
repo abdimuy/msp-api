@@ -188,6 +188,66 @@ func TestEventoRepo_FilasViejasSinOrdenVanPrimeroYPorID(t *testing.T) {
 	})
 }
 
+// TestEventoRepo_FilasViejasEmpatadasSalenPorIDAscendente fija la última llave
+// del ORDER BY: varias filas viejas (ORDEN_EVENTO NULL) del mismo folio, con
+// DEVICE_CREATED_AT y CREATED_AT idénticos, salen por ID ascendente. Se
+// escriben con los IDs en orden descendente.
+//
+// Los IDs son UUID con dígitos revueltos a propósito, no secuenciales. Medido
+// en Firebird local (2026-12-03): sin la llave ID, un empate no sale en el
+// orden de escritura sino en el que deja el sort con los bytes del resto del
+// registro, y con IDs secuenciales (10000000-…, 20000000-…) eso coincidía con
+// el orden por ID en cualquier orden de escritura, así que la prueba pasaba
+// sin la llave. Con estos diez IDs el orden sin la llave ya no es el correcto.
+func TestEventoRepo_FilasViejasEmpatadasSalenPorIDAscendente(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	eventoRepo := garfb.NewEventoRepo(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		now := time.Date(2026, 12, 3, 13, 0, 0, 0, time.UTC)
+		g := abrirFolioDePrueba(ctx, t, pool, now)
+
+		instante := now.Add(time.Hour)
+		wall := firebird.ToWallClock(instante)
+		q := firebird.GetQuerier(ctx, pool.DB)
+
+		// En orden ascendente de ID, que es como deben salir.
+		esperados := []string{
+			"06cff493-a6df-4766-b647-07d490669d36",
+			"1f76ff27-ba23-43dd-be32-ff649af7eec9",
+			"25413810-4f73-45ca-8532-a352c56ca71d",
+			"2beb8f1b-7a46-4676-86b8-f937b9e07859",
+			"3c327cbe-7ee1-498f-aff8-01dc32c95fe9",
+			"679f9ca5-1c2c-4b4c-b53c-09ca234b0df7",
+			"6cce7011-b6cb-4715-9e8d-ce632344e39a",
+			"80ca4851-2ea6-4c36-8361-3216d7587c2a",
+			"83fecdb8-bacd-4304-9212-c5fe7d1e971b",
+			"8c03f546-c10f-4189-9b5b-86280cbcded8",
+		}
+
+		// Orden físico: del ID mayor al menor.
+		for i := len(esperados) - 1; i >= 0; i-- {
+			_, err := q.ExecContext(ctx, insertarEventoConOrden,
+				esperados[i], g.ID().String(), string(domain.TipoEventoNota), "ruben",
+				wall, wall, uuid.NewString(), nil)
+			require.NoError(t, err)
+		}
+
+		eventos, err := eventoRepo.ListarPorGarantia(ctx, g.ID())
+		require.NoError(t, err)
+
+		var empatados []string
+		for _, e := range eventos {
+			if e.DeviceCreatedAt().Equal(instante) {
+				empatados = append(empatados, e.ID().String())
+			}
+		}
+
+		require.Equal(t, esperados, empatados,
+			"filas viejas con las dos marcas empatadas salen por ID ascendente")
+	})
+}
+
 // TestGarantiaRepo_DosGuardadosNumeranSinHuecosNiDuplicados: Crear numera
 // desde 1 y cada Guardar sigue después del máximo del folio, también cuando un
 // mismo Guardar escribe varios eventos. Al final los números son exactamente
