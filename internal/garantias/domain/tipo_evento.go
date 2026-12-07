@@ -1,6 +1,8 @@
 //nolint:misspell // domain vocabulary is Spanish (correccion, etc.) per project convention.
 package domain
 
+import "slices"
+
 // TipoEvento identifies what a folio event records on the timeline: a stage
 // change (the stage-bearing types) or a folio-level, manual or correction fact
 // that never carries a stage change.
@@ -29,6 +31,33 @@ const (
 	TipoEventoNota                  TipoEvento = "nota"
 )
 
+// tiposEventoOrdenados lists every event type once, in the declaration order
+// above. It is the single source of truth: IsValid accepts exactly these values
+// and the catalog endpoint hands out exactly these, with their labels (R11).
+var tiposEventoOrdenados = []TipoEvento{
+	TipoEventoFolioAbierto,
+	TipoEventoFolioEnProceso,
+	TipoEventoFolioListoEntrega,
+	TipoEventoArticuloAgregado,
+	TipoEventoArticuloMovido,
+	TipoEventoEtapaAvanzada,
+	TipoEventoDiagnosticoRegistrado,
+	TipoEventoDictamenRegistrado,
+	TipoEventoCambioAutorizado,
+	TipoEventoDesenlaceRegistrado,
+	TipoEventoDevolucionFallida,
+	TipoEventoFolioEntregado,
+	TipoEventoFolioCerrado,
+	TipoEventoFolioCancelado,
+	TipoEventoEvidenciaAdjuntada,
+	TipoEventoCorrection,
+	TipoEventoNota,
+}
+
+// TiposEvento returns every event type in a stable order, as a fresh slice the
+// caller may keep or reorder.
+func TiposEvento() []TipoEvento { return slices.Clone(tiposEventoOrdenados) }
+
 // ParseTipoEvento validates a TipoEvento in its wire form.
 func ParseTipoEvento(s string) (TipoEvento, error) {
 	t := TipoEvento(s)
@@ -38,30 +67,41 @@ func ParseTipoEvento(s string) (TipoEvento, error) {
 	return t, nil
 }
 
-// IsValid reports whether t is one of the recognized event types.
+// IsValid reports whether t is a known TipoEvento value: exactly the values of
+// tiposEventoOrdenados, so the catalog and the validation cannot drift apart.
 func (t TipoEvento) IsValid() bool {
-	switch t {
-	case TipoEventoFolioAbierto,
-		TipoEventoFolioEnProceso,
-		TipoEventoFolioListoEntrega,
-		TipoEventoArticuloAgregado,
-		TipoEventoArticuloMovido,
-		TipoEventoEtapaAvanzada,
-		TipoEventoDiagnosticoRegistrado,
-		TipoEventoDictamenRegistrado,
-		TipoEventoCambioAutorizado,
-		TipoEventoDesenlaceRegistrado,
-		TipoEventoDevolucionFallida,
-		TipoEventoFolioEntregado,
-		TipoEventoFolioCerrado,
-		TipoEventoFolioCancelado,
-		TipoEventoEvidenciaAdjuntada,
-		TipoEventoCorrection,
-		TipoEventoNota:
-		return true
-	default:
-		return false
+	return slices.Contains(tiposEventoOrdenados, t)
+}
+
+// etiquetasTipoEvento holds the Spanish label of every TipoEvento. A value of the
+// catalog list missing here fails the catalog tests.
+var etiquetasTipoEvento = map[TipoEvento]string{
+	TipoEventoFolioAbierto:          "Folio abierto",
+	TipoEventoFolioEnProceso:        "Folio en proceso",
+	TipoEventoFolioListoEntrega:     "Folio listo para entrega",
+	TipoEventoArticuloAgregado:      "Artículo agregado",
+	TipoEventoArticuloMovido:        "Artículo movido",
+	TipoEventoEtapaAvanzada:         "Etapa avanzada",
+	TipoEventoDiagnosticoRegistrado: "Diagnóstico registrado",
+	TipoEventoDictamenRegistrado:    "Dictamen registrado",
+	TipoEventoCambioAutorizado:      "Cambio autorizado",
+	TipoEventoDesenlaceRegistrado:   "Desenlace registrado",
+	TipoEventoDevolucionFallida:     "No se pudo devolver",
+	TipoEventoFolioEntregado:        "Folio entregado",
+	TipoEventoFolioCerrado:          "Folio cerrado",
+	TipoEventoFolioCancelado:        "Folio cancelado",
+	TipoEventoEvidenciaAdjuntada:    "Evidencia adjuntada",
+	TipoEventoCorrection:            "Corrección",
+	TipoEventoNota:                  "Nota",
+}
+
+// Etiqueta returns the Spanish label the screens show for t. An unknown value
+// comes back as its own code so a screen never renders an empty cell.
+func (t TipoEvento) Etiqueta() string {
+	if etiqueta, ok := etiquetasTipoEvento[t]; ok {
+		return etiqueta
 	}
+	return string(t)
 }
 
 func (t TipoEvento) String() string { return string(t) }

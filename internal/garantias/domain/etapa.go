@@ -66,19 +66,43 @@ func ParseEtapa(s string) (Etapa, error) {
 	return e, nil
 }
 
-// IsValid reports whether e is a known Etapa value.
+// IsValid reports whether e is a known Etapa value: exactly the values of
+// etapasOrdenadas, so the catalog and the validation cannot drift apart.
 func (e Etapa) IsValid() bool {
-	switch e {
-	case EtapaRegistrado, EtapaPendienteRecoleccion, EtapaRecolectado,
-		EtapaEnRevision, EtapaOrdenGenerada, EtapaEnviadoProveedor,
-		EtapaDictamenRecibido, EtapaReparadoProveedor,
-		EtapaEsperaRespuestaCliente, EtapaEnTaller, EtapaReparadoTaller,
-		EtapaCambioAutorizado, EtapaListoEntrega, EtapaEntregado,
-		EtapaReingresadoInventario, EtapaStandby, EtapaSegundaMano,
-		EtapaDesarmado, EtapaMerma:
-		return true
+	return slices.Contains(etapasOrdenadas, e)
+}
+
+// etiquetasEtapa holds the Spanish label of every Etapa. A value of the
+// catalog list missing here fails the catalog tests.
+var etiquetasEtapa = map[Etapa]string{
+	EtapaRegistrado:             "Registrado",
+	EtapaPendienteRecoleccion:   "Pendiente de recolección",
+	EtapaRecolectado:            "Recolectado",
+	EtapaEnRevision:             "En revisión",
+	EtapaOrdenGenerada:          "Orden a proveedor generada",
+	EtapaEnviadoProveedor:       "Enviado a proveedor",
+	EtapaDictamenRecibido:       "Dictamen recibido",
+	EtapaReparadoProveedor:      "Reparado por proveedor",
+	EtapaEsperaRespuestaCliente: "Esperando respuesta del cliente",
+	EtapaEnTaller:               "En taller",
+	EtapaReparadoTaller:         "Reparado en taller",
+	EtapaCambioAutorizado:       "Cambio autorizado",
+	EtapaListoEntrega:           "Listo para entrega",
+	EtapaEntregado:              "Entregado",
+	EtapaReingresadoInventario:  "Reingresado a inventario",
+	EtapaStandby:                "En espera de destino",
+	EtapaSegundaMano:            "Segunda mano",
+	EtapaDesarmado:              "Desarmado",
+	EtapaMerma:                  "Merma",
+}
+
+// Etiqueta returns the Spanish label the screens show for e. An unknown value
+// comes back as its own code so a screen never renders an empty cell.
+func (e Etapa) Etiqueta() string {
+	if etiqueta, ok := etiquetasEtapa[e]; ok {
+		return etiqueta
 	}
-	return false
+	return string(e)
 }
 
 // String returns the string representation of e.

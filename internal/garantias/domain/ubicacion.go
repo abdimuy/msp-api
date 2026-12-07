@@ -42,16 +42,34 @@ func ParseUbicacion(s string) (Ubicacion, error) {
 	return u, nil
 }
 
-// IsValid reports whether u is a known Ubicacion value.
+// IsValid reports whether u is a known Ubicacion value: exactly the values of
+// ubicacionesOrdenadas, so the catalog and the validation cannot drift apart.
 func (u Ubicacion) IsValid() bool {
+	return slices.Contains(ubicacionesOrdenadas, u)
+}
+
+// Etiqueta returns the Spanish label the screens show for u. An unknown value
+// comes back as its own code so a screen never renders an empty cell.
+func (u Ubicacion) Etiqueta() string {
 	switch u {
-	case UbicacionDomicilioCliente, UbicacionEnTransito,
-		UbicacionAlmacenRevision, UbicacionTaller,
-		UbicacionProveedor, UbicacionAlmacenSegundaMano,
-		UbicacionEntregado, UbicacionBaja:
-		return true
+	case UbicacionDomicilioCliente:
+		return "Domicilio del cliente"
+	case UbicacionEnTransito:
+		return "En tránsito"
+	case UbicacionAlmacenRevision:
+		return "Almacén de revisión"
+	case UbicacionTaller:
+		return "Taller"
+	case UbicacionProveedor:
+		return "Proveedor"
+	case UbicacionAlmacenSegundaMano:
+		return "Almacén de segunda mano"
+	case UbicacionEntregado:
+		return "Entregado al cliente"
+	case UbicacionBaja:
+		return "Dado de baja"
 	}
-	return false
+	return string(u)
 }
 
 // String returns the string representation of u.

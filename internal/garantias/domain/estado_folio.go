@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // EstadoFolio represents the lifecycle state of a warranty folio.
 type EstadoFolio string
 
@@ -12,6 +14,18 @@ const (
 	EstadoFolioCerrado      EstadoFolio = "cerrado"
 	EstadoFolioCancelado    EstadoFolio = "cancelado"
 )
+
+// estadosFolioOrdenados lists every folio state once, in lifecycle order
+// (cancelado last). It is the single source of truth: IsValid accepts exactly
+// these values and the catalog endpoint hands out exactly these, with their
+// labels (R11).
+var estadosFolioOrdenados = []EstadoFolio{
+	EstadoFolioAbierto, EstadoFolioEnProceso, EstadoFolioListoEntrega, EstadoFolioEntregado, EstadoFolioCerrado, EstadoFolioCancelado,
+}
+
+// EstadosFolio returns every folio state in a stable order, as a fresh slice
+// the caller may keep or reorder.
+func EstadosFolio() []EstadoFolio { return slices.Clone(estadosFolioOrdenados) }
 
 // validEstadoFolioTransitions defines the allowed state transitions.
 var validEstadoFolioTransitions = map[EstadoFolio][]EstadoFolio{
@@ -33,14 +47,30 @@ func ParseEstadoFolio(s string) (EstadoFolio, error) {
 	return e, nil
 }
 
-// IsValid reports whether e is a known EstadoFolio value.
+// IsValid reports whether e is a known EstadoFolio value: exactly the values of
+// estadosFolioOrdenados, so the catalog and the validation cannot drift apart.
 func (e EstadoFolio) IsValid() bool {
+	return slices.Contains(estadosFolioOrdenados, e)
+}
+
+// Etiqueta returns the Spanish label the screens show for e. An unknown value
+// comes back as its own code so a screen never renders an empty cell.
+func (e EstadoFolio) Etiqueta() string {
 	switch e {
-	case EstadoFolioAbierto, EstadoFolioEnProceso, EstadoFolioListoEntrega,
-		EstadoFolioEntregado, EstadoFolioCerrado, EstadoFolioCancelado:
-		return true
+	case EstadoFolioAbierto:
+		return "Abierto"
+	case EstadoFolioEnProceso:
+		return "En proceso"
+	case EstadoFolioListoEntrega:
+		return "Listo para entrega"
+	case EstadoFolioEntregado:
+		return "Entregado"
+	case EstadoFolioCerrado:
+		return "Cerrado"
+	case EstadoFolioCancelado:
+		return "Cancelado"
 	}
-	return false
+	return string(e)
 }
 
 // String returns the string representation of e.

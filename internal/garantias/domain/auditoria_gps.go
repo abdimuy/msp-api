@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // AuditoriaGPS is the outcome of the delivery audit Cerrar runs (spec §4.1):
 // the distance between where the item was picked up and where it was handed
 // back. It is stored on the folio_cerrado event (MSP_GA_EVENTO.AUDITORIA_GPS,
@@ -20,6 +22,17 @@ const (
 	AuditoriaGPSNoAplica  AuditoriaGPS = "no_aplica"
 )
 
+// auditoriasGPSOrdenadas lists every delivery-audit outcome once. It is the
+// single source of truth: IsValid accepts exactly these values and the catalog
+// endpoint hands out exactly these, with their labels (R11).
+var auditoriasGPSOrdenadas = []AuditoriaGPS{
+	AuditoriaGPSSinDesvio, AuditoriaGPSConDesvio, AuditoriaGPSNoAplica,
+}
+
+// AuditoriasGPS returns every delivery-audit outcome in a stable order, as a
+// fresh slice the caller may keep or reorder.
+func AuditoriasGPS() []AuditoriaGPS { return slices.Clone(auditoriasGPSOrdenadas) }
+
 // ParseAuditoriaGPS validates and returns an AuditoriaGPS.
 // Returns ErrAuditoriaGPSInvalida if s is not one of the three outcomes.
 func ParseAuditoriaGPS(s string) (AuditoriaGPS, error) {
@@ -30,13 +43,24 @@ func ParseAuditoriaGPS(s string) (AuditoriaGPS, error) {
 	return a, nil
 }
 
-// IsValid reports whether a is a known AuditoriaGPS value.
+// IsValid reports whether a is a known AuditoriaGPS value: exactly the values of
+// auditoriasGPSOrdenadas, so the catalog and the validation cannot drift apart.
 func (a AuditoriaGPS) IsValid() bool {
+	return slices.Contains(auditoriasGPSOrdenadas, a)
+}
+
+// Etiqueta returns the Spanish label the screens show for a. An unknown value
+// comes back as its own code so a screen never renders an empty cell.
+func (a AuditoriaGPS) Etiqueta() string {
 	switch a {
-	case AuditoriaGPSSinDesvio, AuditoriaGPSConDesvio, AuditoriaGPSNoAplica:
-		return true
+	case AuditoriaGPSSinDesvio:
+		return "Sin desvío"
+	case AuditoriaGPSConDesvio:
+		return "Con desvío"
+	case AuditoriaGPSNoAplica:
+		return "No aplica"
 	}
-	return false
+	return string(a)
 }
 
 // String returns the string representation of a.
