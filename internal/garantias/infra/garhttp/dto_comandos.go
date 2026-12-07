@@ -88,14 +88,14 @@ type AvanzarArticuloBody struct {
 // RegistrarDiagnosticoBody es el cuerpo de POST /garantias/{id}/articulos/{aid}/diagnostico.
 type RegistrarDiagnosticoBody struct {
 	ComandoBase
-	Ruta       string `json:"ruta"                  enum:"proveedor,taller"`
-	RolDecisor string `json:"rol_decisor,omitempty" enum:"carpinteria,oficina,tecnica"`
+	Ruta       string `json:"ruta"`
+	RolDecisor string `json:"rol_decisor,omitempty"`
 }
 
 // RegistrarDictamenBody es el cuerpo de POST /garantias/{id}/articulos/{aid}/dictamen.
 type RegistrarDictamenBody struct {
 	ComandoBase
-	Dictamen string `json:"dictamen" enum:"aceptada,rechazada,sin_falla"`
+	Dictamen string `json:"dictamen"`
 }
 
 // MoverArticuloBody es el cuerpo de POST /garantias/{id}/articulos/{aid}/mover.
@@ -107,20 +107,20 @@ type MoverArticuloBody struct {
 // AutorizarCambioFisicoBody es el cuerpo de POST /garantias/{id}/articulos/{aid}/cambio-fisico.
 type AutorizarCambioFisicoBody struct {
 	ComandoBase
-	RolDecisor string `json:"rol_decisor,omitempty" enum:"carpinteria,oficina,tecnica"`
+	RolDecisor string `json:"rol_decisor,omitempty"`
 }
 
 // MarcarNoDevueltoBody es el cuerpo de POST /garantias/{id}/articulos/{aid}/no-devuelto.
 type MarcarNoDevueltoBody struct {
 	ComandoBase
-	RolDecisor string `json:"rol_decisor,omitempty" enum:"carpinteria,oficina,tecnica"`
+	RolDecisor string `json:"rol_decisor,omitempty"`
 }
 
 // RegistrarDesenlaceBody es el cuerpo de POST /garantias/{id}/articulos/{aid}/desenlace.
 type RegistrarDesenlaceBody struct {
 	ComandoBase
-	Desenlace  string `json:"desenlace"             enum:"reparado,reemplazado,devuelto,segunda_mano,desarmado,merma"`
-	RolDecisor string `json:"rol_decisor,omitempty" enum:"carpinteria,oficina,tecnica"`
+	Desenlace  string `json:"desenlace"`
+	RolDecisor string `json:"rol_decisor,omitempty"`
 }
 
 // Las siguientes entradas embeben EncabezadoIdempotencia y el path, que es lo

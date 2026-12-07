@@ -1,3 +1,4 @@
+//nolint:misspell // vocabulario español (comando, Comandos) por convención del proyecto.
 package garhttp
 
 import (
@@ -83,5 +84,38 @@ func (h *Handlers) ObtenerCatalogos(
 		}
 	}
 
+	llenarCatalogosDeDecision(out)
+
 	return out, nil
+}
+
+// llenarCatalogosDeDecision agrega las cuatro listas que usan los comandos de
+// diagnóstico, dictamen, desenlace y el rol de quien decide. Salen de las
+// mismas listas del dominio con que validan esos comandos.
+func llenarCatalogosDeDecision(out *ObtenerCatalogosResponse) {
+	for _, ruta := range domain.RutasReparacion() {
+		out.Body.Rutas = append(out.Body.Rutas, CatalogoValorDTO{
+			Codigo: ruta.String(), Etiqueta: ruta.Etiqueta(),
+		})
+	}
+
+	for _, dictamen := range domain.Dictamenes() {
+		out.Body.Dictamenes = append(out.Body.Dictamenes, CatalogoValorDTO{
+			Codigo: dictamen.String(), Etiqueta: dictamen.Etiqueta(),
+		})
+	}
+
+	for _, desenlace := range domain.Desenlaces() {
+		out.Body.Desenlaces = append(out.Body.Desenlaces, CatalogoDesenlaceDTO{
+			Codigo:      desenlace.String(),
+			Etiqueta:    desenlace.Etiqueta(),
+			Registrable: desenlace.EsRegistrableDesdeStandby(),
+		})
+	}
+
+	for _, rol := range domain.RolesDecisor() {
+		out.Body.RolesDecisor = append(out.Body.RolesDecisor, CatalogoValorDTO{
+			Codigo: rol.String(), Etiqueta: rol.Etiqueta(),
+		})
+	}
 }
