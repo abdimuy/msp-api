@@ -121,6 +121,7 @@ func nuevoEntornoE2EHTTP(t *testing.T, pool *firebird.Pool) *entornoE2EHTTP {
 
 	servicio := app.NewService(app.Deps{
 		Ventas:         ventasEco{},
+		Bandeja:        bandeja,
 		GarantiaRepo:   garantias,
 		EventoRepo:     eventos,
 		ImagenRepo:     imagenes,
@@ -832,5 +833,43 @@ func TestE2EHTTP_ClienteNoEntregadoYEntregaSinUbicacion(t *testing.T) {
 		cerrado := eventoFolio(t, evs, domain.TipoEventoFolioCerrado)
 		require.Equal(t, domain.AuditoriaGPSSinUbicacion, *cerrado.AuditoriaGPS())
 		require.Nil(t, cerrado.DistanciaEntregaM())
+	})
+}
+
+// TestE2EHTTP_SegundaGarantiaDeLaMismaVenta contra Firebird: con un folio
+// abierto para la venta, abrir otro responde 409 con el folio; el reintento de
+// la primera apertura sigue devolviendo el folio original; otra venta del mismo
+// cliente sí abre; y al cancelar el primero, la venta vuelve a admitir uno.
+func TestE2EHTTP_SegundaGarantiaDeLaMismaVenta(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		ent := nuevoEntornoE2EHTTP(t, pool)
+		cuerpo := func(venta int) map[string]any {
+			return ent.cuerpo(map[string]any{
+				"origen": "cliente", "cliente_id": 983301, "venta_id": venta,
+				"description": "Comedor Lyon 6 sillas con pata floja",
+			})
+		}
+		primeraClave := uuid.NewString()
+		primerCuerpo := cuerpo(983302)
+		primero := ent.jsonOK(ctx, t, "/garantias", primeraClave, primerCuerpo)
+
+		rec := ent.json(ctx, t, "/garantias", uuid.NewString(), cuerpo(983302))
+		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "warranty_sale_has_open_folio")
+		require.Contains(t, rec.Body.String(), primero.Folio)
+
+		// El teléfono reenvía los mismos bytes con la misma clave.
+		repetido := ent.jsonOK(ctx, t, "/garantias", primeraClave, primerCuerpo)
+		require.Equal(t, primero.ID, repetido.ID, "el reintento devuelve el folio original")
+
+		ent.jsonOK(ctx, t, "/garantias", uuid.NewString(), cuerpo(983303))
+
+		ent.jsonOK(ctx, t, "/garantias/"+primero.ID+"/cancelar", uuid.NewString(), ent.cuerpo(map[string]any{
+			"motivo": "se abrió por error",
+		}))
+		otra := ent.jsonOK(ctx, t, "/garantias", uuid.NewString(), cuerpo(983302))
+		require.NotEqual(t, primero.ID, otra.ID)
 	})
 }

@@ -79,3 +79,24 @@ func nuevasVentasFake() *fakeVentas {
 		},
 	}}
 }
+
+// fakeAbiertos answers FoliosAbiertosDeCliente; the rest of BandejaRepo is
+// not used by the commands. It records whether it was read inside the
+// command transaction.
+type fakeAbiertos struct {
+	outbound.BandejaRepo
+	abiertos []outbound.FolioDeVenta
+	tx       *fakeTxRunner
+	calls    int
+	enTx     bool
+}
+
+func (f *fakeAbiertos) FoliosAbiertosDeCliente(_ context.Context, _ int) ([]outbound.FolioDeVenta, error) {
+	f.calls++
+	if f.tx != nil {
+		f.tx.mu.Lock()
+		f.enTx = f.tx.inTx
+		f.tx.mu.Unlock()
+	}
+	return f.abiertos, nil
+}

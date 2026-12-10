@@ -102,9 +102,11 @@ func provideService(
 	clock outbound.Clock,
 	storageProvider outbound.StorageProvider,
 	ventas outbound.VentasClientes,
+	bandeja outbound.BandejaRepo,
 ) *app.Service {
 	return app.NewService(app.Deps{
 		Ventas:         ventas,
+		Bandeja:        bandeja,
 		GarantiaRepo:   garantias,
 		EventoRepo:     eventos,
 		ImagenRepo:     imagenes,

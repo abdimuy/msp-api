@@ -202,7 +202,16 @@ estado de cuenta; sin `clientes:leer` responde 403. El folio de piso sólo pide
 `garantias:crear`.
 
 Errores nuevos (422): `warranty_client_not_found` (el cliente no existe) y
-`warranty_sale_not_of_client` (la venta no existe o es de otro cliente). El
+`warranty_sale_not_of_client` (la venta no existe o es de otro cliente).
+
+**Una sola garantía abierta por venta.** Si la venta ya tiene un folio que no
+está cerrado ni cancelado, abrir otro responde **409**
+`warranty_sale_has_open_folio` con el mensaje
+`la venta ya tiene abierta la garantía GA-002781`. Los artículos que fallen
+después se agregan a ese folio. Al cerrar o cancelar ese folio, la venta vuelve
+a admitir uno. El reintento de la misma apertura (misma `Idempotency-Key` y
+mismo cuerpo) sigue devolviendo el folio original, no el 409. No aplica a
+folios de piso. El
 domicilio sólo exige calle.
 
 Después se agregan los artículos elegidos con `POST /garantias/{id}/articulos`

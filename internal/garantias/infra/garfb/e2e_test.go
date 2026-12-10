@@ -384,6 +384,7 @@ func TestE2E_PisoDeLaRecepcionAlCierre(t *testing.T) {
 		clk := &relojPrueba{ahora: time.Date(2026, 10, 20, 15, 0, 0, 0, time.UTC)}
 		svc := app.NewService(app.Deps{
 			Ventas:         ventasEco{},
+			Bandeja:        garfb.NewBandejaRepo(pool),
 			GarantiaRepo:   grepo,
 			EventoRepo:     erepo,
 			ImagenRepo:     imagenRepoPrueba{},
@@ -563,6 +564,7 @@ func TestE2E_ClientePorProveedor(t *testing.T) {
 		clk := &relojPrueba{ahora: time.Date(2026, 10, 20, 16, 0, 0, 0, time.UTC)}
 		svc := app.NewService(app.Deps{
 			Ventas:         ventasEco{},
+			Bandeja:        garfb.NewBandejaRepo(pool),
 			GarantiaRepo:   grepo,
 			EventoRepo:     erepo,
 			ImagenRepo:     imagenRepoPrueba{},
@@ -866,6 +868,7 @@ func TestE2E_ClientePorTallerConCambioFisico(t *testing.T) {
 		clk := &relojPrueba{ahora: time.Date(2026, 10, 20, 17, 0, 0, 0, time.UTC)}
 		svc := app.NewService(app.Deps{
 			Ventas:         ventasEco{},
+			Bandeja:        garfb.NewBandejaRepo(pool),
 			GarantiaRepo:   grepo,
 			EventoRepo:     erepo,
 			ImagenRepo:     imagenRepoPrueba{},

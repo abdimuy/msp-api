@@ -141,6 +141,7 @@ func adjuntoHTTPRouter(
 
 	service := app.NewService(app.Deps{
 		Ventas:     ventasEco{},
+		Bandeja:    &fakeHTTPBandejaRepo{},
 		EventoRepo: eventos,
 		ImagenRepo: imagenes,
 		TxRunner:   tx,

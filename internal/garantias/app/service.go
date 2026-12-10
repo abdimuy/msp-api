@@ -30,6 +30,9 @@ type Deps struct {
 	// Ventas reads the sale a cliente folio is opened from: the server
 	// derives the account state, the validity and the address from it.
 	Ventas outbound.VentasClientes
+	// Bandeja answers which folios of a client are still open, for the
+	// one-open-folio-per-sale rule of AbrirGarantia.
+	Bandeja outbound.BandejaRepo
 }
 
 // Service is the application service for garantias commands.
@@ -47,6 +50,7 @@ type Service struct {
 	clock     outbound.Clock
 	storage   outbound.StorageProvider
 	ventas    outbound.VentasClientes
+	bandeja   outbound.BandejaRepo
 }
 
 // NewService creates a new Service.
@@ -61,6 +65,7 @@ func NewService(deps Deps) *Service {
 		clock:     deps.Clock,
 		storage:   deps.Storage,
 		ventas:    deps.Ventas,
+		bandeja:   deps.Bandeja,
 	}
 }
 

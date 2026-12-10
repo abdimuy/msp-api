@@ -52,6 +52,7 @@ func TestE2EImagenes_SubirDescargarYReintentar(t *testing.T) {
 
 		servicio := app.NewService(app.Deps{
 			Ventas:         ventasEco{},
+			Bandeja:        garfb.NewBandejaRepo(pool),
 			GarantiaRepo:   ent.garantias,
 			EventoRepo:     ent.eventos,
 			ImagenRepo:     imagenes,

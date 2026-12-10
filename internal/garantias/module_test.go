@@ -64,6 +64,7 @@ func TestModule_ConstruyeProviders(t *testing.T) {
 		clock,
 		storageProvider,
 		nil,
+		bandeja,
 	)
 	require.NotNil(t, service)
 

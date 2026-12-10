@@ -322,6 +322,7 @@ func buildCommandRouterCon(
 
 	servicio := app.NewService(app.Deps{
 		Ventas:         ventasEco{},
+		Bandeja:        &fakeHTTPBandejaRepo{},
 		GarantiaRepo:   garantias,
 		EventoRepo:     eventos,
 		ImagenRepo:     imagenes,

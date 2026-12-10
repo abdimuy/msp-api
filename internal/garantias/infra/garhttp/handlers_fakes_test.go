@@ -336,6 +336,7 @@ func buildHTTPRouterCompleto(
 		Consultas: consultas,
 		Comandos: app.NewService(app.Deps{
 			Ventas:       ventas,
+			Bandeja:      bandeja,
 			GarantiaRepo: garantias,
 			EventoRepo:   eventos,
 			ImagenRepo:   imagenes,

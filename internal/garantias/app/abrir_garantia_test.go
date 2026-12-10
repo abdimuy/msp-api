@@ -34,6 +34,12 @@ func setupService() (*app.Service, *fakeGarantiaRepo, *fakeEventoRepo, *fakeFoli
 
 // setupServiceCon is setupService with the sales port the test controls.
 func setupServiceCon(ventas *fakeVentas) (*app.Service, *fakeGarantiaRepo, *fakeEventoRepo, *fakeFolioGen, *fakeTxRunner, *fakeIdentity, *fakeClock, *registrador) {
+	return setupServiceAbiertos(ventas, &fakeAbiertos{})
+}
+
+// setupServiceAbiertos is setupServiceCon with the open folios the test
+// controls.
+func setupServiceAbiertos(ventas *fakeVentas, abiertos *fakeAbiertos) (*app.Service, *fakeGarantiaRepo, *fakeEventoRepo, *fakeFolioGen, *fakeTxRunner, *fakeIdentity, *fakeClock, *registrador) {
 	grepo := newFakeGarantiaRepo()
 	erepo := newFakeEventoRepo()
 	ord := &registrador{}
@@ -43,10 +49,12 @@ func setupServiceCon(ventas *fakeVentas) (*app.Service, *fakeGarantiaRepo, *fake
 	tx := &fakeTxRunner{}
 	tx.onCommit = grepo.commit
 	tx.onRollback = grepo.rollback
+	abiertos.tx = tx
 	id := &fakeIdentity{usuario: outbound.Usuario{ID: "u1", Nombre: nombreIdentity}}
 	clk := &fakeClock{now: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}
 	svc := app.NewService(app.Deps{
 		Ventas:         ventas,
+		Bandeja:        abiertos,
 		GarantiaRepo:   grepo,
 		EventoRepo:     erepo,
 		ImagenRepo:     grepo.imagenes,

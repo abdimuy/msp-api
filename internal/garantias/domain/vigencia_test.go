@@ -1,6 +1,8 @@
 package domain_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,5 +69,20 @@ func TestNormalizarUsuario(t *testing.T) {
 	t.Parallel()
 	if got := domain.NormalizarUsuario("  Rubén Ortiz "); got != "Rubén Ortiz" {
 		t.Errorf("NormalizarUsuario = %q", got)
+	}
+}
+
+func TestExigirVentaSinFolioAbierto(t *testing.T) {
+	t.Parallel()
+	abiertos := []domain.FolioAbiertoDeVenta{{Folio: domain.Folio("GA-002781"), VentaID: 9001}}
+	if err := domain.ExigirVentaSinFolioAbierto(9002, abiertos); err != nil {
+		t.Errorf("otra venta: %v", err)
+	}
+	err := domain.ExigirVentaSinFolioAbierto(9001, abiertos)
+	if !errors.Is(err, domain.ErrVentaConFolioAbierto) || !strings.Contains(err.Error(), "GA-002781") {
+		t.Errorf("misma venta: %v", err)
+	}
+	if domain.ErrVentaConFolioAbierto.Message != "la venta ya tiene una garantía abierta" {
+		t.Errorf("el centinela no debe mutar: %q", domain.ErrVentaConFolioAbierto.Message)
 	}
 }

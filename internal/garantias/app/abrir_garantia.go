@@ -100,6 +100,9 @@ func (s *Service) AbrirGarantia(ctx context.Context, cmd AbrirGarantiaCmd) (*dom
 			return nil // replay: its folio is re-read below, not rebuilt
 		}
 
+		if err := s.exigirVentaSinFolioAbierto(ctx, derivado); err != nil {
+			return err
+		}
 		abierta, err := s.crearFolio(ctx, derivado, actor)
 		if err != nil {
 			return err
@@ -273,4 +276,29 @@ func calleConRespaldo(deVentas, delTelefono string) string {
 		return deVentas
 	}
 	return strings.TrimSpace(delTelefono)
+}
+
+// exigirVentaSinFolioAbierto applies the one-open-folio-per-sale rule to a
+// cliente folio. It runs inside the opening transaction, after the key check:
+// a replay of the opening that created the open folio has already returned it,
+// and a second opening that starts after the first committed sees that folio.
+// Two openings whose transactions overlap can still both pass (there is no
+// UNIQUE in the database, by decision); the window is the length of one
+// opening.
+func (s *Service) exigirVentaSinFolioAbierto(ctx context.Context, p domain.AbrirGarantiaParams) error {
+	if !p.Origen.EsCliente() || p.ClienteID == nil || p.VentaID == nil {
+		return nil
+	}
+	if s.bandeja == nil {
+		return errVentasSinConfigurar
+	}
+	abiertos, err := s.bandeja.FoliosAbiertosDeCliente(ctx, *p.ClienteID)
+	if err != nil {
+		return err
+	}
+	folios := make([]domain.FolioAbiertoDeVenta, 0, len(abiertos))
+	for _, f := range abiertos {
+		folios = append(folios, domain.FolioAbiertoDeVenta{Folio: f.Folio, VentaID: f.VentaID})
+	}
+	return domain.ExigirVentaSinFolioAbierto(*p.VentaID, folios)
 }
