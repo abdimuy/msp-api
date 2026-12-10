@@ -135,3 +135,34 @@ func TestBandejaRepo_ResumirSinTerminadosYContar(t *testing.T) {
 		require.Equal(t, 2, total)
 	})
 }
+
+// TestBandejaRepo_FoliosAbiertosDeCliente: only the client's folios that are
+// not cerrado or cancelado, with their sale, without a page limit.
+func TestBandejaRepo_FoliosAbiertosDeCliente(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	garantiaRepo := garfb.NewGarantiaRepo(pool)
+	bandejaRepo := garfb.NewBandejaRepo(pool)
+	folios := garfb.NewFolioGenerator(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		base := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+		clienteID := 983201
+		abierto := crearGarantiaClienteParaBandeja(t, ctx, garantiaRepo, folios, base, clienteID)
+		cancelado := crearGarantiaClienteParaBandeja(t, ctx, garantiaRepo, folios, base.Add(time.Hour), clienteID)
+		_ = crearGarantiaClienteParaBandeja(t, ctx, garantiaRepo, folios, base, clienteID+7)
+
+		g, err := garantiaRepo.ObtenerParaActualizar(ctx, cancelado.ID())
+		require.NoError(t, err)
+		require.NoError(t, g.Cancelar("el cliente desistió", domain.ActorParams{
+			Usuario: "ruben", ClaveIdempotencia: uuid.NewString(), DeviceCreatedAt: base.Add(2 * time.Hour),
+		}, base.Add(2*time.Hour)))
+		require.NoError(t, garantiaRepo.Guardar(ctx, g))
+
+		got, err := bandejaRepo.FoliosAbiertosDeCliente(ctx, clienteID)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Equal(t, abierto.ID(), got[0].ID)
+		require.Equal(t, abierto.Folio(), got[0].Folio)
+		require.Equal(t, *abierto.VentaID(), got[0].VentaID)
+	})
+}

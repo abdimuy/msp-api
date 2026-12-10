@@ -397,19 +397,14 @@ func (r *BandejaRepo) Resumir(
 ) ([]outbound.FolioResumido, error) {
 	f.IDs = nil
 	where, args := buildBandejaWhere(f)
-	terminals := []any{}
-	for _, e := range domain.EstadosFolio() {
-		if e.IsTerminal() {
-			terminals = append(terminals, string(e))
-		}
-	}
-	activos := "g.ESTADO NOT IN (" + marcadores(len(terminals)) + ")"
+	finales := estadosTerminales()
+	activos := "g.ESTADO NOT IN (" + marcadores(len(finales)) + ")"
 	if where == "" {
 		where = activos
 	} else {
 		where += " AND " + activos
 	}
-	args = append(args, terminals...)
+	args = append(args, finales...)
 	query := resumirGarantiasBaseSQL + "\nWHERE " + where
 	query += "\nORDER BY g.CREATED_AT DESC, g.ID DESC, a.CREATED_AT, a.ID"
 
@@ -526,6 +521,54 @@ func (r *BandejaRepo) EventosDeFolios(
 				return err
 			}
 			out[e.GarantiaID()] = append(out[e.GarantiaID()], e)
+		}
+		return firebird.MapError(rows.Err())
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// estadosTerminales lists, from the domain, the folio states that never belong
+// to a view and never count as an open folio.
+func estadosTerminales() []any {
+	out := []any{}
+	for _, e := range domain.EstadosFolio() {
+		if e.IsTerminal() {
+			out = append(out, string(e))
+		}
+	}
+	return out
+}
+
+// FoliosAbiertosDeCliente returns the client's open folios with their sale.
+func (r *BandejaRepo) FoliosAbiertosDeCliente(ctx context.Context, clienteID int) ([]outbound.FolioDeVenta, error) {
+	finales := estadosTerminales()
+	query := `SELECT g.ID, g.FOLIO, g.VENTA_ID FROM MSP_GA_GARANTIA g
+WHERE g.CLIENTE_ID = ? AND g.VENTA_ID IS NOT NULL AND g.ESTADO NOT IN (` + marcadores(len(finales)) + `)
+ORDER BY g.CREATED_AT, g.ID`
+	args := append([]any{clienteID}, finales...)
+
+	out := []outbound.FolioDeVenta{}
+	err := firebird.RunInReadTx(ctx, r.pool.DB, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		rows, err := q.QueryContext(ctx, query, args...)
+		if err != nil {
+			return firebird.MapError(err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id, folio string
+			var ventaID int
+			if err := rows.Scan(&id, &folio, &ventaID); err != nil {
+				return firebird.MapError(err)
+			}
+			gid, err := uuid.Parse(strings.TrimSpace(id))
+			if err != nil {
+				return hydrationError("garantia", id, err)
+			}
+			out = append(out, outbound.FolioDeVenta{ID: gid, Folio: domain.Folio(strings.TrimSpace(folio)), VentaID: ventaID})
 		}
 		return firebird.MapError(rows.Err())
 	})

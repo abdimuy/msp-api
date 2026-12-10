@@ -94,10 +94,21 @@ type BandejaRepo interface {
 	// Contar counts every folio matching f (IDs ignored), in any state: the
 	// "todas" of the counters.
 	Contar(ctx context.Context, f ListarGarantiasFiltros) (int, error)
+	// FoliosAbiertosDeCliente returns every folio of the client that is not
+	// cerrado or cancelado and names a sale, oldest first. Not paginated: a
+	// client has few open folios.
+	FoliosAbiertosDeCliente(ctx context.Context, clienteID int) ([]FolioDeVenta, error)
 	// EventosDeFolios returns the timeline of each folio in ids in ONE
 	// query, each list in the order ListarPorGarantia promises. A folio with
 	// no events is absent from the map; an empty ids returns an empty map.
 	EventosDeFolios(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]*domain.Evento, error)
+}
+
+// FolioDeVenta is an open folio and the sale it was opened from.
+type FolioDeVenta struct {
+	ID      uuid.UUID
+	Folio   domain.Folio
+	VentaID int
 }
 
 // FolioResumido is one row of Resumir.

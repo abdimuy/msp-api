@@ -459,11 +459,6 @@ type VentasCliente struct {
 	Ventas  []VentaParaGarantia
 }
 
-// limiteFoliosDeCliente acota la lectura de los folios de un cliente al
-// buscar los que siguen abiertos. Un cliente con más folios que esto es
-// improbable; si pasara, sólo se pierde el aviso de "ya tiene garantía".
-const limiteFoliosDeCliente = 100
-
 // VentasDeCliente devuelve las ventas del cliente con sus artículos, la
 // vigencia de la garantía de cada una y su estado de cuenta. Pide el permiso
 // de abrir folios, porque es el primer paso de abrir uno, y además el de leer
@@ -517,21 +512,17 @@ func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int) (VentasC
 }
 
 // foliosAbiertosPorVenta devuelve, por venta, el folio del cliente que no está
-// cerrado ni cancelado.
+// cerrado ni cancelado (el más antiguo si hubiera dos). El repositorio filtra
+// por estado; no hay tope de página.
 func (c *Consultas) foliosAbiertosPorVenta(ctx context.Context, clienteID int) (map[int]*FolioRef, error) {
-	pagina, err := c.bandeja.Listar(ctx,
-		outbound.ListarGarantiasFiltros{ClienteID: &clienteID},
-		outbound.Paginacion{Limite: limiteFoliosDeCliente})
+	abiertos, err := c.bandeja.FoliosAbiertosDeCliente(ctx, clienteID)
 	if err != nil {
 		return nil, err
 	}
 	out := map[int]*FolioRef{}
-	for _, g := range pagina.Items {
-		if g.Estado().IsTerminal() || g.VentaID() == nil {
-			continue
-		}
-		if _, ya := out[*g.VentaID()]; !ya {
-			out[*g.VentaID()] = &FolioRef{ID: g.ID(), Folio: g.Folio()}
+	for _, f := range abiertos {
+		if _, ya := out[f.VentaID]; !ya {
+			out[f.VentaID] = &FolioRef{ID: f.ID, Folio: f.Folio}
 		}
 	}
 	return out, nil

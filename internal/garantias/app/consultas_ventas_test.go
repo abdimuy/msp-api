@@ -26,8 +26,9 @@ func TestConsultas_VentasDeCliente(t *testing.T) {
 	t.Parallel()
 	cliente, venta := 77, 9001
 	abierto := folioHidratadoDeVenta(domain.EstadoFolioEnProceso, cliente, venta)
-	cerrado := folioHidratadoDeVenta(domain.EstadoFolioCerrado, cliente, 8500)
-	bandeja := &fakeConsultaBandejaRepo{pagina: outbound.Pagina[*domain.Garantia]{Items: []*domain.Garantia{abierto, cerrado}}}
+	bandeja := &fakeConsultaBandejaRepo{abiertos: []outbound.FolioDeVenta{
+		{ID: abierto.ID(), Folio: abierto.Folio(), VentaID: venta},
+	}}
 	identity := identidadLectora()
 	c := consultasConVentas(identity, bandeja, nuevasVentasFake(), time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC))
 
@@ -35,7 +36,8 @@ func TestConsultas_VentasDeCliente(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.PermisoCrear, identity.ultimoPermiso)
 	require.Equal(t, "Mariana Quintero Salas", got.Cliente.Nombre)
-	require.Equal(t, cliente, *bandeja.filtros.ClienteID)
+	require.Equal(t, cliente, bandeja.abiertosClienteID)
+	require.Zero(t, bandeja.calls, "ya no pagina la bandeja para buscar folios abiertos")
 	require.Len(t, got.Ventas, 2)
 
 	nueva := got.Ventas[0]
@@ -49,7 +51,7 @@ func TestConsultas_VentasDeCliente(t *testing.T) {
 	vieja := got.Ventas[1]
 	require.False(t, vieja.Vigente, "2 ago 2025 venció el 2 ago 2026")
 	require.Equal(t, domain.EstadoCuentaLiquidada, vieja.EstadoCuenta)
-	require.Nil(t, vieja.GarantiaAbierta, "un folio cerrado no es garantía abierta")
+	require.Nil(t, vieja.GarantiaAbierta)
 }
 
 // TestConsultas_VentasDeCliente_Errores: unknown client, a failing port, and

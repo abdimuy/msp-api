@@ -37,19 +37,21 @@ func (f *fakeConsultaIdentity) TienePermiso(
 }
 
 type fakeConsultaBandejaRepo struct {
-	total         int
-	contarFiltros outbound.ListarGarantiasFiltros
-	resumen       []outbound.FolioResumido
-	resumirErr    error
-	resumirCalls  int
-	eventos       map[uuid.UUID][]*domain.Evento
-	eventosErr    error
-	eventosIDs    []uuid.UUID
-	pagina        outbound.Pagina[*domain.Garantia]
-	err           error
-	calls         int
-	filtros       outbound.ListarGarantiasFiltros
-	paginacion    outbound.Paginacion
+	abiertos          []outbound.FolioDeVenta
+	abiertosClienteID int
+	total             int
+	contarFiltros     outbound.ListarGarantiasFiltros
+	resumen           []outbound.FolioResumido
+	resumirErr        error
+	resumirCalls      int
+	eventos           map[uuid.UUID][]*domain.Evento
+	eventosErr        error
+	eventosIDs        []uuid.UUID
+	pagina            outbound.Pagina[*domain.Garantia]
+	err               error
+	calls             int
+	filtros           outbound.ListarGarantiasFiltros
+	paginacion        outbound.Paginacion
 }
 
 func (f *fakeConsultaBandejaRepo) Listar(
@@ -215,4 +217,10 @@ func (f *fakeConsultaBandejaRepo) Contar(_ context.Context, filtros outbound.Lis
 	f.contarFiltros = filtros
 
 	return f.total, nil
+}
+
+func (f *fakeConsultaBandejaRepo) FoliosAbiertosDeCliente(_ context.Context, clienteID int) ([]outbound.FolioDeVenta, error) {
+	f.abiertosClienteID = clienteID
+
+	return f.abiertos, nil
 }
