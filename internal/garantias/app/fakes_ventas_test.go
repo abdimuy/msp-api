@@ -45,6 +45,15 @@ func (f *fakeVentas) VentasDeCliente(_ context.Context, clienteID int, ventaID *
 func nuevasVentasFake() *fakeVentas {
 	lat, lon := 20.6597, -103.3496
 	return &fakeVentas{clientes: map[int]outbound.ClienteVentas{
+		// 78 has no street in Microsip (the case of 34 clients in dev).
+		78: {
+			ClienteID: 78, Nombre: "Joaquín Saldaña Ríos",
+			Domicilio: outbound.DomicilioCliente{Colonia: "Morelos", Localidad: "Uruapan"},
+			Ventas: []outbound.VentaCliente{{
+				VentaID: 9100, Folio: "S00120001", Fecha: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
+				Total: decimal.RequireFromString("5400"), Saldo: decimal.Zero,
+			}},
+		},
 		77: {
 			ClienteID: 77,
 			Nombre:    "Mariana Quintero Salas",

@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -189,7 +190,7 @@ func (s *Service) derivarDeLaVenta(ctx context.Context, cmd AbrirGarantiaCmd) (d
 	d := cliente.Domicilio
 	params.EstadoCuenta = &estado
 	params.VigenciaHasta = &vigencia
-	params.Calle, params.NumeroExterior, params.Colonia = d.Calle, d.NumeroExterior, d.Colonia
+	params.Calle, params.NumeroExterior, params.Colonia = calleConRespaldo(d.Calle, cmd.Calle), d.NumeroExterior, d.Colonia
 	params.Localidad, params.Ciudad, params.CodigoPostal = d.Localidad, d.Ciudad, d.CodigoPostal
 	params.GPSLat, params.GPSLon = d.GPSLat, d.GPSLon
 	return params, nil
@@ -259,4 +260,17 @@ func (s *Service) crearFolio(ctx context.Context, params domain.AbrirGarantiaPar
 		return nil, err
 	}
 	return abierta, nil
+}
+
+// calleConRespaldo returns the street of the sales system, or the one the
+// phone sent when the sales system has none. Measured in dev (2026-12-09): 28
+// of 43,834 main addresses have NOMBRE_CALLE NULL (0 blank or only spaces),
+// and 6 clients have no main address at all — 34 clients for whom the folio
+// would otherwise be refused with a 422 the cobrador cannot fix. The phone's
+// street is only a fallback; it never replaces one the sales system has.
+func calleConRespaldo(deVentas, delTelefono string) string {
+	if strings.TrimSpace(deVentas) != "" {
+		return deVentas
+	}
+	return strings.TrimSpace(delTelefono)
 }

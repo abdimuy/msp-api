@@ -189,7 +189,9 @@ En la línea de tiempo del detalle el evento se ve así:
 El servidor toma de la venta `estado_cuenta`, `vigencia_hasta` y el domicilio
 (con su ubicación aproximada). **Si el teléfono los manda, se ignoran**: los
 campos siguen en el contrato para no romper versiones viejas, pero ya no
-cuentan. `gps_lat`/`gps_lon` siguen siendo la ubicación del cobrador al
+cuentan. Única excepción: si el cliente no tiene calle en Microsip, se usa la
+`calle` que mande el teléfono; si tampoco la manda, 422
+`warranty_address_required`. `gps_lat`/`gps_lon` siguen siendo la ubicación del cobrador al
 guardar.
 
 Permisos: abrir un folio de **cliente** pide `garantias:crear` **y**
