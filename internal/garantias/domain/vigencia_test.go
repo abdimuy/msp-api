@@ -21,8 +21,15 @@ func TestVigenciaDeVenta(t *testing.T) {
 	if got := domain.VigenciaDeVenta(time.Date(2026, 3, 14, 6, 0, 0, 0, time.UTC)); !got.Equal(fecha(2027, 3, 14)) {
 		t.Errorf("con hora → %v", got)
 	}
-	if got := domain.VigenciaDeVenta(fecha(2024, 2, 29)); !got.Equal(fecha(2025, 3, 1)) {
-		t.Errorf("29 feb → %v, want 1 mar", got)
+	// Un mes sin ese día se queda en su último día: no se brinca al siguiente.
+	if got := domain.VigenciaDeVenta(fecha(2024, 2, 29)); !got.Equal(fecha(2025, 2, 28)) {
+		t.Errorf("29 feb 2024 → %v, want 28 feb 2025", got)
+	}
+	if got := domain.VigenciaDeVenta(fecha(2023, 2, 28)); !got.Equal(fecha(2024, 2, 28)) {
+		t.Errorf("28 feb 2023 → %v, want 28 feb 2024", got)
+	}
+	if got := domain.VigenciaDeVenta(fecha(2025, 12, 31)); !got.Equal(fecha(2026, 12, 31)) {
+		t.Errorf("31 dic → %v", got)
 	}
 	if !domain.GarantiaVigente(fecha(2027, 3, 14), fecha(2027, 3, 14)) {
 		t.Errorf("el último día cuenta")

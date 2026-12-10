@@ -14,10 +14,14 @@ const MesesVigenciaGarantia = 12
 
 // VigenciaDeVenta returns the last day of the warranty of a sale made on
 // fechaVenta. Both are calendar dates carried as midnight UTC, the convention
-// of VIGENCIA_HASTA (a DATE column).
+// of VIGENCIA_HASTA (a DATE column). When the target month has no such day
+// the warranty ends on that month's last day: a sale of 29 feb ends on 28 feb,
+// never on 1 mar (time.AddDate would normalize it into March).
 func VigenciaDeVenta(fechaVenta time.Time) time.Time {
 	d := fechaVenta.UTC()
-	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, MesesVigenciaGarantia, 0)
+	primero := time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, MesesVigenciaGarantia, 0)
+	ultimo := primero.AddDate(0, 1, -1).Day()
+	return time.Date(primero.Year(), primero.Month(), min(d.Day(), ultimo), 0, 0, 0, 0, time.UTC)
 }
 
 // GarantiaVigente reports whether a warranty valid through vigencia (a

@@ -156,7 +156,9 @@ En la línea de tiempo del detalle el evento se ve así:
 
 - `venta_id` es el identificador de la venta en Microsip; es el que se manda
   al abrir.
-- `vigencia_hasta` = fecha de la venta + 12 meses. `garantia_vigente` dice si
+- `vigencia_hasta` = fecha de la venta + 12 meses, el mismo día del mes; si
+  ese mes no tiene el día, el último del mes (una venta del 29 de febrero vence
+  el 28 de febrero del año siguiente). `garantia_vigente` dice si
   hoy todavía está cubierta (el último día cuenta). Abrir fuera de vigencia no
   se bloquea; la pantalla sólo lo muestra.
 - `estado_cuenta`: saldo mayor a cero es `saldo_pendiente`; si no, `liquidada`.
