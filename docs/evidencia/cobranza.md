@@ -870,3 +870,46 @@ no se midió ni se tocó** (C8 queda para el dueño).
   con control positivo de lo prohibido). El código de visitas NO se tocó: las
   columnas de MSP_VISITAS quedan listas para E-VIS-117 (extensión del PATCH de
   visitas), que no forma parte de este frente.
+
+### E-COB-063 · Las pruebas de DeleteOlderThan purgaban el changelog de pagos de la BD compartida
+
+> Número: `E-COB-060` y `E-COB-061` ya los usa la rama
+> `test/fotos-reenvio-medicion` y su plan deja `E-COB-062` como posible; por eso
+> este salta al 063.
+
+- **Nivel:** MEDIDO (dev) · **Estado:** CERRADA (sólo pruebas; el código de producción no cambió)
+- **Qué:** `TestPagosChangelogRepo_DeleteOlderThan`
+  (`changelog_repo_integration_test.go:219` en `7e80a873`) y
+  `TestDeleteOlderThan_RespectsCommitAt` (`changelog_repo_test.go:267`) llamaban
+  `PagosChangelogRepo.DeleteOlderThan(ctx, cutoff=time.Now(), 1000)` fuera de
+  toda transacción de prueba. El DELETE (`changelog_repo.go:85-108`,
+  `SELECT FIRST ? SEQ_ID … WHERE COMMIT_AT < ?`) hace commit y alcanza **toda**
+  fila anterior al cutoff, no sólo las de la prueba.
+- **Medido (antes, compuerta independiente, 2026-12-09 18:13 CST, dev):** la
+  prueba de integración se llevó 108 filas de `MSP_PAGOS_CHANGELOG` → 0: 107
+  ajenas y una de control. La segunda prueba tiene el mismo patrón (LEÍDO).
+  Ninguna prueba purga `MSP_SALDOS_CHANGELOG`.
+- **Arreglo:** fechas fijas UTC — filas viejas en 2000-01-01, nuevas en
+  2000-01-03, cutoff 2000-01-02 — y una guardia
+  (`requirePurgaSoloAlcanzaFilasDeLaPrueba`) que cuenta las filas con
+  `COMMIT_AT < cutoff` y hace `t.Fatalf` **sin borrar** si hay alguna que no sea
+  de la prueba. `deleted` se afirma exacto (antes `>=` o descartado). Borde: una
+  fila con `COMMIT_AT == cutoff` sobrevive. Las limpiezas de los helpers borran
+  por `SEQ_ID` y reportan el error en vez de descartarlo.
+- **Medido (después, 2026-12-09 18:15–18:16 CST, dev):** con una fila de
+  control ajena (`SEQ_ID=13220015`, `COMMIT_AT` = ahora − 2 días) el changelog
+  tenía 1 fila antes de correr las dos pruebas y 1 después; la de control
+  seguía presente. Igual tras correr todas las pruebas de changelog del paquete
+  (`ChangelogRepo|TestProp|DeleteOlderThan`, verdes). Luego se borró sólo la de
+  control (1 fila) y la tabla quedó en 0.
+- **Control positivo de la guardia:** pasándole una fila propia de menos (simula
+  una ajena) la prueba aborta con "alcanzaría 5 filas y la prueba sólo insertó
+  4" y no llama al DELETE.
+- **Rojo al revertir:** cambiar `COMMIT_AT < ?` por `COMMIT_AT <= ?` en
+  `DeleteOlderThan` pone roja `TestPagosChangelogRepo_DeleteOlderThan_E_COB_063`
+  (`deleted` 6 ≠ 5 y la fila del borde desaparece). MEDIDO 2026-12-09, revertido.
+- **Guardada por:** `TestPagosChangelogRepo_DeleteOlderThan_E_COB_063`,
+  `TestDeleteOlderThan_RespectsCommitAt_E_COB_063`.
+- **Sin medir:** que ningún otro paquete escriba filas con `COMMIT_AT` del año
+  2000 en paralelo (la guardia lo detectaría salvo en la ventana entre contar y
+  borrar); `SaldosChangelogRepo.DeleteOlderThan` no tiene prueba de integración.

@@ -38,7 +38,6 @@ func insertPagosChangelogRows(tb testing.TB, pool *firebird.Pool, n int, txID in
 	ctx := context.Background()
 
 	seqIDs := make([]int64, 0, n)
-	pks := make([]int, 0, n)
 
 	// Base PK fits in Firebird INTEGER (max 2,147,483,647). We use the top
 	// 40 million slots (2,100,000,000..2,139,999,999) as a test-safe range
@@ -65,17 +64,20 @@ func insertPagosChangelogRows(tb testing.TB, pool *firebird.Pool, n int, txID in
 		require.NoError(tb, err, "INSERT MSP_PAGOS_CHANGELOG fila %d", i)
 
 		seqIDs = append(seqIDs, seqID)
-		pks = append(pks, pk)
 	}
 
 	sort.Slice(seqIDs, func(i, j int) bool { return seqIDs[i] < seqIDs[j] })
 
-	pksCopy := make([]int, len(pks))
-	copy(pksCopy, pks)
+	// Limpieza por SEQ_ID (sólo las filas de esta llamada) y sin descartar el
+	// error: un DELETE fallido dejaría las filas en la BD compartida.
+	seqCopy := make([]int64, len(seqIDs))
+	copy(seqCopy, seqIDs)
 	tb.Cleanup(func() {
-		for _, pk := range pksCopy {
-			_, _ = pool.ExecContext(ctx,
-				`DELETE FROM MSP_PAGOS_CHANGELOG WHERE IMPTE_DOCTO_CC_ID = ?`, pk)
+		for _, seq := range seqCopy {
+			if _, cerr := pool.ExecContext(ctx,
+				`DELETE FROM MSP_PAGOS_CHANGELOG WHERE SEQ_ID = ?`, seq); cerr != nil {
+				tb.Errorf("limpieza MSP_PAGOS_CHANGELOG SEQ_ID=%d: %v", seq, cerr)
+			}
 		}
 	})
 
@@ -248,8 +250,8 @@ func TestPropD_MaxSeqID_GteMaxSince(t *testing.T) {
 
 // ─── DeleteOlderThan never deletes rows with COMMIT_AT >= cutoff ─────────────
 
-// TestDeleteOlderThan_RespectsCommitAt verifica que DeleteOlderThan solo
-// elimine filas con COMMIT_AT < cutoff y deje intactas las filas recientes.
+// TestDeleteOlderThan_RespectsCommitAt_E_COB_063 verifica que DeleteOlderThan
+// solo elimine filas con COMMIT_AT < cutoff y deje intactas las posteriores.
 //
 // Antes se llamaba TestPropE_* y corría dentro de rapid.Check, pero el cuerpo
 // no invocaba un solo generador: los offsets de tiempo y los conteos de filas
@@ -258,13 +260,15 @@ func TestPropD_MaxSeqID_GteMaxSince(t *testing.T) {
 // tardaban ~264 s contra el límite de 240 s del target de integración, así que
 // el paquete completo expiraba y bloqueaba todo push con código Go.
 //
-// Correr una vez verifica exactamente lo mismo en ~2.5 s. Si algún día se
-// quiere una propiedad de verdad, hay que generar los conteos y los offsets
-// (incluido el caso de borde: una fila con COMMIT_AT exactamente en el cutoff,
-// que este escenario no cubre).
+// Fechas fijas del año 2000 (purgaFilaViejaAt / purgaCutoff / purgaFilaNuevaAt,
+// definidas en changelog_repo_integration_test.go): DeleteOlderThan hace commit
+// y borra toda fila anterior al cutoff, no sólo las de la prueba. Con
+// cutoff=time.Now() esta prueba purgaba el changelog de la BD compartida. El
+// caso de borde (COMMIT_AT == cutoff) lo cubre
+// TestPagosChangelogRepo_DeleteOlderThan_E_COB_063. Ver E-COB-063.
 //
 //nolint:paralleltest
-func TestDeleteOlderThan_RespectsCommitAt(t *testing.T) {
+func TestDeleteOlderThan_RespectsCommitAt_E_COB_063(t *testing.T) {
 	requireFBEnv(t)
 	requireMigration000022(t)
 
@@ -272,19 +276,18 @@ func TestDeleteOlderThan_RespectsCommitAt(t *testing.T) {
 	repo := cobranzaventfb.NewPagosChangelogRepo(pool)
 	ctx := context.Background()
 
-	pastAt := time.Now().UTC().Add(-48 * time.Hour)
-	futureAt := time.Now().UTC().Add(24 * time.Hour)
+	// Insertar filas viejas (deben eliminarse) y nuevas (deben sobrevivir).
+	pastSeqs := insertPagosChangelogRows(t, pool, 3, 1, purgaFilaViejaAt)
+	futureSeqs := insertPagosChangelogRows(t, pool, 3, 1, purgaFilaNuevaAt)
 
-	// Insertar filas pasadas (deben eliminarse) y futuras (deben sobrevivir).
-	pastSeqs := insertPagosChangelogRows(t, pool, 3, 1, pastAt)
-	futureSeqs := insertPagosChangelogRows(t, pool, 3, 1, futureAt)
+	requirePurgaSoloAlcanzaFilasDeLaPrueba(t, pool, purgaCutoff, pastSeqs)
 
-	cutoff := time.Now().UTC()
-
-	_, err := repo.DeleteOlderThan(ctx, cutoff, 1000)
+	deleted, err := repo.DeleteOlderThan(ctx, purgaCutoff, 1000)
 	require.NoError(t, err, "DeleteOlderThan")
+	assert.Equal(t, len(pastSeqs), deleted,
+		"DeleteOlderThan debe eliminar exactamente las filas viejas que insertamos")
 
-	// Filas futuras deben seguir existiendo.
+	// Filas nuevas deben seguir existiendo.
 	for _, seq := range futureSeqs {
 		var count int
 		require.NoError(t,
@@ -292,13 +295,13 @@ func TestDeleteOlderThan_RespectsCommitAt(t *testing.T) {
 				ctx,
 				`SELECT COUNT(*) FROM MSP_PAGOS_CHANGELOG WHERE SEQ_ID = ?`, seq,
 			).Scan(&count),
-			"verificar fila futura SEQ_ID=%d", seq,
+			"verificar fila nueva SEQ_ID=%d", seq,
 		)
 		assert.NotZero(t, count,
-			"DeleteOlderThan borró fila futura SEQ_ID=%d (COMMIT_AT > cutoff)", seq)
+			"DeleteOlderThan borró fila nueva SEQ_ID=%d (COMMIT_AT > cutoff)", seq)
 	}
 
-	// Filas pasadas deben haber sido eliminadas.
+	// Filas viejas deben haber sido eliminadas.
 	for _, seq := range pastSeqs {
 		var count int
 		require.NoError(t,
@@ -306,9 +309,9 @@ func TestDeleteOlderThan_RespectsCommitAt(t *testing.T) {
 				ctx,
 				`SELECT COUNT(*) FROM MSP_PAGOS_CHANGELOG WHERE SEQ_ID = ?`, seq,
 			).Scan(&count),
-			"verificar fila pasada SEQ_ID=%d", seq,
+			"verificar fila vieja SEQ_ID=%d", seq,
 		)
 		assert.Zero(t, count,
-			"DeleteOlderThan dejó fila pasada SEQ_ID=%d (COMMIT_AT < cutoff)", seq)
+			"DeleteOlderThan dejó fila vieja SEQ_ID=%d (COMMIT_AT < cutoff)", seq)
 	}
 }
