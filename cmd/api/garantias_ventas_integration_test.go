@@ -16,12 +16,12 @@ import (
 )
 
 // TestGarantiasVentasAdapter_Firebird reads a seeded client through the real
-// clientes repository: its two sales newest first, the calendar date of the
+// clientes reader: its two sales newest first, the calendar date of the
 // sale, the balance and the article line; and the single-sale lookup refuses a
 // sale of another client.
 func TestGarantiasVentasAdapter_Firebird(t *testing.T) {
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	adapter := &garantiasVentasAdapter{repo: clientesfb.NewClientesRepo(pool)}
+	adapter := &garantiasVentasAdapter{reader: clientesfb.NewVentasConArticulosReader(pool)}
 
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		q := firebird.GetQuerier(ctx, pool.DB)

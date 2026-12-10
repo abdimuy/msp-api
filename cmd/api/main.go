@@ -94,6 +94,7 @@ func appOptions() []fx.Option {
 			provideGarantiasUsuarioFn,
 			provideGarantiasPermisoFn,
 			provideGarantiasVentas,
+			provideClientesVentasConArticulos,
 			provideIdempotencyStore,
 			provideIdempotencyStoreConcrete,
 			provideIdempotencyJanitor,

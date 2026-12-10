@@ -119,10 +119,12 @@ En la línea de tiempo del detalle el evento se ve así:
     "cliente_id": 24037,
     "nombre": "JOSÉ LUIS RAMÍREZ OCHOA",
     "domicilio": {
-      "calle": "AV 15 DE MAYO OTE 106",
+      "calle": "AV 15 DE MAYO OTE",
+      "numero_exterior": "106",
       "colonia": "SAN ISIDRO",
-      "localidad": "URUAPAN",
-      "ciudad": "URUAPAN"
+      "localidad": "SANTIAGO MIAHUATLAN",
+      "ciudad": "TEHUACAN",
+      "codigo_postal": "75820"
     }
   },
   "ventas": [
@@ -134,8 +136,8 @@ En la línea de tiempo del detalle el evento se ve así:
       "vigencia_hasta": "2027-03-14",
       "garantia_vigente": true,
       "articulos": [
-        {"articulo_id": 5012, "nombre": "SALA MODULAR TOSCANA", "unidades": "1"},
-        {"articulo_id": 5013, "nombre": "MESA DE CENTRO TOSCANA", "unidades": "1"}
+        {"articulo_id": 5012, "clave": "SALA-TOS", "nombre": "SALA MODULAR TOSCANA", "unidades": "1"},
+        {"articulo_id": 5013, "clave": "MESA-TOS", "nombre": "MESA DE CENTRO TOSCANA", "unidades": "1"}
       ]
     },
     {
@@ -146,7 +148,7 @@ En la línea de tiempo del detalle el evento se ve así:
       "vigencia_hasta": "2026-08-02",
       "garantia_vigente": false,
       "articulos": [
-        {"articulo_id": 6101, "nombre": "LAVADORA 19 KG", "unidades": "1"}
+        {"articulo_id": 6101, "clave": "LAV-19", "nombre": "LAVADORA 19 KG", "unidades": "1"}
       ],
       "garantia_abierta": {"id": "8d0c6f0e-3b0a-4a77-9a55-2a8f5c1d7e10", "folio": "GA-002781"}
     }
@@ -166,9 +168,11 @@ En la línea de tiempo del detalle el evento se ve así:
 - `garantia_abierta` aparece cuando la venta ya tiene un folio que no está
   cerrado ni cancelado: la pantalla muestra el chip con el folio y **Ver
   folio** en lugar de abrir otro.
-- Los campos del domicilio que Microsip no tiene no viajan. Hoy viajan calle,
-  colonia, localidad y ciudad; número exterior y código postal todavía no
-  (ver "Pendiente" al final). `clave` del artículo tampoco viaja todavía.
+- Los campos del domicilio que Microsip no tiene no viajan (en dev, 5,906 de
+  43,834 domicilios principales no tienen código postal). `localidad` es la
+  población; `ciudad` es la ciudad del domicilio y, sólo si Microsip no la
+  tiene, la población. `clave` del artículo viaja cuando el artículo tiene
+  clave.
 - Se listan las 20 ventas más recientes del cliente.
 - Cliente que no existe: 422 `warranty_client_not_found`.
 
@@ -459,12 +463,6 @@ cuando `siguiente_paso.accion` es `entregar`).
 
 ## Pendiente
 
-- **Número exterior, código postal, ciudad y clave del artículo en las
-  ventas del cliente.** El API ya sabe leerlos de Microsip, pero ese cambio
-  toca el módulo de clientes, que está protegido y requiere aprobación del
-  dueño. Mientras tanto esos campos no viajan en
-  `GET /garantias/clientes/{cliente_id}/ventas`, no se guardan en el folio, y
-  `ciudad` lleva la misma población que `localidad`.
 - **Permisos del rol que abre garantías.** La consulta de ventas del cliente
   y abrir un folio de cliente piden `garantias:crear` y `clientes:leer`. Quien abre folios desde la app
   necesita los dos en su rol.

@@ -1,4 +1,3 @@
-//nolint:misspell // vocabulario español por convención del proyecto.
 package main
 
 import (
@@ -10,99 +9,62 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/abdimuy/msp-api/internal/auth"
-	clientesdomain "github.com/abdimuy/msp-api/internal/clientes/domain"
-	clientesoutbound "github.com/abdimuy/msp-api/internal/clientes/ports/outbound"
+	"github.com/abdimuy/msp-api/internal/clientes"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 )
 
-// clientesRepoVentas answers the three reads the adapter makes; any other
-// method of the interface panics through the nil embedded value.
-type clientesRepoVentas struct {
-	clientesoutbound.ClientesRepo
-	cliente  *clientesdomain.Cliente
-	ventas   map[int]clientesoutbound.VentaDetalle
-	listadas []int
+// lectorVentas is a VentasConArticulosReader that answers one client.
+type lectorVentas struct {
+	cliente clientes.ClienteConVentasContrato
+	limite  int
+	ventaID *int
 }
 
-func (f *clientesRepoVentas) ObtenerCliente(_ context.Context, id int) (*clientesdomain.Cliente, error) {
-	if f.cliente == nil || f.cliente.ClienteID() != id {
-		return nil, clientesdomain.ErrClienteNotFound
+func (f *lectorVentas) ClienteConVentas(_ context.Context, clienteID int, ventaID *int, limite int) (clientes.ClienteConVentasContrato, bool, error) {
+	f.limite, f.ventaID = limite, ventaID
+	if clienteID != f.cliente.ClienteID {
+		return clientes.ClienteConVentasContrato{}, false, nil
 	}
-	return f.cliente, nil
-}
-
-func (f *clientesRepoVentas) ListarVentas(_ context.Context, _ int, _ clientesoutbound.ListParams) (clientesoutbound.Page[*clientesdomain.VentaCliente], error) {
-	var page clientesoutbound.Page[*clientesdomain.VentaCliente]
-	for _, id := range f.listadas {
-		page.Items = append(page.Items, f.ventas[id].Venta)
-	}
-	return page, nil
-}
-
-func (f *clientesRepoVentas) ObtenerVentaDetalle(_ context.Context, id int) (clientesoutbound.VentaDetalle, error) {
-	d, ok := f.ventas[id]
-	if !ok {
-		return clientesoutbound.VentaDetalle{}, clientesdomain.ErrVentaNotFound
-	}
-	return d, nil
-}
-
-func ventaDetalle(id, clienteID int, fecha time.Time, saldo string) clientesoutbound.VentaDetalle {
-	return clientesoutbound.VentaDetalle{
-		Venta: clientesdomain.HydrateVentaCliente(clientesdomain.HydrateVentaClienteParams{
-			DoctoPVID: id, ClienteID: clienteID, Fecha: fecha, Folio: " S00118233",
-			Total: decimal.RequireFromString("24600"), SaldoVenta: decimal.RequireFromString(saldo),
-		}),
-		Productos: []*clientesdomain.ProductoVenta{clientesdomain.HydrateProductoVenta(clientesdomain.HydrateProductoVentaParams{
-			ArticuloID: 501, Nombre: "Sala modular Toscana ", Unidades: decimal.NewFromInt(1),
-		})},
-	}
+	return f.cliente, true, nil
 }
 
 func TestGarantiasVentasAdapter(t *testing.T) {
 	t.Parallel()
-	// DOCTOS_PV.FECHA 14 mar 2026 leída como medianoche en la zona del negocio.
+	lat, lng := 19.41, -102.05
 	fecha := firebird.FromWallClock(time.Date(2026, 3, 14, 0, 0, 0, 0, time.Local))
-	repo := &clientesRepoVentas{
-		cliente: clientesdomain.HydrateCliente(clientesdomain.HydrateClienteParams{
-			ClienteID: 77, Nombre: "JOSÉ LUIS RAMÍREZ OCHOA",
-			Direccion: clientesdomain.HydrateDireccion(clientesdomain.HydrateDireccionParams{
-				Calle: "AV 15 DE MAYO OTE 106", Colonia: "SAN ISIDRO", Poblacion: "URUAPAN",
-			}),
-			Ubicacion: clientesdomain.Ubicacion{Lat: 19.41, Lng: -102.05, Disponible: true},
-		}),
-		ventas: map[int]clientesoutbound.VentaDetalle{
-			9001: ventaDetalle(9001, 77, fecha, "1200"),
-			9002: ventaDetalle(9002, 88, fecha, "0"),
+	lector := &lectorVentas{cliente: clientes.ClienteConVentasContrato{
+		ClienteID: 77, Nombre: "JOSÉ LUIS RAMÍREZ OCHOA",
+		Domicilio: clientes.DomicilioContrato{
+			Calle: "AV 15 DE MAYO OTE", NumeroExterior: "106", Colonia: "SAN ISIDRO",
+			Poblacion: "SANTIAGO MIAHUATLÁN", Ciudad: "TEHUACÁN", CodigoPostal: "75820", Lat: &lat, Lng: &lng,
 		},
-		listadas: []int{9001},
-	}
-	a := &garantiasVentasAdapter{repo: repo}
+		Ventas: []clientes.VentaConArticulosContrato{{
+			DoctoPVID: 9001, Folio: "S00118233", Fecha: fecha,
+			Total: decimal.RequireFromString("24600"), Saldo: decimal.RequireFromString("1200"),
+			Articulos: []clientes.ArticuloVendidoContrato{{ArticuloID: 501, Clave: "SALA-TOS", Nombre: "SALA MODULAR TOSCANA", Unidades: decimal.NewFromInt(1)}},
+		}},
+	}}
+	a := &garantiasVentasAdapter{reader: lector}
 
 	got, ok, err := a.VentasDeCliente(context.Background(), 77, nil)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, "JOSÉ LUIS RAMÍREZ OCHOA", got.Nombre)
-	require.Equal(t, "AV 15 DE MAYO OTE 106", got.Domicilio.Calle)
-	require.Equal(t, "URUAPAN", got.Domicilio.Ciudad)
-	require.InDelta(t, 19.41, *got.Domicilio.GPSLat, 1e-9)
-	require.Len(t, got.Ventas, 1)
+	require.Equal(t, ventasParaGarantiaLimite, lector.limite)
+	d := got.Domicilio
+	require.Equal(t, "106", d.NumeroExterior)
+	require.Equal(t, "75820", d.CodigoPostal)
+	require.Equal(t, "SANTIAGO MIAHUATLÁN", d.Localidad)
+	require.Equal(t, "TEHUACÁN", d.Ciudad, "la ciudad propia no copia la localidad")
+	require.InDelta(t, 19.41, *d.GPSLat, 1e-9)
 	require.Equal(t, time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC), got.Ventas[0].Fecha)
-	require.Equal(t, "S00118233", got.Ventas[0].Folio)
-	require.Equal(t, "Sala modular Toscana", got.Ventas[0].Articulos[0].Nombre)
+	require.Equal(t, "SALA-TOS", got.Ventas[0].Articulos[0].Clave)
 	require.True(t, got.Ventas[0].Saldo.Equal(decimal.NewFromInt(1200)))
 
-	otra := 9002
-	got, ok, err = a.VentasDeCliente(context.Background(), 77, &otra)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Empty(t, got.Ventas, "la venta de otro cliente no se entrega")
-
-	inexistente := 1
-	got, ok, err = a.VentasDeCliente(context.Background(), 77, &inexistente)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Empty(t, got.Ventas)
+	lector.cliente.Domicilio.Ciudad = ""
+	venta := 9001
+	got, _, _ = a.VentasDeCliente(context.Background(), 77, &venta)
+	require.Equal(t, "SANTIAGO MIAHUATLÁN", got.Domicilio.Ciudad, "sin ciudad, la población")
+	require.Equal(t, &venta, lector.ventaID)
 
 	_, ok, err = a.VentasDeCliente(context.Background(), 404, nil)
 	require.NoError(t, err)

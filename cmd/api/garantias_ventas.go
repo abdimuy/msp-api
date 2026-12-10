@@ -1,42 +1,39 @@
-//nolint:misspell // vocabulario español (Productos) por convención del proyecto.
 package main
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/abdimuy/msp-api/internal/auth"
-	clientesdomain "github.com/abdimuy/msp-api/internal/clientes/domain"
-	clientesoutbound "github.com/abdimuy/msp-api/internal/clientes/ports/outbound"
+	"github.com/abdimuy/msp-api/internal/clientes"
+	clientesfb "github.com/abdimuy/msp-api/internal/clientes/infra/clientesfb"
 	garantiasoutbound "github.com/abdimuy/msp-api/internal/garantias/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 )
 
 // ventasParaGarantiaLimite is how many of the client's most recent sales the
-// "Abrir folio" screen offers. Each one costs a detail read (its articles), so
-// the list is bounded.
+// "Abrir folio" screen offers.
 const ventasParaGarantiaLimite = 20
 
 // garantiasVentasAdapter implements the garantías port VentasClientes over the
-// clientes read repository. Garantías is sealed (ADR-0009) and cannot import
-// clientes; the composition root is the only place that knows both.
-//
-// It reads what the clientes repository already exposes. The main address
-// there carries street, colonia and población only, so the street number, the
-// postal code and the city travel empty (Localidad and Ciudad both take the
-// población), and the article clave is not available. The full contract
-// (clientes.VentasConArticulosReader, with those fields) needs a change in
-// internal/clientes, which the money guard reserves for the owner.
+// clientes contract VentasConArticulosReader. Garantías is sealed (ADR-0009)
+// and cannot import clientes; the composition root is the only place that
+// knows both. The reader costs a fixed number of queries whatever the number
+// of sales: the client, its sales, and every article of those sales in one
+// IN (...).
 type garantiasVentasAdapter struct {
-	repo clientesoutbound.ClientesRepo
+	reader clientes.VentasConArticulosReader
 }
 
 var _ garantiasoutbound.VentasClientes = (*garantiasVentasAdapter)(nil)
 
-func provideGarantiasVentas(repo clientesoutbound.ClientesRepo) garantiasoutbound.VentasClientes {
-	return &garantiasVentasAdapter{repo: repo}
+func provideClientesVentasConArticulos(pool *firebird.Pool) clientes.VentasConArticulosReader {
+	return clientesfb.NewVentasConArticulosReader(pool)
+}
+
+func provideGarantiasVentas(reader clientes.VentasConArticulosReader) garantiasoutbound.VentasClientes {
+	return &garantiasVentasAdapter{reader: reader}
 }
 
 // PuedeVerClientes implements the garantías port with auth's clientes:leer:
@@ -61,94 +58,63 @@ func (a *garantiasVentasAdapter) VentasDeCliente(
 	clienteID int,
 	ventaID *int,
 ) (garantiasoutbound.ClienteVentas, bool, error) {
-	cliente, err := a.repo.ObtenerCliente(ctx, clienteID)
-	if errors.Is(err, clientesdomain.ErrClienteNotFound) {
-		return garantiasoutbound.ClienteVentas{}, false, nil
-	}
-	if err != nil {
-		return garantiasoutbound.ClienteVentas{}, false, err
+	c, ok, err := a.reader.ClienteConVentas(ctx, clienteID, ventaID, ventasParaGarantiaLimite)
+	if err != nil || !ok {
+		return garantiasoutbound.ClienteVentas{}, ok, err
 	}
 	out := garantiasoutbound.ClienteVentas{
-		ClienteID: clienteID,
-		Nombre:    strings.TrimSpace(cliente.Nombre()),
-		Domicilio: domicilioParaGarantia(cliente),
-		Ventas:    []garantiasoutbound.VentaCliente{},
+		ClienteID: c.ClienteID,
+		Nombre:    c.Nombre,
+		Domicilio: domicilioParaGarantia(c.Domicilio),
+		Ventas:    make([]garantiasoutbound.VentaCliente, 0, len(c.Ventas)),
 	}
-
-	ids, err := a.idsDeVentas(ctx, clienteID, ventaID)
-	if err != nil {
-		return garantiasoutbound.ClienteVentas{}, false, err
-	}
-	for _, id := range ids {
-		detalle, err := a.repo.ObtenerVentaDetalle(ctx, id)
-		if errors.Is(err, clientesdomain.ErrVentaNotFound) {
-			continue
-		}
-		if err != nil {
-			return garantiasoutbound.ClienteVentas{}, false, err
-		}
-		if detalle.Venta == nil || detalle.Venta.ClienteID() != clienteID {
-			// A sale of another client never reaches the folio.
-			continue
-		}
-		out.Ventas = append(out.Ventas, ventaParaGarantia(detalle))
+	for _, v := range c.Ventas {
+		out.Ventas = append(out.Ventas, ventaParaGarantia(v))
 	}
 	return out, true, nil
 }
 
-// idsDeVentas returns the one sale asked for, or the client's most recent ones.
-func (a *garantiasVentasAdapter) idsDeVentas(ctx context.Context, clienteID int, ventaID *int) ([]int, error) {
-	if ventaID != nil {
-		return []int{*ventaID}, nil
+// domicilioParaGarantia maps the Microsip address. Localidad is the población;
+// Ciudad is the city of the address, and only when Microsip has none it falls
+// back to the población.
+func domicilioParaGarantia(d clientes.DomicilioContrato) garantiasoutbound.DomicilioCliente {
+	ciudad := strings.TrimSpace(d.Ciudad)
+	if ciudad == "" {
+		ciudad = d.Poblacion
 	}
-	pagina, err := a.repo.ListarVentas(ctx, clienteID, clientesoutbound.ListParams{PageSize: ventasParaGarantiaLimite})
-	if err != nil {
-		return nil, err
+	return garantiasoutbound.DomicilioCliente{
+		Calle:          d.Calle,
+		NumeroExterior: d.NumeroExterior,
+		Colonia:        d.Colonia,
+		Localidad:      d.Poblacion,
+		Ciudad:         ciudad,
+		CodigoPostal:   d.CodigoPostal,
+		GPSLat:         d.Lat,
+		GPSLon:         d.Lng,
 	}
-	ids := make([]int, 0, len(pagina.Items))
-	for _, v := range pagina.Items {
-		ids = append(ids, v.DoctoPVID())
-	}
-	return ids, nil
 }
 
-func domicilioParaGarantia(c *clientesdomain.Cliente) garantiasoutbound.DomicilioCliente {
-	dir := c.Direccion()
-	poblacion := strings.TrimSpace(dir.Poblacion())
-	d := garantiasoutbound.DomicilioCliente{
-		Calle:     strings.TrimSpace(dir.Calle()),
-		Colonia:   strings.TrimSpace(dir.Colonia()),
-		Localidad: poblacion,
-		Ciudad:    poblacion,
-	}
-	if u := c.Ubicacion(); u.Disponible {
-		lat, lng := u.Lat, u.Lng
-		d.GPSLat, d.GPSLon = &lat, &lng
-	}
-	return d
-}
-
-func ventaParaGarantia(d clientesoutbound.VentaDetalle) garantiasoutbound.VentaCliente {
-	v := d.Venta
+func ventaParaGarantia(v clientes.VentaConArticulosContrato) garantiasoutbound.VentaCliente {
 	out := garantiasoutbound.VentaCliente{
-		VentaID:   v.DoctoPVID(),
-		Folio:     strings.TrimSpace(v.Folio()),
-		Fecha:     fechaDeNegocio(v.Fecha()),
-		Total:     v.Total(),
-		Saldo:     v.SaldoVenta(),
-		Articulos: make([]garantiasoutbound.ArticuloVendido, 0, len(d.Productos)),
+		VentaID:   v.DoctoPVID,
+		Folio:     v.Folio,
+		Fecha:     fechaDeNegocio(v.Fecha),
+		Total:     v.Total,
+		Saldo:     v.Saldo,
+		Articulos: make([]garantiasoutbound.ArticuloVendido, 0, len(v.Articulos)),
 	}
-	for _, p := range d.Productos {
+	for _, a := range v.Articulos {
 		out.Articulos = append(out.Articulos, garantiasoutbound.ArticuloVendido{
-			ArticuloID: p.ArticuloID(),
-			Nombre:     strings.TrimSpace(p.Nombre()),
-			Unidades:   p.Unidades(),
+			ArticuloID: a.ArticuloID,
+			Clave:      a.Clave,
+			Nombre:     a.Nombre,
+			Unidades:   a.Unidades,
 		})
 	}
 	return out
 }
 
-// fechaDeNegocio turns the instant the clientes repository returns for
+// fechaDeNegocio turns the instant the clientes reader returns for
 // DOCTOS_PV.FECHA (a DATE read as midnight in the business zone) into the
 // calendar date as midnight UTC, the convention of the garantías port.
 func fechaDeNegocio(t time.Time) time.Time {
