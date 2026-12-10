@@ -497,11 +497,12 @@ encuentra "GA-002781").
   encuentran por folio o por artículo.
 
 Costo medido en dev (Firebird 4.0.2, 2026-12-10) sembrando 20,000 folios y
-40,000 artículos dentro de una transacción que se revirtió: la búsqueda recorre
-la tabla de folios (`PLAN (G NATURAL)`, con el índice de artículos por folio
-para la parte de artículos) y tarda 0.28 a 0.36 s. Es una búsqueda por
-subcadena, que no puede usar índice; con el volumen real (cientos de folios al
-año) el costo es mucho menor.
+40,000 artículos dentro de una transacción que se revirtió, con búsquedas que
+sí encuentran (1, 10, 11 y 20,000 coincidencias) y una que no: la búsqueda
+recorre la tabla de folios (`PLAN (G NATURAL)`, con el índice de artículos por
+folio para la parte de artículos) y tarda de 0.14 a 0.35 s, tanto el conteo
+como la página. Es una búsqueda por subcadena, que no puede usar índice; con el
+volumen real (cientos de folios al año) el costo es mucho menor.
 
 ## Pendiente
 
