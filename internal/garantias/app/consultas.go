@@ -462,7 +462,9 @@ const limiteFoliosDeCliente = 100
 
 // VentasDeCliente devuelve las ventas del cliente con sus artículos, la
 // vigencia de la garantía de cada una y su estado de cuenta. Pide el permiso
-// de abrir folios porque es el primer paso de abrir uno.
+// de abrir folios, porque es el primer paso de abrir uno, y además el de leer
+// clientes (clientes:leer): son datos del cliente, y abrir garantías no debe
+// bastar para consultarlos.
 func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int) (VentasCliente, error) {
 	if _, err := c.identity.UsuarioActual(ctx); err != nil {
 		return VentasCliente{}, err
@@ -476,6 +478,13 @@ func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int) (VentasC
 	}
 	if c.ventas == nil {
 		return VentasCliente{}, errVentasSinConfigurar
+	}
+	puede, err := c.ventas.PuedeVerClientes(ctx)
+	if err != nil {
+		return VentasCliente{}, err
+	}
+	if !puede {
+		return VentasCliente{}, domain.ErrPermisoDenegado
 	}
 	cliente, ok, err := c.ventas.VentasDeCliente(ctx, clienteID, nil)
 	if err != nil {

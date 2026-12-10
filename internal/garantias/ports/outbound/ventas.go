@@ -56,4 +56,8 @@ type VentasClientes interface {
 	// ventaID set, only that sale (Ventas is empty when it is not one of
 	// the client's). ok is false when the client does not exist.
 	VentasDeCliente(ctx context.Context, clienteID int, ventaID *int) (c ClienteVentas, ok bool, err error)
+	// PuedeVerClientes reports whether the authenticated user may read
+	// clients' data (the clientes:leer permission of the module that owns
+	// it). Listing a client's sales asks for it on top of garantias:crear.
+	PuedeVerClientes(ctx context.Context) (bool, error)
 }

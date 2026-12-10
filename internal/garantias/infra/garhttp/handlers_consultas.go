@@ -389,8 +389,6 @@ func (h *Handlers) VentasDeCliente(
 			VentaID:         v.Venta.VentaID,
 			Folio:           v.Venta.Folio,
 			Fecha:           v.Venta.Fecha.Format(time.DateOnly),
-			Total:           v.Venta.Total.StringFixed(2),
-			Saldo:           v.Venta.Saldo.StringFixed(2),
 			EstadoCuenta:    CodigoEtiquetaDTO{Codigo: v.EstadoCuenta.String(), Etiqueta: v.EstadoCuenta.Etiqueta()},
 			VigenciaHasta:   v.VigenciaHasta.Format(time.DateOnly),
 			GarantiaVigente: v.Vigente,

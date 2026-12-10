@@ -71,6 +71,14 @@ func TestConsultas_VentasDeCliente_Errores(t *testing.T) {
 	_, err = c.VentasDeCliente(context.Background(), 77)
 	require.ErrorIs(t, err, domain.ErrPermisoDenegado)
 	require.Zero(t, ventas.calls)
+
+	// Con garantias:crear pero sin clientes:leer tampoco: son datos del cliente.
+	sinClientes := nuevasVentasFake()
+	sinClientes.sinPermiso = true
+	c = consultasConVentas(identidadLectora(), &fakeConsultaBandejaRepo{}, sinClientes, time.Now())
+	_, err = c.VentasDeCliente(context.Background(), 77)
+	require.ErrorIs(t, err, domain.ErrPermisoDenegado)
+	require.Zero(t, sinClientes.calls)
 }
 
 func folioHidratadoDeVenta(estado domain.EstadoFolio, clienteID, ventaID int) *domain.Garantia {

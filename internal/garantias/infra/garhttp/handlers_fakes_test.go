@@ -286,6 +286,27 @@ func buildHTTPRouterConImagenes(
 	imagenes outbound.ImagenRepo,
 	storage outbound.StorageProvider,
 ) http.Handler {
+	return buildHTTPRouterCompleto(identity, garantias, bandeja, eventos, imagenes, storage, ventasEco{})
+}
+
+// buildHTTPRouterConVentas es el router de lectura con otro puerto de ventas.
+func buildHTTPRouterConVentas(
+	identity outbound.Identity,
+	bandeja outbound.BandejaRepo,
+	ventas outbound.VentasClientes,
+) http.Handler {
+	return buildHTTPRouterCompleto(identity, nil, bandeja, nil, &fakeHTTPImagenRepo{}, &fakeHTTPStorage{}, ventas)
+}
+
+func buildHTTPRouterCompleto(
+	identity outbound.Identity,
+	garantias outbound.GarantiaRepo,
+	bandeja outbound.BandejaRepo,
+	eventos outbound.EventoRepo,
+	imagenes outbound.ImagenRepo,
+	storage outbound.StorageProvider,
+	ventas outbound.VentasClientes,
+) http.Handler {
 	if garantiaFake, ok := garantias.(*fakeHTTPGarantiaRepo); ok {
 		if eventoFake, ok := eventos.(*fakeHTTPEventoRepo); ok {
 			garantiaFake.eventos = eventoFake.eventos
@@ -296,7 +317,7 @@ func buildHTTPRouterConImagenes(
 	}
 
 	consultas := app.NewConsultas(app.ConsultasDeps{
-		Ventas:    ventasEco{},
+		Ventas:    ventas,
 		Garantias: garantias,
 		Bandeja:   bandeja,
 		Eventos:   eventos,

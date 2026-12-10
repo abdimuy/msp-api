@@ -17,6 +17,13 @@ type ventasEco struct{}
 
 const clienteNoExiste = 404404
 
+// ventasSinPermiso is ventasEco for a user without clientes:leer.
+type ventasSinPermiso struct{ ventasEco }
+
+func (ventasSinPermiso) PuedeVerClientes(context.Context) (bool, error) { return false, nil }
+
+func (ventasEco) PuedeVerClientes(context.Context) (bool, error) { return true, nil }
+
 func (ventasEco) VentasDeCliente(_ context.Context, clienteID int, ventaID *int) (outbound.ClienteVentas, bool, error) {
 	if clienteID == clienteNoExiste {
 		return outbound.ClienteVentas{}, false, nil

@@ -11,10 +11,13 @@ import (
 
 // fakeVentas serves a fixed set of clients; ventaID narrows to one sale.
 type fakeVentas struct {
-	clientes map[int]outbound.ClienteVentas
-	err      error
-	calls    int
+	clientes   map[int]outbound.ClienteVentas
+	err        error
+	calls      int
+	sinPermiso bool
 }
+
+func (f *fakeVentas) PuedeVerClientes(context.Context) (bool, error) { return !f.sinPermiso, nil }
 
 func (f *fakeVentas) VentasDeCliente(_ context.Context, clienteID int, ventaID *int) (outbound.ClienteVentas, bool, error) {
 	f.calls++

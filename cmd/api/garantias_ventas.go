@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abdimuy/msp-api/internal/auth"
 	clientesdomain "github.com/abdimuy/msp-api/internal/clientes/domain"
 	clientesoutbound "github.com/abdimuy/msp-api/internal/clientes/ports/outbound"
 	garantiasoutbound "github.com/abdimuy/msp-api/internal/garantias/ports/outbound"
@@ -36,6 +37,22 @@ var _ garantiasoutbound.VentasClientes = (*garantiasVentasAdapter)(nil)
 
 func provideGarantiasVentas(repo clientesoutbound.ClientesRepo) garantiasoutbound.VentasClientes {
 	return &garantiasVentasAdapter{repo: repo}
+}
+
+// PuedeVerClientes implements the garantías port with auth's clientes:leer:
+// the same permission that guards the clientes hub, so opening warranties is
+// not a back door to a client's data.
+func (a *garantiasVentasAdapter) PuedeVerClientes(ctx context.Context) (bool, error) {
+	usuario, ok := auth.CurrentUserFromContext(ctx)
+	if !ok {
+		return false, nil
+	}
+	for _, p := range usuario.Permisos {
+		if p == string(auth.PermClientesLeer) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // VentasDeCliente implements the garantías port.

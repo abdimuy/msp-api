@@ -9,6 +9,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abdimuy/msp-api/internal/auth"
 	clientesdomain "github.com/abdimuy/msp-api/internal/clientes/domain"
 	clientesoutbound "github.com/abdimuy/msp-api/internal/clientes/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
@@ -106,4 +107,21 @@ func TestGarantiasVentasAdapter(t *testing.T) {
 	_, ok, err = a.VentasDeCliente(context.Background(), 404, nil)
 	require.NoError(t, err)
 	require.False(t, ok)
+}
+
+// TestGarantiasVentasAdapter_PuedeVerClientes: sólo con clientes:leer.
+func TestGarantiasVentasAdapter_PuedeVerClientes(t *testing.T) {
+	t.Parallel()
+	a := &garantiasVentasAdapter{}
+	ok, err := a.PuedeVerClientes(context.Background())
+	require.NoError(t, err)
+	require.False(t, ok, "sin usuario")
+
+	ctx := auth.PlantCurrentUser(context.Background(), auth.CurrentUser{Permisos: []string{"garantias:crear"}})
+	ok, _ = a.PuedeVerClientes(ctx)
+	require.False(t, ok, "garantias:crear no basta")
+
+	ctx = auth.PlantCurrentUser(context.Background(), auth.CurrentUser{Permisos: []string{"garantias:crear", string(auth.PermClientesLeer)}})
+	ok, _ = a.PuedeVerClientes(ctx)
+	require.True(t, ok)
 }

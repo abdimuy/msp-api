@@ -37,14 +37,14 @@ type FolioRefDTO struct {
 	Folio string `json:"folio"`
 }
 
-// VentaParaGarantiaDTO es una venta para elegir al abrir un folio.
+// VentaParaGarantiaDTO es una venta para elegir al abrir un folio. Lleva sólo
+// lo que la pantalla necesita para elegirla: folio, fecha, artículos, vigencia
+// y el estado de cuenta como estado. Total y saldo no salen del servidor.
 type VentaParaGarantiaDTO struct {
 	VentaID         int                  `json:"venta_id"`
 	Folio           string               `json:"folio"`
 	Fecha           string               `json:"fecha" format:"date"`
-	Total           string               `json:"total" doc:"Decimal como texto"`
-	Saldo           string               `json:"saldo" doc:"Decimal como texto"`
-	EstadoCuenta    CodigoEtiquetaDTO    `json:"estado_cuenta"`
+	EstadoCuenta    CodigoEtiquetaDTO    `json:"estado_cuenta" doc:"liquidada o saldo_pendiente; los montos no viajan"`
 	VigenciaHasta   string               `json:"vigencia_hasta" format:"date"`
 	GarantiaVigente bool                 `json:"garantia_vigente"`
 	Articulos       []ArticuloVendidoDTO `json:"articulos"`
