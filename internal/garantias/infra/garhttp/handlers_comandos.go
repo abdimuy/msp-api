@@ -433,9 +433,13 @@ func (h *commandHandlers) RegistrarDesenlace(
 func parseGPSEntrega(rawLat, rawLon string) (*float64, *float64, error) {
 	latTexto := strings.TrimSpace(rawLat)
 	lonTexto := strings.TrimSpace(rawLon)
-	if latTexto == "" || lonTexto == "" {
-		//nolint:nilnil // nil, nil significa "sin GPS"; app lo convierte en warranty_delivery_gps_required.
+	if latTexto == "" && lonTexto == "" {
+		//nolint:nilnil // nil, nil significa "sin ubicación": la entrega se guarda y el cierre la audita como sin_ubicacion.
 		return nil, nil, nil
+	}
+	if latTexto == "" || lonTexto == "" {
+		// Media posición no es una posición.
+		return nil, nil, domain.ErrEventoGPSInvalido
 	}
 
 	lat, err := strconv.ParseFloat(latTexto, 64)
@@ -451,14 +455,13 @@ func parseGPSEntrega(rawLat, rawLon string) (*float64, *float64, error) {
 	return &lat, &lon, nil
 }
 
-// leerFirma lee la firma del formulario con un tope de un byte por encima del
-// límite: el exceso lo rechaza app con warranty_image_too_large, y el archivo
-// nunca se carga completo en memoria. Un formulario sin la parte de la firma
-// devuelve el centinela del dominio para que el status y el código sean los
-// mismos que cuando la firma llega vacía.
+// leerFirma lee la firma opcional del formulario con un tope de un byte por
+// encima del límite: el exceso lo rechaza app con warranty_image_too_large, y
+// el archivo nunca se carga completo en memoria. La firma dejó de ser
+// obligatoria: sin la parte "firma" devuelve nil y la entrega sigue sin ella.
 func leerFirma(archivo huma.FormFile) ([]byte, string, error) {
 	if !archivo.IsSet {
-		return nil, "", domain.ErrFirmaRequerida
+		return nil, "", nil
 	}
 	defer func() { _ = archivo.Close() }()
 

@@ -95,7 +95,7 @@ func TestCatalogos_Etiquetas_TodasLasListas(t *testing.T) {
 		{"origenes", got.Origenes, esperadoDe(domain.OrigenesFolio()), 2},
 		{"estados_cuenta", got.EstadosCuenta, esperadoDe(domain.EstadosCuenta()), 2},
 		{"roles_articulo", got.RolesArticulo, esperadoDe(domain.RolesArticulo()), 2},
-		{"auditorias_gps", got.AuditoriasGPS, esperadoDe(domain.AuditoriasGPS()), 3},
+		{"auditorias_gps", got.AuditoriasGPS, esperadoDe(domain.AuditoriasGPS()), 4},
 		{"tipos_imagen", got.TiposImagen, esperadoDe(domain.TiposImagen()), 2},
 	}
 
@@ -115,6 +115,7 @@ func TestCatalogos_Etiquetas_TodasLasListas(t *testing.T) {
 		{Codigo: "sin_desvio", Etiqueta: "Sin desvío"},
 		{Codigo: "con_desvio", Etiqueta: "Con desvío"},
 		{Codigo: "no_aplica", Etiqueta: "No aplica"},
+		{Codigo: "sin_ubicacion", Etiqueta: "Sin ubicación"},
 	}, got.AuditoriasGPS)
 }
 

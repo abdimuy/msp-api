@@ -41,7 +41,7 @@ func TestEtiquetas_ListasCompletasYValidas(t *testing.T) {
 	revisarLista(t, "origenes", domain.OrigenesFolio(), domain.ParseOrigenFolio, 2)
 	revisarLista(t, "estados_cuenta", domain.EstadosCuenta(), domain.ParseEstadoCuenta, 2)
 	revisarLista(t, "roles_articulo", domain.RolesArticulo(), domain.ParseRolArticulo, 2)
-	revisarLista(t, "auditorias_gps", domain.AuditoriasGPS(), domain.ParseAuditoriaGPS, 3)
+	revisarLista(t, "auditorias_gps", domain.AuditoriasGPS(), domain.ParseAuditoriaGPS, 4)
 	revisarLista(t, "tipos_imagen", domain.TiposImagen(), domain.ParseTipoImagen, 2)
 }
 
@@ -147,6 +147,7 @@ func TestEtiquetas_TablaFija(t *testing.T) {
 			{"sin_desvio", "Sin desvío"},
 			{"con_desvio", "Con desvío"},
 			{"no_aplica", "No aplica"},
+			{"sin_ubicacion", "Sin ubicación"},
 		}},
 		{"tipos_imagen", tablaDe(domain.TiposImagen()), []par{
 			{"evidencia", "Evidencia"},

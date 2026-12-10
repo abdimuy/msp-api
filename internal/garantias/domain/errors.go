@@ -521,14 +521,6 @@ var (
 		"warranty_article_terminal",
 		"un artículo en etapa terminal no se mueve",
 	)
-
-	// ErrEntregaGPSRequerido is returned by Entregar when the agent did not
-	// capture coordinates (R9). The delivery GPS is the audit the process asks
-	// for; without it the delivery cannot be recorded.
-	ErrEntregaGPSRequerido = apperror.NewValidation(
-		"warranty_delivery_gps_required",
-		"el gps del agente es obligatorio para entregar",
-	)
 )
 
 // Sentinels added by the contract of tareas 9 y 10 (firma de conformidad,
@@ -605,18 +597,11 @@ var (
 		"la imagen excede el tamaño permitido",
 	)
 
-	// ErrFirmaRequerida is returned by Entregar when the client's conformity
-	// signature is missing (spec §4.1).
-	ErrFirmaRequerida = apperror.NewValidation(
-		"warranty_signature_required",
-		"la firma de conformidad es obligatoria para entregar",
-	)
-
 	// ErrJustificacionDesvioRequerida is returned by Cerrar when the delivery
 	// GPS is farther from the pickup GPS than the threshold and no
 	// justification came with the request (spec §4.1).
 	ErrJustificacionDesvioRequerida = apperror.NewValidation(
 		"warranty_deviation_justification_required",
-		"la entrega se desvió del domicilio de recolección: se requiere justificación",
+		"la entrega se desvió del punto de recolección: se requiere justificación",
 	)
 )

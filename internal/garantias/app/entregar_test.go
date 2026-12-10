@@ -81,26 +81,31 @@ func TestEntregar_CaminoFeliz(t *testing.T) {
 	}
 }
 
-// TestEntregar_SinGps refuses before the transaction: a delivery without the
-// agent's coordinates is the audit hole §4.1 exists to close, so the folio is
-// not even locked for it.
+// TestEntregar_SinGps: la ubicación dejó de ser obligatoria (D7). La entrega
+// sin coordenadas se guarda; el evento del folio queda sin GPS y el cierre lo
+// reportará como sin_ubicacion.
 func TestEntregar_SinGps(t *testing.T) {
 	t.Parallel()
-	svc, grepo, _, _, tx, _, clk, _ := setupService()
+	svc, grepo, _, _, _, _, clk, _ := setupService()
 	s := sembrar(t, grepo, domain.EstadoFolioListoEntrega, cliente(), domain.EtapaListoEntrega)
 
-	_, err := svc.Entregar(context.Background(), app.EntregarCmd{
+	res, err := svc.Entregar(context.Background(), app.EntregarCmd{
 		GarantiaID:        s.g.ID(),
 		Firma:             firmaPNGPrueba(),
 		FirmaContentType:  "image/png",
 		ClaveIdempotencia: clave(),
 		DeviceCreatedAt:   clk.Now(),
 	})
-	if !errors.Is(err, domain.ErrEntregaGPSRequerido) {
-		t.Fatalf("want ErrEntregaGPSRequerido, got %v", err)
+	if err != nil {
+		t.Fatalf("Entregar sin gps: %v", err)
 	}
-	if !sinEscrituras(tx, grepo) {
-		t.Errorf("no debe abrir transaccion: tx=%d", tx.calls)
+	if res.Estado() != domain.EstadoFolioEntregado {
+		t.Errorf("estado = %s, want entregado", res.Estado())
+	}
+	eventos := eventosEscritos(t, grepo)
+	folio := eventos[len(eventos)-1]
+	if folio.Tipo() != domain.TipoEventoFolioEntregado || folio.GPSLat() != nil || folio.GPSLon() != nil {
+		t.Errorf("evento %s con gps %v/%v, want folio_entregado sin gps", folio.Tipo(), folio.GPSLat(), folio.GPSLon())
 	}
 }
 
@@ -182,30 +187,32 @@ func TestEntregar_FolioDePisoConListoEntrega(t *testing.T) {
 	}
 }
 
-// TestEntregar_SinFirma refuses before the transaction: the client's signature
-// is the proof of conformity §4.1 requires, so a delivery without it never
-// locks the folio and never writes a blob.
+// TestEntregar_SinFirma: la firma dejó de pedirse. Sin firma la entrega se
+// guarda, no se escribe ningún blob y no queda ninguna fila de imagen.
 func TestEntregar_SinFirma(t *testing.T) {
 	t.Parallel()
-	svc, grepo, _, _, tx, _, clk, _ := setupService()
+	svc, grepo, _, _, _, _, clk, _ := setupService()
 	s := sembrar(t, grepo, domain.EstadoFolioListoEntrega, cliente(), domain.EtapaListoEntrega)
 	lat, lon := gpsPrueba()
 
-	_, err := svc.Entregar(context.Background(), app.EntregarCmd{
+	res, err := svc.Entregar(context.Background(), app.EntregarCmd{
 		GarantiaID:        s.g.ID(),
 		ClaveIdempotencia: clave(),
 		DeviceCreatedAt:   clk.Now(),
 		GPSLat:            lat,
 		GPSLon:            lon,
 	})
-	if !errors.Is(err, domain.ErrFirmaRequerida) {
-		t.Fatalf("want ErrFirmaRequerida, got %v", err)
+	if err != nil {
+		t.Fatalf("Entregar sin firma: %v", err)
 	}
-	if !sinEscrituras(tx, grepo) {
-		t.Errorf("no debe abrir transaccion: tx=%d", tx.calls)
+	if res.Estado() != domain.EstadoFolioEntregado {
+		t.Errorf("estado = %s, want entregado", res.Estado())
 	}
 	if n := grepo.storage.total(); n != 0 {
 		t.Errorf("no debe guardar blob: %d", n)
+	}
+	if n := len(grepo.stagedImagenes); n != 0 {
+		t.Errorf("no debe registrar imagen de firma: %d", n)
 	}
 }
 

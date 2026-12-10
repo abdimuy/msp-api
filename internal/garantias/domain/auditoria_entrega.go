@@ -29,9 +29,11 @@ type AuditoriaEntrega struct {
 	Justificacion string
 }
 
-// AuditarEntrega computes the delivery audit. With no delivery point or no
-// pickup point carrying GPS there is nothing to compare and the outcome is
-// no_aplica with a nil distance. Otherwise the result is the greatest haversine
+// AuditarEntrega computes the delivery audit. A delivery saved without a
+// location (entrega nil) is sin_ubicacion with a nil distance: the office must
+// see that the fact is missing, not that there was nothing to compare. With a
+// delivery point but no pickup point carrying GPS there is nothing to compare
+// and the outcome is no_aplica with a nil distance. Otherwise the result is the greatest haversine
 // distance to any pickup: above UmbralDesvioMetros it is con_desvio and a
 // non-empty justification is mandatory; at or below it is sin_desvio.
 //
@@ -40,7 +42,13 @@ type AuditoriaEntrega struct {
 // the calculation live here so app only gathers the points.
 func AuditarEntrega(entrega *PuntoGPS, recolecciones []PuntoGPS, justificacion string) (AuditoriaEntrega, error) {
 	justificacion = normalizarNFC(strings.TrimSpace(justificacion))
-	if entrega == nil || len(recolecciones) == 0 {
+	if entrega == nil {
+		return AuditoriaEntrega{
+			Resultado:     AuditoriaGPSSinUbicacion,
+			Justificacion: justificacion,
+		}, nil
+	}
+	if len(recolecciones) == 0 {
 		return AuditoriaEntrega{
 			Resultado:     AuditoriaGPSNoAplica,
 			Justificacion: justificacion,

@@ -44,9 +44,10 @@ func TestTipoImagen_ValoresYParse(t *testing.T) {
 func TestAuditoriaGPS_ValoresYParse(t *testing.T) {
 	t.Parallel()
 	casos := map[domain.AuditoriaGPS]string{
-		domain.AuditoriaGPSSinDesvio: "sin_desvio",
-		domain.AuditoriaGPSConDesvio: "con_desvio",
-		domain.AuditoriaGPSNoAplica:  "no_aplica",
+		domain.AuditoriaGPSSinDesvio:    "sin_desvio",
+		domain.AuditoriaGPSConDesvio:    "con_desvio",
+		domain.AuditoriaGPSNoAplica:     "no_aplica",
+		domain.AuditoriaGPSSinUbicacion: "sin_ubicacion",
 	}
 	for a, wire := range casos {
 		if a.String() != wire {
@@ -268,7 +269,6 @@ func TestCentinelasDelContrato(t *testing.T) {
 		{domain.ErrImagenVacia, apperror.KindValidation, "warranty_image_empty"},
 		{domain.ErrImagenFormatoInvalido, apperror.KindValidation, "warranty_image_format_invalid"},
 		{domain.ErrImagenMuyGrande, apperror.KindValidation, "warranty_image_too_large"},
-		{domain.ErrFirmaRequerida, apperror.KindValidation, "warranty_signature_required"},
 		{domain.ErrJustificacionDesvioRequerida, apperror.KindValidation, "warranty_deviation_justification_required"},
 	}
 	for _, c := range casos {

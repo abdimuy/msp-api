@@ -20,10 +20,10 @@ func puntoNorte(metros float64) domain.PuntoGPS {
 	return domain.PuntoGPS{Lat: 19.4326 + metros/metrosPorGradoLatitud, Lon: -99.1332}
 }
 
-// TestAuditarEntrega_NoAplica covers the cases where there is nothing to
-// compare: no delivery point, no pickups, or an empty pickup list. The result
-// is no_aplica with no distance, and the justification still travels back
-// normalized.
+// TestAuditarEntrega_NoAplica covers the cases where the delivery has a point
+// but there is nothing to compare it with: no pickups or an empty pickup list.
+// The result is no_aplica with no distance, and the justification still travels
+// back normalized.
 func TestAuditarEntrega_NoAplica(t *testing.T) {
 	t.Parallel()
 	entrega := puntoNorte(0)
@@ -31,10 +31,8 @@ func TestAuditarEntrega_NoAplica(t *testing.T) {
 		entrega       *domain.PuntoGPS
 		recolecciones []domain.PuntoGPS
 	}{
-		"sin entrega":       {nil, []domain.PuntoGPS{puntoNorte(10)}},
 		"sin recolecciones": {&entrega, nil},
 		"lista vacia":       {&entrega, []domain.PuntoGPS{}},
-		"ambos vacios":      {nil, nil},
 	}
 	for nombre, c := range casos {
 		t.Run(nombre, func(t *testing.T) {
@@ -50,6 +48,37 @@ func TestAuditarEntrega_NoAplica(t *testing.T) {
 				t.Errorf("distancia = %v, want nil", *aud.DistanciaM)
 			}
 			if aud.Justificacion != "sin datos" {
+				t.Errorf("justificacion = %q, want normalizada", aud.Justificacion)
+			}
+		})
+	}
+}
+
+// TestAuditarEntrega_SinUbicacion: the delivery was saved without a location
+// (D7: the phone waits 30 s and then lets the cobrador save). That is not
+// "nothing to compare" but a missing fact the office must see, so the result is
+// sin_ubicacion, with no distance, whether or not there were pickups. A
+// justification is never demanded for it, and one that comes is kept.
+func TestAuditarEntrega_SinUbicacion(t *testing.T) {
+	t.Parallel()
+	casos := map[string][]domain.PuntoGPS{
+		"con recolecciones": {puntoNorte(10), puntoNorte(900)},
+		"sin recolecciones": nil,
+	}
+	for nombre, recolecciones := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			t.Parallel()
+			aud, err := domain.AuditarEntrega(nil, recolecciones, "  no hubo señal  ")
+			if err != nil {
+				t.Fatalf("AuditarEntrega: %v", err)
+			}
+			if aud.Resultado != domain.AuditoriaGPSSinUbicacion {
+				t.Errorf("resultado = %q, want sin_ubicacion", aud.Resultado)
+			}
+			if aud.DistanciaM != nil {
+				t.Errorf("distancia = %v, want nil", *aud.DistanciaM)
+			}
+			if aud.Justificacion != "no hubo señal" {
 				t.Errorf("justificacion = %q, want normalizada", aud.Justificacion)
 			}
 		})

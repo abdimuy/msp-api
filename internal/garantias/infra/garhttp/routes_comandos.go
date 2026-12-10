@@ -71,7 +71,7 @@ func registrarComandos(api huma.API, servicio *app.Service) {
 		Method:        http.MethodPost,
 		Path:          "/garantias/{id}/entregar",
 		Summary:       "Entregar garantía",
-		Description:   "Entrega el folio al cliente con su firma de conformidad y el GPS del agente.",
+		Description:   "Entrega el folio al cliente. La ubicación del agente es opcional y la firma ya no se pide.",
 		Tags:          []string{"garantias"},
 		Security:      security,
 		DefaultStatus: http.StatusOK,

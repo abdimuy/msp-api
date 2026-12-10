@@ -12,8 +12,8 @@ import (
 // so the JSON stays flat and Huma documents the fields once per operation.
 type ComandoBase struct {
 	DeviceCreatedAt time.Time `json:"device_created_at" format:"date-time" doc:"Momento en que el dispositivo registró la operación (RFC3339)"`
-	GPSLat          *float64  `json:"gps_lat,omitempty"  minimum:"-90"  maximum:"90"  doc:"Latitud del agente; opcional salvo al entregar"`
-	GPSLon          *float64  `json:"gps_lon,omitempty"  minimum:"-180" maximum:"180" doc:"Longitud del agente; opcional salvo al entregar"`
+	GPSLat          *float64  `json:"gps_lat,omitempty"  minimum:"-90"  maximum:"90"  doc:"Latitud del agente; opcional"`
+	GPSLon          *float64  `json:"gps_lon,omitempty"  minimum:"-180" maximum:"180" doc:"Longitud del agente; opcional"`
 }
 
 // AbrirGarantiaBody es el cuerpo de POST /garantias. Los datos de domicilio
@@ -47,16 +47,15 @@ type MarcarListoEntregaBody struct {
 // EntregarBody es el cuerpo multipart de POST /garantias/{id}/entregar.
 //
 // Huma no admite punteros en campos de formulario, así que las coordenadas
-// viajan como texto y el handler las parsea: un campo vacío significa "sin
-// GPS" y app lo rechaza con warranty_delivery_gps_required antes de tocar el
-// almacenamiento. La firma también es opcional para Huma, para que el handler
-// devuelva el centinela del dominio (warranty_signature_required) y no el
-// error genérico de validación del framework.
+// viajan como texto y el handler las parsea. Las dos son opcionales: sin
+// ninguna, la entrega se guarda "sin ubicación" (D7); con sólo una, se
+// rechaza como gps inválido. La firma ya no se pide; si un teléfono viejo la
+// manda, se guarda igual que antes.
 type EntregarBody struct {
 	DeviceCreatedAt time.Time     `form:"device_created_at" doc:"Momento en que el dispositivo registró la entrega (RFC3339)"`
-	GPSLat          string        `form:"gps_lat" required:"false" doc:"Latitud del agente; obligatoria junto con gps_lon"`
-	GPSLon          string        `form:"gps_lon" required:"false" doc:"Longitud del agente; obligatoria junto con gps_lat"`
-	Firma           huma.FormFile `form:"firma"   required:"false" doc:"Firma de conformidad (JPEG o PNG, máximo 1 MB)"`
+	GPSLat          string        `form:"gps_lat" required:"false" doc:"Latitud del agente; opcional, va junto con gps_lon"`
+	GPSLon          string        `form:"gps_lon" required:"false" doc:"Longitud del agente; opcional, va junto con gps_lat"`
+	Firma           huma.FormFile `form:"firma"   required:"false" doc:"Ya no se pide. Si llega: JPEG o PNG, máximo 1 MB"`
 }
 
 // CerrarBody es el cuerpo de POST /garantias/{id}/cerrar.

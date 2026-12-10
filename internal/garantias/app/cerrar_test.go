@@ -171,6 +171,40 @@ func TestCerrar_SinRecoleccionesNoAplica(t *testing.T) {
 	}
 }
 
+// TestCerrar_EntregaSinUbicacion: the delivery was saved without GPS (D7). The
+// close goes through without a justification and the audit records
+// sin_ubicacion, the value the office sees as "Sin ubicación".
+func TestCerrar_EntregaSinUbicacion(t *testing.T) {
+	t.Parallel()
+	svc, grepo, erepo, _, _, _, clk, _ := setupService()
+	s := sembrar(t, grepo, domain.EstadoFolioEntregado, cliente(), domain.EtapaEntregado)
+	erepo.addEvento(domain.HydrateEvento(domain.HydrateEventoParams{
+		ID:              uuid.New(),
+		GarantiaID:      s.g.ID(),
+		Tipo:            domain.TipoEventoFolioEntregado,
+		Usuario:         "Juan",
+		CreatedAt:       clk.Now(),
+		DeviceCreatedAt: clk.Now(),
+	}))
+	recolectado := domain.EtapaRecolectado
+	erepo.addEvento(eventoPunto(s.g.ID(), domain.TipoEventoEtapaAvanzada, 19.4326, -99.1332, &recolectado, clk.Now()))
+
+	if _, err := svc.Cerrar(context.Background(), app.CerrarCmd{
+		GarantiaID:        s.g.ID(),
+		ClaveIdempotencia: clave(),
+		DeviceCreatedAt:   clk.Now(),
+	}); err != nil {
+		t.Fatalf("Cerrar: %v", err)
+	}
+	ev := eventoEscrito(t, grepo)
+	if ev.AuditoriaGPS() == nil || *ev.AuditoriaGPS() != domain.AuditoriaGPSSinUbicacion {
+		t.Errorf("auditoria = %v, want sin_ubicacion", ev.AuditoriaGPS())
+	}
+	if ev.DistanciaEntregaM() != nil {
+		t.Errorf("distancia = %v, want nil", ev.DistanciaEntregaM())
+	}
+}
+
 // TestCerrar_SinDesvio: a delivery at the pickup point is within the threshold
 // and seals with sin_desvio, distance zero.
 func TestCerrar_SinDesvio(t *testing.T) {

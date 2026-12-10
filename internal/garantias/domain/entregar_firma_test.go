@@ -24,31 +24,28 @@ func folioListoParaEntregar(t *testing.T) (*domain.Garantia, *domain.Articulo) {
 	})
 }
 
-// TestEntregar_SinFirma: the client signature is mandatory. A blank path (or
-// one that is only spaces) is refused before any state changes and before an
-// image row is created.
+// TestEntregar_SinFirma: la firma dejó de pedirse (decisión del dueño,
+// diseño 2026-12). Sin firma —vacía o sólo espacios— la entrega se guarda
+// igual: el folio pasa a entregado y no se crea ninguna imagen de firma.
 func TestEntregar_SinFirma(t *testing.T) {
 	t.Parallel()
 	for _, firma := range []string{"", "   "} {
 		t.Run("firma="+firma, func(t *testing.T) {
 			t.Parallel()
 			g, a := folioListoParaEntregar(t)
-			estado := g.Estado()
-			eventos := g.EventosPendientesCount()
 			imagenes := len(g.ImagenesPendientesForRepo())
 
-			err := g.Entregar(firma, actorEntrega("juan"), fixed)
-			if !errors.Is(err, domain.ErrFirmaRequerida) {
-				t.Fatalf("want ErrFirmaRequerida, got %v", err)
+			if err := g.Entregar(firma, actorEntrega("juan"), fixed); err != nil {
+				t.Fatalf("Entregar sin firma: %v", err)
 			}
-			if g.Estado() != estado || a.Etapa() != domain.EtapaListoEntrega {
-				t.Errorf("estado/etapa mutados: %q/%q", g.Estado(), a.Etapa())
-			}
-			if g.EventosPendientesCount() != eventos {
-				t.Errorf("eventos = %d, want %d", g.EventosPendientesCount(), eventos)
+			if g.Estado() != domain.EstadoFolioEntregado || a.Etapa() != domain.EtapaEntregado {
+				t.Errorf("estado/etapa = %q/%q, want entregado/entregado", g.Estado(), a.Etapa())
 			}
 			if len(g.ImagenesPendientesForRepo()) != imagenes {
-				t.Errorf("imagenes = %d, want %d", len(g.ImagenesPendientesForRepo()), imagenes)
+				t.Errorf("imagenes = %d, want %d (sin firma no hay imagen)", len(g.ImagenesPendientesForRepo()), imagenes)
+			}
+			if e := lastEvent(t, g); e.Tipo() != domain.TipoEventoFolioEntregado {
+				t.Errorf("último evento = %q, want folio_entregado", e.Tipo())
 			}
 		})
 	}

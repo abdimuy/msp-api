@@ -665,38 +665,39 @@ func listoParaEntrega(e Etapa, origen OrigenFolio) bool {
 	return e == EtapaListoEntrega && origen.EsCliente()
 }
 
-// Entregar hands the folio to the client and closes the client path. The agent
-// GPS is mandatory — the delivery audit of §4.1 — so a delivery with no
-// coordinates is refused. The client's conformity signature is mandatory too:
-// firma is the relative blob path app already stored, and without one the call
-// fails with ErrFirmaRequerida before any state changes. The signature image
-// hangs from the folio_entregado event of this call, not from the last article
-// event, and its id is derived from the command key so a retry is idempotent.
-// On a cliente folio every article in listo_entrega
-// becomes entregado, with its location and its R6 outcome, and leaves one event
-// of its own, plus the folio_entregado. Articles in standby are not touched:
-// the folio may close with one still there (§3.2). A piso folio moves no
-// articles — entregado exists only for cliente items (R1) — and simply records
-// the folio fact; it also re-checks regla 1 as a defence, so a hydrated
-// inconsistent floor folio with an article still in listo_entrega is refused
-// with ErrArticuloPisoSinReingresar instead of freezing that article without
-// an outcome.
+// Entregar hands the folio to the client and closes the client path.
+//
+// Neither the signature nor the agent's GPS is required any more (owner's
+// decision, diseño de garantías 2026-12): the delivery is audited by time and
+// location only, and the location may be missing when the phone could not get
+// one in 30 s (D7). A delivery without coordinates saves its folio_entregado
+// event with GPS NULL, which Cerrar later reports as sin_ubicacion. Half a
+// position is still rejected by the event (ErrEventoGPSInvalido).
+//
+// firma is the relative blob path app stored when the phone still sent one;
+// empty means "no signature" and no image row is created. When present it
+// hangs from the folio_entregado event of this call, and its id is derived from
+// the command key so a retry is idempotent.
+//
+// On a cliente folio every article in listo_entrega becomes entregado, with its
+// location and its R6 outcome, and leaves one event of its own, plus the
+// folio_entregado. Articles in standby are not touched: the folio may close
+// with one still there (§3.2). A piso folio moves no articles — entregado
+// exists only for cliente items (R1) — and simply records the folio fact; it
+// also re-checks regla 1 as a defence, so a hydrated inconsistent floor folio
+// with an article still in listo_entrega is refused with
+// ErrArticuloPisoSinReingresar instead of freezing that article without an
+// outcome.
 //
 // Every event and the signature are built before the first mutation, so an
-// invalid actor, path or missing signature leaves the aggregate untouched. The
-// per-article events go first (they validate the actor when there is something
-// to deliver); the folio event closes the batch.
+// invalid actor or path leaves the aggregate untouched. The per-article events
+// go first (they validate the actor when there is something to deliver); the
+// folio event closes the batch.
 func (g *Garantia) Entregar(firma string, actor ActorParams, now time.Time) error {
 	if !g.estado.CanTransitionTo(EstadoFolioEntregado) {
 		return ErrTransicionEstadoNoPermitida
 	}
-	if actor.GPSLat == nil || actor.GPSLon == nil {
-		return ErrEntregaGPSRequerido
-	}
 	firma = normalizarNFC(strings.TrimSpace(firma))
-	if firma == "" {
-		return ErrFirmaRequerida
-	}
 	if err := g.verificarListosParaEntrega(); err != nil {
 		return err
 	}
@@ -731,16 +732,7 @@ func (g *Garantia) Entregar(firma string, actor ActorParams, now time.Time) erro
 	if err != nil {
 		return err
 	}
-	imagenID := FirmaImagenID(actor.ClaveIdempotencia)
-	imagen, err := NewImagen(NewImagenParams{
-		ID:        &imagenID,
-		EventoID:  e.ID(),
-		Tipo:      TipoImagenFirma,
-		Ruta:      firma,
-		SubidaPor: actor.Usuario,
-		Huella:    actor.Huella,
-		CreatedAt: now,
-	})
+	imagen, err := g.firmaDeEntrega(firma, e, actor, now)
 	if err != nil {
 		return err
 	}
@@ -750,9 +742,31 @@ func (g *Garantia) Entregar(firma string, actor ActorParams, now time.Time) erro
 	}
 	g.estado = EstadoFolioEntregado
 	g.eventosPendientes = append(g.eventosPendientes, e)
-	g.imagenesPendientes = append(g.imagenesPendientes, imagen)
+	if imagen != nil {
+		g.imagenesPendientes = append(g.imagenesPendientes, imagen)
+	}
 	g.audit.MarkUpdatedAt(now)
 	return nil
+}
+
+// firmaDeEntrega builds the optional signature image of a delivery. An empty
+// path means the phone sent none, which is valid now that the signature is no
+// longer required: it returns (nil, nil) and no image row is written.
+func (g *Garantia) firmaDeEntrega(firma string, e *Evento, actor ActorParams, now time.Time) (*Imagen, error) {
+	if firma == "" {
+		//nolint:nilnil // sin firma no hay imagen: nil es "nada que guardar", no un error
+		return nil, nil
+	}
+	imagenID := FirmaImagenID(actor.ClaveIdempotencia)
+	return NewImagen(NewImagenParams{
+		ID:        &imagenID,
+		EventoID:  e.ID(),
+		Tipo:      TipoImagenFirma,
+		Ruta:      firma,
+		SubidaPor: actor.Usuario,
+		Huella:    actor.Huella,
+		CreatedAt: now,
+	})
 }
 
 // Cerrar seals a delivered folio as cerrado. The delivery audit of §4.1

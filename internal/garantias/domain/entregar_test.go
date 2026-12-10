@@ -103,30 +103,41 @@ func TestEntregar(t *testing.T) {
 
 	t.Run("sin_gps", func(t *testing.T) {
 		t.Parallel()
+		// D7: la ubicación ya no es obligatoria. La entrega se guarda sin
+		// coordenadas y el evento queda sin GPS, que es lo que la auditoría
+		// del cierre lee como "sin ubicación".
 		g, a := hidratarFolio(t, hidratarParams{
 			origen: domain.OrigenFolioCliente, estado: domain.EstadoFolioListoEntrega,
 			etapa: domain.EtapaListoEntrega,
 		})
-		pendientes := g.EventosPendientesCount()
-		err := g.Entregar(firmaPrueba, actor("juan"), fixed)
-		if !errors.Is(err, domain.ErrEntregaGPSRequerido) {
-			t.Fatalf("want ErrEntregaGPSRequerido, got %v", err)
+		if err := g.Entregar(firmaPrueba, actor("juan"), fixed); err != nil {
+			t.Fatalf("Entregar sin gps: %v", err)
 		}
-		if a.Etapa() != domain.EtapaListoEntrega || g.Estado() != domain.EstadoFolioListoEntrega || g.EventosPendientesCount() != pendientes {
-			t.Fatalf("mutación/evento pese al rechazo")
+		if a.Etapa() != domain.EtapaEntregado || g.Estado() != domain.EstadoFolioEntregado {
+			t.Fatalf("etapa/estado = %q/%q, want entregado/entregado", a.Etapa(), g.Estado())
+		}
+		e := lastEvent(t, g)
+		if e.Tipo() != domain.TipoEventoFolioEntregado || e.GPSLat() != nil || e.GPSLon() != nil {
+			t.Fatalf("evento %q con gps %v/%v, want folio_entregado sin gps", e.Tipo(), e.GPSLat(), e.GPSLon())
 		}
 	})
 
 	t.Run("gps_a_medias", func(t *testing.T) {
 		t.Parallel()
-		g, _ := hidratarFolio(t, hidratarParams{
+		// Media posición sigue sin ser una posición: se rechaza como gps
+		// inválido, no se toma por "sin ubicación".
+		g, a := hidratarFolio(t, hidratarParams{
 			origen: domain.OrigenFolioCliente, estado: domain.EstadoFolioListoEntrega,
 			etapa: domain.EtapaListoEntrega,
 		})
 		lat := 19.4
 		actor := domain.ActorParams{Usuario: "juan", ClaveIdempotencia: claveValida, DeviceCreatedAt: fixed, GPSLat: &lat}
-		if err := g.Entregar(firmaPrueba, actor, fixed); !errors.Is(err, domain.ErrEntregaGPSRequerido) {
-			t.Fatalf("want ErrEntregaGPSRequerido, got %v", err)
+		pendientes := g.EventosPendientesCount()
+		if err := g.Entregar(firmaPrueba, actor, fixed); !errors.Is(err, domain.ErrEventoGPSInvalido) {
+			t.Fatalf("want ErrEventoGPSInvalido, got %v", err)
+		}
+		if a.Etapa() != domain.EtapaListoEntrega || g.Estado() != domain.EstadoFolioListoEntrega || g.EventosPendientesCount() != pendientes {
+			t.Fatalf("mutación/evento pese al rechazo")
 		}
 	})
 

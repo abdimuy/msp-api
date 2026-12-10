@@ -111,19 +111,45 @@ func firmaEvento(t *testing.T, eventos []*domain.Evento) *domain.Evento {
 	return encontrados[0]
 }
 
-func TestEntregar_SinFirma_422(t *testing.T) {
+// TestEntregar_SinFirma_200: la firma dejó de pedirse. Sin la parte "firma",
+// o con un archivo vacío, la entrega se guarda sin escribir blob ni imagen.
+func TestEntregar_SinFirma_200(t *testing.T) {
+	t.Parallel()
+
+	casos := map[string]entregaMultipart{
+		"sin_parte":     {sinFirma: true},
+		"archivo_vacio": {firma: []byte{}},
+	}
+
+	for nombre, peticion := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			t.Parallel()
+
+			fakes := nuevoRouterCompleto("entregar-garantia")
+			rec := enviarEjemplo(fakes.router, ejemploEntregaCon(t, peticion), claveEjemplo)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, 1, fakes.repositorio.guardados)
+			require.Empty(t, fakes.storage.guardados)
+			require.Empty(t, fakes.imagenes.registradas)
+		})
+	}
+}
+
+// TestEntregar_SinGPS_200: la ubicación dejó de ser obligatoria (D7). Sin
+// gps_lat ni gps_lon la entrega se guarda y el evento queda sin coordenadas.
+func TestEntregar_SinGPS_200(t *testing.T) {
 	t.Parallel()
 
 	fakes := nuevoRouterCompleto("entregar-garantia")
-	ejemplo := ejemploEntregaCon(t, entregaMultipart{sinFirma: true})
+	ejemplo := ejemploEntregaCon(t, entregaMultipart{omitir: []string{"gps_lat", "gps_lon"}})
 
 	rec := enviarEjemplo(fakes.router, ejemplo, claveEjemplo)
 
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), domain.ErrFirmaRequerida.Code)
-	require.Zero(t, fakes.repositorio.guardados)
-	require.Empty(t, fakes.storage.guardados)
-	require.Empty(t, fakes.storage.borrados)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	evento := firmaEvento(t, fakes.eventos.eventos)
+	require.Nil(t, evento.GPSLat())
+	require.Nil(t, evento.GPSLon())
 }
 
 func TestEntregar_FirmaInvalida_422(t *testing.T) {
@@ -133,12 +159,6 @@ func TestEntregar_FirmaInvalida_422(t *testing.T) {
 		peticion entregaMultipart
 		code     string
 	}{
-		"vacia": {
-			// app treats zero bytes as no signature: the bytes never reach
-			// guardarBlob, so the sentinel is the same as an absent part.
-			peticion: entregaMultipart{firma: []byte{}},
-			code:     domain.ErrFirmaRequerida.Code,
-		},
 		"muy_grande": {
 			peticion: entregaMultipart{
 				firma: append(append([]byte{}, firmaJPEGDePrueba...), make([]byte, 1<<20)...),
@@ -188,8 +208,9 @@ func TestEntregar_GPSInvalido_422(t *testing.T) {
 			code:     domain.ErrEventoGPSInvalido.Code,
 		},
 		"sin_lon": {
+			// Media posición no es "sin ubicación": se rechaza.
 			peticion: entregaMultipart{omitir: []string{"gps_lon"}},
-			code:     domain.ErrEntregaGPSRequerido.Code,
+			code:     domain.ErrEventoGPSInvalido.Code,
 		},
 	}
 
