@@ -621,4 +621,10 @@ var (
 		"warranty_no_delivery_note_too_long",
 		"la nota no puede exceder 500 caracteres",
 	)
+
+	// ErrVistaInvalida is returned when a bandeja view code is unknown.
+	ErrVistaInvalida = apperror.NewValidation(
+		"warranty_view_invalid",
+		"la vista no es válida",
+	)
 )
