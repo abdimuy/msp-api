@@ -56,5 +56,6 @@ type ObtenerCatalogosResponse struct {
 		RolesArticulo      []CatalogoValorDTO       `json:"roles_articulo"`
 		AuditoriasGPS      []CatalogoValorDTO       `json:"auditorias_gps"`
 		TiposImagen        []CatalogoValorDTO       `json:"tipos_imagen"`
+		MotivosNoEntrega   []CatalogoValorDTO       `json:"motivos_no_entrega" doc:"Motivos de la pantalla No se pudo entregar"`
 	}
 }

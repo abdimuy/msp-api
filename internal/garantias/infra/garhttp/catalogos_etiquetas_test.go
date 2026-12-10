@@ -28,6 +28,7 @@ type catalogosConEtiquetas struct {
 	RolesArticulo      []valorCatalogo `json:"roles_articulo"`
 	AuditoriasGPS      []valorCatalogo `json:"auditorias_gps"`
 	TiposImagen        []valorCatalogo `json:"tipos_imagen"`
+	MotivosNoEntrega   []valorCatalogo `json:"motivos_no_entrega"`
 }
 
 // esperadoDe arma lo que el catálogo debe decir de una lista del dominio.
@@ -91,12 +92,13 @@ func TestCatalogos_Etiquetas_TodasLasListas(t *testing.T) {
 		{"etapas_detalle", got.EtapasDetalle, esperadoDe(domain.Etapas()), 19},
 		{"ubicaciones_detalle", got.UbicacionesDetalle, esperadoDe(domain.Ubicaciones()), 8},
 		{"estados_detalle", got.EstadosDetalle, esperadoDe(domain.EstadosFolio()), 6},
-		{"tipos_evento_detalle", got.TiposEventoDetalle, esperadoDe(domain.TiposEvento()), 17},
+		{"tipos_evento_detalle", got.TiposEventoDetalle, esperadoDe(domain.TiposEvento()), 18},
 		{"origenes", got.Origenes, esperadoDe(domain.OrigenesFolio()), 2},
 		{"estados_cuenta", got.EstadosCuenta, esperadoDe(domain.EstadosCuenta()), 2},
 		{"roles_articulo", got.RolesArticulo, esperadoDe(domain.RolesArticulo()), 2},
 		{"auditorias_gps", got.AuditoriasGPS, esperadoDe(domain.AuditoriasGPS()), 4},
 		{"tipos_imagen", got.TiposImagen, esperadoDe(domain.TiposImagen()), 2},
+		{"motivos_no_entrega", got.MotivosNoEntrega, esperadoDe(domain.MotivosNoEntrega()), 4},
 	}
 
 	for _, c := range casos {

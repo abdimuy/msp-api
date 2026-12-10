@@ -90,6 +90,7 @@ func llenarCatalogosDeDecision(out *ObtenerCatalogosResponse) {
 	}
 
 	out.Body.RolesDecisor = conEtiqueta(domain.RolesDecisor())
+	out.Body.MotivosNoEntrega = conEtiqueta(domain.MotivosNoEntrega())
 }
 
 // llenarEtiquetas agrega la etiqueta de cada código que puede aparecer en el

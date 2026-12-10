@@ -211,5 +211,6 @@ func todosLosTiposEvento() []domain.TipoEvento {
 		domain.TipoEventoEvidenciaAdjuntada,
 		domain.TipoEventoCorrection,
 		domain.TipoEventoNota,
+		domain.TipoEventoEntregaFallida,
 	}
 }

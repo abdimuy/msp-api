@@ -605,3 +605,20 @@ var (
 		"la entrega se desvió del punto de recolección: se requiere justificación",
 	)
 )
+
+// Sentinels of "No se pudo entregar" (diseño de garantías 2026-12).
+var (
+	// ErrMotivoNoEntregaInvalido is returned when the reason of a failed
+	// delivery is not one of the catalog values.
+	ErrMotivoNoEntregaInvalido = apperror.NewValidation(
+		"warranty_no_delivery_reason_invalid",
+		"el motivo de no entrega no es válido",
+	)
+
+	// ErrNotaNoEntregaMuyLarga is returned when the optional note of a failed
+	// delivery exceeds 500 characters.
+	ErrNotaNoEntregaMuyLarga = apperror.NewValidation(
+		"warranty_no_delivery_note_too_long",
+		"la nota no puede exceder 500 caracteres",
+	)
+)

@@ -418,6 +418,7 @@ type eventoRow struct {
 	huella            sql.NullString
 	distanciaEntregaM sql.NullFloat64
 	auditoriaGPS      sql.NullString
+	motivo            sql.NullString
 }
 
 func scanEvento(row rowScanner) (*eventoRow, error) {
@@ -443,6 +444,7 @@ func scanEvento(row rowScanner) (*eventoRow, error) {
 		&r.huella,
 		&r.distanciaEntregaM,
 		&r.auditoriaGPS,
+		&r.motivo,
 	)
 	if err != nil {
 		return nil, firebird.MapError(err)
@@ -503,6 +505,19 @@ func parseAuditoriaGPSPtr(v sql.NullString) (*domain.AuditoriaGPS, error) {
 	return &auditoria, nil
 }
 
+func parseMotivoNoEntregaPtr(v sql.NullString) (*domain.MotivoNoEntrega, error) {
+	if !v.Valid {
+		return nil, nil
+	}
+
+	motivo, err := domain.ParseMotivoNoEntrega(v.String)
+	if err != nil {
+		return nil, err
+	}
+
+	return &motivo, nil
+}
+
 //nolint:funlen // hidratación explícita de todos los campos persistidos del evento.
 func hydrateEvento(r *eventoRow) (*domain.Evento, error) {
 	id, err := uuid.Parse(r.id)
@@ -555,6 +570,11 @@ func hydrateEvento(r *eventoRow) (*domain.Evento, error) {
 		return nil, hydrationError("evento", r.id, err)
 	}
 
+	motivo, err := parseMotivoNoEntregaPtr(r.motivo)
+	if err != nil {
+		return nil, hydrationError("evento", r.id, err)
+	}
+
 	createdAt, err := firebird.ScanUTCTime(r.createdRaw)
 	if err != nil {
 		return nil, hydrationError("evento", r.id, err)
@@ -585,6 +605,7 @@ func hydrateEvento(r *eventoRow) (*domain.Evento, error) {
 		Huella:            r.huella.String,
 		DistanciaEntregaM: floatPtr(r.distanciaEntregaM),
 		AuditoriaGPS:      auditoriaGPS,
+		Motivo:            motivo,
 	}), nil
 }
 

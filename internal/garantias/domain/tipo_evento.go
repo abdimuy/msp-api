@@ -29,6 +29,10 @@ const (
 	TipoEventoEvidenciaAdjuntada    TipoEvento = "evidencia_adjuntada"
 	TipoEventoCorrection            TipoEvento = "correccion"
 	TipoEventoNota                  TipoEvento = "nota"
+	// TipoEventoEntregaFallida records a delivery visit that did not end in a
+	// delivery ("No se pudo entregar"). It changes no state: the folio stays
+	// in listo_entrega and the article goes back to the office.
+	TipoEventoEntregaFallida TipoEvento = "entrega_fallida"
 )
 
 // tiposEventoOrdenados lists every event type once, in the declaration order
@@ -52,6 +56,7 @@ var tiposEventoOrdenados = []TipoEvento{
 	TipoEventoEvidenciaAdjuntada,
 	TipoEventoCorrection,
 	TipoEventoNota,
+	TipoEventoEntregaFallida,
 }
 
 // TiposEvento returns every event type in a stable order, as a fresh slice the
@@ -93,6 +98,7 @@ var etiquetasTipoEvento = map[TipoEvento]string{
 	TipoEventoEvidenciaAdjuntada:    "Evidencia adjuntada",
 	TipoEventoCorrection:            "Corrección",
 	TipoEventoNota:                  "Nota",
+	TipoEventoEntregaFallida:        "No se pudo entregar",
 }
 
 // Etiqueta returns the Spanish label the screens show for t. An unknown value

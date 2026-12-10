@@ -769,6 +769,50 @@ func (g *Garantia) firmaDeEntrega(firma string, e *Evento, actor ActorParams, no
 	})
 }
 
+// notaNoEntregaMaxRunes caps the optional note of a failed delivery.
+const notaNoEntregaMaxRunes = 500
+
+// RegistrarEntregaFallida records that the cobrador went to deliver and could
+// not ("No se pudo entregar"): the reason comes from the catalog and the note
+// is optional. Nothing changes state — the folio stays in listo_entrega, so it
+// is still open and still waiting to be delivered, and the article is back at
+// the office. Only a cliente folio in listo_entrega takes the fact; any other
+// folio fails with ErrFolioNoAdmiteOperacion. The event belongs to the folio,
+// not to an article, like folio_entregado.
+func (g *Garantia) RegistrarEntregaFallida(motivo MotivoNoEntrega, nota string, actor ActorParams, now time.Time) error {
+	if g.estado != EstadoFolioListoEntrega || !g.origen.EsCliente() {
+		return ErrFolioNoAdmiteOperacion
+	}
+	if !motivo.IsValid() {
+		return ErrMotivoNoEntregaInvalido
+	}
+	nota = normalizarNFC(strings.TrimSpace(nota))
+	if utf8.RuneCountInString(nota) > notaNoEntregaMaxRunes {
+		return ErrNotaNoEntregaMuyLarga
+	}
+	m := motivo
+	e, err := newEvento(EventoParams{
+		GarantiaID:        g.id,
+		Tipo:              TipoEventoEntregaFallida,
+		Description:       nota,
+		Usuario:           actor.Usuario,
+		RolDecisor:        actor.RolDecisor,
+		GPSLat:            actor.GPSLat,
+		GPSLon:            actor.GPSLon,
+		CreatedAt:         now,
+		DeviceCreatedAt:   actor.DeviceCreatedAt,
+		ClaveIdempotencia: actor.ClaveIdempotencia,
+		Huella:            actor.Huella,
+		Motivo:            &m,
+	})
+	if err != nil {
+		return err
+	}
+	g.eventosPendientes = append(g.eventosPendientes, e)
+	g.audit.MarkUpdatedAt(now)
+	return nil
+}
+
 // Cerrar seals a delivered folio as cerrado. The delivery audit of §4.1
 // compares the delivery point with every pickup point and stores the result on
 // the folio_cerrado event; a deviation above the threshold demands a

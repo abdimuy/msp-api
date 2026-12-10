@@ -37,7 +37,7 @@ func TestEtiquetas_ListasCompletasYValidas(t *testing.T) {
 	revisarLista(t, "etapas", domain.Etapas(), domain.ParseEtapa, 19)
 	revisarLista(t, "ubicaciones", domain.Ubicaciones(), domain.ParseUbicacion, 8)
 	revisarLista(t, "estados", domain.EstadosFolio(), domain.ParseEstadoFolio, 6)
-	revisarLista(t, "tipos_evento", domain.TiposEvento(), domain.ParseTipoEvento, 17)
+	revisarLista(t, "tipos_evento", domain.TiposEvento(), domain.ParseTipoEvento, 18)
 	revisarLista(t, "origenes", domain.OrigenesFolio(), domain.ParseOrigenFolio, 2)
 	revisarLista(t, "estados_cuenta", domain.EstadosCuenta(), domain.ParseEstadoCuenta, 2)
 	revisarLista(t, "roles_articulo", domain.RolesArticulo(), domain.ParseRolArticulo, 2)
@@ -130,6 +130,7 @@ func TestEtiquetas_TablaFija(t *testing.T) {
 			{"evidencia_adjuntada", "Evidencia adjuntada"},
 			{"correccion", "Corrección"},
 			{"nota", "Nota"},
+			{"entrega_fallida", "No se pudo entregar"},
 		}},
 		{"origenes", tablaDe(domain.OrigenesFolio()), []par{
 			{"cliente", "Cliente"},

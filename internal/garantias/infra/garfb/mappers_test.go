@@ -335,6 +335,7 @@ type filaEvento struct {
 	huella         sql.NullString
 	distancia      sql.NullFloat64
 	auditoriaGPS   sql.NullString
+	motivo         sql.NullString
 }
 
 func (e filaEvento) valores() []any {
@@ -358,6 +359,7 @@ func (e filaEvento) valores() []any {
 		e.huella,
 		e.distancia,
 		e.auditoriaGPS,
+		e.motivo,
 	}
 }
 
@@ -573,5 +575,27 @@ func TestHydrateImagen_TipoInvalido(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = hydrateImagen(row)
+	require.Error(t, err)
+}
+
+// TestHydrateEvento_Motivo: MOTIVO round-trips on entrega_fallida, and a value
+// outside the catalog is a hydration error, not a silent string.
+func TestHydrateEvento_Motivo(t *testing.T) {
+	t.Parallel()
+
+	raw := eventoValido()
+	raw.tipo = string(domain.TipoEventoEntregaFallida)
+	raw.motivo = sql.NullString{String: "direccion_no_encontrada", Valid: true}
+	row, err := scanEvento(&filaFalsa{valores: raw.valores()})
+	require.NoError(t, err)
+	e, err := hydrateEvento(row)
+	require.NoError(t, err)
+	require.NotNil(t, e.Motivo())
+	require.Equal(t, domain.MotivoNoEntregaDireccionNoEncontrada, *e.Motivo())
+
+	raw.motivo = sql.NullString{String: "se_fue_la_luz", Valid: true}
+	row, err = scanEvento(&filaFalsa{valores: raw.valores()})
+	require.NoError(t, err)
+	_, err = hydrateEvento(row)
 	require.Error(t, err)
 }

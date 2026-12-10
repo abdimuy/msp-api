@@ -148,11 +148,11 @@ func cuerpoConEnumInvalido(t *testing.T, cuerpo []byte, campo string) []byte {
 	return out
 }
 
-func TestEjemplosComandos_CatorceOperacionesUnicas(t *testing.T) {
+func TestEjemplosComandos_QuinceOperacionesUnicas(t *testing.T) {
 	t.Parallel()
 
 	ejemplos := ejemplosComandos()
-	require.Len(t, ejemplos, 14)
+	require.Len(t, ejemplos, 15)
 
 	vistas := make(map[string]bool, len(ejemplos))
 
@@ -165,7 +165,7 @@ func TestEjemplosComandos_CatorceOperacionesUnicas(t *testing.T) {
 		require.NotEmpty(t, ejemplo.Body)
 	}
 
-	require.Len(t, ejemplosJSONComandos(), 13)
+	require.Len(t, ejemplosJSONComandos(), 14)
 }
 
 func TestComandos_CaminoFeliz_JSONCompleto(t *testing.T) {

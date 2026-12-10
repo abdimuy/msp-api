@@ -103,6 +103,18 @@ func registrarComandos(api huma.API, servicio *app.Service) {
 	}, handlers.Cancelar)
 
 	huma.Register(api, huma.Operation{
+		OperationID:   "registrar-entrega-fallida",
+		Method:        http.MethodPost,
+		Path:          "/garantias/{id}/no-entregado",
+		Summary:       "Registrar que no se pudo entregar",
+		Description:   "Registra el motivo por el que no se pudo entregar. El folio sigue en listo_entrega.",
+		Tags:          []string{"garantias"},
+		Security:      security,
+		DefaultStatus: http.StatusOK,
+		Errors:        errores,
+	}, handlers.RegistrarEntregaFallida)
+
+	huma.Register(api, huma.Operation{
 		OperationID:   "agregar-articulo",
 		Method:        http.MethodPost,
 		Path:          "/garantias/{id}/articulos",

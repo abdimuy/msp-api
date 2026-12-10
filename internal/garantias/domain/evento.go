@@ -34,6 +34,7 @@ type Evento struct {
 	huella            string
 	distanciaEntregaM *float64
 	auditoriaGPS      *AuditoriaGPS
+	motivo            *MotivoNoEntrega
 }
 
 // EventoParams carries everything newEvento needs. The caller (the
@@ -62,6 +63,7 @@ type EventoParams struct {
 	Huella            string
 	DistanciaEntregaM *float64
 	AuditoriaGPS      *AuditoriaGPS
+	Motivo            *MotivoNoEntrega
 }
 
 // newEvento is the package-private constructor used by the aggregate. The
@@ -104,6 +106,9 @@ func newEvento(p EventoParams) (*Evento, error) {
 	if p.AuditoriaGPS != nil && !p.AuditoriaGPS.IsValid() {
 		return nil, ErrAuditoriaGPSInvalida
 	}
+	if p.Motivo != nil && !p.Motivo.IsValid() {
+		return nil, ErrMotivoNoEntregaInvalido
+	}
 	return &Evento{
 		id:                uuid.New(),
 		garantiaID:        p.GarantiaID,
@@ -124,6 +129,7 @@ func newEvento(p EventoParams) (*Evento, error) {
 		huella:            p.Huella,
 		distanciaEntregaM: p.DistanciaEntregaM,
 		auditoriaGPS:      p.AuditoriaGPS,
+		motivo:            p.Motivo,
 	}, nil
 }
 
@@ -192,6 +198,7 @@ type HydrateEventoParams struct {
 	Huella            string
 	DistanciaEntregaM *float64
 	AuditoriaGPS      *AuditoriaGPS
+	Motivo            *MotivoNoEntrega
 }
 
 // HydrateEvento rebuilds an Evento from a persisted row without any
@@ -217,6 +224,7 @@ func HydrateEvento(p HydrateEventoParams) *Evento {
 		huella:            p.Huella,
 		distanciaEntregaM: p.DistanciaEntregaM,
 		auditoriaGPS:      p.AuditoriaGPS,
+		motivo:            p.Motivo,
 	}
 }
 
@@ -283,3 +291,6 @@ func (e *Evento) DistanciaEntregaM() *float64 { return e.distanciaEntregaM }
 // AuditoriaGPS returns, on folio_cerrado, the outcome of the delivery audit;
 // nil on every other event.
 func (e *Evento) AuditoriaGPS() *AuditoriaGPS { return e.auditoriaGPS }
+
+// Motivo returns why a delivery visit failed; only entrega_fallida carries one.
+func (e *Evento) Motivo() *MotivoNoEntrega { return e.motivo }

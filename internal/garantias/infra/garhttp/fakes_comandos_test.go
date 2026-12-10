@@ -454,6 +454,8 @@ func folioPara(operationID string) *domain.Garantia {
 		return folioDeComando(domain.EstadoFolioEnProceso, domain.EtapaListoEntrega, domain.UbicacionAlmacenRevision, nil)
 	case "entregar-garantia":
 		return folioDeComando(domain.EstadoFolioListoEntrega, domain.EtapaListoEntrega, domain.UbicacionAlmacenRevision, nil)
+	case "registrar-entrega-fallida":
+		return folioDeComando(domain.EstadoFolioListoEntrega, domain.EtapaListoEntrega, domain.UbicacionAlmacenRevision, nil)
 	case "cerrar-garantia":
 		return folioDeComando(domain.EstadoFolioEntregado, domain.EtapaEntregado, domain.UbicacionEntregado, nil)
 	case "cancelar-garantia":

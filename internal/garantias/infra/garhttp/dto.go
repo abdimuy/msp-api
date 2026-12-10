@@ -83,6 +83,7 @@ type EventoDTO struct {
 	ClaveIdempotencia string      `json:"clave_idempotencia"`
 	DistanciaEntregaM *float64    `json:"distancia_entrega_m,omitempty"`
 	AuditoriaGPS      *string     `json:"auditoria_gps,omitempty"`
+	Motivo            *string     `json:"motivo,omitempty" doc:"Sólo en entrega_fallida: código de motivos_no_entrega"`
 	Imagenes          []ImagenDTO `json:"imagenes"`
 }
 

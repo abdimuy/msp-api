@@ -27,21 +27,22 @@ import (
 // cannot be forgotten.
 func comandosDePrueba() map[string]any {
 	return map[string]any{
-		"AbrirGarantiaCmd":         app.AbrirGarantiaCmd{},
-		"AdjuntarImagenCmd":        app.AdjuntarImagenCmd{},
-		"AgregarArticuloCmd":       app.AgregarArticuloCmd{},
-		"AutorizarCambioFisicoCmd": app.AutorizarCambioFisicoCmd{},
-		"AvanzarArticuloCmd":       app.AvanzarArticuloCmd{},
-		"CancelarCmd":              app.CancelarCmd{},
-		"CerrarCmd":                app.CerrarCmd{},
-		"EntregarCmd":              app.EntregarCmd{},
-		"IniciarProcesoCmd":        app.IniciarProcesoCmd{},
-		"MarcarListoEntregaCmd":    app.MarcarListoEntregaCmd{},
-		"MarcarNoDevueltoCmd":      app.MarcarNoDevueltoCmd{},
-		"MoverArticuloCmd":         app.MoverArticuloCmd{},
-		"RegistrarDesenlaceCmd":    app.RegistrarDesenlaceCmd{},
-		"RegistrarDiagnosticoCmd":  app.RegistrarDiagnosticoCmd{},
-		"RegistrarDictamenCmd":     app.RegistrarDictamenCmd{},
+		"AbrirGarantiaCmd":           app.AbrirGarantiaCmd{},
+		"AdjuntarImagenCmd":          app.AdjuntarImagenCmd{},
+		"AgregarArticuloCmd":         app.AgregarArticuloCmd{},
+		"AutorizarCambioFisicoCmd":   app.AutorizarCambioFisicoCmd{},
+		"AvanzarArticuloCmd":         app.AvanzarArticuloCmd{},
+		"CancelarCmd":                app.CancelarCmd{},
+		"CerrarCmd":                  app.CerrarCmd{},
+		"EntregarCmd":                app.EntregarCmd{},
+		"IniciarProcesoCmd":          app.IniciarProcesoCmd{},
+		"MarcarListoEntregaCmd":      app.MarcarListoEntregaCmd{},
+		"MarcarNoDevueltoCmd":        app.MarcarNoDevueltoCmd{},
+		"MoverArticuloCmd":           app.MoverArticuloCmd{},
+		"RegistrarDesenlaceCmd":      app.RegistrarDesenlaceCmd{},
+		"RegistrarDiagnosticoCmd":    app.RegistrarDiagnosticoCmd{},
+		"RegistrarDictamenCmd":       app.RegistrarDictamenCmd{},
+		"RegistrarEntregaFallidaCmd": app.RegistrarEntregaFallidaCmd{},
 	}
 }
 

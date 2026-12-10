@@ -70,6 +70,13 @@ type CancelarBody struct {
 	Motivo string `json:"motivo" maxLength:"500" doc:"Razón de la cancelación"`
 }
 
+// RegistrarEntregaFallidaBody es el cuerpo de POST /garantias/{id}/no-entregado.
+type RegistrarEntregaFallidaBody struct {
+	ComandoBase
+	Motivo string `json:"motivo" enum:"no_habia_nadie,no_lo_quiso_recibir,direccion_no_encontrada,otro" doc:"Código del catálogo motivos_no_entrega"`
+	Nota   string `json:"nota,omitempty" maxLength:"500" doc:"Nota opcional del cobrador"`
+}
+
 // AgregarArticuloBody es el cuerpo de POST /garantias/{id}/articulos.
 type AgregarArticuloBody struct {
 	ComandoBase
@@ -164,6 +171,13 @@ type CancelarRequest struct {
 	EncabezadoIdempotencia
 	ID   string `path:"id" format:"uuid"`
 	Body CancelarBody
+}
+
+// RegistrarEntregaFallidaRequest es la entrada de POST /garantias/{id}/no-entregado.
+type RegistrarEntregaFallidaRequest struct {
+	EncabezadoIdempotencia
+	ID   string `path:"id" format:"uuid"`
+	Body RegistrarEntregaFallidaBody
 }
 
 // AgregarArticuloRequest es la entrada de POST /garantias/{id}/articulos.

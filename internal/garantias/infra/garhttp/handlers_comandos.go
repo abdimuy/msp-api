@@ -181,6 +181,28 @@ func (h *commandHandlers) Cerrar(
 	return h.responder(ctx, garantia, err)
 }
 
+// RegistrarEntregaFallida atiende POST /garantias/{id}/no-entregado.
+func (h *commandHandlers) RegistrarEntregaFallida(
+	ctx context.Context,
+	in *RegistrarEntregaFallidaRequest,
+) (*GarantiaRespuesta, error) {
+	id, err := parseUUIDDeRuta(in.ID, "la garantía")
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+
+	garantia, err := h.servicio.RegistrarEntregaFallida(ctx, app.RegistrarEntregaFallidaCmd{
+		GarantiaID:        id,
+		Motivo:            in.Body.Motivo,
+		Nota:              in.Body.Nota,
+		ClaveIdempotencia: in.IdempotencyKey,
+		DeviceCreatedAt:   in.Body.DeviceCreatedAt,
+		GPSLat:            in.Body.GPSLat,
+		GPSLon:            in.Body.GPSLon,
+	})
+	return h.responder(ctx, garantia, err)
+}
+
 // Cancelar atiende POST /garantias/{id}/cancelar.
 func (h *commandHandlers) Cancelar(
 	ctx context.Context,

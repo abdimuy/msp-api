@@ -444,6 +444,7 @@ func insertarEvento(
 		e.DistanciaEntregaM(),
 		enumPtrArg(e.AuditoriaGPS()),
 		orden,
+		enumPtrArg(e.Motivo()),
 	)
 	if err != nil {
 		if esClaveDuplicada(err) {

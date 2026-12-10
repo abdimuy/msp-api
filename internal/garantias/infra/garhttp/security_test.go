@@ -74,20 +74,21 @@ func tablaSeguridad(t *testing.T) []seguridadOperacion {
 	t.Helper()
 
 	permisosComandos := map[string]domain.Permiso{
-		"abrir-garantia":          domain.PermisoCrear,
-		"agregar-articulo":        domain.PermisoCrear,
-		"avanzar-articulo":        domain.PermisoActualizar,
-		"iniciar-proceso":         domain.PermisoActualizar,
-		"marcar-listo-entrega":    domain.PermisoActualizar,
-		"registrar-diagnostico":   domain.PermisoActualizar,
-		"registrar-dictamen":      domain.PermisoActualizar,
-		"mover-articulo":          domain.PermisoActualizar,
-		"autorizar-cambio-fisico": domain.PermisoAutorizar,
-		"marcar-no-devuelto":      domain.PermisoAutorizar,
-		"registrar-desenlace":     domain.PermisoAutorizar,
-		"entregar-garantia":       domain.PermisoCerrar,
-		"cerrar-garantia":         domain.PermisoCerrar,
-		"cancelar-garantia":       domain.PermisoCerrar,
+		"abrir-garantia":            domain.PermisoCrear,
+		"agregar-articulo":          domain.PermisoCrear,
+		"avanzar-articulo":          domain.PermisoActualizar,
+		"iniciar-proceso":           domain.PermisoActualizar,
+		"marcar-listo-entrega":      domain.PermisoActualizar,
+		"registrar-diagnostico":     domain.PermisoActualizar,
+		"registrar-dictamen":        domain.PermisoActualizar,
+		"mover-articulo":            domain.PermisoActualizar,
+		"autorizar-cambio-fisico":   domain.PermisoAutorizar,
+		"marcar-no-devuelto":        domain.PermisoAutorizar,
+		"registrar-desenlace":       domain.PermisoAutorizar,
+		"entregar-garantia":         domain.PermisoCerrar,
+		"cerrar-garantia":           domain.PermisoCerrar,
+		"cancelar-garantia":         domain.PermisoCerrar,
+		"registrar-entrega-fallida": domain.PermisoCerrar,
 	}
 
 	operaciones := []seguridadOperacion{
@@ -349,7 +350,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		}
 	}
 
-	const operacionesEsperadas = 19
+	const operacionesEsperadas = 20
 
 	idsEsperados := []string{
 		"abrir-garantia",
@@ -371,6 +372,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		"registrar-desenlace",
 		"registrar-diagnostico",
 		"registrar-dictamen",
+		"registrar-entrega-fallida",
 	}
 
 	require.Len(t, idsEsperados, operacionesEsperadas)

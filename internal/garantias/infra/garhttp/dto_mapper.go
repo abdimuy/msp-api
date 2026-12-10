@@ -135,6 +135,11 @@ func eventoDTO(e *domain.Evento, imagenes []*domain.Imagen) EventoDTO {
 		dto.AuditoriaGPS = &v
 	}
 
+	if motivo := e.Motivo(); motivo != nil {
+		v := motivo.String()
+		dto.Motivo = &v
+	}
+
 	for _, imagen := range imagenes {
 		dto.Imagenes = append(
 			dto.Imagenes,

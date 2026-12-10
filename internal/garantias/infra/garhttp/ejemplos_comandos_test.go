@@ -101,6 +101,12 @@ func ejemplosComandos() []ejemploOperacion {
 			"device_created_at": "`+deviceCreatedAtEjemplo+`"
 		}`),
 
+		json("registrar-entrega-fallida", "/garantias/"+idGarantiaEjemplo+"/no-entregado", `{
+			"motivo": "no_habia_nadie",
+			"nota": "la vecina dice que regresan el lunes",
+			"device_created_at": "`+deviceCreatedAtEjemplo+`"
+		}`),
+
 		json("agregar-articulo", "/garantias/"+idGarantiaEjemplo+"/articulos", `{
 			"articulo_id": 151,
 			"clave": "SALA-002",
