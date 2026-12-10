@@ -70,6 +70,14 @@ func (s *Service) AbrirGarantia(ctx context.Context, cmd AbrirGarantiaCmd) (*dom
 	}
 	actor.ClaveIdempotencia = clave
 
+	// The key is looked up before the sale is read: a replay answers with the
+	// folio it already opened even if the sales system is down or the sale
+	// changed since. The same check runs again inside the transaction, which
+	// is the one that settles a race between two first attempts.
+	if previa, err := s.repeticionDeApertura(ctx, clave, huella); err != nil || previa != nil {
+		return previa, err
+	}
+
 	derivado, err := s.derivarDeLaVenta(ctx, cmd)
 	if err != nil {
 		return nil, err
@@ -91,29 +99,8 @@ func (s *Service) AbrirGarantia(ctx context.Context, cmd AbrirGarantiaCmd) (*dom
 			return nil // replay: its folio is re-read below, not rebuilt
 		}
 
-		num, err := s.folios.Siguiente(ctx)
+		abierta, err := s.crearFolio(ctx, derivado, actor)
 		if err != nil {
-			return err
-		}
-		folio, err := domain.NewFolio(num)
-		if err != nil {
-			return err
-		}
-		params := derivado
-		params.Folio = folio
-		params.Now = s.clock.Now()
-		params.Actor = actor
-		params.AbiertoPor = actor.Usuario
-		abierta, err := domain.AbrirGarantia(params)
-		if err != nil {
-			return err
-		}
-		if err := s.garantias.Crear(ctx, abierta); err != nil {
-			if errors.Is(err, domain.ErrClaveIdempotenciaDuplicada) {
-				// Return the error so RunInTx rolls back the half-written
-				// header (the racing twin wins; its folio is read below).
-				return domain.ErrClaveIdempotenciaDuplicada
-			}
 			return err
 		}
 		creada = abierta
@@ -227,4 +214,49 @@ func (s *Service) exigirVerClientes(ctx context.Context, origen domain.OrigenFol
 		return domain.ErrPermisoDenegado
 	}
 	return nil
+}
+
+// repeticionDeApertura returns the folio a replayed key already opened, nil
+// when the key is new, or the mismatch error when the key carries other
+// content.
+func (s *Service) repeticionDeApertura(ctx context.Context, clave, huella string) (*domain.Garantia, error) {
+	vista, err := s.eventos.ObtenerPorClaveIdempotencia(ctx, clave)
+	if err != nil {
+		return nil, err
+	}
+	repite, err := revisarClave(vista, uuid.Nil, huella)
+	if err != nil || !repite {
+		return nil, err
+	}
+	return s.garantias.Obtener(ctx, vista.GarantiaID())
+}
+
+// crearFolio numbers, builds and inserts the folio inside the transaction. A
+// duplicate key surfacing from Crear comes back as ErrClaveIdempotenciaDuplicada
+// so RunInTx rolls back the half-written header (the racing twin wins; its
+// folio is read afterwards).
+func (s *Service) crearFolio(ctx context.Context, params domain.AbrirGarantiaParams, actor domain.ActorParams) (*domain.Garantia, error) {
+	num, err := s.folios.Siguiente(ctx)
+	if err != nil {
+		return nil, err
+	}
+	folio, err := domain.NewFolio(num)
+	if err != nil {
+		return nil, err
+	}
+	params.Folio = folio
+	params.Now = s.clock.Now()
+	params.Actor = actor
+	params.AbiertoPor = actor.Usuario
+	abierta, err := domain.AbrirGarantia(params)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.garantias.Crear(ctx, abierta); err != nil {
+		if errors.Is(err, domain.ErrClaveIdempotenciaDuplicada) {
+			return nil, domain.ErrClaveIdempotenciaDuplicada
+		}
+		return nil, err
+	}
+	return abierta, nil
 }
