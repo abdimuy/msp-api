@@ -42,9 +42,15 @@ func (f *fakeHTTPIdentity) TienePermiso(
 }
 
 type fakeHTTPBandejaRepo struct {
-	pagina outbound.Pagina[*domain.Garantia]
-	err    error
-	calls  int
+	resumen      []outbound.FolioResumido
+	resumirErr   error
+	resumirCalls int
+	eventos      map[uuid.UUID][]*domain.Evento
+	eventosErr   error
+	eventosIDs   []uuid.UUID
+	pagina       outbound.Pagina[*domain.Garantia]
+	err          error
+	calls        int
 
 	filtros    outbound.ListarGarantiasFiltros
 	paginacion outbound.Paginacion
@@ -296,6 +302,7 @@ func buildHTTPRouterConImagenes(
 		Imagenes:  imagenes,
 		Storage:   storage,
 		Identity:  identity,
+		Clock:     relojHTTPFijo{},
 	})
 
 	r := chi.NewRouter()
@@ -408,3 +415,28 @@ func fixtureHTTPGarantia() (*domain.Garantia, *domain.Evento) {
 
 	return garantia, evento
 }
+
+func (f *fakeHTTPBandejaRepo) Resumir(
+	_ context.Context,
+	filtros outbound.ListarGarantiasFiltros,
+) ([]outbound.FolioResumido, error) {
+	f.resumirCalls++
+	f.filtros = filtros
+
+	return f.resumen, f.resumirErr
+}
+
+func (f *fakeHTTPBandejaRepo) EventosDeFolios(
+	_ context.Context,
+	ids []uuid.UUID,
+) (map[uuid.UUID][]*domain.Evento, error) {
+	f.eventosIDs = ids
+
+	return f.eventos, f.eventosErr
+}
+
+// relojHTTPFijo es el "ahora" de las pruebas de lectura: 20 oct 2026, 15:00
+// UTC, siete días después del folio de fixtureHTTPGarantia.
+type relojHTTPFijo struct{}
+
+func (relojHTTPFijo) Now() time.Time { return time.Date(2026, 10, 20, 15, 0, 0, 0, time.UTC) }

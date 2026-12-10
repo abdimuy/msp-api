@@ -2,7 +2,10 @@ package garfb
 
 import (
 	"context"
+	"database/sql"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/abdimuy/msp-api/internal/garantias/domain"
 	"github.com/abdimuy/msp-api/internal/garantias/ports/outbound"
@@ -81,6 +84,22 @@ func buildBandejaWhere(f outbound.ListarGarantiasFiltros) (string, []any) {
 	if f.ClienteID != nil {
 		clauses = append(clauses, "g.CLIENTE_ID = ?")
 		args = append(args, *f.ClienteID)
+	}
+
+	if f.AbiertoPor != nil {
+		clauses = append(clauses, "g.ABIERTO_POR = ?")
+		args = append(args, *f.AbiertoPor)
+	}
+
+	if f.IDs != nil {
+		if len(f.IDs) == 0 {
+			clauses = append(clauses, "1 = 0")
+		} else {
+			clauses = append(clauses, "g.ID IN ("+marcadores(len(f.IDs))+")")
+			for _, id := range f.IDs {
+				args = append(args, id.String())
+			}
+		}
 	}
 
 	if f.Etapa != nil || f.Ubicacion != nil {
@@ -312,12 +331,7 @@ func listarArticulosPorGarantias(
 		// La bandeja hace siempre dos consultas por página.
 		query += "\nWHERE 1 = 0"
 	} else {
-		placeholders := strings.TrimSuffix(
-			strings.Repeat("?,", len(garantiaIDs)),
-			",",
-		)
-
-		query += "\nWHERE GARANTIA_ID IN (" + placeholders + ")"
+		query += "\nWHERE GARANTIA_ID IN (" + marcadores(len(garantiaIDs)) + ")"
 
 		args = make([]any, 0, len(garantiaIDs))
 		for _, id := range garantiaIDs {
@@ -359,4 +373,133 @@ func listarArticulosPorGarantias(
 	}
 
 	return resultado, nil
+}
+
+// marcadores returns n comma-separated placeholders.
+func marcadores(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// resumirGarantiasBaseSQL is the light projection of Resumir: one row per
+// article (one row with a NULL stage for a folio without articles).
+const resumirGarantiasBaseSQL = `
+SELECT g.ID, g.ESTADO, g.ORIGEN, a.ETAPA
+FROM MSP_GA_GARANTIA g
+LEFT JOIN MSP_GA_ARTICULO a ON a.GARANTIA_ID = g.ID`
+
+// Resumir returns state, origin and article stages of every folio matching f.
+// IDs is ignored on purpose: Resumir is what computes them.
+func (r *BandejaRepo) Resumir(
+	ctx context.Context,
+	f outbound.ListarGarantiasFiltros,
+) ([]outbound.FolioResumido, error) {
+	f.IDs = nil
+	where, args := buildBandejaWhere(f)
+	query := resumirGarantiasBaseSQL
+	if where != "" {
+		query += "\nWHERE " + where
+	}
+	query += "\nORDER BY g.CREATED_AT DESC, g.ID DESC, a.CREATED_AT, a.ID"
+
+	var out []outbound.FolioResumido
+	err := firebird.RunInReadTx(ctx, r.pool.DB, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		rows, err := q.QueryContext(ctx, query, args...)
+		if err != nil {
+			return firebird.MapError(err)
+		}
+		defer func() { _ = rows.Close() }()
+
+		indice := map[uuid.UUID]int{}
+		for rows.Next() {
+			var id, estado, origen string
+			var etapa sql.NullString
+			if err := rows.Scan(&id, &estado, &origen, &etapa); err != nil {
+				return firebird.MapError(err)
+			}
+			fila, err := resumenDeFila(id, estado, origen, etapa)
+			if err != nil {
+				return err
+			}
+			i, ok := indice[fila.ID]
+			if !ok {
+				indice[fila.ID] = len(out)
+				out = append(out, fila)
+				continue
+			}
+			out[i].Etapas = append(out[i].Etapas, fila.Etapas...)
+		}
+		return firebird.MapError(rows.Err())
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func resumenDeFila(id, estado, origen string, etapa sql.NullString) (outbound.FolioResumido, error) {
+	gid, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return outbound.FolioResumido{}, hydrationError("garantia", id, err)
+	}
+	e, err := domain.ParseEstadoFolio(strings.TrimSpace(estado))
+	if err != nil {
+		return outbound.FolioResumido{}, hydrationError("garantia", id, err)
+	}
+	o, err := domain.ParseOrigenFolio(strings.TrimSpace(origen))
+	if err != nil {
+		return outbound.FolioResumido{}, hydrationError("garantia", id, err)
+	}
+	fila := outbound.FolioResumido{ID: gid, ResumenFolio: domain.ResumenFolio{Estado: e, Origen: o}}
+	if etapa.Valid {
+		et, err := domain.ParseEtapa(strings.TrimSpace(etapa.String))
+		if err != nil {
+			return outbound.FolioResumido{}, hydrationError("garantia", id, err)
+		}
+		fila.Etapas = []domain.Etapa{et}
+	}
+	return fila, nil
+}
+
+// EventosDeFolios returns the timeline of every folio in ids in one query,
+// each list in the order of listarEventosPorGarantiaSQL.
+func (r *BandejaRepo) EventosDeFolios(
+	ctx context.Context,
+	ids []uuid.UUID,
+) (map[uuid.UUID][]*domain.Evento, error) {
+	out := make(map[uuid.UUID][]*domain.Evento, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id.String())
+	}
+	query := listarEventosPorGarantiasBaseSQL + "\nWHERE GARANTIA_ID IN (" + marcadores(len(ids)) + ")" +
+		"\nORDER BY GARANTIA_ID, DEVICE_CREATED_AT, CREATED_AT, ORDEN_EVENTO NULLS FIRST, ID"
+
+	err := firebird.RunInReadTx(ctx, r.pool.DB, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		rows, err := q.QueryContext(ctx, query, args...)
+		if err != nil {
+			return firebird.MapError(err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			er, err := scanEvento(rows)
+			if err != nil {
+				return err
+			}
+			e, err := hydrateEvento(er)
+			if err != nil {
+				return err
+			}
+			out[e.GarantiaID()] = append(out[e.GarantiaID()], e)
+		}
+		return firebird.MapError(rows.Err())
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

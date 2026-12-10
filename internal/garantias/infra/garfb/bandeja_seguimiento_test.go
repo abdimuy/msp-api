@@ -1,0 +1,104 @@
+//nolint:paralleltest // Firebird integration tests must run serially.
+package garfb_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/abdimuy/msp-api/internal/garantias/domain"
+	"github.com/abdimuy/msp-api/internal/garantias/infra/garfb"
+	"github.com/abdimuy/msp-api/internal/garantias/ports/outbound"
+	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
+)
+
+// TestBandejaRepo_FiltroAbiertoPorEIDs: "Mis folios" keeps only the folios the
+// user opened, and the IDs filter (the view) keeps only the listed ones; an
+// empty non-nil list matches none.
+func TestBandejaRepo_FiltroAbiertoPorEIDs(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	garantiaRepo := garfb.NewGarantiaRepo(pool)
+	bandejaRepo := garfb.NewBandejaRepo(pool)
+	folios := garfb.NewFolioGenerator(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		base := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+		desde := base.Add(-time.Second)
+		uno := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base, true)
+		dos := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base.Add(time.Hour), false)
+
+		otro := "Joaquín Saldaña Ríos"
+		pagina, err := bandejaRepo.Listar(ctx, outbound.ListarGarantiasFiltros{AbiertoPor: &otro, Desde: &desde}, outbound.Paginacion{Limite: 20})
+		require.NoError(t, err)
+		require.Empty(t, pagina.Items)
+
+		ruben := "ruben"
+		pagina, err = bandejaRepo.Listar(ctx, outbound.ListarGarantiasFiltros{AbiertoPor: &ruben, Desde: &desde}, outbound.Paginacion{Limite: 20})
+		require.NoError(t, err)
+		require.Len(t, pagina.Items, 2)
+
+		pagina, err = bandejaRepo.Listar(ctx, outbound.ListarGarantiasFiltros{IDs: []uuid.UUID{dos.ID()}}, outbound.Paginacion{Limite: 20})
+		require.NoError(t, err)
+		require.Len(t, pagina.Items, 1)
+		require.Equal(t, dos.ID(), pagina.Items[0].ID())
+
+		pagina, err = bandejaRepo.Listar(ctx, outbound.ListarGarantiasFiltros{IDs: []uuid.UUID{}}, outbound.Paginacion{Limite: 20})
+		require.NoError(t, err)
+		require.Empty(t, pagina.Items)
+		_ = uno
+	})
+}
+
+// TestBandejaRepo_ResumirYEventos: Resumir hands each folio with the stages of
+// its articles (a folio with no articles comes with none), and
+// EventosDeFolios returns each timeline in order, in one call.
+func TestBandejaRepo_ResumirYEventos(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	garantiaRepo := garfb.NewGarantiaRepo(pool)
+	bandejaRepo := garfb.NewBandejaRepo(pool)
+	folios := garfb.NewFolioGenerator(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		base := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+		desde := base.Add(-time.Second)
+		enProceso := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base, true)
+
+		numero, err := folios.Siguiente(ctx)
+		require.NoError(t, err)
+		folio, err := domain.NewFolio(numero)
+		require.NoError(t, err)
+		vacio, err := domain.AbrirGarantia(domain.AbrirGarantiaParams{
+			Folio: folio, Origen: domain.OrigenFolioPiso, Description: "Refrigerador 11 pies",
+			AbiertoPor: "ruben", Now: base.Add(time.Hour),
+			Actor: domain.ActorParams{Usuario: "ruben", ClaveIdempotencia: uuid.NewString(), DeviceCreatedAt: base.Add(time.Hour)},
+		})
+		require.NoError(t, err)
+		require.NoError(t, garantiaRepo.Crear(ctx, vacio))
+
+		resumen, err := bandejaRepo.Resumir(ctx, outbound.ListarGarantiasFiltros{Desde: &desde})
+		require.NoError(t, err)
+		porID := map[uuid.UUID]outbound.FolioResumido{}
+		for _, r := range resumen {
+			porID[r.ID] = r
+		}
+		require.Len(t, porID, 2)
+		require.Equal(t, domain.EstadoFolioEnProceso, porID[enProceso.ID()].Estado)
+		require.Equal(t, []domain.Etapa{domain.EtapaRegistrado}, porID[enProceso.ID()].Etapas)
+		require.Equal(t, domain.OrigenFolioPiso, porID[vacio.ID()].Origen)
+		require.Empty(t, porID[vacio.ID()].Etapas)
+
+		eventos, err := bandejaRepo.EventosDeFolios(ctx, []uuid.UUID{enProceso.ID(), vacio.ID()})
+		require.NoError(t, err)
+		require.Len(t, eventos[enProceso.ID()], 3)
+		require.Equal(t, domain.TipoEventoFolioAbierto, eventos[enProceso.ID()][0].Tipo())
+		require.Equal(t, domain.TipoEventoFolioEnProceso, eventos[enProceso.ID()][2].Tipo())
+		require.Len(t, eventos[vacio.ID()], 1)
+
+		vacios, err := bandejaRepo.EventosDeFolios(ctx, nil)
+		require.NoError(t, err)
+		require.Empty(t, vacios)
+	})
+}

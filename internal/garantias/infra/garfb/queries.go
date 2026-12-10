@@ -366,3 +366,30 @@ SELECT
 FROM MSP_GA_IMAGEN
 WHERE EVENTO_ID IN (%s)
 ORDER BY EVENTO_ID, CREATED_AT, ID`
+
+// listarEventosPorGarantiasBaseSQL is the event projection of
+// listarEventosPorGarantiaSQL without its WHERE/ORDER BY, for the batch read
+// of the bandeja (BandejaRepo.EventosDeFolios).
+const listarEventosPorGarantiasBaseSQL = `
+SELECT
+	ID,
+	GARANTIA_ID,
+	ARTICULO_REF,
+	TIPO,
+	DESCRIPCION,
+	ETAPA_DESDE,
+	ETAPA_HASTA,
+	UBICACION_DESDE,
+	UBICACION_HASTA,
+	USUARIO,
+	ROL_DECISOR,
+	GPS_LAT,
+	GPS_LON,
+	CREATED_AT,
+	DEVICE_CREATED_AT,
+	CLAVE_IDEMPOTENCIA,
+	HUELLA,
+	DISTANCIA_ENTREGA_M,
+	AUDITORIA_GPS,
+	MOTIVO
+FROM MSP_GA_EVENTO`

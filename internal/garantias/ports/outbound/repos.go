@@ -12,14 +12,21 @@ import (
 // ListarGarantiasFiltros narrows the bandeja. Every field is optional; nil
 // means "no filter". Etapa and Ubicacion match a folio when AT LEAST ONE of
 // its articles is in that stage or place.
+//
+// AbiertoPor keeps the folios opened by that user ("Mis folios"): it compares
+// with ABIERTO_POR, which stores the name the user had when opening. IDs,
+// when not nil, keeps only those folios (an empty non-nil slice matches none):
+// the bandeja uses it for a view, whose rule is computed in Go.
 type ListarGarantiasFiltros struct {
-	Estado    *domain.EstadoFolio
-	Origen    *domain.OrigenFolio
-	ClienteID *int
-	Etapa     *domain.Etapa
-	Ubicacion *domain.Ubicacion
-	Desde     *time.Time // CREATED_AT >= Desde
-	Hasta     *time.Time // CREATED_AT <  Hasta
+	AbiertoPor *string
+	IDs        []uuid.UUID
+	Estado     *domain.EstadoFolio
+	Origen     *domain.OrigenFolio
+	ClienteID  *int
+	Etapa      *domain.Etapa
+	Ubicacion  *domain.Ubicacion
+	Desde      *time.Time // CREATED_AT >= Desde
+	Hasta      *time.Time // CREATED_AT <  Hasta
 }
 
 // Paginacion is the keyset page request. Cursor is opaque and empty on the
@@ -78,6 +85,20 @@ type BandejaRepo interface {
 	// Listar returns the bandeja, newest first (CREATED_AT DESC, ID DESC),
 	// each folio with its articles.
 	Listar(ctx context.Context, f ListarGarantiasFiltros, p Paginacion) (Pagina[*domain.Garantia], error)
+	// Resumir returns, for every folio matching f (IDs ignored), the minimum
+	// a bandeja view needs: state, origin and the stages of its articles. It
+	// feeds the view counters and the view filter; it is not paginated.
+	Resumir(ctx context.Context, f ListarGarantiasFiltros) ([]FolioResumido, error)
+	// EventosDeFolios returns the timeline of each folio in ids in ONE
+	// query, each list in the order ListarPorGarantia promises. A folio with
+	// no events is absent from the map; an empty ids returns an empty map.
+	EventosDeFolios(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]*domain.Evento, error)
+}
+
+// FolioResumido is one row of Resumir.
+type FolioResumido struct {
+	ID uuid.UUID
+	domain.ResumenFolio
 }
 
 // EventoRepo reads the timeline. It is read-only by design (spec §5):

@@ -328,6 +328,7 @@ func TestEsClaveDuplicada_DistingueRestriccionReal(t *testing.T) {
 			// Un ORDEN_EVENTO libre: la única restricción que puede chocar
 			// es la de la clave.
 			99,
+			enumPtrArg(evento.Motivo()),
 		)
 		require.Error(t, err)
 		require.True(t, esClaveDuplicada(err))

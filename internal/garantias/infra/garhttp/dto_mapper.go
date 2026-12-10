@@ -3,6 +3,9 @@ package garhttp
 import (
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/abdimuy/msp-api/internal/garantias/app"
 	"github.com/abdimuy/msp-api/internal/garantias/domain"
 )
 
@@ -173,4 +176,107 @@ func stringOpcional(s string) *string {
 	}
 
 	return &s
+}
+
+func siguientePasoDTO(p *domain.SiguientePaso) *SiguientePasoDTO {
+	if p == nil {
+		return nil
+	}
+	dto := &SiguientePasoDTO{Accion: p.Accion.String(), Etiqueta: p.Etiqueta}
+	if p.ArticuloID != nil {
+		v := p.ArticuloID.String()
+		dto.ArticuloID = &v
+	}
+	if p.EtapaDestino != nil {
+		v := p.EtapaDestino.String()
+		dto.EtapaDestino = &v
+	}
+	return dto
+}
+
+func pasosDTO(pasos []domain.PasoRuta) []PasoDTO {
+	out := make([]PasoDTO, 0, len(pasos))
+	for _, p := range pasos {
+		dto := PasoDTO{Codigo: p.Codigo, Etiqueta: p.Etiqueta, Estado: string(p.Estado)}
+		if p.Fecha != nil {
+			v := formatTime(*p.Fecha)
+			dto.Fecha = &v
+		}
+		out = append(out, dto)
+	}
+	return out
+}
+
+func seguimientoDTO(g *domain.Garantia, s domain.Seguimiento) *SeguimientoDTO {
+	dto := &SeguimientoDTO{
+		FaseEtiqueta:      g.Estado().Etiqueta(),
+		EnFaseDesde:       formatTime(s.EnFaseDesde),
+		DiasEnFase:        s.DiasEnFase,
+		Detenido:          s.Detenido,
+		UltimoMovimiento:  formatTime(s.UltimoMovimiento),
+		DiasSinMovimiento: s.DiasSinMovimiento,
+		SiguientePaso:     siguientePasoDTO(s.SiguientePaso),
+		GrupoApp:          CodigoEtiquetaDTO{Codigo: s.GrupoApp.String(), Etiqueta: s.GrupoApp.Etiqueta()},
+		Hitos:             pasosDTO(s.Hitos),
+	}
+	if s.Fase > 0 {
+		f := s.Fase
+		dto.Fase = &f
+	}
+	if s.UmbralDias > 0 {
+		u := s.UmbralDias
+		dto.UmbralDias = &u
+	}
+	if s.Vista != nil {
+		dto.Vista = &CodigoEtiquetaDTO{Codigo: s.Vista.String(), Etiqueta: s.Vista.Etiqueta()}
+	}
+	if s.PasoApp != nil {
+		dto.PasoApp = &PasoAppDTO{Numero: s.PasoApp.Numero, Etiqueta: s.PasoApp.Etiqueta}
+	}
+	if s.ArticuloPrincipal != nil {
+		v := s.ArticuloPrincipal.Description()
+		dto.ArticuloPrincipal = &v
+	}
+	return dto
+}
+
+func rutaDTO(r domain.RutaArticulo) *RutaArticuloDTO {
+	return &RutaArticuloDTO{Tipo: r.Tipo.String(), TipoEtiqueta: r.Tipo.Etiqueta(), Pasos: pasosDTO(r.Pasos)}
+}
+
+// detalleGarantiaDTO es el folio del detalle: con seguimiento, y cada
+// artículo con su ruta y su siguiente paso.
+func detalleGarantiaDTO(d app.Detalle) GarantiaDTO {
+	dto := garantiaDTO(d.Garantia)
+	dto.Seguimiento = seguimientoDTO(d.Garantia, d.Seguimiento)
+	for i := range dto.Articulos {
+		id, err := uuid.Parse(dto.Articulos[i].ID)
+		if err != nil {
+			continue
+		}
+		if r, ok := d.Rutas[id]; ok {
+			dto.Articulos[i].RutaArticulo = rutaDTO(r)
+		}
+		if p, ok := d.PasosArticulo[id]; ok {
+			dto.Articulos[i].SiguientePaso = siguientePasoDTO(&p)
+		}
+	}
+	return dto
+}
+
+func auditoriaDTO(a *app.AuditoriaEntregaVista) *AuditoriaEntregaDTO {
+	if a == nil {
+		return nil
+	}
+	dto := &AuditoriaEntregaDTO{
+		Resultado:             a.Resultado.String(),
+		ResultadoEtiqueta:     a.Resultado.Etiqueta(),
+		DistanciaM:            a.DistanciaM,
+		RequiereJustificacion: a.RequiereJustificacion,
+	}
+	if a.EntregadoEn != nil {
+		v := formatTime(*a.EntregadoEn)
+		dto.EntregadoEn = &v
+	}
+	return dto
 }

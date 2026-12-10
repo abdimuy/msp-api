@@ -13,7 +13,13 @@ import (
 )
 
 // BandejaQuery contiene los filtros y la paginación de la bandeja.
+//
+// Mios deja sólo los folios que abrió el usuario autenticado ("Mis folios" de
+// la app). Vista deja sólo los folios de esa vista de pendientes; la regla
+// vive en domain.VistaDeFolio.
 type BandejaQuery struct {
+	Mios      bool
+	Vista     *domain.Vista
 	Estado    *domain.EstadoFolio
 	Origen    *domain.OrigenFolio
 	ClienteID *int
@@ -25,13 +31,59 @@ type BandejaQuery struct {
 	Limite    int
 }
 
-// Detalle contiene la garantía, su línea de tiempo y las imágenes agrupadas
-// por evento.
+// FolioConSeguimiento es un folio de la bandeja con lo que se deriva de él.
+type FolioConSeguimiento struct {
+	Garantia    *domain.Garantia
+	Seguimiento domain.Seguimiento
+}
+
+// PaginaBandeja es una página de la bandeja.
+type PaginaBandeja struct {
+	Items           []FolioConSeguimiento
+	SiguienteCursor string
+}
+
+// Detalle contiene la garantía, su línea de tiempo, las imágenes agrupadas
+// por evento y lo que se deriva de ellos: el seguimiento del folio, la ruta y
+// el siguiente paso de cada artículo y la auditoría de la entrega.
 type Detalle struct {
 	Garantia          *domain.Garantia
 	Eventos           []*domain.Evento
 	ImagenesPorEvento map[uuid.UUID][]*domain.Imagen
+	Seguimiento       domain.Seguimiento
+	Rutas             map[uuid.UUID]domain.RutaArticulo
+	PasosArticulo     map[uuid.UUID]domain.SiguientePaso
+	Auditoria         *AuditoriaEntregaVista
 }
+
+// AuditoriaEntregaVista es la auditoría de la entrega que ve la oficina en la
+// pestaña Auditoría: la guardada al cerrar o, si el folio está entregado y
+// aún no se cierra, la que resultaría al cerrarlo.
+type AuditoriaEntregaVista struct {
+	Resultado             domain.AuditoriaGPS
+	DistanciaM            *float64
+	EntregadoEn           *time.Time
+	RequiereJustificacion bool
+}
+
+// Contadores son los totales de la bandeja por vista de pendientes.
+type Contadores struct {
+	Todas  int
+	Vistas map[domain.Vista]int
+}
+
+// ContadoresQuery acota los contadores con los mismos filtros de la bandeja.
+type ContadoresQuery struct {
+	Mios      bool
+	Origen    *domain.OrigenFolio
+	ClienteID *int
+}
+
+// maxFoliosPorVista es el tope de folios que una vista puede pasar como
+// filtro de IDs a la consulta paginada. Una vista sólo contiene folios
+// activos, así que el tope es holgado; existe para que Firebird nunca reciba
+// un IN más largo del que admite.
+const maxFoliosPorVista = 1000
 
 // ImagenDescarga contiene la metadata persistida y el blob asociado.
 type ImagenDescarga struct {
@@ -47,6 +99,8 @@ type ConsultasDeps struct {
 	Imagenes  outbound.ImagenRepo
 	Storage   outbound.StorageProvider
 	Identity  outbound.Identity
+	// Clock da el "ahora" de los días en fase; si falta, se usa el reloj real.
+	Clock outbound.Clock
 }
 
 // Consultas implementa las operaciones de lectura del módulo.
@@ -57,6 +111,7 @@ type Consultas struct {
 	imagenes  outbound.ImagenRepo
 	storage   outbound.StorageProvider
 	identity  outbound.Identity
+	clock     outbound.Clock
 }
 
 // NewConsultas crea el servicio de consultas.
@@ -68,7 +123,15 @@ func NewConsultas(deps ConsultasDeps) *Consultas {
 		imagenes:  deps.Imagenes,
 		storage:   deps.Storage,
 		identity:  deps.Identity,
+		clock:     relojOReal(deps.Clock),
 	}
+}
+
+func relojOReal(c outbound.Clock) outbound.Clock {
+	if c == nil {
+		return outbound.ProductionClock{}
+	}
+	return c
 }
 
 // ValidarAutenticacion comprueba que exista un usuario antes de procesar
@@ -78,13 +141,15 @@ func (c *Consultas) ValidarAutenticacion(ctx context.Context) error {
 	return err
 }
 
-// Bandeja devuelve una página de garantías después de validar el acceso.
+// Bandeja devuelve una página de garantías después de validar el acceso,
+// cada folio con su seguimiento (fase, días, detenido, siguiente paso, vista,
+// hitos).
 func (c *Consultas) Bandeja(
 	ctx context.Context,
 	q BandejaQuery,
-) (outbound.Pagina[*domain.Garantia], error) {
+) (PaginaBandeja, error) {
 	if err := c.autorizarLectura(ctx); err != nil {
-		return outbound.Pagina[*domain.Garantia]{}, err
+		return PaginaBandeja{}, err
 	}
 
 	filtros := outbound.ListarGarantiasFiltros{
@@ -96,13 +161,102 @@ func (c *Consultas) Bandeja(
 		Desde:     q.Desde,
 		Hasta:     q.Hasta,
 	}
+	if err := c.filtrarMios(ctx, q.Mios, &filtros); err != nil {
+		return PaginaBandeja{}, err
+	}
+	if q.Vista != nil {
+		ids, err := c.foliosDeVista(ctx, filtros, *q.Vista)
+		if err != nil {
+			return PaginaBandeja{}, err
+		}
+		filtros.IDs = ids
+	}
 
 	paginacion := outbound.Paginacion{
 		Cursor: q.Cursor,
 		Limite: q.Limite,
 	}
 
-	return c.bandeja.Listar(ctx, filtros, paginacion)
+	pagina, err := c.bandeja.Listar(ctx, filtros, paginacion)
+	if err != nil {
+		return PaginaBandeja{}, err
+	}
+	return c.conSeguimiento(ctx, pagina)
+}
+
+// filtrarMios pone en los filtros el nombre del usuario autenticado, que es lo
+// que ABIERTO_POR guarda.
+func (c *Consultas) filtrarMios(ctx context.Context, mios bool, f *outbound.ListarGarantiasFiltros) error {
+	if !mios {
+		return nil
+	}
+	u, err := c.identity.UsuarioActual(ctx)
+	if err != nil {
+		return err
+	}
+	nombre := u.Nombre
+	f.AbiertoPor = &nombre
+	return nil
+}
+
+// foliosDeVista resuelve en Go qué folios están en la vista pedida.
+func (c *Consultas) foliosDeVista(ctx context.Context, f outbound.ListarGarantiasFiltros, vista domain.Vista) ([]uuid.UUID, error) {
+	resumen, err := c.bandeja.Resumir(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0)
+	for _, r := range resumen {
+		if v, ok := domain.VistaDeFolio(r.Estado, r.Etapas); ok && v == vista {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) > maxFoliosPorVista {
+		return nil, domain.ErrVistaDemasiadosFolios
+	}
+	return ids, nil
+}
+
+func (c *Consultas) conSeguimiento(ctx context.Context, pagina outbound.Pagina[*domain.Garantia]) (PaginaBandeja, error) {
+	ids := make([]uuid.UUID, 0, len(pagina.Items))
+	for _, g := range pagina.Items {
+		ids = append(ids, g.ID())
+	}
+	eventos, err := c.bandeja.EventosDeFolios(ctx, ids)
+	if err != nil {
+		return PaginaBandeja{}, err
+	}
+	ahora := c.clock.Now()
+	items := make([]FolioConSeguimiento, 0, len(pagina.Items))
+	for _, g := range pagina.Items {
+		items = append(items, FolioConSeguimiento{
+			Garantia:    g,
+			Seguimiento: domain.CalcularSeguimiento(g, eventos[g.ID()], ahora),
+		})
+	}
+	return PaginaBandeja{Items: items, SiguienteCursor: pagina.SiguienteCursor}, nil
+}
+
+// Contadores devuelve cuántos folios hay en cada vista de pendientes y en
+// total, con los mismos filtros de la bandeja. Con Mios, el contador
+// por_entregar es el del menú lateral de la app (D3).
+func (c *Consultas) Contadores(ctx context.Context, q ContadoresQuery) (Contadores, error) {
+	if err := c.autorizarLectura(ctx); err != nil {
+		return Contadores{}, err
+	}
+	filtros := outbound.ListarGarantiasFiltros{Origen: q.Origen, ClienteID: q.ClienteID}
+	if err := c.filtrarMios(ctx, q.Mios, &filtros); err != nil {
+		return Contadores{}, err
+	}
+	resumen, err := c.bandeja.Resumir(ctx, filtros)
+	if err != nil {
+		return Contadores{}, err
+	}
+	folios := make([]domain.ResumenFolio, 0, len(resumen))
+	for _, r := range resumen {
+		folios = append(folios, r.ResumenFolio)
+	}
+	return Contadores{Todas: len(folios), Vistas: domain.ContadoresVistas(folios)}, nil
 }
 
 // Detalle devuelve una garantía junto con sus eventos.
@@ -142,11 +296,58 @@ func (c *Consultas) Detalle(
 		)
 	}
 
-	return Detalle{
+	return derivarDetalle(Detalle{
 		Garantia:          garantia,
 		Eventos:           eventos,
 		ImagenesPorEvento: imagenesPorEvento,
-	}, nil
+	}, c.clock.Now()), nil
+}
+
+// derivarDetalle agrega al detalle lo que se calcula de la garantía y sus
+// eventos.
+func derivarDetalle(d Detalle, ahora time.Time) Detalle {
+	g := d.Garantia
+	d.Seguimiento = domain.CalcularSeguimiento(g, d.Eventos, ahora)
+	d.Rutas = make(map[uuid.UUID]domain.RutaArticulo, g.ArticulosCount())
+	d.PasosArticulo = make(map[uuid.UUID]domain.SiguientePaso)
+	for a := range g.Articulos() {
+		d.Rutas[a.ID()] = domain.CalcularRutaArticulo(g, a, d.Eventos)
+		if p, ok := domain.SiguientePasoArticulo(g, a); ok {
+			d.PasosArticulo[a.ID()] = p
+		}
+	}
+	d.Auditoria = auditoriaDe(g, d.Eventos)
+	return d
+}
+
+// auditoriaDe arma la auditoría de la entrega. Un folio cerrado muestra la
+// que se guardó en su folio_cerrado; uno entregado, la que resultaría al
+// cerrarlo ahora (con la misma regla de domain.AuditarEntrega). Antes de la
+// entrega no hay auditoría.
+func auditoriaDe(g *domain.Garantia, eventos []*domain.Evento) *AuditoriaEntregaVista {
+	if g.Estado() != domain.EstadoFolioEntregado && g.Estado() != domain.EstadoFolioCerrado {
+		return nil
+	}
+	var vista AuditoriaEntregaVista
+	for _, e := range eventos {
+		if e.Tipo() == domain.TipoEventoFolioEntregado {
+			t := e.DeviceCreatedAt()
+			vista.EntregadoEn = &t
+		}
+		if e.Tipo() == domain.TipoEventoFolioCerrado && e.AuditoriaGPS() != nil {
+			vista.Resultado = *e.AuditoriaGPS()
+			vista.DistanciaM = e.DistanciaEntregaM()
+		}
+	}
+	if g.Estado() == domain.EstadoFolioEntregado || vista.Resultado == "" {
+		entrega, recolecciones := puntosDeAuditoria(eventos)
+		previa := domain.PrevisualizarAuditoria(entrega, recolecciones)
+		vista.Resultado = previa.Resultado
+		vista.DistanciaM = previa.DistanciaM
+		vista.RequiereJustificacion = g.Estado() == domain.EstadoFolioEntregado &&
+			previa.Resultado == domain.AuditoriaGPSConDesvio
+	}
+	return &vista
 }
 
 // ObtenerImagen valida que garantía, evento e imagen formen la misma ruta y

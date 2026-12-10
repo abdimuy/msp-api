@@ -1,4 +1,6 @@
 // Package garhttp contiene el transporte HTTP del módulo de garantías.
+//
+//nolint:misspell // vocabulario español (comando, justificación) por convención del proyecto.
 package garhttp
 
 // ListarGarantiasRequest representa los filtros de la bandeja.
@@ -13,6 +15,92 @@ type ListarGarantiasRequest struct {
 	Ubicacion string `query:"ubicacion" required:"false"`
 	Desde     string `query:"desde" required:"false"`
 	Hasta     string `query:"hasta" required:"false"`
+	Mios      string `query:"mios" required:"false" doc:"true: sólo los folios que abrió el usuario autenticado"`
+	Vista     string `query:"vista" required:"false" doc:"Vista de pendientes: por_recibir, en_revision, proveedor_taller, por_entregar o por_cerrar"`
+}
+
+// ContadoresRequest representa los filtros de GET /garantias/contadores.
+type ContadoresRequest struct {
+	Origen    string `query:"origen" required:"false"`
+	ClienteID string `query:"cliente_id" required:"false"`
+	Mios      string `query:"mios" required:"false" doc:"true: sólo los folios que abrió el usuario autenticado"`
+}
+
+// ContadorVistaDTO es el total de una vista de pendientes.
+type ContadorVistaDTO struct {
+	Codigo   string `json:"codigo"`
+	Etiqueta string `json:"etiqueta"`
+	Total    int    `json:"total"`
+}
+
+// ContadoresResponse son los totales de la bandeja por vista.
+type ContadoresResponse struct {
+	Body struct {
+		Todas  int                `json:"todas" doc:"Todos los folios que cumplen los filtros, en cualquier estado"`
+		Vistas []ContadorVistaDTO `json:"vistas" doc:"Las cinco vistas, siempre en el mismo orden y con 0 si no hay folios"`
+	}
+}
+
+// SiguientePasoDTO es el botón principal que propone el servidor.
+type SiguientePasoDTO struct {
+	Accion       string  `json:"accion" doc:"Comando a ejecutar: agregar_articulo, iniciar_proceso, avanzar_articulo, registrar_diagnostico, registrar_dictamen, respuesta_cliente, registrar_desenlace, marcar_listo_entrega, entregar o cerrar"`
+	Etiqueta     string  `json:"etiqueta"`
+	ArticuloID   *string `json:"articulo_id,omitempty" format:"uuid"`
+	EtapaDestino *string `json:"etapa_destino,omitempty" doc:"Sólo con avanzar_articulo"`
+}
+
+// PasoDTO es un paso de la ruta de un artículo o un hito de la bitácora.
+type PasoDTO struct {
+	Codigo   string  `json:"codigo"`
+	Etiqueta string  `json:"etiqueta"`
+	Fecha    *string `json:"fecha,omitempty" format:"date-time"`
+	Estado   string  `json:"estado" enum:"hecho,actual,pendiente"`
+}
+
+// RutaArticuloDTO es la Ruta del artículo del detalle.
+type RutaArticuloDTO struct {
+	Tipo         string    `json:"tipo" doc:"antes_del_diagnostico, proveedor, taller, sin_falla, cambio_fisico o reingreso"`
+	TipoEtiqueta string    `json:"tipo_etiqueta"`
+	Pasos        []PasoDTO `json:"pasos"`
+}
+
+// CodigoEtiquetaDTO es un código con su etiqueta.
+type CodigoEtiquetaDTO struct {
+	Codigo   string `json:"codigo"`
+	Etiqueta string `json:"etiqueta"`
+}
+
+// PasoAppDTO es uno de los cinco pasos simples de la app.
+type PasoAppDTO struct {
+	Numero   int    `json:"numero"`
+	Etiqueta string `json:"etiqueta"`
+}
+
+// SeguimientoDTO es lo que se deriva del folio para ubicarlo en pantalla.
+type SeguimientoDTO struct {
+	Fase              *int               `json:"fase,omitempty" doc:"1 abierto … 5 cerrado; ausente si está cancelado"`
+	FaseEtiqueta      string             `json:"fase_etiqueta"`
+	EnFaseDesde       string             `json:"en_fase_desde" format:"date-time"`
+	DiasEnFase        int                `json:"dias_en_fase"`
+	Detenido          bool               `json:"detenido"`
+	UmbralDias        *int               `json:"umbral_dias,omitempty"`
+	UltimoMovimiento  string             `json:"ultimo_movimiento" format:"date-time"`
+	DiasSinMovimiento int                `json:"dias_sin_movimiento"`
+	SiguientePaso     *SiguientePasoDTO  `json:"siguiente_paso,omitempty"`
+	Vista             *CodigoEtiquetaDTO `json:"vista,omitempty"`
+	GrupoApp          CodigoEtiquetaDTO  `json:"grupo_app"`
+	PasoApp           *PasoAppDTO        `json:"paso_app,omitempty"`
+	ArticuloPrincipal *string            `json:"articulo_principal,omitempty" doc:"Descripción del primer artículo original"`
+	Hitos             []PasoDTO          `json:"hitos" doc:"Bitácora del folio con fechas"`
+}
+
+// AuditoriaEntregaDTO es la pestaña Auditoría del detalle.
+type AuditoriaEntregaDTO struct {
+	Resultado             string   `json:"resultado" doc:"sin_desvio, con_desvio, no_aplica o sin_ubicacion"`
+	ResultadoEtiqueta     string   `json:"resultado_etiqueta"`
+	DistanciaM            *float64 `json:"distancia_m,omitempty"`
+	EntregadoEn           *string  `json:"entregado_en,omitempty" format:"date-time"`
+	RequiereJustificacion bool     `json:"requiere_justificacion" doc:"true si al cerrar se pedirá justificación"`
 }
 
 // ObtenerGarantiaRequest representa el UUID recibido en la ruta.
@@ -44,6 +132,9 @@ type GarantiaDTO struct {
 	CreatedAt      string        `json:"created_at" format:"date-time"`
 	UpdatedAt      string        `json:"updated_at" format:"date-time"`
 	Articulos      []ArticuloDTO `json:"articulos"`
+	// Seguimiento viaja en la bandeja y en el detalle; las respuestas de los
+	// comandos no lo traen.
+	Seguimiento *SeguimientoDTO `json:"seguimiento,omitempty"`
 }
 
 // ArticuloDTO es la representación HTTP de un artículo de la garantía.
@@ -63,6 +154,9 @@ type ArticuloDTO struct {
 	CerradoEn   *string `json:"cerrado_en,omitempty" format:"date-time"`
 	CreatedAt   string  `json:"created_at" format:"date-time"`
 	UpdatedAt   string  `json:"updated_at" format:"date-time"`
+	// RutaArticulo y SiguientePaso sólo viajan en el detalle.
+	RutaArticulo  *RutaArticuloDTO  `json:"ruta_articulo,omitempty"`
+	SiguientePaso *SiguientePasoDTO `json:"siguiente_paso,omitempty"`
 }
 
 // EventoDTO representa una entrada de la línea de tiempo.
@@ -99,7 +193,8 @@ type ListarGarantiasResponse struct {
 // ObtenerGarantiaResponse devuelve el folio y su línea de tiempo.
 type ObtenerGarantiaResponse struct {
 	Body struct {
-		Garantia GarantiaDTO `json:"garantia"`
-		Eventos  []EventoDTO `json:"eventos"`
+		Garantia  GarantiaDTO          `json:"garantia"`
+		Eventos   []EventoDTO          `json:"eventos"`
+		Auditoria *AuditoriaEntregaDTO `json:"auditoria_entrega,omitempty" doc:"Sólo con el folio entregado o cerrado"`
 	}
 }

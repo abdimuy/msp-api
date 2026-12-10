@@ -214,3 +214,21 @@ func TestAuditarEntrega_MismaCoordenada(t *testing.T) {
 		t.Errorf("distancia = %v, want 0", aud.DistanciaM)
 	}
 }
+
+// TestPrevisualizarAuditoria: the preview never asks for a justification and
+// gives the same outcome and distance Cerrar will record.
+func TestPrevisualizarAuditoria(t *testing.T) {
+	t.Parallel()
+	entrega := puntoNorte(0)
+	lejos := domain.PrevisualizarAuditoria(&entrega, []domain.PuntoGPS{puntoNorte(900)})
+	if lejos.Resultado != domain.AuditoriaGPSConDesvio || lejos.DistanciaM == nil || lejos.Justificacion != "" {
+		t.Errorf("con desvío: %+v", lejos)
+	}
+	cerca := domain.PrevisualizarAuditoria(&entrega, []domain.PuntoGPS{puntoNorte(10)})
+	if cerca.Resultado != domain.AuditoriaGPSSinDesvio {
+		t.Errorf("sin desvío: %+v", cerca)
+	}
+	if domain.PrevisualizarAuditoria(nil, nil).Resultado != domain.AuditoriaGPSSinUbicacion {
+		t.Errorf("sin ubicación")
+	}
+}

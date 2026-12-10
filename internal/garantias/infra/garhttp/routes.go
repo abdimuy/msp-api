@@ -63,7 +63,8 @@ func MountRouter(r chi.Router, d Deps) huma.API {
 
 	api.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
 		if ctx.Operation() != nil &&
-			ctx.Operation().OperationID == "listar-garantias" {
+			(ctx.Operation().OperationID == "listar-garantias" ||
+				ctx.Operation().OperationID == "contar-garantias") {
 			u := ctx.URL()
 			query := u.Query()
 
@@ -119,6 +120,7 @@ func registrarImagenes(api huma.API, servicio *app.Service) {
 	}, handlers.AdjuntarImagen)
 }
 
+//nolint:funlen // una entrada de huma.Register por ruta de lectura: el contrato se lee como una tabla.
 func registerOperations(api huma.API, handlers *Handlers) {
 	security := []map[string][]string{
 		{securitySchemeName: {}},
@@ -129,7 +131,7 @@ func registerOperations(api huma.API, handlers *Handlers) {
 		Method:        http.MethodGet,
 		Path:          "/garantias",
 		Summary:       "Listar garantías",
-		Description:   "Devuelve la bandeja paginada de garantías con sus artículos.",
+		Description:   "Devuelve la bandeja paginada de garantías con sus artículos y el seguimiento de cada folio.",
 		Tags:          []string{"garantias"},
 		Security:      security,
 		DefaultStatus: http.StatusOK,
@@ -139,6 +141,22 @@ func registerOperations(api huma.API, handlers *Handlers) {
 			http.StatusUnprocessableEntity,
 		},
 	}, handlers.ListarGarantias)
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "contar-garantias",
+		Method:        http.MethodGet,
+		Path:          "/garantias/contadores",
+		Summary:       "Contadores por vista",
+		Description:   "Devuelve cuántos folios hay en cada vista de pendientes de la bandeja y en total.",
+		Tags:          []string{"garantias"},
+		Security:      security,
+		DefaultStatus: http.StatusOK,
+		Errors: []int{
+			http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusUnprocessableEntity,
+		},
+	}, handlers.Contadores)
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "obtener-catalogos",

@@ -43,8 +43,10 @@ func (h *Handlers) ListarGarantias(
 	}
 
 	items := make([]GarantiaDTO, 0, len(pagina.Items))
-	for _, garantia := range pagina.Items {
-		items = append(items, garantiaDTO(garantia))
+	for _, folio := range pagina.Items {
+		dto := garantiaDTO(folio.Garantia)
+		dto.Seguimiento = seguimientoDTO(folio.Garantia, folio.Seguimiento)
+		items = append(items, dto)
 	}
 
 	out := &ListarGarantiasResponse{}
@@ -86,8 +88,9 @@ func (h *Handlers) ObtenerGarantia(
 	}
 
 	out := &ObtenerGarantiaResponse{}
-	out.Body.Garantia = garantiaDTO(detalle.Garantia)
+	out.Body.Garantia = detalleGarantiaDTO(detalle)
 	out.Body.Eventos = eventos
+	out.Body.Auditoria = auditoriaDTO(detalle.Auditoria)
 
 	return out, nil
 }
@@ -133,6 +136,16 @@ func buildBandejaQuery(in *ListarGarantiasRequest) (app.BandejaQuery, error) {
 		return app.BandejaQuery{}, err
 	}
 
+	mios, err := parseBool(in.Mios, "mios")
+	if err != nil {
+		return app.BandejaQuery{}, err
+	}
+
+	vista, err := parseVista(in.Vista)
+	if err != nil {
+		return app.BandejaQuery{}, err
+	}
+
 	if desde != nil && hasta != nil && desde.After(*hasta) {
 		return app.BandejaQuery{}, errorValidacion(
 			"invalid_date_range",
@@ -141,6 +154,8 @@ func buildBandejaQuery(in *ListarGarantiasRequest) (app.BandejaQuery, error) {
 	}
 
 	return app.BandejaQuery{
+		Mios:      mios,
+		Vista:     vista,
 		Estado:    estado,
 		Origen:    origen,
 		ClienteID: clienteID,
@@ -272,4 +287,63 @@ func parseFechaFiltro(raw, nombre string) (*time.Time, error) {
 	fecha = fecha.UTC()
 
 	return &fecha, nil
+}
+
+// Contadores atiende GET /garantias/contadores.
+func (h *Handlers) Contadores(
+	ctx context.Context,
+	in *ContadoresRequest,
+) (*ContadoresResponse, error) {
+	if err := h.consultas.ValidarAutenticacion(ctx); err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+	origen, err := parseOrigen(in.Origen)
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+	clienteID, err := parseClienteID(in.ClienteID)
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+	mios, err := parseBool(in.Mios, "mios")
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+
+	contadores, err := h.consultas.Contadores(ctx, app.ContadoresQuery{Mios: mios, Origen: origen, ClienteID: clienteID})
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+
+	out := &ContadoresResponse{}
+	out.Body.Todas = contadores.Todas
+	out.Body.Vistas = make([]ContadorVistaDTO, 0, len(contadores.Vistas))
+	for _, v := range domain.Vistas() {
+		out.Body.Vistas = append(out.Body.Vistas, ContadorVistaDTO{
+			Codigo: v.String(), Etiqueta: v.Etiqueta(), Total: contadores.Vistas[v],
+		})
+	}
+	return out, nil
+}
+
+func parseBool(raw, nombre string) (bool, error) {
+	switch raw {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	}
+	return false, errorValidacion("invalid_"+nombre, "el parámetro "+nombre+" debe ser true o false")
+}
+
+func parseVista(raw string) (*domain.Vista, error) {
+	if raw == "" {
+		//nolint:nilnil // nil indica que el filtro opcional no fue enviado.
+		return nil, nil
+	}
+	vista, err := domain.ParseVista(raw)
+	if err != nil {
+		return nil, errorValidacion("invalid_vista", "el parámetro vista no es válido")
+	}
+	return &vista, nil
 }

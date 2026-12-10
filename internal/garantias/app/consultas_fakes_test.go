@@ -37,11 +37,17 @@ func (f *fakeConsultaIdentity) TienePermiso(
 }
 
 type fakeConsultaBandejaRepo struct {
-	pagina     outbound.Pagina[*domain.Garantia]
-	err        error
-	calls      int
-	filtros    outbound.ListarGarantiasFiltros
-	paginacion outbound.Paginacion
+	resumen      []outbound.FolioResumido
+	resumirErr   error
+	resumirCalls int
+	eventos      map[uuid.UUID][]*domain.Evento
+	eventosErr   error
+	eventosIDs   []uuid.UUID
+	pagina       outbound.Pagina[*domain.Garantia]
+	err          error
+	calls        int
+	filtros      outbound.ListarGarantiasFiltros
+	paginacion   outbound.Paginacion
 }
 
 func (f *fakeConsultaBandejaRepo) Listar(
@@ -182,4 +188,23 @@ func (f *fakeConsultaImagenRepo) ListarPorEventos(
 	f.ultimosEventos = append([]uuid.UUID(nil), ids...)
 
 	return f.imagenes, f.listarErr
+}
+
+func (f *fakeConsultaBandejaRepo) Resumir(
+	_ context.Context,
+	filtros outbound.ListarGarantiasFiltros,
+) ([]outbound.FolioResumido, error) {
+	f.resumirCalls++
+	f.filtros = filtros
+
+	return f.resumen, f.resumirErr
+}
+
+func (f *fakeConsultaBandejaRepo) EventosDeFolios(
+	_ context.Context,
+	ids []uuid.UUID,
+) (map[uuid.UUID][]*domain.Evento, error) {
+	f.eventosIDs = ids
+
+	return f.eventos, f.eventosErr
 }

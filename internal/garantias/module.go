@@ -119,8 +119,10 @@ func provideConsultas(
 	imagenes outbound.ImagenRepo,
 	storageProvider outbound.StorageProvider,
 	identity outbound.Identity,
+	clock outbound.Clock,
 ) *app.Consultas {
 	return app.NewConsultas(app.ConsultasDeps{
+		Clock:     clock,
 		Garantias: garantias,
 		Bandeja:   bandeja,
 		Eventos:   eventos,

@@ -123,7 +123,8 @@ func TestConsultas_Bandeja_CaminoFeliz(t *testing.T) {
 	pagina, err := consultas.Bandeja(context.Background(), query)
 
 	require.NoError(t, err)
-	require.Equal(t, []*domain.Garantia{garantia}, pagina.Items)
+	require.Len(t, pagina.Items, 1)
+	require.Same(t, garantia, pagina.Items[0].Garantia)
 	require.Equal(t, "cursor-siguiente", pagina.SiguienteCursor)
 	require.Equal(t, 1, bandeja.calls)
 

@@ -33,26 +33,32 @@ type AuditoriaEntrega struct {
 // location (entrega nil) is sin_ubicacion with a nil distance: the office must
 // see that the fact is missing, not that there was nothing to compare. With a
 // delivery point but no pickup point carrying GPS there is nothing to compare
-// and the outcome is no_aplica with a nil distance. Otherwise the result is the greatest haversine
-// distance to any pickup: above UmbralDesvioMetros it is con_desvio and a
+// and the outcome is no_aplica with a nil distance. Otherwise the result is the
+// greatest haversine distance to any pickup: above UmbralDesvioMetros it is con_desvio and a
 // non-empty justification is mandatory; at or below it is sin_desvio.
 //
 // The justification is normalized NFC and trimmed in every outcome, and a
 // missing one is only an error when the audit found a deviation. The rule and
 // the calculation live here so app only gathers the points.
 func AuditarEntrega(entrega *PuntoGPS, recolecciones []PuntoGPS, justificacion string) (AuditoriaEntrega, error) {
-	justificacion = normalizarNFC(strings.TrimSpace(justificacion))
+	aud := PrevisualizarAuditoria(entrega, recolecciones)
+	aud.Justificacion = normalizarNFC(strings.TrimSpace(justificacion))
+	if aud.Resultado == AuditoriaGPSConDesvio && aud.Justificacion == "" {
+		return AuditoriaEntrega{}, ErrJustificacionDesvioRequerida
+	}
+	return aud, nil
+}
+
+// PrevisualizarAuditoria returns the outcome and the distance of the audit,
+// without the justification rule: Cerrar adds the justification on top
+// (AuditarEntrega), and the detail shows it to the office before closing, so a
+// con_desvio tells the screen that closing will ask for one.
+func PrevisualizarAuditoria(entrega *PuntoGPS, recolecciones []PuntoGPS) AuditoriaEntrega {
 	if entrega == nil {
-		return AuditoriaEntrega{
-			Resultado:     AuditoriaGPSSinUbicacion,
-			Justificacion: justificacion,
-		}, nil
+		return AuditoriaEntrega{Resultado: AuditoriaGPSSinUbicacion}
 	}
 	if len(recolecciones) == 0 {
-		return AuditoriaEntrega{
-			Resultado:     AuditoriaGPSNoAplica,
-			Justificacion: justificacion,
-		}, nil
+		return AuditoriaEntrega{Resultado: AuditoriaGPSNoAplica}
 	}
 
 	var mayor float64
@@ -63,22 +69,11 @@ func AuditarEntrega(entrega *PuntoGPS, recolecciones []PuntoGPS, justificacion s
 		}
 	}
 
+	resultado := AuditoriaGPSSinDesvio
 	if superaUmbralDesvio(mayor) {
-		if justificacion == "" {
-			return AuditoriaEntrega{}, ErrJustificacionDesvioRequerida
-		}
-		return AuditoriaEntrega{
-			DistanciaM:    &mayor,
-			Resultado:     AuditoriaGPSConDesvio,
-			Justificacion: justificacion,
-		}, nil
+		resultado = AuditoriaGPSConDesvio
 	}
-
-	return AuditoriaEntrega{
-		DistanciaM:    &mayor,
-		Resultado:     AuditoriaGPSSinDesvio,
-		Justificacion: justificacion,
-	}, nil
+	return AuditoriaEntrega{DistanciaM: &mayor, Resultado: resultado}
 }
 
 // superaUmbralDesvio reports whether the greatest distance counts as a

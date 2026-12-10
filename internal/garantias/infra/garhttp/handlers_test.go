@@ -84,7 +84,65 @@ func TestListarGarantias_CaminoFeliz_JSONCompleto(t *testing.T) {
 						"created_at": "2026-10-13T15:00:00Z",
 						"updated_at": "2026-10-13T15:30:00Z"
 					}
-				]
+				],
+				"seguimiento": {
+					"fase": 2,
+					"fase_etiqueta": "En proceso",
+					"en_fase_desde": "2026-10-13T15:00:00Z",
+					"dias_en_fase": 7,
+					"detenido": false,
+					"umbral_dias": 10,
+					"ultimo_movimiento": "2026-10-13T15:30:00Z",
+					"dias_sin_movimiento": 6,
+					"siguiente_paso": {
+						"accion": "avanzar_articulo",
+						"etiqueta": "Marcar reparado",
+						"articulo_id": "22222222-2222-2222-2222-222222222222",
+						"etapa_destino": "reparado_taller"
+					},
+					"vista": {
+						"codigo": "proveedor_taller",
+						"etiqueta": "Proveedor y taller"
+					},
+					"grupo_app": {
+						"codigo": "en_oficina",
+						"etiqueta": "En la oficina"
+					},
+					"paso_app": {
+						"numero": 3,
+						"etiqueta": "En la oficina"
+					},
+					"articulo_principal": "Respaldo dañado",
+					"hitos": [
+						{
+							"codigo": "folio_abierto",
+							"etiqueta": "Folio abierto",
+							"fecha": "2026-10-13T15:00:00Z",
+							"estado": "hecho"
+						},
+						{
+							"codigo": "en_taller",
+							"etiqueta": "En taller",
+							"fecha": "2026-10-13T15:30:00Z",
+							"estado": "actual"
+						},
+						{
+							"codigo": "reparado_taller",
+							"etiqueta": "Reparado en taller",
+							"estado": "pendiente"
+						},
+						{
+							"codigo": "listo_entrega",
+							"etiqueta": "Listo para entrega",
+							"estado": "pendiente"
+						},
+						{
+							"codigo": "entregado",
+							"etiqueta": "Entregado",
+							"estado": "pendiente"
+						}
+					]
+				}
 			}
 		],
 		"next_cursor": "cursor-siguiente",
@@ -130,7 +188,7 @@ func TestObtenerGarantia_CaminoFeliz_JSONCompleto(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	esperado := `{
-	"$schema": "https://example.com/v2/schemas/ObtenerGarantiaResponseBody.json",
+		"$schema": "https://example.com/v2/schemas/ObtenerGarantiaResponseBody.json",
 		"garantia": {
 			"id": "11111111-1111-1111-1111-111111111111",
 			"folio": "GA-000123",
@@ -164,9 +222,106 @@ func TestObtenerGarantia_CaminoFeliz_JSONCompleto(t *testing.T) {
 					"etapa": "en_taller",
 					"ubicacion": "taller",
 					"created_at": "2026-10-13T15:00:00Z",
-					"updated_at": "2026-10-13T15:30:00Z"
+					"updated_at": "2026-10-13T15:30:00Z",
+					"ruta_articulo": {
+						"tipo": "taller",
+						"tipo_etiqueta": "Taller",
+						"pasos": [
+							{
+								"codigo": "registrado",
+								"etiqueta": "Registrado",
+								"fecha": "2026-10-13T15:00:00Z",
+								"estado": "hecho"
+							},
+							{
+								"codigo": "en_taller",
+								"etiqueta": "En taller",
+								"fecha": "2026-10-13T15:30:00Z",
+								"estado": "actual"
+							},
+							{
+								"codigo": "reparado_taller",
+								"etiqueta": "Reparado en taller",
+								"estado": "pendiente"
+							},
+							{
+								"codigo": "listo_entrega",
+								"etiqueta": "Listo para entrega",
+								"estado": "pendiente"
+							},
+							{
+								"codigo": "entregado",
+								"etiqueta": "Entregado",
+								"estado": "pendiente"
+							}
+						]
+					},
+					"siguiente_paso": {
+						"accion": "avanzar_articulo",
+						"etiqueta": "Marcar reparado",
+						"articulo_id": "22222222-2222-2222-2222-222222222222",
+						"etapa_destino": "reparado_taller"
+					}
 				}
-			]
+			],
+			"seguimiento": {
+				"fase": 2,
+				"fase_etiqueta": "En proceso",
+				"en_fase_desde": "2026-10-13T15:00:00Z",
+				"dias_en_fase": 7,
+				"detenido": false,
+				"umbral_dias": 10,
+				"ultimo_movimiento": "2026-10-13T15:30:00Z",
+				"dias_sin_movimiento": 6,
+				"siguiente_paso": {
+					"accion": "avanzar_articulo",
+					"etiqueta": "Marcar reparado",
+					"articulo_id": "22222222-2222-2222-2222-222222222222",
+					"etapa_destino": "reparado_taller"
+				},
+				"vista": {
+					"codigo": "proveedor_taller",
+					"etiqueta": "Proveedor y taller"
+				},
+				"grupo_app": {
+					"codigo": "en_oficina",
+					"etiqueta": "En la oficina"
+				},
+				"paso_app": {
+					"numero": 3,
+					"etiqueta": "En la oficina"
+				},
+				"articulo_principal": "Respaldo dañado",
+				"hitos": [
+					{
+						"codigo": "folio_abierto",
+						"etiqueta": "Folio abierto",
+						"fecha": "2026-10-13T15:00:00Z",
+						"estado": "hecho"
+					},
+					{
+						"codigo": "en_taller",
+						"etiqueta": "En taller",
+						"fecha": "2026-10-13T15:30:00Z",
+						"estado": "actual"
+					},
+					{
+						"codigo": "reparado_taller",
+						"etiqueta": "Reparado en taller",
+						"estado": "pendiente"
+					},
+					{
+						"codigo": "listo_entrega",
+						"etiqueta": "Listo para entrega",
+						"estado": "pendiente"
+					},
+					{
+						"codigo": "entregado",
+						"etiqueta": "Entregado",
+						"estado": "pendiente"
+					}
+				]
+			}
 		},
 		"eventos": [
 			{

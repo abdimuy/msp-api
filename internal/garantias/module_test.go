@@ -73,6 +73,7 @@ func TestModule_ConstruyeProviders(t *testing.T) {
 		imagenes,
 		storageProvider,
 		identity,
+		clock,
 	)
 	require.NotNil(t, consultas)
 

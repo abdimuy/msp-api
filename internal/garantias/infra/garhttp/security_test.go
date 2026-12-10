@@ -102,6 +102,14 @@ func tablaSeguridad(t *testing.T) []seguridadOperacion {
 		},
 		{
 			ejemplo: ejemploOperacion{
+				OperationID: "contar-garantias",
+				Method:      http.MethodGet,
+				Path:        "/garantias/contadores",
+			},
+			permiso: domain.PermisoLeer,
+		},
+		{
+			ejemplo: ejemploOperacion{
 				OperationID: "obtener-catalogos",
 				Method:      http.MethodGet,
 				Path:        "/garantias/catalogos",
@@ -350,7 +358,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		}
 	}
 
-	const operacionesEsperadas = 20
+	const operacionesEsperadas = 21
 
 	idsEsperados := []string{
 		"abrir-garantia",
@@ -360,6 +368,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		"avanzar-articulo",
 		"cancelar-garantia",
 		"cerrar-garantia",
+		"contar-garantias",
 		"entregar-garantia",
 		"iniciar-proceso",
 		"listar-garantias",

@@ -627,4 +627,11 @@ var (
 		"warranty_view_invalid",
 		"la vista no es válida",
 	)
+
+	// ErrVistaDemasiadosFolios is returned when a view holds more folios than
+	// the bandeja can pass as a filter in one query.
+	ErrVistaDemasiadosFolios = apperror.NewValidation(
+		"warranty_view_too_many",
+		"la vista tiene demasiados folios: agrega otro filtro",
+	)
 )
