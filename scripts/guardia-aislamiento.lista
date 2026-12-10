@@ -175,3 +175,7 @@ cmd/api/failedintent_wiring.go
 @permitir internal/ventas/infra/venthttp/encoding_boundary_test.go # fe815a49 nombre del cliente sin acentos; aprobado por el dueño 2026-11-30 (solo prueba)
 @permitir internal/ventas/infra/venthttp/e2e_firebird_diversity_test.go # fe815a49 nombre del cliente sin acentos; aprobado por el dueño 2026-11-30 (solo prueba)
 @permitir internal/ventas/infra/venthttp/e2e_firebird_extra_test.go # fe815a49 nombre del cliente sin acentos; aprobado por el dueño 2026-11-30 (solo prueba)
+# Garantías: contrato de lectura de ventas con artículos para abrir folio desde una venta. Autorizado por el dueño 2026-12-09 sólo para ese contrato nuevo, de lectura; no cambia nada de lo que ya existe en clientes.
+@permitir internal/clientes/clientes_contracts.go # Garantías: contrato VentasConArticulosReader (solo lectura); autorizado por el dueño 2026-12-09
+@permitir-nuevo internal/clientes/infra/clientesfb/ventas_con_articulos.go # Garantías: lector del contrato VentasConArticulosReader (solo lectura); autorizado por el dueño 2026-12-09
+@permitir-nuevo internal/clientes/infra/clientesfb/ventas_con_articulos_integration_test.go # Garantías: prueba del lector VentasConArticulosReader (solo prueba); autorizado por el dueño 2026-12-09
