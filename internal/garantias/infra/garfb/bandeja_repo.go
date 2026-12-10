@@ -104,25 +104,11 @@ func buildBandejaWhere(f outbound.ListarGarantiasFiltros) (string, []any) {
 		args = append(args, *f.ClienteID)
 	}
 
-	if f.Q != nil && *f.Q != "" {
-		clauses = append(clauses, busquedaSQL)
-		args = append(args, *f.Q, *f.Q, *f.Q)
-	}
+	clauses, args = filtrosDeBusquedaEIDs(f, clauses, args)
 
 	if f.AbiertoPor != nil {
 		clauses = append(clauses, "g.ABIERTO_POR = ?")
 		args = append(args, *f.AbiertoPor)
-	}
-
-	if f.IDs != nil {
-		if len(f.IDs) == 0 {
-			clauses = append(clauses, "1 = 0")
-		} else {
-			clauses = append(clauses, "g.ID IN ("+marcadores(len(f.IDs))+")")
-			for _, id := range f.IDs {
-				args = append(args, id.String())
-			}
-		}
 	}
 
 	if f.Etapa != nil || f.Ubicacion != nil {
@@ -396,6 +382,26 @@ func listarArticulosPorGarantias(
 	}
 
 	return resultado, nil
+}
+
+// filtrosDeBusquedaEIDs appends the q search and the IDs restriction (a view)
+// to the bandeja WHERE.
+func filtrosDeBusquedaEIDs(f outbound.ListarGarantiasFiltros, clauses []string, args []any) ([]string, []any) {
+	if f.Q != nil && *f.Q != "" {
+		clauses = append(clauses, busquedaSQL)
+		args = append(args, *f.Q, *f.Q, *f.Q)
+	}
+	if f.IDs == nil {
+		return clauses, args
+	}
+	if len(f.IDs) == 0 {
+		return append(clauses, "1 = 0"), args
+	}
+	clauses = append(clauses, "g.ID IN ("+marcadores(len(f.IDs))+")")
+	for _, id := range f.IDs {
+		args = append(args, id.String())
+	}
+	return clauses, args
 }
 
 // marcadores returns n comma-separated placeholders.
