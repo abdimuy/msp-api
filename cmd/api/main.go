@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxevent"
 
 	"github.com/abdimuy/msp-api/internal/garantias"
 	"github.com/abdimuy/msp-api/internal/platform/config"
@@ -63,9 +64,16 @@ func serveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
 		Short: "Run the HTTP API server",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			fx.New(appOptions()...).Run()
-			return nil
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// main prints the returned error to stderr and exits 1; cobra
+			// must not print it again or dump the usage text.
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			app := fx.New(appOptions()...)
+			// provideLogger has already installed the API logger as the
+			// slog default while fx.New built the event logger, so the
+			// failure lands in api.log with everything else.
+			return runApp(app, slog.Default())
 		},
 	}
 }
@@ -286,8 +294,15 @@ func appOptions() []fx.Option {
 			registerHTTPLifecycle,
 			registerProbes,
 		),
-		fx.NopLogger, // fx's own logs are silenced; we use slog instead.
+		// Only fx's failures reach slog (hook errors, boot timeout, rollback,
+		// constructor errors); the successful chatter stays out of api.log.
+		fx.WithLogger(provideFxEventLogger),
 	}
+}
+
+// provideFxEventLogger routes fx's failure events to the API logger.
+func provideFxEventLogger(l *slog.Logger) fxevent.Logger {
+	return lifecycle.NewEventLogger(l)
 }
 
 // provideLogger builds the structured logger and installs it as the slog default.
