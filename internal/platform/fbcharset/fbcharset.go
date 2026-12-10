@@ -173,6 +173,16 @@ var registro = []Columna{
 		"287 de 20,000 filas muestreadas traen no-ASCII.",
 	},
 	{
+		"DIRS_CLIENTES", "NUM_EXTERIOR", FamiliaNone,
+		[]string{"clientes/infra/clientesfb"},
+		"VARCHAR(10). Hoy 0 filas con no-ASCII (dev, 2026-12-10).",
+	},
+	{
+		"DIRS_CLIENTES", "CODIGO_POSTAL", FamiliaNone,
+		[]string{"clientes/infra/clientesfb"},
+		"VARCHAR(10).",
+	},
+	{
 		"DIRS_CLIENTES", "TELEFONO1", FamiliaNone,
 		[]string{"analytics/infra/analyticsfb", "reactivacion/infra/reactivacionfb", "clientes/infra/clientesfb"},
 		"Hoy 0 filas con no-ASCII: mismo caso latente que ZONAS_CLIENTES.NOMBRE.",
