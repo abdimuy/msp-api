@@ -260,7 +260,11 @@ func (c *Consultas) Contadores(ctx context.Context, q ContadoresQuery) (Contador
 	for _, r := range resumen {
 		folios = append(folios, r.ResumenFolio)
 	}
-	return Contadores{Todas: len(folios), Vistas: domain.ContadoresVistas(folios)}, nil
+	todas, err := c.bandeja.Contar(ctx, filtros)
+	if err != nil {
+		return Contadores{}, err
+	}
+	return Contadores{Todas: todas, Vistas: domain.ContadoresVistas(folios)}, nil
 }
 
 // Detalle devuelve una garantía junto con sus eventos.

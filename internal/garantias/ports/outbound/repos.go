@@ -85,10 +85,15 @@ type BandejaRepo interface {
 	// Listar returns the bandeja, newest first (CREATED_AT DESC, ID DESC),
 	// each folio with its articles.
 	Listar(ctx context.Context, f ListarGarantiasFiltros, p Paginacion) (Pagina[*domain.Garantia], error)
-	// Resumir returns, for every folio matching f (IDs ignored), the minimum
-	// a bandeja view needs: state, origin and the stages of its articles. It
-	// feeds the view counters and the view filter; it is not paginated.
+	// Resumir returns, for every folio matching f (IDs ignored) that can be
+	// in a bandeja view — cerrado and cancelado never are, so they are left
+	// out and the result does not grow with history — the minimum a view
+	// needs: state, origin and the stages of its articles. It feeds the view
+	// counters and the view filter.
 	Resumir(ctx context.Context, f ListarGarantiasFiltros) ([]FolioResumido, error)
+	// Contar counts every folio matching f (IDs ignored), in any state: the
+	// "todas" of the counters.
+	Contar(ctx context.Context, f ListarGarantiasFiltros) (int, error)
 	// EventosDeFolios returns the timeline of each folio in ids in ONE
 	// query, each list in the order ListarPorGarantia promises. A folio with
 	// no events is absent from the map; an empty ids returns an empty map.

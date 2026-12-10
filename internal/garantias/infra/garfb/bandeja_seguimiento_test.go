@@ -102,3 +102,36 @@ func TestBandejaRepo_ResumirYEventos(t *testing.T) {
 		require.Empty(t, vacios)
 	})
 }
+
+// TestBandejaRepo_ResumirSinTerminadosYContar: Resumir only returns folios that
+// can be in a view (cerrado and cancelado never are), so it does not grow with
+// history; Contar counts every folio for "todas".
+func TestBandejaRepo_ResumirSinTerminadosYContar(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	garantiaRepo := garfb.NewGarantiaRepo(pool)
+	bandejaRepo := garfb.NewBandejaRepo(pool)
+	folios := garfb.NewFolioGenerator(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		base := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+		desde := base.Add(-time.Second)
+		activo := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base, true)
+		cancelado := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base.Add(time.Hour), false)
+
+		g, err := garantiaRepo.ObtenerParaActualizar(ctx, cancelado.ID())
+		require.NoError(t, err)
+		require.NoError(t, g.Cancelar("el cliente desistió", domain.ActorParams{
+			Usuario: "ruben", ClaveIdempotencia: uuid.NewString(), DeviceCreatedAt: base.Add(2 * time.Hour),
+		}, base.Add(2*time.Hour)))
+		require.NoError(t, garantiaRepo.Guardar(ctx, g))
+
+		resumen, err := bandejaRepo.Resumir(ctx, outbound.ListarGarantiasFiltros{Desde: &desde})
+		require.NoError(t, err)
+		require.Len(t, resumen, 1)
+		require.Equal(t, activo.ID(), resumen[0].ID)
+
+		total, err := bandejaRepo.Contar(ctx, outbound.ListarGarantiasFiltros{Desde: &desde})
+		require.NoError(t, err)
+		require.Equal(t, 2, total)
+	})
+}

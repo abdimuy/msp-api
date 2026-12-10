@@ -387,18 +387,30 @@ SELECT g.ID, g.ESTADO, g.ORIGEN, a.ETAPA
 FROM MSP_GA_GARANTIA g
 LEFT JOIN MSP_GA_ARTICULO a ON a.GARANTIA_ID = g.ID`
 
-// Resumir returns state, origin and article stages of every folio matching f.
-// IDs is ignored on purpose: Resumir is what computes them.
+// Resumir returns state, origin and article stages of every folio matching f
+// that can be in a view. IDs is ignored on purpose: Resumir is what computes
+// them. The terminal states come from the domain, so the exclusion cannot
+// drift from VistaDeFolio.
 func (r *BandejaRepo) Resumir(
 	ctx context.Context,
 	f outbound.ListarGarantiasFiltros,
 ) ([]outbound.FolioResumido, error) {
 	f.IDs = nil
 	where, args := buildBandejaWhere(f)
-	query := resumirGarantiasBaseSQL
-	if where != "" {
-		query += "\nWHERE " + where
+	terminals := []any{}
+	for _, e := range domain.EstadosFolio() {
+		if e.IsTerminal() {
+			terminals = append(terminals, string(e))
+		}
 	}
+	activos := "g.ESTADO NOT IN (" + marcadores(len(terminals)) + ")"
+	if where == "" {
+		where = activos
+	} else {
+		where += " AND " + activos
+	}
+	args = append(args, terminals...)
+	query := resumirGarantiasBaseSQL + "\nWHERE " + where
 	query += "\nORDER BY g.CREATED_AT DESC, g.ID DESC, a.CREATED_AT, a.ID"
 
 	var out []outbound.FolioResumido
@@ -459,6 +471,25 @@ func resumenDeFila(id, estado, origen string, etapa sql.NullString) (outbound.Fo
 		fila.Etapas = []domain.Etapa{et}
 	}
 	return fila, nil
+}
+
+// Contar counts every folio matching f, in any state. IDs is ignored.
+func (r *BandejaRepo) Contar(ctx context.Context, f outbound.ListarGarantiasFiltros) (int, error) {
+	f.IDs = nil
+	where, args := buildBandejaWhere(f)
+	query := "SELECT COUNT(*) FROM MSP_GA_GARANTIA g"
+	if where != "" {
+		query += "\nWHERE " + where
+	}
+	var total int
+	err := firebird.RunInReadTx(ctx, r.pool.DB, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		return firebird.MapError(q.QueryRowContext(ctx, query, args...).Scan(&total))
+	})
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 // EventosDeFolios returns the timeline of every folio in ids in one query,

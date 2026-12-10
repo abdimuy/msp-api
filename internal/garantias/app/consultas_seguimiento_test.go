@@ -108,16 +108,17 @@ func TestConsultas_Bandeja_Seguimiento(t *testing.T) {
 // folio; Mios narrows it to the user's folios.
 func TestConsultas_Contadores(t *testing.T) {
 	t.Parallel()
-	bandeja := &fakeConsultaBandejaRepo{resumen: []outbound.FolioResumido{
+	// Resumir ya no trae cerrados ni cancelados; "todas" sale de Contar.
+	bandeja := &fakeConsultaBandejaRepo{total: 3, resumen: []outbound.FolioResumido{
 		{ID: uuid.New(), ResumenFolio: domain.ResumenFolio{Estado: domain.EstadoFolioListoEntrega}},
 		{ID: uuid.New(), ResumenFolio: domain.ResumenFolio{Estado: domain.EstadoFolioListoEntrega}},
-		{ID: uuid.New(), ResumenFolio: domain.ResumenFolio{Estado: domain.EstadoFolioCerrado}},
 	}}
 	c := app.NewConsultas(app.ConsultasDeps{Bandeja: bandeja, Identity: identidadLectora()})
 
 	got, err := c.Contadores(context.Background(), app.ContadoresQuery{Mios: true})
 	require.NoError(t, err)
 	require.Equal(t, 3, got.Todas)
+	require.Equal(t, "Rubén Ortiz Medina", *bandeja.contarFiltros.AbiertoPor)
 	require.Equal(t, 2, got.Vistas[domain.VistaPorEntregar])
 	require.Equal(t, 0, got.Vistas[domain.VistaPorCerrar])
 	require.Equal(t, "Rubén Ortiz Medina", *bandeja.filtros.AbiertoPor)

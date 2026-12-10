@@ -42,15 +42,17 @@ func (f *fakeHTTPIdentity) TienePermiso(
 }
 
 type fakeHTTPBandejaRepo struct {
-	resumen      []outbound.FolioResumido
-	resumirErr   error
-	resumirCalls int
-	eventos      map[uuid.UUID][]*domain.Evento
-	eventosErr   error
-	eventosIDs   []uuid.UUID
-	pagina       outbound.Pagina[*domain.Garantia]
-	err          error
-	calls        int
+	total         int
+	contarFiltros outbound.ListarGarantiasFiltros
+	resumen       []outbound.FolioResumido
+	resumirErr    error
+	resumirCalls  int
+	eventos       map[uuid.UUID][]*domain.Evento
+	eventosErr    error
+	eventosIDs    []uuid.UUID
+	pagina        outbound.Pagina[*domain.Garantia]
+	err           error
+	calls         int
 
 	filtros    outbound.ListarGarantiasFiltros
 	paginacion outbound.Paginacion
@@ -463,3 +465,9 @@ func (f *fakeHTTPBandejaRepo) EventosDeFolios(
 type relojHTTPFijo struct{}
 
 func (relojHTTPFijo) Now() time.Time { return time.Date(2026, 10, 20, 15, 0, 0, 0, time.UTC) }
+
+func (f *fakeHTTPBandejaRepo) Contar(_ context.Context, filtros outbound.ListarGarantiasFiltros) (int, error) {
+	f.contarFiltros = filtros
+
+	return f.total, nil
+}

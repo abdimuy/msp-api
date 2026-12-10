@@ -18,10 +18,9 @@ func identidadHTTPLectora() *fakeHTTPIdentity {
 
 func TestContadores_JSON(t *testing.T) {
 	t.Parallel()
-	bandeja := &fakeHTTPBandejaRepo{resumen: []outbound.FolioResumido{
+	bandeja := &fakeHTTPBandejaRepo{total: 3, resumen: []outbound.FolioResumido{
 		{ID: uuid.New(), ResumenFolio: domain.ResumenFolio{Estado: domain.EstadoFolioListoEntrega}},
 		{ID: uuid.New(), ResumenFolio: domain.ResumenFolio{Estado: domain.EstadoFolioEnProceso, Etapas: []domain.Etapa{domain.EtapaRecolectado}}},
-		{ID: uuid.New(), ResumenFolio: domain.ResumenFolio{Estado: domain.EstadoFolioCancelado}},
 	}}
 	r := buildHTTPRouter(identidadHTTPLectora(), nil, bandeja, nil)
 
