@@ -114,6 +114,7 @@ type GarantiaDTO struct {
 	Folio          string        `json:"folio"`
 	Origen         string        `json:"origen"`
 	ClienteID      *int          `json:"cliente_id,omitempty"`
+	ClienteNombre  *string       `json:"cliente_nombre,omitempty" doc:"Nombre del cliente guardado al abrir el folio; no viaja en folios de piso"`
 	VentaID        *int          `json:"venta_id,omitempty"`
 	EstadoCuenta   *string       `json:"estado_cuenta,omitempty"`
 	Estado         string        `json:"estado"`

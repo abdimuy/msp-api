@@ -229,6 +229,9 @@ func TestAbrirGarantia_ClienteDesdeLaVenta(t *testing.T) {
 	if g.GPSLat() == nil || *g.GPSLat() != 20.6597 {
 		t.Errorf("folio GPS = %v, want el del cliente", g.GPSLat())
 	}
+	if g.ClienteNombre() != "Mariana Quintero Salas" || g.ClienteID() == nil || *g.ClienteID() != 77 {
+		t.Errorf("cliente = %v %q, want 77 y el nombre de la venta", g.ClienteID(), g.ClienteNombre())
+	}
 	ev := unicoEventoPendiente(t, grepo.lastCreated)
 	if ev.GPSLat() == nil || *ev.GPSLat() != ageLat || ev.GPSLon() == nil || *ev.GPSLon() != ageLon {
 		t.Errorf("evento GPS = %v/%v, want el agente %v/%v", ev.GPSLat(), ev.GPSLon(), ageLat, ageLon)

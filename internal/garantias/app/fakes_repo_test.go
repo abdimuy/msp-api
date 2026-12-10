@@ -421,6 +421,7 @@ func cloneGarantia(g *domain.Garantia) *domain.Garantia {
 		Folio:          g.Folio(),
 		Origen:         g.Origen(),
 		ClienteID:      g.ClienteID(),
+		ClienteNombre:  g.ClienteNombre(),
 		VentaID:        g.VentaID(),
 		EstadoCuenta:   g.EstadoCuenta(),
 		Estado:         g.Estado(),

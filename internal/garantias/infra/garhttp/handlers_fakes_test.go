@@ -402,6 +402,7 @@ func fixtureHTTPGarantia() (*domain.Garantia, *domain.Evento) {
 		Folio:          domain.Folio("GA-000123"),
 		Origen:         domain.OrigenFolioCliente,
 		ClienteID:      &clienteID,
+		ClienteNombre:  "Martha Elena Cisneros",
 		VentaID:        &ventaID,
 		EstadoCuenta:   &estadoCuenta,
 		Estado:         domain.EstadoFolioEnProceso,

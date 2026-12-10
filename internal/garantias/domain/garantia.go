@@ -27,6 +27,7 @@ type Garantia struct {
 	folio          Folio
 	origen         OrigenFolio
 	clienteID      *int
+	clienteNombre  string
 	ventaID        *int
 	estadoCuenta   *EstadoCuenta
 	estado         EstadoFolio
@@ -72,9 +73,12 @@ type ActorParams struct {
 
 // AbrirGarantiaParams carries the inputs to AbrirGarantia.
 type AbrirGarantiaParams struct {
-	Folio          Folio
-	Origen         OrigenFolio
-	ClienteID      *int
+	Folio     Folio
+	Origen    OrigenFolio
+	ClienteID *int
+	// ClienteNombre is the client's name as the sales system has it when the
+	// folio opens: a snapshot, like the address. Empty on a piso folio.
+	ClienteNombre  string
 	VentaID        *int
 	EstadoCuenta   *EstadoCuenta
 	Description    string
@@ -99,6 +103,9 @@ func validarOrigenPiso(p AbrirGarantiaParams) error {
 	}
 	if p.ClienteID != nil {
 		return ErrClienteIDNoPermitido
+	}
+	if strings.TrimSpace(p.ClienteNombre) != "" {
+		return ErrClienteNombreNoPermitido
 	}
 	if p.VentaID != nil {
 		return ErrVentaIDNoPermitido
@@ -201,6 +208,10 @@ func AbrirGarantia(p AbrirGarantiaParams) (*Garantia, error) {
 	if err := validarDomicilioLargo(p); err != nil {
 		return nil, err
 	}
+	clienteNombre := normalizarNFC(strings.TrimSpace(p.ClienteNombre))
+	if utf8.RuneCountInString(clienteNombre) > clienteNombreMaxRunes {
+		return nil, ErrClienteNombreMuyLargo
+	}
 	if !gpsValido(p.GPSLat, p.GPSLon) {
 		return nil, ErrDomicilioGPSInvalido
 	}
@@ -212,6 +223,7 @@ func AbrirGarantia(p AbrirGarantiaParams) (*Garantia, error) {
 		folio:          p.Folio,
 		origen:         p.Origen,
 		clienteID:      p.ClienteID,
+		clienteNombre:  clienteNombre,
 		ventaID:        p.VentaID,
 		estadoCuenta:   p.EstadoCuenta,
 		estado:         EstadoFolioAbierto,
@@ -866,6 +878,7 @@ type HydrateGarantiaParams struct {
 	Folio          Folio
 	Origen         OrigenFolio
 	ClienteID      *int
+	ClienteNombre  string
 	VentaID        *int
 	EstadoCuenta   *EstadoCuenta
 	Estado         EstadoFolio
@@ -894,6 +907,7 @@ func HydrateGarantia(p HydrateGarantiaParams) *Garantia {
 		folio:          p.Folio,
 		origen:         p.Origen,
 		clienteID:      p.ClienteID,
+		clienteNombre:  p.ClienteNombre,
 		ventaID:        p.VentaID,
 		estadoCuenta:   p.EstadoCuenta,
 		estado:         p.Estado,
@@ -925,6 +939,13 @@ func (g *Garantia) Origen() OrigenFolio { return g.origen }
 
 // ClienteID returns the client identifier for cliente folios, if any.
 func (g *Garantia) ClienteID() *int { return g.clienteID }
+
+// ClienteNombre returns the client's name saved when the folio opened; empty
+// on piso folios and on folios opened before migración 000075.
+func (g *Garantia) ClienteNombre() string { return g.clienteNombre }
+
+// clienteNombreMaxRunes is the width of MSP_GA_GARANTIA.CLIENTE_NOMBRE.
+const clienteNombreMaxRunes = 200
 
 // VentaID returns the sale identifier for cliente folios, if any.
 func (g *Garantia) VentaID() *int { return g.ventaID }

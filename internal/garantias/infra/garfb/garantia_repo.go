@@ -61,6 +61,7 @@ func (r *GarantiaRepo) Crear(ctx context.Context, g *domain.Garantia) error {
 		timeArg(g.CerradoEn()),
 		firebird.ToWallClock(g.CreatedAt()),
 		firebird.ToWallClock(g.UpdatedAt()),
+		nullableString(g.ClienteNombre()),
 	)
 	if err != nil {
 		return firebird.MapError(err)

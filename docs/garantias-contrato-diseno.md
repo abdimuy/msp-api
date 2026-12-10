@@ -461,6 +461,24 @@ cuando `siguiente_paso.accion` es `entregar`).
 
 ---
 
+## Nombre del cliente en el folio
+
+Cada folio trae `cliente_nombre` en la bandeja (`GET /garantias`, también con
+`mios=true`), en el detalle (`GET /garantias/{id}`) y en las respuestas de los
+comandos:
+
+```json
+{"id": "…", "folio": "GA-002781", "origen": "cliente", "cliente_id": 24037, "cliente_nombre": "Martha Elena Cisneros", "ciudad": "Zamora"}
+```
+
+- El servidor lo guarda al abrir el folio de cliente, tomado de la venta, como
+  una foto igual que el domicilio. Lo que mande el teléfono no cuenta. Si el
+  cliente cambia de nombre en Microsip, el folio conserva el que tenía al
+  abrirse. `cliente_id` se sigue guardando.
+- No viaja en folios de piso ni en folios abiertos antes de este cambio
+  (migración `000075`). La columna Cliente de la bandeja usa `cliente_nombre`;
+  `ciudad` se queda para la columna Ciudad.
+
 ## Pendiente
 
 - **Permisos del rol que abre garantías.** La consulta de ventas del cliente
@@ -473,6 +491,10 @@ cuando `siguiente_paso.accion` es `entregar`).
   nombre, cada uno ve también los folios del otro.
 
 ## Base de datos
+
+Migración `000075_add_cliente_nombre_a_msp_ga_garantia`: agrega
+`MSP_GA_GARANTIA.CLIENTE_NOMBRE VARCHAR(200) UTF8` (nullable, sin default ni
+restricciones). Se aplica antes de desplegar el binario nuevo.
 
 Migración `000074_add_motivo_a_msp_ga_evento`: agrega
 `MSP_GA_EVENTO.MOTIVO VARCHAR(28)` (nullable, sin default ni restricciones).

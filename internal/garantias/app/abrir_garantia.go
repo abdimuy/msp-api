@@ -16,8 +16,8 @@ import (
 // AbrirGarantiaCmd contains the input to open a warranty folio.
 //
 // For a cliente folio only ClienteID, VentaID, the description and the agent
-// GPS count: the account state, the validity and the address (with its GPS)
-// are derived by the server from the sale (diseño de garantías 2026-12), and
+// GPS count: the client's name, the account state, the validity and the
+// address (with its GPS) are derived by the server from the sale (diseño de garantías 2026-12), and
 // whatever the caller sends in EstadoCuenta, VigenciaHasta, the address
 // fields or DomicilioGPS* is ignored. For a piso folio those fields are still
 // rejected by the domain.
@@ -191,6 +191,7 @@ func (s *Service) derivarDeLaVenta(ctx context.Context, cmd AbrirGarantiaCmd) (d
 	estado := domain.EstadoCuentaDeSaldo(venta.Saldo)
 	vigencia := domain.VigenciaDeVenta(venta.Fecha)
 	d := cliente.Domicilio
+	params.ClienteNombre = cliente.Nombre
 	params.EstadoCuenta = &estado
 	params.VigenciaHasta = &vigencia
 	params.Calle, params.NumeroExterior, params.Colonia = calleConRespaldo(d.Calle, cmd.Calle), d.NumeroExterior, d.Colonia

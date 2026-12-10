@@ -36,6 +36,7 @@ func garantiaDTO(g *domain.Garantia) GarantiaDTO {
 		dto.VigenciaHasta = &v
 	}
 
+	dto.ClienteNombre = stringOpcional(g.ClienteNombre())
 	dto.Calle = stringOpcional(g.Calle())
 	dto.NumeroExterior = stringOpcional(g.NumeroExterior())
 	dto.Colonia = stringOpcional(g.Colonia())

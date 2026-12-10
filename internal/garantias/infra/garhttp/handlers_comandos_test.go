@@ -26,6 +26,7 @@ const garantiaJSONCompleto = `{
 	"folio": "GA-000123",
 	"origen": "cliente",
 	"cliente_id": 25,
+	"cliente_nombre": "Martha Elena Cisneros",
 	"venta_id": 80,
 	"estado_cuenta": "liquidada",
 	"estado": "en_proceso",

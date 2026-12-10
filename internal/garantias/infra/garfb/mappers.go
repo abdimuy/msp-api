@@ -56,6 +56,7 @@ type garantiaRow struct {
 	cerradoRaw     any
 	createdRaw     any
 	updatedRaw     any
+	clienteNombre  sql.NullString
 }
 
 type articuloRow struct {
@@ -101,6 +102,7 @@ func scanGarantia(row rowScanner) (*garantiaRow, error) {
 		&r.cerradoRaw,
 		&r.createdRaw,
 		&r.updatedRaw,
+		&r.clienteNombre,
 	)
 	if err != nil {
 		return nil, firebird.MapError(err)
@@ -360,6 +362,7 @@ func hydrateGarantia(
 		Folio:          folio,
 		Origen:         origen,
 		ClienteID:      intPtr(r.clienteID),
+		ClienteNombre:  r.clienteNombre.String,
 		VentaID:        intPtr(r.ventaID),
 		EstadoCuenta:   estadoCuenta,
 		Estado:         estado,

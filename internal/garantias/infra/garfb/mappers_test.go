@@ -76,6 +76,7 @@ type filaGarantia struct {
 	abiertoPor        string
 	cerrado, created  any
 	updated           any
+	clienteNombre     sql.NullString
 }
 
 func (g filaGarantia) valores() []any {
@@ -101,6 +102,7 @@ func (g filaGarantia) valores() []any {
 		g.cerrado,
 		g.created,
 		g.updated,
+		g.clienteNombre,
 	}
 }
 
@@ -598,4 +600,23 @@ func TestHydrateEvento_Motivo(t *testing.T) {
 	require.NoError(t, err)
 	_, err = hydrateEvento(row)
 	require.Error(t, err)
+}
+
+// TestHydrateGarantia_ClienteNombre: CLIENTE_NOMBRE NULL is an empty name
+// (piso, or a folio opened before migración 000075).
+func TestHydrateGarantia_ClienteNombre(t *testing.T) {
+	t.Parallel()
+	raw := garantiaValida()
+	row, err := scanGarantia(&filaFalsa{valores: raw.valores()})
+	require.NoError(t, err)
+	g, err := hydrateGarantia(row, nil)
+	require.NoError(t, err)
+	require.Empty(t, g.ClienteNombre())
+
+	raw.clienteNombre = sql.NullString{String: "Lucía Hernández Vega", Valid: true}
+	row, err = scanGarantia(&filaFalsa{valores: raw.valores()})
+	require.NoError(t, err)
+	g, err = hydrateGarantia(row, nil)
+	require.NoError(t, err)
+	require.Equal(t, "Lucía Hernández Vega", g.ClienteNombre())
 }

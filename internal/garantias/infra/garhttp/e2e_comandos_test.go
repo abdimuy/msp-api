@@ -769,6 +769,8 @@ func TestE2EHTTP_ClienteNoEntregadoYEntregaSinUbicacion(t *testing.T) {
 		require.Equal(t, "2027-01-31", *abierta.VigenciaHasta)
 		require.Equal(t, "liquidada", *abierta.EstadoCuenta)
 		require.Equal(t, "Reforma", *abierta.Calle)
+		require.NotNil(t, abierta.ClienteNombre, "el nombre se guarda al abrir (migración 000075)")
+		require.Equal(t, "Martha Elena Cisneros", *abierta.ClienteNombre)
 
 		agregada := ent.jsonOK(ctx, t, "/garantias/"+id+"/articulos", clave(), ent.cuerpo(map[string]any{
 			"articulo_id": 983103,

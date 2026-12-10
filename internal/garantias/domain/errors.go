@@ -648,4 +648,18 @@ var (
 		"warranty_sale_not_of_client",
 		"la venta no existe o no es del cliente",
 	)
+
+	// ErrClienteNombreNoPermitido is returned when a piso folio carries a
+	// client name.
+	ErrClienteNombreNoPermitido = apperror.NewValidation(
+		"warranty_client_name_not_allowed",
+		"el folio de piso no lleva nombre de cliente",
+	)
+
+	// ErrClienteNombreMuyLargo is returned when the client name exceeds 200
+	// characters.
+	ErrClienteNombreMuyLargo = apperror.NewValidation(
+		"warranty_client_name_too_long",
+		"el nombre del cliente no puede exceder 200 caracteres",
+	)
 )
