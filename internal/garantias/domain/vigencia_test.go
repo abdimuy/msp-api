@@ -55,3 +55,10 @@ func TestHoyEnNegocio(t *testing.T) {
 		t.Errorf("hoy = %v, want 2026-12-09", got)
 	}
 }
+
+func TestNormalizarUsuario(t *testing.T) {
+	t.Parallel()
+	if got := domain.NormalizarUsuario("  Rubén Ortiz "); got != "Rubén Ortiz" {
+		t.Errorf("NormalizarUsuario = %q", got)
+	}
+}

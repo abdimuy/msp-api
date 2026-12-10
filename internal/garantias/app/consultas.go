@@ -188,8 +188,8 @@ func (c *Consultas) Bandeja(
 	return c.conSeguimiento(ctx, pagina)
 }
 
-// filtrarMios pone en los filtros el nombre del usuario autenticado, que es lo
-// que ABIERTO_POR guarda.
+// filtrarMios pone en los filtros el nombre del usuario autenticado,
+// normalizado igual que ABIERTO_POR al guardarse (recortado y en NFC).
 func (c *Consultas) filtrarMios(ctx context.Context, mios bool, f *outbound.ListarGarantiasFiltros) error {
 	if !mios {
 		return nil
@@ -198,7 +198,7 @@ func (c *Consultas) filtrarMios(ctx context.Context, mios bool, f *outbound.List
 	if err != nil {
 		return err
 	}
-	nombre := u.Nombre
+	nombre := domain.NormalizarUsuario(u.Nombre)
 	f.AbiertoPor = &nombre
 	return nil
 }

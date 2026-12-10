@@ -1,6 +1,10 @@
 package domain
 
-import "golang.org/x/text/unicode/norm"
+import (
+	"strings"
+
+	"golang.org/x/text/unicode/norm"
+)
 
 // normalizarNFC returns s in Unicode NFC (canonical composition), the single
 // form every free-text field of the domain is stored in (ENCODING_HANDLING.md).
@@ -12,3 +16,7 @@ import "golang.org/x/text/unicode/norm"
 // (AbrirGarantia, newArticulo, newEvento), so everything downstream can assume
 // NFC. Hydration does not normalize: those rows already came from here.
 func normalizarNFC(s string) string { return norm.NFC.String(s) }
+
+// NormalizarUsuario returns a user name in the form ABIERTO_POR and USUARIO are
+// stored in (trimmed, NFC), so a lookup by name compares like with like.
+func NormalizarUsuario(s string) string { return normalizarNFC(strings.TrimSpace(s)) }

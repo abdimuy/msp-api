@@ -215,7 +215,7 @@ Ver folio).
 
 `GET /garantias?mios=true` deja sólo los folios que abrió el usuario
 autenticado. Se compara con `abierto_por`, que guarda el nombre del usuario al
-abrir. `mios` acepta `true` o `false`; otro valor es 422.
+abrir (ver "Pendiente": cambios de nombre y nombres repetidos). `mios` acepta `true` o `false`; otro valor es 422.
 
 El contador del menú lateral (D3) es
 `GET /garantias/contadores?mios=true` → el `total` de la vista `por_entregar`.
@@ -458,8 +458,10 @@ cuando `siguiente_paso.accion` es `entregar`).
   y abrir un folio de cliente piden `garantias:crear` y `clientes:leer`. Quien abre folios desde la app
   necesita los dos en su rol.
 - **Mis folios por nombre.** `mios=true` compara con el nombre con el que se
-  abrió el folio. Si a un usuario le cambian el nombre, sus folios anteriores
-  dejan de salir en Mis folios.
+  abrió el folio (sin espacios al inicio o al final y con los acentos en la
+  misma forma). Si a un usuario le cambian el nombre, sus folios anteriores
+  dejan de salir en Mis folios; y si dos usuarios tienen exactamente el mismo
+  nombre, cada uno ve también los folios del otro.
 
 ## Base de datos
 

@@ -185,3 +185,20 @@ func TestConsultas_Detalle_AuditoriaGuardadaAlCerrar(t *testing.T) {
 	require.InDelta(t, 812.5, *d.Auditoria.DistanciaM, 0.001)
 	require.False(t, d.Auditoria.RequiereJustificacion)
 }
+
+// TestConsultas_Bandeja_MiosNormalizaComoAlGuardar: ABIERTO_POR se guarda
+// recortado y en NFC; el filtro de "Mis folios" compara con el mismo texto,
+// aunque la identidad llegue con espacios o con acentos descompuestos.
+func TestConsultas_Bandeja_MiosNormalizaComoAlGuardar(t *testing.T) {
+	t.Parallel()
+	bandeja := &fakeConsultaBandejaRepo{}
+	identity := &fakeConsultaIdentity{
+		usuario:   outbound.Usuario{ID: "u-9", Nombre: "  Rubén Ortiz Medina "},
+		permitido: true,
+	}
+	c := app.NewConsultas(app.ConsultasDeps{Bandeja: bandeja, Identity: identity})
+
+	_, err := c.Bandeja(context.Background(), app.BandejaQuery{Mios: true})
+	require.NoError(t, err)
+	require.Equal(t, "Rubén Ortiz Medina", *bandeja.filtros.AbiertoPor)
+}
