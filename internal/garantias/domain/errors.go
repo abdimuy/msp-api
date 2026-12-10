@@ -634,4 +634,18 @@ var (
 		"warranty_view_too_many",
 		"la vista tiene demasiados folios: agrega otro filtro",
 	)
+
+	// ErrClienteNoEncontrado is returned when a cliente folio names a client
+	// the sales system does not have.
+	ErrClienteNoEncontrado = apperror.NewValidation(
+		"warranty_client_not_found",
+		"el cliente no existe",
+	)
+
+	// ErrVentaNoEsDelCliente is returned when the sale of a cliente folio does
+	// not exist or belongs to another client.
+	ErrVentaNoEsDelCliente = apperror.NewValidation(
+		"warranty_sale_not_of_client",
+		"la venta no existe o no es del cliente",
+	)
 )

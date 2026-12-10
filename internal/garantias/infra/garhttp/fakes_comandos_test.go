@@ -314,12 +314,14 @@ func buildCommandRouterCon(
 	storage outbound.StorageProvider,
 ) http.Handler {
 	consultas := app.NewConsultas(app.ConsultasDeps{
+		Ventas:    ventasEco{},
 		Garantias: garantias,
 		Eventos:   eventos,
 		Identity:  identity,
 	})
 
 	servicio := app.NewService(app.Deps{
+		Ventas:         ventasEco{},
 		GarantiaRepo:   garantias,
 		EventoRepo:     eventos,
 		ImagenRepo:     imagenes,

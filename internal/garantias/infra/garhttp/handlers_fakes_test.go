@@ -296,6 +296,7 @@ func buildHTTPRouterConImagenes(
 	}
 
 	consultas := app.NewConsultas(app.ConsultasDeps{
+		Ventas:    ventasEco{},
 		Garantias: garantias,
 		Bandeja:   bandeja,
 		Eventos:   eventos,
@@ -309,6 +310,7 @@ func buildHTTPRouterConImagenes(
 	garhttp.MountRouter(r, garhttp.Deps{
 		Consultas: consultas,
 		Comandos: app.NewService(app.Deps{
+			Ventas:       ventasEco{},
 			GarantiaRepo: garantias,
 			EventoRepo:   eventos,
 			ImagenRepo:   imagenes,

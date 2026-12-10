@@ -101,6 +101,8 @@ type ConsultasDeps struct {
 	Identity  outbound.Identity
 	// Clock da el "ahora" de los días en fase; si falta, se usa el reloj real.
 	Clock outbound.Clock
+	// Ventas lee las ventas del cliente para abrir un folio desde una venta.
+	Ventas outbound.VentasClientes
 }
 
 // Consultas implementa las operaciones de lectura del módulo.
@@ -112,6 +114,7 @@ type Consultas struct {
 	storage   outbound.StorageProvider
 	identity  outbound.Identity
 	clock     outbound.Clock
+	ventas    outbound.VentasClientes
 }
 
 // NewConsultas crea el servicio de consultas.
@@ -124,6 +127,7 @@ func NewConsultas(deps ConsultasDeps) *Consultas {
 		storage:   deps.Storage,
 		identity:  deps.Identity,
 		clock:     relojOReal(deps.Clock),
+		ventas:    deps.Ventas,
 	}
 }
 
@@ -426,4 +430,96 @@ func (c *Consultas) autorizarLectura(ctx context.Context) error {
 // AutorizarCatalogos valida el permiso de lectura para consultar catalogos.
 func (c *Consultas) AutorizarCatalogos(ctx context.Context) error {
 	return c.autorizarLectura(ctx)
+}
+
+// FolioRef identifica un folio.
+type FolioRef struct {
+	ID    uuid.UUID
+	Folio domain.Folio
+}
+
+// VentaParaGarantia es una venta del cliente lista para elegir en "Abrir
+// folio": su vigencia, si todavía cubre hoy, su estado de cuenta y, si ya
+// tiene, el folio abierto que la pantalla muestra en lugar de abrir otro.
+type VentaParaGarantia struct {
+	Venta           outbound.VentaCliente
+	VigenciaHasta   time.Time
+	Vigente         bool
+	EstadoCuenta    domain.EstadoCuenta
+	GarantiaAbierta *FolioRef
+}
+
+// VentasCliente es el cliente con sus ventas para abrir un folio.
+type VentasCliente struct {
+	Cliente outbound.ClienteVentas
+	Ventas  []VentaParaGarantia
+}
+
+// limiteFoliosDeCliente acota la lectura de los folios de un cliente al
+// buscar los que siguen abiertos. Un cliente con más folios que esto es
+// improbable; si pasara, sólo se pierde el aviso de "ya tiene garantía".
+const limiteFoliosDeCliente = 100
+
+// VentasDeCliente devuelve las ventas del cliente con sus artículos, la
+// vigencia de la garantía de cada una y su estado de cuenta. Pide el permiso
+// de abrir folios porque es el primer paso de abrir uno.
+func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int) (VentasCliente, error) {
+	if _, err := c.identity.UsuarioActual(ctx); err != nil {
+		return VentasCliente{}, err
+	}
+	permitido, err := c.identity.TienePermiso(ctx, domain.PermisoCrear)
+	if err != nil {
+		return VentasCliente{}, err
+	}
+	if !permitido {
+		return VentasCliente{}, domain.ErrPermisoDenegado
+	}
+	if c.ventas == nil {
+		return VentasCliente{}, errVentasSinConfigurar
+	}
+	cliente, ok, err := c.ventas.VentasDeCliente(ctx, clienteID, nil)
+	if err != nil {
+		return VentasCliente{}, err
+	}
+	if !ok {
+		return VentasCliente{}, domain.ErrClienteNoEncontrado
+	}
+	abiertos, err := c.foliosAbiertosPorVenta(ctx, clienteID)
+	if err != nil {
+		return VentasCliente{}, err
+	}
+	hoy := domain.HoyEnNegocio(c.clock.Now())
+	out := VentasCliente{Cliente: cliente, Ventas: make([]VentaParaGarantia, 0, len(cliente.Ventas))}
+	for _, v := range cliente.Ventas {
+		vigencia := domain.VigenciaDeVenta(v.Fecha)
+		out.Ventas = append(out.Ventas, VentaParaGarantia{
+			Venta:           v,
+			VigenciaHasta:   vigencia,
+			Vigente:         domain.GarantiaVigente(vigencia, hoy),
+			EstadoCuenta:    domain.EstadoCuentaDeSaldo(v.Saldo),
+			GarantiaAbierta: abiertos[v.VentaID],
+		})
+	}
+	return out, nil
+}
+
+// foliosAbiertosPorVenta devuelve, por venta, el folio del cliente que no está
+// cerrado ni cancelado.
+func (c *Consultas) foliosAbiertosPorVenta(ctx context.Context, clienteID int) (map[int]*FolioRef, error) {
+	pagina, err := c.bandeja.Listar(ctx,
+		outbound.ListarGarantiasFiltros{ClienteID: &clienteID},
+		outbound.Paginacion{Limite: limiteFoliosDeCliente})
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]*FolioRef{}
+	for _, g := range pagina.Items {
+		if g.Estado().IsTerminal() || g.VentaID() == nil {
+			continue
+		}
+		if _, ya := out[*g.VentaID()]; !ya {
+			out[*g.VentaID()] = &FolioRef{ID: g.ID(), Folio: g.Folio()}
+		}
+	}
+	return out, nil
 }

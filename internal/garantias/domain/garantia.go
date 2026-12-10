@@ -115,10 +115,12 @@ func validarOrigenPiso(p AbrirGarantiaParams) error {
 	return nil
 }
 
-// validarOrigenCliente requires client, sale, account state and the full home
-// address on a cliente folio. The domicilio is a single concept made of six
-// fields, the same block validarOrigenPiso forbids entirely on piso folios;
-// GPS stays optional (decision 5).
+// validarOrigenCliente requires client, sale, account state and an address on
+// a cliente folio. The address is now taken from the sale's client in Microsip
+// (diseño de garantías 2026-12), where the postal code is missing in 5,906 of
+// 43,834 main addresses and the street number in 51 (dev, 2026-12-09): only
+// the street is required, the rest travels as Microsip has it. GPS stays
+// optional (decision 5).
 func validarOrigenCliente(p AbrirGarantiaParams) error {
 	if !p.Origen.EsCliente() {
 		return nil
@@ -132,12 +134,7 @@ func validarOrigenCliente(p AbrirGarantiaParams) error {
 	if p.EstadoCuenta == nil {
 		return ErrEstadoCuentaObligatorio
 	}
-	if strings.TrimSpace(p.Calle) == "" ||
-		strings.TrimSpace(p.NumeroExterior) == "" ||
-		strings.TrimSpace(p.Colonia) == "" ||
-		strings.TrimSpace(p.Localidad) == "" ||
-		strings.TrimSpace(p.Ciudad) == "" ||
-		strings.TrimSpace(p.CodigoPostal) == "" {
+	if strings.TrimSpace(p.Calle) == "" {
 		return ErrDomicilioObligatorio
 	}
 	return nil

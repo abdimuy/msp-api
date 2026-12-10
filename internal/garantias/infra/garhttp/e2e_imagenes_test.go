@@ -41,6 +41,7 @@ func TestE2EImagenes_SubirDescargarYReintentar(t *testing.T) {
 		}
 
 		consultas := app.NewConsultas(app.ConsultasDeps{
+			Ventas:    ventasEco{},
 			Garantias: ent.garantias,
 			Bandeja:   garfb.NewBandejaRepo(pool),
 			Eventos:   ent.eventos,
@@ -50,6 +51,7 @@ func TestE2EImagenes_SubirDescargarYReintentar(t *testing.T) {
 		})
 
 		servicio := app.NewService(app.Deps{
+			Ventas:         ventasEco{},
 			GarantiaRepo:   ent.garantias,
 			EventoRepo:     ent.eventos,
 			ImagenRepo:     imagenes,

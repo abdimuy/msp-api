@@ -309,11 +309,6 @@ func TestAbrirGarantia_ClienteRejections(t *testing.T) {
 		{"venta_nil", func(p *domain.AbrirGarantiaParams) { p.VentaID = nil }, domain.ErrVentaIDObligatorio},
 		{"estado_cuenta_nil", func(p *domain.AbrirGarantiaParams) { p.EstadoCuenta = nil }, domain.ErrEstadoCuentaObligatorio},
 		{"domicilio_calle_vacia", func(p *domain.AbrirGarantiaParams) { p.Calle = "  " }, domain.ErrDomicilioObligatorio},
-		{"domicilio_numero_vacio", func(p *domain.AbrirGarantiaParams) { p.NumeroExterior = "  " }, domain.ErrDomicilioObligatorio},
-		{"domicilio_colonia_vacia", func(p *domain.AbrirGarantiaParams) { p.Colonia = "  " }, domain.ErrDomicilioObligatorio},
-		{"domicilio_localidad_vacia", func(p *domain.AbrirGarantiaParams) { p.Localidad = "  " }, domain.ErrDomicilioObligatorio},
-		{"domicilio_ciudad_vacia", func(p *domain.AbrirGarantiaParams) { p.Ciudad = "  " }, domain.ErrDomicilioObligatorio},
-		{"domicilio_cp_vacio", func(p *domain.AbrirGarantiaParams) { p.CodigoPostal = "  " }, domain.ErrDomicilioObligatorio},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2346,5 +2341,22 @@ func TestAbrirGarantia_GPSInvalidoRechazado(t *testing.T) {
 	}
 	if g != nil {
 		t.Errorf("want nil folio, got %v", g)
+	}
+}
+
+// TestAbrirGarantia_DomicilioSoloExigeCalle: the address now comes from
+// Microsip, where 5,906 of 43,834 main addresses have no postal code and 51 no
+// street number (dev, 2026-12-09). Only the street is required; the other
+// fields travel as Microsip has them, empty included.
+func TestAbrirGarantia_DomicilioSoloExigeCalle(t *testing.T) {
+	t.Parallel()
+	p := clienteParams()
+	p.NumeroExterior, p.Colonia, p.Localidad, p.Ciudad, p.CodigoPostal = "", "", "", "", ""
+	g, err := domain.AbrirGarantia(p)
+	if err != nil {
+		t.Fatalf("sólo con calle: %v", err)
+	}
+	if g.Calle() != "Av. Juárez" || g.CodigoPostal() != "" {
+		t.Errorf("domicilio = %q / %q", g.Calle(), g.CodigoPostal())
 	}
 }

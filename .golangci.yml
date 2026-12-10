@@ -297,6 +297,8 @@ linters:
           alias: analyticsllm
         - pkg: github.com/abdimuy/msp-api/internal/platform/llm
           alias: platformllm
+        - pkg: github.com/abdimuy/msp-api/internal/garantias/ports/outbound
+          alias: garantiasoutbound
         - pkg: github.com/abdimuy/msp-api/internal/clientes/app
           alias: clientesapp
         - pkg: github.com/abdimuy/msp-api/internal/clientes/domain

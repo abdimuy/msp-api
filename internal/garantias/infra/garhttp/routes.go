@@ -159,6 +159,22 @@ func registerOperations(api huma.API, handlers *Handlers) {
 	}, handlers.Contadores)
 
 	huma.Register(api, huma.Operation{
+		OperationID:   "ventas-de-cliente",
+		Method:        http.MethodGet,
+		Path:          "/garantias/clientes/{cliente_id}/ventas",
+		Summary:       "Ventas del cliente para abrir garantía",
+		Description:   "Devuelve las ventas del cliente con sus artículos, la vigencia de la garantía, el estado de cuenta y el folio abierto que ya tenga cada una.",
+		Tags:          []string{"garantias"},
+		Security:      security,
+		DefaultStatus: http.StatusOK,
+		Errors: []int{
+			http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusUnprocessableEntity,
+		},
+	}, handlers.VentasDeCliente)
+
+	huma.Register(api, huma.Operation{
 		OperationID:   "obtener-catalogos",
 		Method:        http.MethodGet,
 		Path:          "/garantias/catalogos",

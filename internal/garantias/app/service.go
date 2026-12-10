@@ -27,6 +27,9 @@ type Deps struct {
 	Identity       outbound.Identity
 	Clock          outbound.Clock
 	Storage        outbound.StorageProvider
+	// Ventas reads the sale a cliente folio is opened from: the server
+	// derives the account state, the validity and the address from it.
+	Ventas outbound.VentasClientes
 }
 
 // Service is the application service for garantias commands.
@@ -43,6 +46,7 @@ type Service struct {
 	identity  outbound.Identity
 	clock     outbound.Clock
 	storage   outbound.StorageProvider
+	ventas    outbound.VentasClientes
 }
 
 // NewService creates a new Service.
@@ -56,6 +60,7 @@ func NewService(deps Deps) *Service {
 		identity:  deps.Identity,
 		clock:     deps.Clock,
 		storage:   deps.Storage,
+		ventas:    deps.Ventas,
 	}
 }
 

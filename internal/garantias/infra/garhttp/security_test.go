@@ -102,6 +102,14 @@ func tablaSeguridad(t *testing.T) []seguridadOperacion {
 		},
 		{
 			ejemplo: ejemploOperacion{
+				OperationID: "ventas-de-cliente",
+				Method:      http.MethodGet,
+				Path:        "/garantias/clientes/25/ventas",
+			},
+			permiso: domain.PermisoCrear,
+		},
+		{
+			ejemplo: ejemploOperacion{
 				OperationID: "contar-garantias",
 				Method:      http.MethodGet,
 				Path:        "/garantias/contadores",
@@ -282,6 +290,7 @@ func plantillaOpenAPI(path string) string {
 		{idArticuloEjemplo, "{aid}"},
 		{"33333333-3333-3333-3333-333333333333", "{eid}"},
 		{"55555555-5555-5555-5555-555555555555", "{iid}"},
+		{"/clientes/25/", "/clientes/{cliente_id}/"},
 	}
 
 	for _, reemplazo := range reemplazos {
@@ -358,7 +367,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		}
 	}
 
-	const operacionesEsperadas = 21
+	const operacionesEsperadas = 22
 
 	idsEsperados := []string{
 		"abrir-garantia",
@@ -382,6 +391,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		"registrar-diagnostico",
 		"registrar-dictamen",
 		"registrar-entrega-fallida",
+		"ventas-de-cliente",
 	}
 
 	require.Len(t, idsEsperados, operacionesEsperadas)

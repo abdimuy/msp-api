@@ -23,6 +23,8 @@ import (
 //   - *firebird.Pool
 //   - identidad.UsuarioFn
 //   - identidad.PermisoFn
+//   - outbound.VentasClientes (las ventas del cliente, sobre el módulo que
+//     las posee; el módulo sellado no las lee por su cuenta)
 //
 // El montaje HTTP se realiza desde cmd/api/server.go.
 func Module() fx.Option {
@@ -99,8 +101,10 @@ func provideService(
 	identity outbound.Identity,
 	clock outbound.Clock,
 	storageProvider outbound.StorageProvider,
+	ventas outbound.VentasClientes,
 ) *app.Service {
 	return app.NewService(app.Deps{
+		Ventas:         ventas,
 		GarantiaRepo:   garantias,
 		EventoRepo:     eventos,
 		ImagenRepo:     imagenes,
@@ -120,8 +124,10 @@ func provideConsultas(
 	storageProvider outbound.StorageProvider,
 	identity outbound.Identity,
 	clock outbound.Clock,
+	ventas outbound.VentasClientes,
 ) *app.Consultas {
 	return app.NewConsultas(app.ConsultasDeps{
+		Ventas:    ventas,
 		Clock:     clock,
 		Garantias: garantias,
 		Bandeja:   bandeja,

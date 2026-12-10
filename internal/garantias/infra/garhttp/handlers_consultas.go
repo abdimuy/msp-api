@@ -347,3 +347,67 @@ func parseVista(raw string) (*domain.Vista, error) {
 	}
 	return &vista, nil
 }
+
+// VentasDeCliente atiende GET /garantias/clientes/{cliente_id}/ventas.
+func (h *Handlers) VentasDeCliente(
+	ctx context.Context,
+	in *VentasDeClienteRequest,
+) (*VentasDeClienteResponse, error) {
+	if err := h.consultas.ValidarAutenticacion(ctx); err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+	clienteID, err := parseClienteID(in.ClienteID)
+	if err != nil || clienteID == nil {
+		return nil, mapAppError(ctx, errorValidacion(
+			"invalid_cliente_id",
+			"el parámetro cliente_id debe ser un entero positivo",
+		))
+	}
+
+	res, err := h.consultas.VentasDeCliente(ctx, *clienteID)
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+
+	d := res.Cliente.Domicilio
+	out := &VentasDeClienteResponse{}
+	out.Body.Cliente = ClienteVentasDTO{
+		ClienteID: res.Cliente.ClienteID,
+		Nombre:    res.Cliente.Nombre,
+		Domicilio: DomicilioClienteDTO{
+			Calle:          d.Calle,
+			NumeroExterior: stringOpcional(d.NumeroExterior),
+			Colonia:        stringOpcional(d.Colonia),
+			Localidad:      stringOpcional(d.Localidad),
+			Ciudad:         stringOpcional(d.Ciudad),
+			CodigoPostal:   stringOpcional(d.CodigoPostal),
+		},
+	}
+	out.Body.Ventas = make([]VentaParaGarantiaDTO, 0, len(res.Ventas))
+	for _, v := range res.Ventas {
+		dto := VentaParaGarantiaDTO{
+			VentaID:         v.Venta.VentaID,
+			Folio:           v.Venta.Folio,
+			Fecha:           v.Venta.Fecha.Format(time.DateOnly),
+			Total:           v.Venta.Total.StringFixed(2),
+			Saldo:           v.Venta.Saldo.StringFixed(2),
+			EstadoCuenta:    CodigoEtiquetaDTO{Codigo: v.EstadoCuenta.String(), Etiqueta: v.EstadoCuenta.Etiqueta()},
+			VigenciaHasta:   v.VigenciaHasta.Format(time.DateOnly),
+			GarantiaVigente: v.Vigente,
+			Articulos:       make([]ArticuloVendidoDTO, 0, len(v.Venta.Articulos)),
+		}
+		for _, a := range v.Venta.Articulos {
+			dto.Articulos = append(dto.Articulos, ArticuloVendidoDTO{
+				ArticuloID: a.ArticuloID,
+				Clave:      stringOpcional(a.Clave),
+				Nombre:     a.Nombre,
+				Unidades:   a.Unidades.String(),
+			})
+		}
+		if v.GarantiaAbierta != nil {
+			dto.GarantiaAbierta = &FolioRefDTO{ID: v.GarantiaAbierta.ID.String(), Folio: v.GarantiaAbierta.Folio.String()}
+		}
+		out.Body.Ventas = append(out.Body.Ventas, dto)
+	}
+	return out, nil
+}

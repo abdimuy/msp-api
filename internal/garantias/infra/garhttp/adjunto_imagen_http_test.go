@@ -132,6 +132,7 @@ func adjuntoHTTPRouter(
 	clock outbound.Clock,
 ) http.Handler {
 	consultas := app.NewConsultas(app.ConsultasDeps{
+		Ventas:   ventasEco{},
 		Eventos:  eventos,
 		Imagenes: imagenes,
 		Storage:  storage,
@@ -139,6 +140,7 @@ func adjuntoHTTPRouter(
 	})
 
 	service := app.NewService(app.Deps{
+		Ventas:     ventasEco{},
 		EventoRepo: eventos,
 		ImagenRepo: imagenes,
 		TxRunner:   tx,

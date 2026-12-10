@@ -109,15 +109,18 @@ func nuevoEntornoE2EHTTP(t *testing.T, pool *firebird.Pool) *entornoE2EHTTP {
 	}
 
 	consultas := app.NewConsultas(app.ConsultasDeps{
+		Ventas:    ventasEco{},
 		Garantias: garantias,
 		Bandeja:   bandeja,
 		Eventos:   eventos,
+		Imagenes:  imagenes,
 		Identity:  identity,
 	})
 
 	clk := &relojHTTP{ahora: time.Date(2026, time.October, 20, 15, 0, 0, 0, time.UTC)}
 
 	servicio := app.NewService(app.Deps{
+		Ventas:         ventasEco{},
 		GarantiaRepo:   garantias,
 		EventoRepo:     eventos,
 		ImagenRepo:     imagenes,
@@ -739,4 +742,95 @@ func uuidDe(s string) uuid.UUID {
 	}
 
 	return parsed
+}
+
+// TestE2EHTTP_ClienteNoEntregadoYEntregaSinUbicacion recorre el flujo del
+// diseño nuevo contra Firebird: el folio se abre desde la venta (el servidor
+// deriva vigencia, estado de cuenta y domicilio), el cobrador registra que no
+// pudo entregar (el folio sigue en listo_entrega), luego entrega sin firma y
+// sin ubicación, el detalle muestra la auditoría "sin ubicación" y el cierre
+// la guarda así.
+func TestE2EHTTP_ClienteNoEntregadoYEntregaSinUbicacion(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		ent := nuevoEntornoE2EHTTP(t, pool)
+		clave := func() string { return uuid.NewString() }
+
+		abierta := ent.jsonOK(ctx, t, "/garantias", clave(), ent.cuerpo(map[string]any{
+			"origen":      "cliente",
+			"cliente_id":  983101,
+			"venta_id":    983102,
+			"description": "Ropero con bisagra rota",
+		}))
+		id := abierta.ID
+		require.NotNil(t, abierta.VigenciaHasta)
+		require.Equal(t, "2027-01-31", *abierta.VigenciaHasta)
+		require.Equal(t, "liquidada", *abierta.EstadoCuenta)
+		require.Equal(t, "Reforma", *abierta.Calle)
+
+		agregada := ent.jsonOK(ctx, t, "/garantias/"+id+"/articulos", clave(), ent.cuerpo(map[string]any{
+			"articulo_id": 983103,
+			"clave":       "ROP-3P",
+			"description": "Ropero 3 puertas",
+		}))
+		articuloID := agregada.Articulos[0].ID
+
+		ent.jsonOK(ctx, t, "/garantias/"+id+"/iniciar-proceso", clave(), ent.cuerpo(nil))
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaPendienteRecoleccion, clave(), nil, nil)
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaRecolectado, clave(), nil, nil)
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaEnRevision, clave(), nil, nil)
+		ent.jsonOK(ctx, t, "/garantias/"+id+"/articulos/"+articuloID+"/diagnostico", clave(), ent.cuerpo(map[string]any{
+			"ruta": "taller", "rol_decisor": "tecnica",
+		}))
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaReparadoTaller, clave(), nil, nil)
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaListoEntrega, clave(), nil, nil)
+		ent.jsonOK(ctx, t, "/garantias/"+id+"/listo-entrega", clave(), ent.cuerpo(nil))
+
+		sigue := ent.jsonOK(ctx, t, "/garantias/"+id+"/no-entregado", clave(), ent.cuerpo(map[string]any{
+			"motivo": "no_habia_nadie",
+			"nota":   "la vecina dice que regresan el lunes",
+		}))
+		require.Equal(t, "listo_entrega", sigue.Estado)
+
+		// Entrega sin firma y sin ubicación: sólo device_created_at.
+		var cuerpo bytes.Buffer
+		w := multipart.NewWriter(&cuerpo)
+		require.NoError(t, w.WriteField("device_created_at", ent.marcaDeDispositivo().Format(time.RFC3339)))
+		require.NoError(t, w.Close())
+		req := httptest.NewRequest(http.MethodPost, "/garantias/"+id+"/entregar", &cuerpo).WithContext(ctx)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		req.Header.Set("Idempotency-Key", clave())
+		rec := httptest.NewRecorder()
+		ent.router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+		req = httptest.NewRequest(http.MethodGet, "/garantias/"+id, nil).WithContext(ctx)
+		rec = httptest.NewRecorder()
+		ent.router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var detalle garhttp.ObtenerGarantiaResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detalle.Body))
+		require.NotNil(t, detalle.Body.Auditoria)
+		require.Equal(t, "sin_ubicacion", detalle.Body.Auditoria.Resultado)
+		require.Equal(t, "cerrar", detalle.Body.Garantia.Seguimiento.SiguientePaso.Accion)
+		require.Equal(t, "taller", detalle.Body.Garantia.Articulos[0].RutaArticulo.Tipo)
+
+		var fallida *garhttp.EventoDTO
+		for i := range detalle.Body.Eventos {
+			if detalle.Body.Eventos[i].Tipo == "entrega_fallida" {
+				fallida = &detalle.Body.Eventos[i]
+			}
+		}
+		require.NotNil(t, fallida, "el evento de no entrega quedó en la línea de tiempo")
+		require.Equal(t, "no_habia_nadie", *fallida.Motivo)
+		require.Equal(t, "la vecina dice que regresan el lunes", fallida.Description)
+
+		ent.jsonOK(ctx, t, "/garantias/"+id+"/cerrar", clave(), ent.cuerpo(nil))
+		evs, err := ent.eventos.ListarPorGarantia(ctx, uuidDe(id))
+		require.NoError(t, err)
+		cerrado := eventoFolio(t, evs, domain.TipoEventoFolioCerrado)
+		require.Equal(t, domain.AuditoriaGPSSinUbicacion, *cerrado.AuditoriaGPS())
+		require.Nil(t, cerrado.DistanciaEntregaM())
+	})
 }

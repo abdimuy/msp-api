@@ -9,9 +9,17 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abdimuy/msp-api/internal/garantias/domain"
+	"github.com/abdimuy/msp-api/internal/platform/apperror"
 )
 
 // AbrirGarantiaCmd contains the input to open a warranty folio.
+//
+// For a cliente folio only ClienteID, VentaID, the description and the agent
+// GPS count: the account state, the validity and the address (with its GPS)
+// are derived by the server from the sale (diseño de garantías 2026-12), and
+// whatever the caller sends in EstadoCuenta, VigenciaHasta, the address
+// fields or DomicilioGPS* is ignored. For a piso folio those fields are still
+// rejected by the domain.
 //
 // The two GPS pairs are different data (spec §3.1 and §3.3): GPSLat/GPSLon is
 // where the agent was when saving, and it belongs to the folio_abierto event
@@ -62,6 +70,11 @@ func (s *Service) AbrirGarantia(ctx context.Context, cmd AbrirGarantiaCmd) (*dom
 	}
 	actor.ClaveIdempotencia = clave
 
+	derivado, err := s.derivarDeLaVenta(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+
 	var creada *domain.Garantia
 	err = s.tx.RunInTx(ctx, func(ctx context.Context) error {
 		vista, err := s.eventos.ObtenerPorClaveIdempotencia(ctx, actor.ClaveIdempotencia)
@@ -86,26 +99,12 @@ func (s *Service) AbrirGarantia(ctx context.Context, cmd AbrirGarantiaCmd) (*dom
 		if err != nil {
 			return err
 		}
-		abierta, err := domain.AbrirGarantia(domain.AbrirGarantiaParams{
-			Folio:          folio,
-			Origen:         cmd.Origen,
-			ClienteID:      cmd.ClienteID,
-			VentaID:        cmd.VentaID,
-			EstadoCuenta:   cmd.EstadoCuenta,
-			Description:    cmd.Description,
-			VigenciaHasta:  cmd.VigenciaHasta,
-			Calle:          cmd.Calle,
-			NumeroExterior: cmd.NumeroExterior,
-			Colonia:        cmd.Colonia,
-			Localidad:      cmd.Localidad,
-			Ciudad:         cmd.Ciudad,
-			CodigoPostal:   cmd.CodigoPostal,
-			GPSLat:         cmd.DomicilioGPSLat,
-			GPSLon:         cmd.DomicilioGPSLon,
-			AbiertoPor:     actor.Usuario,
-			Now:            s.clock.Now(),
-			Actor:          actor,
-		})
+		params := derivado
+		params.Folio = folio
+		params.Now = s.clock.Now()
+		params.Actor = actor
+		params.AbiertoPor = actor.Usuario
+		abierta, err := domain.AbrirGarantia(params)
 		if err != nil {
 			return err
 		}
@@ -149,4 +148,59 @@ func (s *Service) actorDeApertura(ctx context.Context, cmd AbrirGarantiaCmd, hue
 	}
 	actor.Usuario = usuario
 	return actor, nil
+}
+
+// errVentasSinConfigurar is a wiring defect: the composition root did not hand
+// the module a VentasClientes. It is an internal error, never a 4xx.
+var errVentasSinConfigurar = apperror.NewInternal("warranty_sales_unavailable", "no se pudo consultar la venta")
+
+// derivarDeLaVenta builds the opening parameters. A piso folio takes the
+// command as it came (the domain rejects any client data on it). A cliente
+// folio reads its sale before the transaction opens — an unknown client or a
+// sale that is not the client's fails without locking or numbering anything —
+// and takes the account state, the validity and the address from there.
+func (s *Service) derivarDeLaVenta(ctx context.Context, cmd AbrirGarantiaCmd) (domain.AbrirGarantiaParams, error) {
+	params := domain.AbrirGarantiaParams{
+		Origen:         cmd.Origen,
+		ClienteID:      cmd.ClienteID,
+		VentaID:        cmd.VentaID,
+		EstadoCuenta:   cmd.EstadoCuenta,
+		Description:    cmd.Description,
+		VigenciaHasta:  cmd.VigenciaHasta,
+		Calle:          cmd.Calle,
+		NumeroExterior: cmd.NumeroExterior,
+		Colonia:        cmd.Colonia,
+		Localidad:      cmd.Localidad,
+		Ciudad:         cmd.Ciudad,
+		CodigoPostal:   cmd.CodigoPostal,
+		GPSLat:         cmd.DomicilioGPSLat,
+		GPSLon:         cmd.DomicilioGPSLon,
+	}
+	if !cmd.Origen.EsCliente() || cmd.ClienteID == nil || cmd.VentaID == nil {
+		// Missing ids: the domain answers with its own sentinel.
+		return params, nil
+	}
+	if s.ventas == nil {
+		return domain.AbrirGarantiaParams{}, errVentasSinConfigurar
+	}
+	cliente, ok, err := s.ventas.VentasDeCliente(ctx, *cmd.ClienteID, cmd.VentaID)
+	if err != nil {
+		return domain.AbrirGarantiaParams{}, err
+	}
+	if !ok {
+		return domain.AbrirGarantiaParams{}, domain.ErrClienteNoEncontrado
+	}
+	if len(cliente.Ventas) == 0 {
+		return domain.AbrirGarantiaParams{}, domain.ErrVentaNoEsDelCliente
+	}
+	venta := cliente.Ventas[0]
+	estado := domain.EstadoCuentaDeSaldo(venta.Saldo)
+	vigencia := domain.VigenciaDeVenta(venta.Fecha)
+	d := cliente.Domicilio
+	params.EstadoCuenta = &estado
+	params.VigenciaHasta = &vigencia
+	params.Calle, params.NumeroExterior, params.Colonia = d.Calle, d.NumeroExterior, d.Colonia
+	params.Localidad, params.Ciudad, params.CodigoPostal = d.Localidad, d.Ciudad, d.CodigoPostal
+	params.GPSLat, params.GPSLon = d.GPSLat, d.GPSLon
+	return params, nil
 }

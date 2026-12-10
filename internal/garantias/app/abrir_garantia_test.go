@@ -41,6 +41,7 @@ func setupService() (*app.Service, *fakeGarantiaRepo, *fakeEventoRepo, *fakeFoli
 	id := &fakeIdentity{usuario: outbound.Usuario{ID: "u1", Nombre: nombreIdentity}}
 	clk := &fakeClock{now: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}
 	svc := app.NewService(app.Deps{
+		Ventas:         nuevasVentasFake(),
 		GarantiaRepo:   grepo,
 		EventoRepo:     erepo,
 		ImagenRepo:     grepo.imagenes,
@@ -175,28 +176,26 @@ func TestAbrirGarantia_PisoConDomicilioGPS(t *testing.T) {
 // TestAbrirGarantia_ClienteGuardaLosDosGPS proves the split keeps both values
 // apart on a cliente folio: the address GPS ends in the folio and the agent's
 // in the event (spec §3.1 y §3.3).
-func TestAbrirGarantia_ClienteGuardaLosDosGPS(t *testing.T) {
+// TestAbrirGarantia_ClienteDesdeLaVenta: the server derives the account state,
+// the warranty validity and the address from the sale; whatever the phone
+// sends for them is ignored. The folio GPS is the client's (an estimate) and
+// the event GPS is the agent's.
+func TestAbrirGarantia_ClienteDesdeLaVenta(t *testing.T) {
 	t.Parallel()
 	svc, grepo, _, _, _, _, clk, _ := setupService()
 	cliente, venta := 77, 9001
-	estado := domain.EstadoCuentaSaldoPendiente
-	domLat, domLon := 20.6597, -103.3496
+	inventado := domain.EstadoCuentaLiquidada
+	vigenciaInventada := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	ageLat, ageLon := 20.6601, -103.3500
 
 	g, err := svc.AbrirGarantia(context.Background(), app.AbrirGarantiaCmd{
 		Origen:            domain.OrigenFolioCliente,
 		ClienteID:         &cliente,
 		VentaID:           &venta,
-		EstadoCuenta:      &estado,
-		Description:       "comoda con puerta quebrada",
-		Calle:             "Av. Chapultepec",
-		NumeroExterior:    "412",
-		Colonia:           "Americana",
-		Localidad:         "Guadalajara",
-		Ciudad:            "Guadalajara",
-		CodigoPostal:      "44160",
-		DomicilioGPSLat:   &domLat,
-		DomicilioGPSLon:   &domLon,
+		EstadoCuenta:      &inventado,
+		VigenciaHasta:     &vigenciaInventada,
+		Calle:             "calle que manda el teléfono",
+		Description:       "cómoda con puerta quebrada",
 		GPSLat:            &ageLat,
 		GPSLon:            &ageLon,
 		ClaveIdempotencia: clave(),
@@ -205,12 +204,65 @@ func TestAbrirGarantia_ClienteGuardaLosDosGPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AbrirGarantia: %v", err)
 	}
-	if g.GPSLat() == nil || *g.GPSLat() != domLat || g.GPSLon() == nil || *g.GPSLon() != domLon {
-		t.Errorf("folio GPS = %v/%v, want el domicilio %v/%v", g.GPSLat(), g.GPSLon(), domLat, domLon)
+	if g.EstadoCuenta() == nil || *g.EstadoCuenta() != domain.EstadoCuentaSaldoPendiente {
+		t.Errorf("estado de cuenta = %v, want saldo_pendiente (de la venta)", g.EstadoCuenta())
+	}
+	if g.VigenciaHasta() == nil || !g.VigenciaHasta().Equal(time.Date(2027, 3, 14, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("vigencia = %v, want 2027-03-14", g.VigenciaHasta())
+	}
+	if g.Calle() != "Av. Chapultepec" || g.NumeroExterior() != "412" || g.Ciudad() != "Guadalajara" || g.CodigoPostal() != "" {
+		t.Errorf("domicilio = %q %q %q %q", g.Calle(), g.NumeroExterior(), g.Ciudad(), g.CodigoPostal())
+	}
+	if g.GPSLat() == nil || *g.GPSLat() != 20.6597 {
+		t.Errorf("folio GPS = %v, want el del cliente", g.GPSLat())
 	}
 	ev := unicoEventoPendiente(t, grepo.lastCreated)
 	if ev.GPSLat() == nil || *ev.GPSLat() != ageLat || ev.GPSLon() == nil || *ev.GPSLon() != ageLon {
 		t.Errorf("evento GPS = %v/%v, want el agente %v/%v", ev.GPSLat(), ev.GPSLon(), ageLat, ageLon)
+	}
+}
+
+// TestAbrirGarantia_ClienteOVentaQueNoExisten: an unknown client or a sale that
+// is not the client's fails before the transaction opens.
+func TestAbrirGarantia_ClienteOVentaQueNoExisten(t *testing.T) {
+	t.Parallel()
+	casos := map[string]struct {
+		cliente, venta int
+		want           error
+	}{
+		"cliente":       {404, 9001, domain.ErrClienteNoEncontrado},
+		"venta_de_otro": {77, 5555, domain.ErrVentaNoEsDelCliente},
+	}
+	for nombre, c := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			t.Parallel()
+			svc, grepo, _, fgen, _, _, clk, _ := setupService()
+			_, err := svc.AbrirGarantia(context.Background(), app.AbrirGarantiaCmd{
+				Origen: domain.OrigenFolioCliente, ClienteID: &c.cliente, VentaID: &c.venta,
+				Description: "no enfría", ClaveIdempotencia: clave(), DeviceCreatedAt: clk.Now(),
+			})
+			if !errors.Is(err, c.want) {
+				t.Fatalf("want %v, got %v", c.want, err)
+			}
+			if len(grepo.created) != 0 || fgen.calls != 0 {
+				t.Errorf("no debe crear ni pedir folio")
+			}
+		})
+	}
+}
+
+// TestAbrirGarantia_ClienteSinVentaID: without a sale there is nothing to read;
+// the domain answers with its own sentinel.
+func TestAbrirGarantia_ClienteSinVentaID(t *testing.T) {
+	t.Parallel()
+	svc, _, _, _, _, _, clk, _ := setupService()
+	cliente := 77
+	_, err := svc.AbrirGarantia(context.Background(), app.AbrirGarantiaCmd{
+		Origen: domain.OrigenFolioCliente, ClienteID: &cliente,
+		Description: "no enfría", ClaveIdempotencia: clave(), DeviceCreatedAt: clk.Now(),
+	})
+	if !errors.Is(err, domain.ErrVentaIDObligatorio) {
+		t.Fatalf("want ErrVentaIDObligatorio, got %v", err)
 	}
 }
 

@@ -345,7 +345,7 @@ func TestGarantiasRouter_SinToken401(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
 }
 
-func TestGarantiasRouter_OpenAPI19Operaciones(t *testing.T) {
+func TestGarantiasRouter_OpenAPI22Operaciones(t *testing.T) {
 	t.Parallel()
 	router, garantiasAPI, _ := nuevoRouterV2GarantiasPrueba()
 	require.NotNil(t, garantiasAPI)
@@ -378,6 +378,7 @@ func TestGarantiasRouter_OpenAPI19Operaciones(t *testing.T) {
 		"avanzar-articulo",
 		"cancelar-garantia",
 		"cerrar-garantia",
+		"contar-garantias",
 		"entregar-garantia",
 		"iniciar-proceso",
 		"listar-garantias",
@@ -390,6 +391,8 @@ func TestGarantiasRouter_OpenAPI19Operaciones(t *testing.T) {
 		"registrar-desenlace",
 		"registrar-diagnostico",
 		"registrar-dictamen",
+		"registrar-entrega-fallida",
+		"ventas-de-cliente",
 	}
 
 	require.Len(t, ids, len(esperadas))
