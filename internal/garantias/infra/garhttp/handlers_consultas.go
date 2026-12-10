@@ -154,6 +154,7 @@ func buildBandejaQuery(in *ListarGarantiasRequest) (app.BandejaQuery, error) {
 	}
 
 	return app.BandejaQuery{
+		Q:         in.Q,
 		Mios:      mios,
 		Vista:     vista,
 		Estado:    estado,
@@ -310,7 +311,7 @@ func (h *Handlers) Contadores(
 		return nil, mapAppError(ctx, err)
 	}
 
-	contadores, err := h.consultas.Contadores(ctx, app.ContadoresQuery{Mios: mios, Origen: origen, ClienteID: clienteID})
+	contadores, err := h.consultas.Contadores(ctx, app.ContadoresQuery{Q: in.Q, Mios: mios, Origen: origen, ClienteID: clienteID})
 	if err != nil {
 		return nil, mapAppError(ctx, err)
 	}

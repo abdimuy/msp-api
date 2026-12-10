@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,4 +202,31 @@ func TestConsultas_Bandeja_MiosNormalizaComoAlGuardar(t *testing.T) {
 	_, err := c.Bandeja(context.Background(), app.BandejaQuery{Mios: true})
 	require.NoError(t, err)
 	require.Equal(t, "Rubén Ortiz Medina", *bandeja.filtros.AbiertoPor)
+}
+
+// TestConsultas_Busqueda: q llega normalizado al repositorio en la bandeja y en
+// los contadores; vacío no filtra; demasiado largo es 422 sin tocar la base.
+func TestConsultas_Busqueda(t *testing.T) {
+	t.Parallel()
+	bandeja := &fakeConsultaBandejaRepo{}
+	c := app.NewConsultas(app.ConsultasDeps{Bandeja: bandeja, Identity: identidadLectora()})
+
+	_, err := c.Bandeja(context.Background(), app.BandejaQuery{Q: "  Pérez "})
+	require.NoError(t, err)
+	require.Equal(t, "Pérez", *bandeja.filtros.Q)
+
+	_, err = c.Contadores(context.Background(), app.ContadoresQuery{Q: "toscana"})
+	require.NoError(t, err)
+	require.Equal(t, "toscana", *bandeja.contarFiltros.Q)
+
+	_, err = c.Bandeja(context.Background(), app.BandejaQuery{Q: "   "})
+	require.NoError(t, err)
+	require.Nil(t, bandeja.filtros.Q)
+
+	llamadas := bandeja.calls
+	_, err = c.Bandeja(context.Background(), app.BandejaQuery{Q: strings.Repeat("a", domain.BusquedaMaxRunes+1)})
+	require.ErrorIs(t, err, domain.ErrBusquedaMuyLarga)
+	require.Equal(t, llamadas, bandeja.calls)
+	_, err = c.Contadores(context.Background(), app.ContadoresQuery{Q: strings.Repeat("a", domain.BusquedaMaxRunes+1)})
+	require.ErrorIs(t, err, domain.ErrBusquedaMuyLarga)
 }

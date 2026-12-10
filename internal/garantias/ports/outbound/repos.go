@@ -17,7 +17,12 @@ import (
 // with ABIERTO_POR, which stores the name the user had when opening. IDs,
 // when not nil, keeps only those folios (an empty non-nil slice matches none):
 // the bandeja uses it for a view, whose rule is computed in Go.
+//
+// Q, already normalized (domain.NormalizarBusqueda), matches a folio whose
+// folio number, client name or any article description contains it, without
+// telling case or accents apart.
 type ListarGarantiasFiltros struct {
+	Q          *string
 	AbiertoPor *string
 	IDs        []uuid.UUID
 	Estado     *domain.EstadoFolio

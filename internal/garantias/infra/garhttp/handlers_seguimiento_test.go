@@ -3,6 +3,7 @@ package garhttp_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -75,5 +76,32 @@ func TestListarGarantias_ParametrosInvalidos_422(t *testing.T) {
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
 		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, url)
 		require.Zero(t, bandeja.calls+bandeja.resumirCalls, url)
+	}
+}
+
+func TestListarGarantias_Busqueda(t *testing.T) {
+	t.Parallel()
+	bandeja := &fakeHTTPBandejaRepo{}
+	r := buildHTTPRouter(identidadHTTPLectora(), nil, bandeja, nil)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/garantias?q=Jos%C3%A9+P%C3%A9rez&vista=por_entregar&mios=true", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "José Pérez", *bandeja.filtros.Q)
+	require.Equal(t, "Kevin Arredondo", *bandeja.filtros.AbiertoPor)
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/garantias/contadores?q=toscana", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "toscana", *bandeja.contarFiltros.Q)
+
+	for _, url := range []string{
+		"/garantias?q=" + strings.Repeat("a", 61),
+		"/garantias/contadores?q=" + strings.Repeat("a", 61),
+		"/garantias?q=a&q=b",
+	} {
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, url)
 	}
 }

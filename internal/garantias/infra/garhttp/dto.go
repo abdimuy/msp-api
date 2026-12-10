@@ -6,6 +6,7 @@ package garhttp
 // ListarGarantiasRequest representa los filtros de la bandeja.
 // Todos llegan como string porque Huma no maneja bien punteros en query params.
 type ListarGarantiasRequest struct {
+	Q         string `query:"q" required:"false" doc:"Busca por folio, nombre del cliente o descripción de un artículo, sin distinguir mayúsculas ni acentos; hasta 60 caracteres"`
 	Cursor    string `query:"cursor" required:"false"`
 	Limit     string `query:"limit" required:"false"`
 	Estado    string `query:"estado" required:"false"`
@@ -21,6 +22,7 @@ type ListarGarantiasRequest struct {
 
 // ContadoresRequest representa los filtros de GET /garantias/contadores.
 type ContadoresRequest struct {
+	Q         string `query:"q" required:"false" doc:"La misma búsqueda de GET /garantias"`
 	Origen    string `query:"origen" required:"false"`
 	ClienteID string `query:"cliente_id" required:"false"`
 	Mios      string `query:"mios" required:"false" doc:"true: sólo los folios que abrió el usuario autenticado"`

@@ -54,6 +54,24 @@ func decodificarCursor(raw string) (pagination.Cursor, error) {
 	return cursor, nil
 }
 
+// busquedaSQL is the q filter. UNICODE_CI_AI makes CONTAINING ignore case and
+// accents (CONTAINING alone ignores case only); measured in dev, Firebird
+// 4.0.2, 2026-12-10. The parameter is cast to a UTF8 text wider than the
+// search cap, so its type does not come from the column: FOLIO is ASCII and
+// 12 characters long, and a longer or accented q bound to that type would
+// fail instead of matching nothing. A substring search cannot use an index;
+// its cost was measured over the whole table (see the module contract).
+const busquedaSQL = `(
+	CAST(g.FOLIO AS VARCHAR(12) CHARACTER SET UTF8) COLLATE UNICODE_CI_AI CONTAINING CAST(? AS VARCHAR(80) CHARACTER SET UTF8)
+	OR g.CLIENTE_NOMBRE COLLATE UNICODE_CI_AI CONTAINING CAST(? AS VARCHAR(80) CHARACTER SET UTF8)
+	OR EXISTS (
+		SELECT 1
+		FROM MSP_GA_ARTICULO aq
+		WHERE aq.GARANTIA_ID = g.ID
+		  AND aq.DESCRIPCION COLLATE UNICODE_CI_AI CONTAINING CAST(? AS VARCHAR(80) CHARACTER SET UTF8)
+	)
+)`
+
 // BandejaRepo implements the read side of the warranty list.
 type BandejaRepo struct {
 	pool            *firebird.Pool
@@ -84,6 +102,11 @@ func buildBandejaWhere(f outbound.ListarGarantiasFiltros) (string, []any) {
 	if f.ClienteID != nil {
 		clauses = append(clauses, "g.CLIENTE_ID = ?")
 		args = append(args, *f.ClienteID)
+	}
+
+	if f.Q != nil && *f.Q != "" {
+		clauses = append(clauses, busquedaSQL)
+		args = append(args, *f.Q, *f.Q, *f.Q)
 	}
 
 	if f.AbiertoPor != nil {

@@ -18,6 +18,9 @@ import (
 // la app). Vista deja sólo los folios de esa vista de pendientes; la regla
 // vive en domain.VistaDeFolio.
 type BandejaQuery struct {
+	// Q busca por folio, nombre del cliente o descripción de un artículo; se
+	// normaliza con domain.NormalizarBusqueda.
+	Q         string
 	Mios      bool
 	Vista     *domain.Vista
 	Estado    *domain.EstadoFolio
@@ -74,6 +77,7 @@ type Contadores struct {
 
 // ContadoresQuery acota los contadores con los mismos filtros de la bandeja.
 type ContadoresQuery struct {
+	Q         string
 	Mios      bool
 	Origen    *domain.OrigenFolio
 	ClienteID *int
@@ -156,7 +160,12 @@ func (c *Consultas) Bandeja(
 		return PaginaBandeja{}, err
 	}
 
+	busqueda, err := busquedaPtr(q.Q)
+	if err != nil {
+		return PaginaBandeja{}, err
+	}
 	filtros := outbound.ListarGarantiasFiltros{
+		Q:         busqueda,
 		Estado:    q.Estado,
 		Origen:    q.Origen,
 		ClienteID: q.ClienteID,
@@ -248,7 +257,11 @@ func (c *Consultas) Contadores(ctx context.Context, q ContadoresQuery) (Contador
 	if err := c.autorizarLectura(ctx); err != nil {
 		return Contadores{}, err
 	}
-	filtros := outbound.ListarGarantiasFiltros{Origen: q.Origen, ClienteID: q.ClienteID}
+	busqueda, err := busquedaPtr(q.Q)
+	if err != nil {
+		return Contadores{}, err
+	}
+	filtros := outbound.ListarGarantiasFiltros{Q: busqueda, Origen: q.Origen, ClienteID: q.ClienteID}
 	if err := c.filtrarMios(ctx, q.Mios, &filtros); err != nil {
 		return Contadores{}, err
 	}
@@ -526,4 +539,13 @@ func (c *Consultas) foliosAbiertosPorVenta(ctx context.Context, clienteID int) (
 		}
 	}
 	return out, nil
+}
+
+// busquedaPtr normaliza q; vacío es "sin búsqueda" (nil).
+func busquedaPtr(q string) (*string, error) {
+	n, err := domain.NormalizarBusqueda(q)
+	if err != nil || n == "" {
+		return nil, err
+	}
+	return &n, nil
 }

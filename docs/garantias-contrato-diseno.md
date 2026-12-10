@@ -479,6 +479,30 @@ comandos:
   (migración `000075`). La columna Cliente de la bandeja usa `cliente_nombre`;
   `ciudad` se queda para la columna Ciudad.
 
+## Búsqueda en la bandeja
+
+`GET /garantias?q=…` busca folios cuyo **folio**, **nombre del cliente** o
+**descripción de alguno de sus artículos** contenga el texto, **sin distinguir
+mayúsculas ni acentos** ("perez nuñ" encuentra "José Pérez Núñez"; "ga-0027"
+encuentra "GA-002781").
+
+- Hasta 60 caracteres, sin caracteres de control; se recortan los espacios de
+  los extremos. Más largo: 422 `warranty_search_too_long`. Vacío o sólo
+  espacios: no filtra.
+- Se combina con todo lo demás: `vista`, `mios`, `origen`, `estado`, fechas y
+  la paginación (`cursor`).
+- `GET /garantias/contadores?q=…` acepta la misma búsqueda, para que los
+  contadores de las vistas correspondan a lo que se está viendo.
+- Los folios abiertos antes de que existiera `cliente_nombre` sólo se
+  encuentran por folio o por artículo.
+
+Costo medido en dev (Firebird 4.0.2, 2026-12-10) sembrando 20,000 folios y
+40,000 artículos dentro de una transacción que se revirtió: la búsqueda recorre
+la tabla de folios (`PLAN (G NATURAL)`, con el índice de artículos por folio
+para la parte de artículos) y tarda 0.28 a 0.36 s. Es una búsqueda por
+subcadena, que no puede usar índice; con el volumen real (cientos de folios al
+año) el costo es mucho menor.
+
 ## Pendiente
 
 - **Permisos del rol que abre garantías.** La consulta de ventas del cliente
