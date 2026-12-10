@@ -331,7 +331,7 @@ func buildHTTPRouterCompleto(
 	garhttp.MountRouter(r, garhttp.Deps{
 		Consultas: consultas,
 		Comandos: app.NewService(app.Deps{
-			Ventas:       ventasEco{},
+			Ventas:       ventas,
 			GarantiaRepo: garantias,
 			EventoRepo:   eventos,
 			ImagenRepo:   imagenes,

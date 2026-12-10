@@ -3,6 +3,7 @@ package garhttp_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -59,6 +60,24 @@ func TestVentasDeCliente_SinPermisoDeClientes_403(t *testing.T) {
 	r := buildHTTPRouterConVentas(identidadHTTPLectora(), &fakeHTTPBandejaRepo{}, ventasSinPermiso{})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/garantias/clientes/25/ventas", nil))
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	require.NotContains(t, rec.Body.String(), "Reforma")
+}
+
+// TestAbrirGarantia_ClienteSinPermisoDeClientes_403: abrir un folio de cliente
+// devuelve domicilio, GPS y estado de cuenta; sin clientes:leer se niega.
+func TestAbrirGarantia_ClienteSinPermisoDeClientes_403(t *testing.T) {
+	t.Parallel()
+	r := buildHTTPRouterConVentas(identidadHTTPLectora(), &fakeHTTPBandejaRepo{}, ventasSinPermiso{})
+	req := httptest.NewRequest(http.MethodPost, "/garantias", strings.NewReader(`{
+		"origen": "cliente", "cliente_id": 25, "venta_id": 80,
+		"description": "Costura abierta en el respaldo",
+		"device_created_at": "2026-12-09T17:40:00Z"
+	}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "6b1d3c2a-7f4e-4d5b-9a8c-1e2f3a4b5c6d")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 	require.NotContains(t, rec.Body.String(), "Reforma")
 }

@@ -29,6 +29,11 @@ var (
 const nombreIdentity = "Itzel Domínguez Ochoa"
 
 func setupService() (*app.Service, *fakeGarantiaRepo, *fakeEventoRepo, *fakeFolioGen, *fakeTxRunner, *fakeIdentity, *fakeClock, *registrador) {
+	return setupServiceCon(nuevasVentasFake())
+}
+
+// setupServiceCon is setupService with the sales port the test controls.
+func setupServiceCon(ventas *fakeVentas) (*app.Service, *fakeGarantiaRepo, *fakeEventoRepo, *fakeFolioGen, *fakeTxRunner, *fakeIdentity, *fakeClock, *registrador) {
 	grepo := newFakeGarantiaRepo()
 	erepo := newFakeEventoRepo()
 	ord := &registrador{}
@@ -41,7 +46,7 @@ func setupService() (*app.Service, *fakeGarantiaRepo, *fakeEventoRepo, *fakeFoli
 	id := &fakeIdentity{usuario: outbound.Usuario{ID: "u1", Nombre: nombreIdentity}}
 	clk := &fakeClock{now: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}
 	svc := app.NewService(app.Deps{
-		Ventas:         nuevasVentasFake(),
+		Ventas:         ventas,
 		GarantiaRepo:   grepo,
 		EventoRepo:     erepo,
 		ImagenRepo:     grepo.imagenes,

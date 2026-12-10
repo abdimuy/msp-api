@@ -135,7 +135,7 @@ func (s *Service) AbrirGarantia(ctx context.Context, cmd AbrirGarantiaCmd) (*dom
 	return s.garantias.Obtener(ctx, creada.ID())
 }
 
-// actorDeApertura resolves the user from Identity and checks the permiso. The
+// actorDeApertura resolves the user from Identity and checks the permisos. The
 // user's name never comes from the command.
 func (s *Service) actorDeApertura(ctx context.Context, cmd AbrirGarantiaCmd, huella string) (domain.ActorParams, error) {
 	actor := actorDe(cmd.ClaveIdempotencia, cmd.DeviceCreatedAt, cmd.GPSLat, cmd.GPSLon, huella)
@@ -144,6 +144,9 @@ func (s *Service) actorDeApertura(ctx context.Context, cmd AbrirGarantiaCmd, hue
 		return domain.ActorParams{}, err
 	}
 	if err := s.exigirPermiso(ctx, domain.PermisoCrear); err != nil {
+		return domain.ActorParams{}, err
+	}
+	if err := s.exigirVerClientes(ctx, cmd.Origen); err != nil {
 		return domain.ActorParams{}, err
 	}
 	actor.Usuario = usuario
@@ -203,4 +206,25 @@ func (s *Service) derivarDeLaVenta(ctx context.Context, cmd AbrirGarantiaCmd) (d
 	params.Localidad, params.Ciudad, params.CodigoPostal = d.Localidad, d.Ciudad, d.CodigoPostal
 	params.GPSLat, params.GPSLon = d.GPSLat, d.GPSLon
 	return params, nil
+}
+
+// exigirVerClientes asks a cliente folio for clientes:leer on top of
+// garantias:crear: the folio it answers with carries the client's address, its
+// GPS and its account state, the same data GET .../ventas guards with that
+// permission. A piso folio carries no client data and does not need it.
+func (s *Service) exigirVerClientes(ctx context.Context, origen domain.OrigenFolio) error {
+	if !origen.EsCliente() {
+		return nil
+	}
+	if s.ventas == nil {
+		return errVentasSinConfigurar
+	}
+	puede, err := s.ventas.PuedeVerClientes(ctx)
+	if err != nil {
+		return err
+	}
+	if !puede {
+		return domain.ErrPermisoDenegado
+	}
+	return nil
 }

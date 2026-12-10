@@ -192,6 +192,11 @@ campos siguen en el contrato para no romper versiones viejas, pero ya no
 cuentan. `gps_lat`/`gps_lon` siguen siendo la ubicación del cobrador al
 guardar.
 
+Permisos: abrir un folio de **cliente** pide `garantias:crear` **y**
+`clientes:leer`, porque la respuesta trae el domicilio, su ubicación y el
+estado de cuenta; sin `clientes:leer` responde 403. El folio de piso sólo pide
+`garantias:crear`.
+
 Errores nuevos (422): `warranty_client_not_found` (el cliente no existe) y
 `warranty_sale_not_of_client` (la venta no existe o es de otro cliente). El
 domicilio sólo exige calle.
@@ -448,7 +453,7 @@ cuando `siguiente_paso.accion` es `entregar`).
   `GET /garantias/clientes/{cliente_id}/ventas`, no se guardan en el folio, y
   `ciudad` lleva la misma población que `localidad`.
 - **Permisos del rol que abre garantías.** La consulta de ventas del cliente
-  pide `garantias:crear` y `clientes:leer`. Quien abre folios desde la app
+  y abrir un folio de cliente piden `garantias:crear` y `clientes:leer`. Quien abre folios desde la app
   necesita los dos en su rol.
 - **Mis folios por nombre.** `mios=true` compara con el nombre con el que se
   abrió el folio. Si a un usuario le cambian el nombre, sus folios anteriores
