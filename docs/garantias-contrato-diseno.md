@@ -1,0 +1,461 @@
+# Garantías · contrato del API para el diseño nuevo
+
+Este documento dice qué endpoints y campos del API de garantías cambiaron o son
+nuevos para construir las pantallas del diseño aprobado (escritorio y app), con
+un ejemplo de respuesta y la pantalla que usa cada uno.
+
+Regla general: **las reglas viven en el API**. Fase, siguiente paso, vista,
+grupo de la app, días detenido, ruta de cada artículo, vigencia y estado de
+cuenta los calcula el servidor. Las pantallas sólo los pintan; no arman reglas
+ni deciden qué botón se habilita.
+
+Todas las rutas van bajo `/v2`, con `Authorization: Bearer …`. Las fechas
+viajan en RFC3339 UTC (`2026-12-09T15:00:00Z`); las que son sólo día, como
+`YYYY-MM-DD`. Los montos viajan como texto (`"24600.00"`).
+
+## Resumen de cambios
+
+| # | Cambio | Endpoint |
+|---|--------|----------|
+| 1 | La entrega ya no pide firma | `POST /garantias/{id}/entregar` |
+| 2 | La entrega se guarda sin ubicación; el cierre lo audita como "Sin ubicación" | `POST /garantias/{id}/entregar`, `POST /garantias/{id}/cerrar`, `GET /garantias/{id}` |
+| 3 | "No se pudo entregar" con motivo del catálogo | `POST /garantias/{id}/no-entregado` (nuevo), `GET /garantias/catalogos` |
+| 4 | El folio de cliente se abre desde una venta; el servidor deriva vigencia, estado de cuenta y domicilio | `POST /garantias`, `GET /garantias/clientes/{cliente_id}/ventas` (nuevo) |
+| 5 | Mis folios | `GET /garantias?mios=true`, `GET /garantias/contadores?mios=true` |
+| 6 | Seguimiento por folio (fase, días, detenido, siguiente paso, vista, hitos) y contadores por vista | `GET /garantias`, `GET /garantias/{id}`, `GET /garantias/contadores` (nuevo) |
+| 7 | Ruta de cada artículo con pasos y fechas | `GET /garantias/{id}` |
+
+---
+
+## 1 y 2 · Entregar sin firma y sin ubicación
+
+`POST /garantias/{id}/entregar` (multipart, igual que antes).
+
+| Campo | Antes | Ahora |
+|-------|-------|-------|
+| `device_created_at` | obligatorio | obligatorio |
+| `gps_lat`, `gps_lon` | obligatorios | **opcionales**. Sin los dos, la entrega se guarda "sin ubicación". Con sólo uno, 422 `warranty_event_gps_invalid`. |
+| `firma` | obligatoria | **ya no se pide**. Si un teléfono viejo la manda, se guarda igual que antes. |
+
+Desaparecen los errores `warranty_signature_required` y
+`warranty_delivery_gps_required`.
+
+Al cerrar (`POST /garantias/{id}/cerrar`) la auditoría tiene un resultado
+nuevo:
+
+| `auditoria_gps` | Etiqueta | Cuándo |
+|-----------------|----------|--------|
+| `sin_desvio` | Sin desvío | La entrega quedó a 300 m o menos de la recolección. |
+| `con_desvio` | Con desvío | A más de 300 m. Cerrar exige `justificacion_desvio`. |
+| `no_aplica` | No aplica | La entrega tiene ubicación pero no hay recolección con ubicación (p. ej. folio de piso). |
+| `sin_ubicacion` | **Sin ubicación** (nuevo) | La entrega se guardó sin ubicación. No pide justificación. |
+
+El catálogo `auditorias_gps` ya trae el valor nuevo con su etiqueta.
+
+**Pantallas:** App · Entregar (sin firma) y Entregar sin ubicación (D7);
+Escritorio · Auditoría y cierre.
+
+## 3 · No se pudo entregar
+
+`POST /garantias/{id}/no-entregado` (JSON, con `Idempotency-Key` como los demás
+comandos). Permiso: `garantias:cerrar` (el mismo de entregar).
+
+```json
+{
+  "motivo": "no_habia_nadie",
+  "nota": "la vecina dice que regresan el lunes",
+  "device_created_at": "2026-12-09T17:40:00Z",
+  "gps_lat": 19.4126,
+  "gps_lon": -102.0569
+}
+```
+
+- `motivo` es obligatorio y sale del catálogo `motivos_no_entrega`.
+- `nota` es opcional, hasta 500 caracteres. La ubicación es opcional.
+- Sólo para folios de cliente en `listo_entrega`; en otro estado responde 422
+  `warranty_folio_operation_not_allowed`.
+- El folio **sigue en `listo_entrega`**: no cambia ningún estado. Queda un
+  evento `entrega_fallida` ("No se pudo entregar") en la línea de tiempo, con
+  `motivo` y la nota en `description`.
+
+Responde el folio (igual que los demás comandos).
+
+Catálogo nuevo en `GET /garantias/catalogos`:
+
+```json
+"motivos_no_entrega": [
+  {"codigo": "no_habia_nadie", "etiqueta": "No había nadie"},
+  {"codigo": "no_lo_quiso_recibir", "etiqueta": "No lo quiso recibir"},
+  {"codigo": "direccion_no_encontrada", "etiqueta": "No encontré la dirección"},
+  {"codigo": "otro", "etiqueta": "Otro motivo"}
+]
+```
+
+En la línea de tiempo del detalle el evento se ve así:
+
+```json
+{
+  "tipo": "entrega_fallida",
+  "description": "la vecina dice que regresan el lunes",
+  "motivo": "no_habia_nadie",
+  "usuario": "Rubén Ortiz Medina",
+  "device_created_at": "2026-12-09T17:40:00Z"
+}
+```
+
+**Pantalla:** App · No se pudo entregar.
+
+## 4 · Abrir folio desde una venta
+
+### Ventas del cliente
+
+`GET /garantias/clientes/{cliente_id}/ventas` · permisos `garantias:crear`
+**y** `clientes:leer` (son datos del cliente; sin cualquiera de los dos,
+403).
+
+```json
+{
+  "cliente": {
+    "cliente_id": 24037,
+    "nombre": "JOSÉ LUIS RAMÍREZ OCHOA",
+    "domicilio": {
+      "calle": "AV 15 DE MAYO OTE 106",
+      "colonia": "SAN ISIDRO",
+      "localidad": "URUAPAN",
+      "ciudad": "URUAPAN"
+    }
+  },
+  "ventas": [
+    {
+      "venta_id": 118233,
+      "folio": "S00118233",
+      "fecha": "2026-03-14",
+      "estado_cuenta": {"codigo": "liquidada", "etiqueta": "Liquidada"},
+      "vigencia_hasta": "2027-03-14",
+      "garantia_vigente": true,
+      "articulos": [
+        {"articulo_id": 5012, "nombre": "SALA MODULAR TOSCANA", "unidades": "1"},
+        {"articulo_id": 5013, "nombre": "MESA DE CENTRO TOSCANA", "unidades": "1"}
+      ]
+    },
+    {
+      "venta_id": 109874,
+      "folio": "S00109874",
+      "fecha": "2025-08-02",
+      "estado_cuenta": {"codigo": "saldo_pendiente", "etiqueta": "Saldo pendiente"},
+      "vigencia_hasta": "2026-08-02",
+      "garantia_vigente": false,
+      "articulos": [
+        {"articulo_id": 6101, "nombre": "LAVADORA 19 KG", "unidades": "1"}
+      ],
+      "garantia_abierta": {"id": "8d0c6f0e-3b0a-4a77-9a55-2a8f5c1d7e10", "folio": "GA-002781"}
+    }
+  ]
+}
+```
+
+- `venta_id` es el identificador de la venta en Microsip; es el que se manda
+  al abrir.
+- `vigencia_hasta` = fecha de la venta + 12 meses. `garantia_vigente` dice si
+  hoy todavía está cubierta (el último día cuenta). Abrir fuera de vigencia no
+  se bloquea; la pantalla sólo lo muestra.
+- `estado_cuenta`: saldo mayor a cero es `saldo_pendiente`; si no, `liquidada`.
+  **Los montos (total y saldo) no viajan**: la pantalla sólo muestra el estado.
+- `garantia_abierta` aparece cuando la venta ya tiene un folio que no está
+  cerrado ni cancelado: la pantalla muestra el chip con el folio y **Ver
+  folio** en lugar de abrir otro.
+- Los campos del domicilio que Microsip no tiene no viajan. Hoy viajan calle,
+  colonia, localidad y ciudad; número exterior y código postal todavía no
+  (ver "Pendiente" al final). `clave` del artículo tampoco viaja todavía.
+- Se listan las 20 ventas más recientes del cliente.
+- Cliente que no existe: 422 `warranty_client_not_found`.
+
+### Abrir el folio
+
+`POST /garantias` para origen `cliente` ahora sólo necesita:
+
+```json
+{
+  "origen": "cliente",
+  "cliente_id": 24037,
+  "venta_id": 118233,
+  "description": "Costura abierta en el respaldo",
+  "gps_lat": 19.4126,
+  "gps_lon": -102.0569,
+  "device_created_at": "2026-12-09T17:40:00Z"
+}
+```
+
+El servidor toma de la venta `estado_cuenta`, `vigencia_hasta` y el domicilio
+(con su ubicación aproximada). **Si el teléfono los manda, se ignoran**: los
+campos siguen en el contrato para no romper versiones viejas, pero ya no
+cuentan. `gps_lat`/`gps_lon` siguen siendo la ubicación del cobrador al
+guardar.
+
+Errores nuevos (422): `warranty_client_not_found` (el cliente no existe) y
+`warranty_sale_not_of_client` (la venta no existe o es de otro cliente). El
+domicilio sólo exige calle.
+
+Después se agregan los artículos elegidos con `POST /garantias/{id}/articulos`
+(`articulo_id`, `clave`, `description`), como hoy. El folio de piso no cambia:
+clave, descripción y falla.
+
+**Pantallas:** App · Abrir folio desde una venta (cliente → venta → artículos
+→ ¿qué le pasó?) y App · Abrir garantía desde el cliente (chip con el folio y
+Ver folio).
+
+## 5 · Mis folios
+
+`GET /garantias?mios=true` deja sólo los folios que abrió el usuario
+autenticado. Se compara con `abierto_por`, que guarda el nombre del usuario al
+abrir. `mios` acepta `true` o `false`; otro valor es 422.
+
+El contador del menú lateral (D3) es
+`GET /garantias/contadores?mios=true` → el `total` de la vista `por_entregar`.
+
+**Pantallas:** App · Garantías (inicio) y Menú con contador.
+
+## 6 · Seguimiento, vistas y contadores
+
+### `seguimiento` en cada folio
+
+`GET /garantias` (cada elemento de `items`) y `GET /garantias/{id}` (en
+`garantia`) traen un objeto `seguimiento`. Las respuestas de los comandos no lo
+traen.
+
+```json
+"seguimiento": {
+  "fase": 2,
+  "fase_etiqueta": "En proceso",
+  "en_fase_desde": "2026-11-26T09:00:00Z",
+  "dias_en_fase": 12,
+  "detenido": true,
+  "umbral_dias": 10,
+  "ultimo_movimiento": "2026-11-29T10:00:00Z",
+  "dias_sin_movimiento": 10,
+  "siguiente_paso": {
+    "accion": "avanzar_articulo",
+    "etiqueta": "Recibir dictamen",
+    "articulo_id": "5b3f7d1e-2c44-4f0e-9f1d-0a2b3c4d5e6f",
+    "etapa_destino": "dictamen_recibido"
+  },
+  "vista": {"codigo": "proveedor_taller", "etiqueta": "Proveedor y taller"},
+  "grupo_app": {"codigo": "en_oficina", "etiqueta": "En la oficina"},
+  "paso_app": {"numero": 3, "etiqueta": "En la oficina"},
+  "articulo_principal": "Lavadora 19 kg",
+  "hitos": [
+    {"codigo": "folio_abierto", "etiqueta": "Folio abierto", "fecha": "2026-11-25T18:10:00Z", "estado": "hecho"},
+    {"codigo": "recolectado", "etiqueta": "Recolectado", "fecha": "2026-11-27T15:40:00Z", "estado": "hecho"},
+    {"codigo": "en_revision", "etiqueta": "En revisión", "fecha": "2026-11-28T17:00:00Z", "estado": "hecho"},
+    {"codigo": "orden_generada", "etiqueta": "Orden a proveedor generada", "fecha": "2026-11-28T21:20:00Z", "estado": "hecho"},
+    {"codigo": "enviado_proveedor", "etiqueta": "Enviado a proveedor", "fecha": "2026-11-29T16:00:00Z", "estado": "actual"},
+    {"codigo": "dictamen_recibido", "etiqueta": "Dictamen recibido", "estado": "pendiente"},
+    {"codigo": "reparado_proveedor", "etiqueta": "Reparado por proveedor", "estado": "pendiente"},
+    {"codigo": "listo_entrega", "etiqueta": "Listo para entrega", "estado": "pendiente"},
+    {"codigo": "entregado", "etiqueta": "Entregado", "estado": "pendiente"}
+  ]
+}
+```
+
+| Campo | Qué es |
+|-------|--------|
+| `fase` | Paso del anillo: 1 Abierto, 2 En proceso, 3 Listo para entrega, 4 Entregado, 5 Cerrado. No viene si el folio está cancelado (anillo gris con X). |
+| `en_fase_desde`, `dias_en_fase` | Desde cuándo está en su estado actual y cuántos días completos lleva. |
+| `detenido`, `umbral_dias` | `detenido` es `dias_en_fase >= umbral_dias`. Umbrales: abierto 2 d, en proceso 10 d, listo para entrega 3 d. Entregado, cerrado y cancelado no tienen umbral (nunca detenido). Folio detenido = pista del anillo punteada. |
+| `ultimo_movimiento`, `dias_sin_movimiento` | Fecha del último hito alcanzado y días desde entonces (el "· 10 d" de la bitácora). |
+| `siguiente_paso` | El botón principal (D5). Ver tabla de acciones abajo. No viene si no hay nada que hacer. |
+| `vista` | Vista de pendientes del escritorio. No viene en cerrados ni cancelados. |
+| `grupo_app` | Grupo de la app (D1). |
+| `paso_app` | Uno de los cinco pasos simples de la app (D2). No viene si está cancelado. |
+| `articulo_principal` | Descripción del primer artículo: columna Artículo de la bandeja. |
+| `hitos` | Bitácora al pasar el cursor por la Fase. `estado`: `hecho`, `actual` o `pendiente`; los pendientes no traen `fecha`. Antes del diagnóstico aparece `segun_diagnostico` ("Según el diagnóstico"). Con folio entregado o cerrado se agrega `folio_cerrado` ("Cerrado"); con folio cancelado se quitan los pendientes y se agrega `folio_cancelado` ("Cancelado"). En un cambio físico se sigue al original hasta el cambio y después al reemplazo ("Reemplazo listo para entrega"). |
+
+Acciones de `siguiente_paso.accion` y el endpoint que corresponde:
+
+| `accion` | Endpoint |
+|----------|----------|
+| `agregar_articulo` | `POST /garantias/{id}/articulos` |
+| `iniciar_proceso` | `POST /garantias/{id}/iniciar-proceso` |
+| `avanzar_articulo` | `POST /garantias/{id}/articulos/{articulo_id}/avanzar` con `etapa_destino` |
+| `registrar_diagnostico` | `POST …/articulos/{articulo_id}/diagnostico` (opciones: catálogo `rutas`, `roles_decisor`) |
+| `registrar_dictamen` | `POST …/articulos/{articulo_id}/dictamen` (opciones: `dictamenes`) |
+| `respuesta_cliente` | Tras un dictamen "sin falla": avanzar a `listo_entrega`, `POST …/cambio-fisico` o `POST …/no-devuelto` |
+| `registrar_desenlace` | `POST …/articulos/{articulo_id}/desenlace` (opciones: `desenlaces` con `registrable: true`) |
+| `marcar_listo_entrega` | `POST /garantias/{id}/listo-entrega` |
+| `entregar` | `POST /garantias/{id}/entregar` (el cobrador) |
+| `cerrar` | `POST /garantias/{id}/cerrar` |
+
+El servidor sólo propone pasos que el comando acepta: un botón que muestra el
+API nunca termina en un 422 por regla de estado.
+
+### Vistas de la bandeja
+
+Cada folio está a lo más en una vista. Se decide por el estado del folio y por
+el artículo **menos avanzado** de los que siguen activos (no terminados ni en
+espera de destino):
+
+| Vista (`codigo`) | Etiqueta | Folios que cuenta |
+|------------------|----------|-------------------|
+| `por_recibir` | Por recibir | Abierto o en proceso, sin artículos o con alguno en `registrado`, `pendiente_recoleccion` o `recolectado`. |
+| `en_revision` | En revisión | Si no, con alguno en `en_revision` (espera diagnóstico). |
+| `proveedor_taller` | Proveedor y taller | Si no, con alguno en `orden_generada`, `enviado_proveedor`, `dictamen_recibido`, `reparado_proveedor`, `espera_respuesta_cliente`, `en_taller`, `reparado_taller` o `cambio_autorizado`. |
+| `por_entregar` | Por entregar | Folio en `listo_entrega`, o en proceso con todos sus artículos listos (falta marcarlo listo para entrega). |
+| `por_cerrar` | Por cerrar | Folio `entregado`. |
+
+Cerrados y cancelados no están en ninguna vista; sólo en "Todas".
+
+Filtro: `GET /garantias?vista=proveedor_taller`. Se combina con los demás
+filtros (`origen`, `estado`, `mios`, fechas…). Vista desconocida: 422.
+
+### Contadores
+
+`GET /garantias/contadores` · permiso `garantias:leer`. Filtros opcionales:
+`origen`, `cliente_id`, `mios`.
+
+```json
+{
+  "todas": 21,
+  "vistas": [
+    {"codigo": "por_recibir", "etiqueta": "Por recibir", "total": 3},
+    {"codigo": "en_revision", "etiqueta": "En revisión", "total": 5},
+    {"codigo": "proveedor_taller", "etiqueta": "Proveedor y taller", "total": 7},
+    {"codigo": "por_entregar", "etiqueta": "Por entregar", "total": 2},
+    {"codigo": "por_cerrar", "etiqueta": "Por cerrar", "total": 4}
+  ]
+}
+```
+
+`todas` cuenta todos los folios que cumplen los filtros, en cualquier estado.
+Las cinco vistas vienen siempre, en ese orden, con 0 cuando no hay folios.
+
+**Pantallas:** Escritorio · Bandeja (columna Fase con anillo, número de paso y
+tiempo; columna Siguiente paso; bitácora al pasar el cursor; menú Vistas con
+contador). App · Garantías (grupos, aviso de detenido, pasos simples).
+
+### Grupo y paso de la app
+
+| `grupo_app` | Etiqueta | Folios |
+|-------------|----------|--------|
+| `por_entregar` | Por entregar | Folio en `listo_entrega`. |
+| `por_recolectar` | Por recolectar | Abierto o en proceso con algún artículo todavía con el cliente (`registrado` o `pendiente_recoleccion`). |
+| `en_oficina` | En la oficina | El resto de abiertos o en proceso. |
+| `terminado` | Entregados y cerrados | Entregado, cerrado o cancelado ("Ver entregados y cerrados"). |
+
+"Con problema" (D1, D6) es lo que el teléfono no ha podido enviar o el API le
+rechazó; lo sabe el teléfono, no el servidor.
+
+`paso_app`: 1 Abierto (algún artículo sigue con el cliente o no hay
+artículos), 2 Recolectado (recogido, aún no recibido en la oficina), 3 En la
+oficina, 4 Listo para entregar, 5 Entregado (también cerrado). Un folio de piso
+empieza en 3.
+
+## 7 · Ruta de cada artículo y detalle
+
+`GET /garantias/{id}` agrega:
+
+- `garantia.seguimiento` (el mismo de la bandeja).
+- En cada artículo, `ruta_articulo` y `siguiente_paso`.
+- `auditoria_entrega` cuando el folio está entregado o cerrado.
+
+`ruta` (ya existía) sigue siendo la ruta de reparación (`proveedor`/`taller`);
+lo nuevo es `ruta_articulo`.
+
+```json
+{
+  "garantia": {
+    "id": "8d0c6f0e-3b0a-4a77-9a55-2a8f5c1d7e10",
+    "folio": "GA-002777",
+    "estado": "en_proceso",
+    "articulos": [
+      {
+        "id": "5b3f7d1e-2c44-4f0e-9f1d-0a2b3c4d5e6f",
+        "description": "Ropero 3 puertas",
+        "ruta": "taller",
+        "etapa": "en_taller",
+        "ruta_articulo": {
+          "tipo": "taller",
+          "tipo_etiqueta": "Taller",
+          "pasos": [
+            {"codigo": "registrado", "etiqueta": "Registrado", "fecha": "2026-11-28T15:15:00Z", "estado": "hecho"},
+            {"codigo": "pendiente_recoleccion", "etiqueta": "Pendiente de recolección", "fecha": "2026-11-28T16:00:00Z", "estado": "hecho"},
+            {"codigo": "recolectado", "etiqueta": "Recolectado", "fecha": "2026-11-30T19:15:00Z", "estado": "hecho"},
+            {"codigo": "en_revision", "etiqueta": "En revisión", "fecha": "2026-12-01T16:40:00Z", "estado": "hecho"},
+            {"codigo": "en_taller", "etiqueta": "En taller", "fecha": "2026-12-02T15:00:00Z", "estado": "actual"},
+            {"codigo": "reparado_taller", "etiqueta": "Reparado en taller", "estado": "pendiente"},
+            {"codigo": "listo_entrega", "etiqueta": "Listo para entrega", "estado": "pendiente"},
+            {"codigo": "entregado", "etiqueta": "Entregado", "estado": "pendiente"}
+          ]
+        },
+        "siguiente_paso": {
+          "accion": "avanzar_articulo",
+          "etiqueta": "Marcar reparado",
+          "articulo_id": "5b3f7d1e-2c44-4f0e-9f1d-0a2b3c4d5e6f",
+          "etapa_destino": "reparado_taller"
+        }
+      }
+    ],
+    "seguimiento": { "…": "igual que en la bandeja" }
+  },
+  "eventos": [ "…" ],
+  "auditoria_entrega": null
+}
+```
+
+`ruta_articulo.tipo`:
+
+| `tipo` | Etiqueta | Cuándo |
+|--------|----------|--------|
+| `antes_del_diagnostico` | Según el diagnóstico | Todavía sin ruta; lo que sigue aparece como `segun_diagnostico`. |
+| `proveedor` | Proveedor | Ruta proveedor. |
+| `taller` | Taller | Ruta taller. |
+| `sin_falla` | Sin falla | Ruta proveedor con dictamen "sin falla". |
+| `cambio_fisico` | Cambio físico | El original de un cambio físico (sigue a "En espera de destino" y luego `segun_destino`) y su reemplazo. |
+| `reingreso` | Reingreso a inventario | Artículo de piso reingresado sin ruta de reparación. |
+
+Los pasos `hecho` son los que de verdad pasaron, con la fecha del evento
+registrado; los `pendiente` son el plan desde la etapa actual. Nada de esto se
+guarda en la base: se calcula de las etapas y los eventos.
+
+`auditoria_entrega` (pestaña Auditoría):
+
+```json
+"auditoria_entrega": {
+  "resultado": "sin_ubicacion",
+  "resultado_etiqueta": "Sin ubicación",
+  "entregado_en": "2026-12-08T00:10:00Z",
+  "requiere_justificacion": false
+}
+```
+
+Con el folio entregado muestra lo que resultaría al cerrar en este momento;
+`requiere_justificacion: true` cuando hay desvío y Cerrar pedirá la
+justificación. Con el folio cerrado muestra lo que se guardó al cerrar. Trae
+`distancia_m` cuando hay distancia que medir.
+
+**Pantallas:** Escritorio · Detalle del folio (línea de 5 pasos con
+`seguimiento.fase`, botón Siguiente paso, Ruta del artículo por artículo,
+pestaña Auditoría). App · Detalle del folio (paso simple, botón Entregar sólo
+cuando `siguiente_paso.accion` es `entregar`).
+
+---
+
+## Pendiente
+
+- **Número exterior, código postal, ciudad y clave del artículo en las
+  ventas del cliente.** El API ya sabe leerlos de Microsip, pero ese cambio
+  toca el módulo de clientes, que está protegido y requiere aprobación del
+  dueño. Mientras tanto esos campos no viajan en
+  `GET /garantias/clientes/{cliente_id}/ventas`, no se guardan en el folio, y
+  `ciudad` lleva la misma población que `localidad`.
+- **Permisos del rol que abre garantías.** La consulta de ventas del cliente
+  pide `garantias:crear` y `clientes:leer`. Quien abre folios desde la app
+  necesita los dos en su rol.
+- **Mis folios por nombre.** `mios=true` compara con el nombre con el que se
+  abrió el folio. Si a un usuario le cambian el nombre, sus folios anteriores
+  dejan de salir en Mis folios.
+
+## Base de datos
+
+Migración `000074_add_motivo_a_msp_ga_evento`: agrega
+`MSP_GA_EVENTO.MOTIVO VARCHAR(28)` (nullable, sin default ni restricciones).
+Se aplica antes de desplegar el binario nuevo.
