@@ -12,17 +12,18 @@ import (
 	"github.com/abdimuy/msp-api/internal/garantias/ports/outbound"
 )
 
-// BandejaQuery contiene los filtros y la paginación de la bandeja.
+// FiltrosBandeja son los filtros que comparten la bandeja y los contadores:
+// todos los de GET /garantias excepto la vista y la paginación. Los dos casos
+// de uso los traducen con el mismo filtrosDeBandeja, así que un contador y la
+// lista de su vista nunca filtran distinto.
 //
 // Mios deja sólo los folios que abrió el usuario autenticado ("Mis folios" de
-// la app). Vista deja sólo los folios de esa vista de pendientes; la regla
-// vive en domain.VistaDeFolio.
-type BandejaQuery struct {
+// la app).
+type FiltrosBandeja struct {
 	// Q busca por folio, nombre del cliente o descripción de un artículo; se
 	// normaliza con domain.NormalizarBusqueda.
 	Q         string
 	Mios      bool
-	Vista     *domain.Vista
 	Estado    *domain.EstadoFolio
 	Origen    *domain.OrigenFolio
 	ClienteID *int
@@ -30,8 +31,17 @@ type BandejaQuery struct {
 	Ubicacion *domain.Ubicacion
 	Desde     *time.Time
 	Hasta     *time.Time
-	Cursor    string
-	Limite    int
+}
+
+// BandejaQuery contiene los filtros y la paginación de la bandeja. Vista deja
+// sólo los folios de esa vista de pendientes; la regla vive en
+// domain.VistaDeFolio.
+type BandejaQuery struct {
+	FiltrosBandeja
+
+	Vista  *domain.Vista
+	Cursor string
+	Limite int
 }
 
 // FolioConSeguimiento es un folio de la bandeja con lo que se deriva de él.
@@ -76,12 +86,7 @@ type Contadores struct {
 }
 
 // ContadoresQuery acota los contadores con los mismos filtros de la bandeja.
-type ContadoresQuery struct {
-	Q         string
-	Mios      bool
-	Origen    *domain.OrigenFolio
-	ClienteID *int
-}
+type ContadoresQuery = FiltrosBandeja
 
 // maxFoliosPorVista es el tope de folios que una vista puede pasar como
 // filtro de IDs a la consulta paginada. Una vista sólo contiene folios
@@ -160,21 +165,8 @@ func (c *Consultas) Bandeja(
 		return PaginaBandeja{}, err
 	}
 
-	busqueda, err := busquedaPtr(q.Q)
+	filtros, err := c.filtrosDeBandeja(ctx, q.FiltrosBandeja)
 	if err != nil {
-		return PaginaBandeja{}, err
-	}
-	filtros := outbound.ListarGarantiasFiltros{
-		Q:         busqueda,
-		Estado:    q.Estado,
-		Origen:    q.Origen,
-		ClienteID: q.ClienteID,
-		Etapa:     q.Etapa,
-		Ubicacion: q.Ubicacion,
-		Desde:     q.Desde,
-		Hasta:     q.Hasta,
-	}
-	if err := c.filtrarMios(ctx, q.Mios, &filtros); err != nil {
 		return PaginaBandeja{}, err
 	}
 	if q.Vista != nil {
@@ -195,6 +187,29 @@ func (c *Consultas) Bandeja(
 		return PaginaBandeja{}, err
 	}
 	return c.conSeguimiento(ctx, pagina)
+}
+
+// filtrosDeBandeja traduce los filtros de la bandeja al repositorio. Es el
+// único sitio donde se arman: Bandeja y Contadores lo llaman los dos.
+func (c *Consultas) filtrosDeBandeja(ctx context.Context, f FiltrosBandeja) (outbound.ListarGarantiasFiltros, error) {
+	busqueda, err := busquedaPtr(f.Q)
+	if err != nil {
+		return outbound.ListarGarantiasFiltros{}, err
+	}
+	filtros := outbound.ListarGarantiasFiltros{
+		Q:         busqueda,
+		Estado:    f.Estado,
+		Origen:    f.Origen,
+		ClienteID: f.ClienteID,
+		Etapa:     f.Etapa,
+		Ubicacion: f.Ubicacion,
+		Desde:     f.Desde,
+		Hasta:     f.Hasta,
+	}
+	if err := c.filtrarMios(ctx, f.Mios, &filtros); err != nil {
+		return outbound.ListarGarantiasFiltros{}, err
+	}
+	return filtros, nil
 }
 
 // filtrarMios pone en los filtros el nombre del usuario autenticado,
@@ -257,12 +272,8 @@ func (c *Consultas) Contadores(ctx context.Context, q ContadoresQuery) (Contador
 	if err := c.autorizarLectura(ctx); err != nil {
 		return Contadores{}, err
 	}
-	busqueda, err := busquedaPtr(q.Q)
+	filtros, err := c.filtrosDeBandeja(ctx, q)
 	if err != nil {
-		return Contadores{}, err
-	}
-	filtros := outbound.ListarGarantiasFiltros{Q: busqueda, Origen: q.Origen, ClienteID: q.ClienteID}
-	if err := c.filtrarMios(ctx, q.Mios, &filtros); err != nil {
 		return Contadores{}, err
 	}
 	resumen, err := c.bandeja.Resumir(ctx, filtros)

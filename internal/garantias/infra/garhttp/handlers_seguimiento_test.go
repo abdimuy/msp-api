@@ -69,6 +69,11 @@ func TestListarGarantias_ParametrosInvalidos_422(t *testing.T) {
 		"/garantias/contadores?origen=marte",
 		"/garantias/contadores?cliente_id=-3",
 		"/garantias/contadores?mios=true&mios=false",
+		"/garantias/contadores?estado=perdido",
+		"/garantias/contadores?etapa=volando",
+		"/garantias/contadores?ubicacion=luna",
+		"/garantias/contadores?desde=ayer",
+		"/garantias/contadores?desde=2026-12-10T00:00:00Z&hasta=2026-12-01T00:00:00Z",
 	} {
 		bandeja := &fakeHTTPBandejaRepo{}
 		r := buildHTTPRouter(identidadHTTPLectora(), nil, bandeja, nil)
@@ -104,4 +109,29 @@ func TestListarGarantias_Busqueda(t *testing.T) {
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
 		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, url)
 	}
+}
+
+// TestContadores_MismosFiltrosQueLaLista: the same query string reaches the
+// repository as the same filters from GET /garantias and from
+// GET /garantias/contadores (both go through buildFiltrosBandeja).
+func TestContadores_MismosFiltrosQueLaLista(t *testing.T) {
+	t.Parallel()
+	const params = "q=toscana&estado=en_proceso&origen=piso&cliente_id=25&etapa=en_taller" +
+		"&ubicacion=taller&desde=2026-12-01T00:00:00Z&hasta=2026-12-10T00:00:00Z&mios=true"
+
+	lista := &fakeHTTPBandejaRepo{}
+	rec := httptest.NewRecorder()
+	buildHTTPRouter(identidadHTTPLectora(), nil, lista, nil).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/garantias?"+params, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	contadores := &fakeHTTPBandejaRepo{}
+	rec = httptest.NewRecorder()
+	buildHTTPRouter(identidadHTTPLectora(), nil, contadores, nil).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/garantias/contadores?"+params, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	require.NotNil(t, contadores.contarFiltros.Etapa, "control positivo: el filtro etapa llega a los contadores")
+	require.NotNil(t, contadores.contarFiltros.Desde, "control positivo: el filtro desde llega a los contadores")
+	require.Equal(t, lista.filtros, contadores.contarFiltros)
 }

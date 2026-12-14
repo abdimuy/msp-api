@@ -101,42 +101,7 @@ func buildBandejaQuery(in *ListarGarantiasRequest) (app.BandejaQuery, error) {
 		return app.BandejaQuery{}, err
 	}
 
-	estado, err := parseEstado(in.Estado)
-	if err != nil {
-		return app.BandejaQuery{}, err
-	}
-
-	origen, err := parseOrigen(in.Origen)
-	if err != nil {
-		return app.BandejaQuery{}, err
-	}
-
-	clienteID, err := parseClienteID(in.ClienteID)
-	if err != nil {
-		return app.BandejaQuery{}, err
-	}
-
-	etapa, err := parseEtapa(in.Etapa)
-	if err != nil {
-		return app.BandejaQuery{}, err
-	}
-
-	ubicacion, err := parseUbicacion(in.Ubicacion)
-	if err != nil {
-		return app.BandejaQuery{}, err
-	}
-
-	desde, err := parseFechaFiltro(in.Desde, "desde")
-	if err != nil {
-		return app.BandejaQuery{}, err
-	}
-
-	hasta, err := parseFechaFiltro(in.Hasta, "hasta")
-	if err != nil {
-		return app.BandejaQuery{}, err
-	}
-
-	mios, err := parseBool(in.Mios, "mios")
+	filtros, err := buildFiltrosBandeja(&in.FiltrosBandejaParams)
 	if err != nil {
 		return app.BandejaQuery{}, err
 	}
@@ -146,17 +111,68 @@ func buildBandejaQuery(in *ListarGarantiasRequest) (app.BandejaQuery, error) {
 		return app.BandejaQuery{}, err
 	}
 
+	return app.BandejaQuery{
+		FiltrosBandeja: filtros,
+		Vista:          vista,
+		Cursor:         in.Cursor,
+		Limite:         limit,
+	}, nil
+}
+
+// buildFiltrosBandeja valida y traduce los filtros compartidos de la bandeja
+// y los contadores. Es el único constructor: un filtro nuevo de la bandeja
+// llega a los contadores sin tocar su handler.
+func buildFiltrosBandeja(in *FiltrosBandejaParams) (app.FiltrosBandeja, error) {
+	estado, err := parseEstado(in.Estado)
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
+	origen, err := parseOrigen(in.Origen)
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
+	clienteID, err := parseClienteID(in.ClienteID)
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
+	etapa, err := parseEtapa(in.Etapa)
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
+	ubicacion, err := parseUbicacion(in.Ubicacion)
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
+	desde, err := parseFechaFiltro(in.Desde, "desde")
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
+	hasta, err := parseFechaFiltro(in.Hasta, "hasta")
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
+	mios, err := parseBool(in.Mios, "mios")
+	if err != nil {
+		return app.FiltrosBandeja{}, err
+	}
+
 	if desde != nil && hasta != nil && desde.After(*hasta) {
-		return app.BandejaQuery{}, errorValidacion(
+		return app.FiltrosBandeja{}, errorValidacion(
 			"invalid_date_range",
 			"el parámetro desde no puede ser posterior a hasta",
 		)
 	}
 
-	return app.BandejaQuery{
+	return app.FiltrosBandeja{
 		Q:         in.Q,
 		Mios:      mios,
-		Vista:     vista,
 		Estado:    estado,
 		Origen:    origen,
 		ClienteID: clienteID,
@@ -164,8 +180,6 @@ func buildBandejaQuery(in *ListarGarantiasRequest) (app.BandejaQuery, error) {
 		Ubicacion: ubicacion,
 		Desde:     desde,
 		Hasta:     hasta,
-		Cursor:    in.Cursor,
-		Limite:    limit,
 	}, nil
 }
 
@@ -298,20 +312,12 @@ func (h *Handlers) Contadores(
 	if err := h.consultas.ValidarAutenticacion(ctx); err != nil {
 		return nil, mapAppError(ctx, err)
 	}
-	origen, err := parseOrigen(in.Origen)
-	if err != nil {
-		return nil, mapAppError(ctx, err)
-	}
-	clienteID, err := parseClienteID(in.ClienteID)
-	if err != nil {
-		return nil, mapAppError(ctx, err)
-	}
-	mios, err := parseBool(in.Mios, "mios")
+	filtros, err := buildFiltrosBandeja(&in.FiltrosBandejaParams)
 	if err != nil {
 		return nil, mapAppError(ctx, err)
 	}
 
-	contadores, err := h.consultas.Contadores(ctx, app.ContadoresQuery{Q: in.Q, Mios: mios, Origen: origen, ClienteID: clienteID})
+	contadores, err := h.consultas.Contadores(ctx, filtros)
 	if err != nil {
 		return nil, mapAppError(ctx, err)
 	}

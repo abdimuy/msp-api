@@ -392,8 +392,27 @@ filtros (`origen`, `estado`, `mios`, fechas…). Vista desconocida: 422.
 
 ### Contadores
 
-`GET /garantias/contadores` · permiso `garantias:leer`. Filtros opcionales:
-`origen`, `cliente_id`, `mios`.
+`GET /garantias/contadores` · permiso `garantias:leer`. Acepta **los mismos
+filtros que `GET /garantias` excepto `vista` y la paginación** (`cursor`,
+`limit`): `q`, `estado`, `origen`, `cliente_id`, `etapa`, `ubicacion`,
+`desde`, `hasta`, `mios`. Los dos endpoints validan y arman los filtros con el
+mismo constructor, así que un filtro inválido da el mismo 422 en los dos y un
+filtro nuevo de la bandeja llega solo a los contadores.
+
+La regla: para cualquier combinación de filtros, el `total` de la vista `X` es
+el número de folios que lista `GET /garantias?vista=X&<mismos filtros>`
+(recorriendo todas las páginas), y `todas` es el de
+`GET /garantias?<mismos filtros>`. La prueba de integración
+`TestGarHTTP_E2E_ContadoresConLosFiltrosDeLaLista` lo compara contra Firebird
+para diez combinaciones (sin filtros, `estado`, `etapa`, `ubicacion`, `q`,
+`mios`, `origen`, `estado`+`etapa` y ventana de fechas). Única excepción:
+una vista con más de 1,000 folios no se puede listar (422
+`warranty_view_too_many`), pero su contador sí trae el número.
+
+Ejemplo: `GET /garantias/contadores?estado=en_proceso&etapa=en_taller&mios=true`
+cuenta, por vista, los folios en proceso que abrió el usuario y tienen algún
+artículo en taller — lo mismo que mostraría la bandeja con esos filtros al
+elegir cada vista.
 
 ```json
 {
@@ -552,8 +571,9 @@ encuentra "GA-002781").
   espacios: no filtra.
 - Se combina con todo lo demás: `vista`, `mios`, `origen`, `estado`, fechas y
   la paginación (`cursor`).
-- `GET /garantias/contadores?q=…` acepta la misma búsqueda, para que los
-  contadores de las vistas correspondan a lo que se está viendo.
+- `GET /garantias/contadores?q=…` acepta la misma búsqueda (y el resto de
+  los filtros de la bandeja), para que los contadores de las vistas
+  correspondan a lo que se está viendo.
 - Los folios abiertos antes de que existiera `cliente_nombre` sólo se
   encuentran por folio o por artículo.
 

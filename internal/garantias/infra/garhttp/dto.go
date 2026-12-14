@@ -3,29 +3,35 @@
 //nolint:misspell // vocabulario español (comando, justificación) por convención del proyecto.
 package garhttp
 
-// ListarGarantiasRequest representa los filtros de la bandeja.
+// FiltrosBandejaParams son los filtros que comparten GET /garantias y
+// GET /garantias/contadores: todos los de la bandeja excepto la vista y la
+// paginación. Los dos handlers los traducen con buildFiltrosBandeja.
 // Todos llegan como string porque Huma no maneja bien punteros en query params.
-type ListarGarantiasRequest struct {
+type FiltrosBandejaParams struct {
 	Q         string `query:"q" required:"false" doc:"Busca por folio, nombre del cliente o descripción de un artículo, sin distinguir mayúsculas ni acentos; hasta 60 caracteres"`
-	Cursor    string `query:"cursor" required:"false"`
-	Limit     string `query:"limit" required:"false"`
 	Estado    string `query:"estado" required:"false"`
 	Origen    string `query:"origen" required:"false"`
 	ClienteID string `query:"cliente_id" required:"false"`
-	Etapa     string `query:"etapa" required:"false"`
-	Ubicacion string `query:"ubicacion" required:"false"`
-	Desde     string `query:"desde" required:"false"`
-	Hasta     string `query:"hasta" required:"false"`
+	Etapa     string `query:"etapa" required:"false" doc:"Folios con al menos un artículo en esta etapa"`
+	Ubicacion string `query:"ubicacion" required:"false" doc:"Folios con al menos un artículo en esta ubicación"`
+	Desde     string `query:"desde" required:"false" doc:"Folios creados desde este instante (RFC3339, inclusive)"`
+	Hasta     string `query:"hasta" required:"false" doc:"Folios creados antes de este instante (RFC3339, exclusivo)"`
 	Mios      string `query:"mios" required:"false" doc:"true: sólo los folios que abrió el usuario autenticado"`
-	Vista     string `query:"vista" required:"false" doc:"Vista de pendientes: por_recibir, en_revision, proveedor_taller, por_entregar o por_cerrar"`
 }
 
-// ContadoresRequest representa los filtros de GET /garantias/contadores.
+// ListarGarantiasRequest representa los filtros y la paginación de la bandeja.
+type ListarGarantiasRequest struct {
+	FiltrosBandejaParams
+
+	Cursor string `query:"cursor" required:"false"`
+	Limit  string `query:"limit" required:"false"`
+	Vista  string `query:"vista" required:"false" doc:"Vista de pendientes: por_recibir, en_revision, proveedor_taller, por_entregar o por_cerrar"`
+}
+
+// ContadoresRequest representa los filtros de GET /garantias/contadores: los
+// mismos de GET /garantias excepto vista y paginación.
 type ContadoresRequest struct {
-	Q         string `query:"q" required:"false" doc:"La misma búsqueda de GET /garantias"`
-	Origen    string `query:"origen" required:"false"`
-	ClienteID string `query:"cliente_id" required:"false"`
-	Mios      string `query:"mios" required:"false" doc:"true: sólo los folios que abrió el usuario autenticado"`
+	FiltrosBandejaParams
 }
 
 // ContadorVistaDTO es el total de una vista de pendientes.

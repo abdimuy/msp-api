@@ -48,7 +48,7 @@ func TestConsultas_Bandeja_MiosFiltraPorQuienAbrio(t *testing.T) {
 	bandeja := &fakeConsultaBandejaRepo{}
 	c := app.NewConsultas(app.ConsultasDeps{Bandeja: bandeja, Identity: identidadLectora()})
 
-	_, err := c.Bandeja(context.Background(), app.BandejaQuery{Mios: true})
+	_, err := c.Bandeja(context.Background(), app.BandejaQuery{FiltrosBandeja: app.FiltrosBandeja{Mios: true}})
 	require.NoError(t, err)
 	require.NotNil(t, bandeja.filtros.AbiertoPor)
 	require.Equal(t, "Rubén Ortiz Medina", *bandeja.filtros.AbiertoPor)
@@ -199,7 +199,7 @@ func TestConsultas_Bandeja_MiosNormalizaComoAlGuardar(t *testing.T) {
 	}
 	c := app.NewConsultas(app.ConsultasDeps{Bandeja: bandeja, Identity: identity})
 
-	_, err := c.Bandeja(context.Background(), app.BandejaQuery{Mios: true})
+	_, err := c.Bandeja(context.Background(), app.BandejaQuery{FiltrosBandeja: app.FiltrosBandeja{Mios: true}})
 	require.NoError(t, err)
 	require.Equal(t, "Rubén Ortiz Medina", *bandeja.filtros.AbiertoPor)
 }
@@ -211,7 +211,7 @@ func TestConsultas_Busqueda(t *testing.T) {
 	bandeja := &fakeConsultaBandejaRepo{}
 	c := app.NewConsultas(app.ConsultasDeps{Bandeja: bandeja, Identity: identidadLectora()})
 
-	_, err := c.Bandeja(context.Background(), app.BandejaQuery{Q: "  Pérez "})
+	_, err := c.Bandeja(context.Background(), app.BandejaQuery{FiltrosBandeja: app.FiltrosBandeja{Q: "  Pérez "}})
 	require.NoError(t, err)
 	require.Equal(t, "Pérez", *bandeja.filtros.Q)
 
@@ -219,12 +219,12 @@ func TestConsultas_Busqueda(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "toscana", *bandeja.contarFiltros.Q)
 
-	_, err = c.Bandeja(context.Background(), app.BandejaQuery{Q: "   "})
+	_, err = c.Bandeja(context.Background(), app.BandejaQuery{FiltrosBandeja: app.FiltrosBandeja{Q: "   "}})
 	require.NoError(t, err)
 	require.Nil(t, bandeja.filtros.Q)
 
 	llamadas := bandeja.calls
-	_, err = c.Bandeja(context.Background(), app.BandejaQuery{Q: strings.Repeat("a", domain.BusquedaMaxRunes+1)})
+	_, err = c.Bandeja(context.Background(), app.BandejaQuery{FiltrosBandeja: app.FiltrosBandeja{Q: strings.Repeat("a", domain.BusquedaMaxRunes+1)}})
 	require.ErrorIs(t, err, domain.ErrBusquedaMuyLarga)
 	require.Equal(t, llamadas, bandeja.calls)
 	_, err = c.Contadores(context.Background(), app.ContadoresQuery{Q: strings.Repeat("a", domain.BusquedaMaxRunes+1)})

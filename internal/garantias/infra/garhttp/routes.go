@@ -147,7 +147,7 @@ func registerOperations(api huma.API, handlers *Handlers) {
 		Method:        http.MethodGet,
 		Path:          "/garantias/contadores",
 		Summary:       "Contadores por vista",
-		Description:   "Devuelve cuántos folios hay en cada vista de pendientes de la bandeja y en total.",
+		Description:   "Devuelve cuántos folios hay en cada vista de pendientes de la bandeja y en total, con los mismos filtros de GET /garantias excepto vista y paginación.",
 		Tags:          []string{"garantias"},
 		Security:      security,
 		DefaultStatus: http.StatusOK,

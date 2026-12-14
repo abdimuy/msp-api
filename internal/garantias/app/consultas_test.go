@@ -104,15 +104,17 @@ func TestConsultas_Bandeja_CaminoFeliz(t *testing.T) {
 	hasta := time.Date(2026, time.October, 14, 0, 0, 0, 0, time.UTC)
 
 	query := app.BandejaQuery{
-		Estado:    &estado,
-		Origen:    &origen,
-		ClienteID: &clienteID,
-		Etapa:     &etapa,
-		Ubicacion: &ubicacion,
-		Desde:     &desde,
-		Hasta:     &hasta,
-		Cursor:    "cursor-actual",
-		Limite:    20,
+		FiltrosBandeja: app.FiltrosBandeja{
+			Estado:    &estado,
+			Origen:    &origen,
+			ClienteID: &clienteID,
+			Etapa:     &etapa,
+			Ubicacion: &ubicacion,
+			Desde:     &desde,
+			Hasta:     &hasta,
+		},
+		Cursor: "cursor-actual",
+		Limite: 20,
 	}
 
 	consultas := app.NewConsultas(app.ConsultasDeps{
