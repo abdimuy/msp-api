@@ -50,24 +50,25 @@ func garantiaDTO(g *domain.Garantia) GarantiaDTO {
 	}
 
 	for articulo := range g.Articulos() {
-		dto.Articulos = append(dto.Articulos, articuloDTO(articulo))
+		dto.Articulos = append(dto.Articulos, articuloDTO(g, articulo))
 	}
 
 	return dto
 }
 
-func articuloDTO(a *domain.Articulo) ArticuloDTO {
+func articuloDTO(g *domain.Garantia, a *domain.Articulo) ArticuloDTO {
 	dto := ArticuloDTO{
-		ID:          a.ID().String(),
-		GarantiaID:  a.GarantiaID().String(),
-		Rol:         a.Rol().String(),
-		ArticuloID:  a.ArticuloID(),
-		Clave:       a.Clave(),
-		Description: a.Description(),
-		Etapa:       a.Etapa().String(),
-		Ubicacion:   a.Ubicacion().String(),
-		CreatedAt:   formatTime(a.CreatedAt()),
-		UpdatedAt:   formatTime(a.UpdatedAt()),
+		AccionesDisponibles: accionesDisponiblesDTO(domain.AccionesDisponibles(g, a)),
+		ID:                  a.ID().String(),
+		GarantiaID:          a.GarantiaID().String(),
+		Rol:                 a.Rol().String(),
+		ArticuloID:          a.ArticuloID(),
+		Clave:               a.Clave(),
+		Description:         a.Description(),
+		Etapa:               a.Etapa().String(),
+		Ubicacion:           a.Ubicacion().String(),
+		CreatedAt:           formatTime(a.CreatedAt()),
+		UpdatedAt:           formatTime(a.UpdatedAt()),
 	}
 
 	if reemplazaA := a.ReemplazaA(); reemplazaA != nil {
@@ -177,6 +178,19 @@ func stringOpcional(s string) *string {
 	}
 
 	return &s
+}
+
+func accionesDisponiblesDTO(acciones []domain.AccionDisponible) []AccionDisponibleDTO {
+	out := make([]AccionDisponibleDTO, 0, len(acciones))
+	for _, a := range acciones {
+		dto := AccionDisponibleDTO{Accion: a.Accion.String(), Etiqueta: a.Etiqueta}
+		if a.EtapaDestino != nil {
+			v := a.EtapaDestino.String()
+			dto.EtapaDestino = &v
+		}
+		out = append(out, dto)
+	}
+	return out
 }
 
 func siguientePasoDTO(p *domain.SiguientePaso) *SiguientePasoDTO {

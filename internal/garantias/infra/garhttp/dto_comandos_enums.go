@@ -17,6 +17,7 @@ const (
 	campoDictamen   = "dictamen"
 	campoDesenlace  = "desenlace"
 	campoRolDecisor = "rol_decisor"
+	campoAccion     = "accion"
 )
 
 // enumDesdeDominio fija el enum de una propiedad del cuerpo a partir de una
@@ -72,7 +73,14 @@ func (*RegistrarDesenlaceBody) TransformSchema(_ huma.Registry, s *huma.Schema) 
 	return s
 }
 
+// TransformSchema deriva el enum de accion del vocabulario del dominio.
+func (*AccionDisponibleDTO) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	enumDesdeDominio(s, campoAccion, domain.AccionesDeArticulo())
+	return s
+}
+
 var (
+	_ huma.SchemaTransformer = (*AccionDisponibleDTO)(nil)
 	_ huma.SchemaTransformer = (*RegistrarDiagnosticoBody)(nil)
 	_ huma.SchemaTransformer = (*RegistrarDictamenBody)(nil)
 	_ huma.SchemaTransformer = (*AutorizarCambioFisicoBody)(nil)

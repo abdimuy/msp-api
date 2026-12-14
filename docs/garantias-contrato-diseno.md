@@ -23,6 +23,7 @@ viajan en RFC3339 UTC (`2026-12-09T15:00:00Z`); las que son sólo día, como
 | 4 | El folio de cliente se abre desde una venta; el servidor deriva vigencia, estado de cuenta y domicilio | `POST /garantias`, `GET /garantias/clientes/{cliente_id}/ventas` (nuevo) |
 | 5 | Mis folios | `GET /garantias?mios=true`, `GET /garantias/contadores?mios=true` |
 | 6 | Seguimiento por folio (fase, días, detenido, siguiente paso, vista, hitos) y contadores por vista | `GET /garantias`, `GET /garantias/{id}`, `GET /garantias/contadores` (nuevo) |
+| 6 | Acciones disponibles de cada artículo (menú "Más acciones") | `GET /garantias`, `GET /garantias/{id}`, respuestas de los comandos |
 | 7 | Ruta de cada artículo con pasos y fechas | `GET /garantias/{id}` |
 
 ---
@@ -309,6 +310,66 @@ Acciones de `siguiente_paso.accion` y el endpoint que corresponde:
 
 El servidor sólo propone pasos que el comando acepta: un botón que muestra el
 API nunca termina en un 422 por regla de estado.
+
+### `acciones_disponibles` en cada artículo
+
+Cada artículo de `articulos[]` trae `acciones_disponibles`: los comandos de
+ese artículo que el API acepta en el estado actual del folio y del artículo.
+Viene en `GET /garantias` (cada folio de `items`), en `GET /garantias/{id}` y
+en la respuesta de todos los comandos que devuelven el folio. Siempre está
+presente; si el artículo no acepta nada es `[]`. Es lo que arma el menú "Más
+acciones": lo que no viene en la lista, el escritorio no lo ofrece.
+
+Ejemplo (artículo en taller, folio en proceso; respuesta real de la prueba
+`TestObtenerGarantia_CaminoFeliz_JSONCompleto`):
+
+```json
+"articulos": [
+  {
+    "id": "22222222-2222-2222-2222-222222222222",
+    "etapa": "en_taller",
+    "ubicacion": "taller",
+    "acciones_disponibles": [
+      {"accion": "avanzar_articulo", "etiqueta": "Marcar reparado", "etapa_destino": "reparado_taller"},
+      {"accion": "cambio_fisico", "etiqueta": "Autorizar cambio físico"},
+      {"accion": "mover_articulo", "etiqueta": "Mover de ubicación"}
+    ]
+  }
+]
+```
+
+Un folio cerrado con su artículo entregado trae `"acciones_disponibles": []`
+(antes el escritorio ofrecía diagnóstico, dictamen, cambio físico y destino, y
+el API respondía 422 `warranty_folio_operation_not_allowed`).
+
+| `accion` | Endpoint | Etiqueta |
+|----------|----------|----------|
+| `avanzar_articulo` | `POST …/articulos/{articulo_id}/avanzar` con `etapa_destino` | Una entrada por cada etapa destino válida: "Programar recolección", "Recolectar", "Recibir en revisión", "Enviar a proveedor", "Recibir dictamen", "Marcar reparado", "Marcar listo para entrega", "Reingresar a inventario" |
+| `registrar_diagnostico` | `POST …/articulos/{articulo_id}/diagnostico` | "Registrar diagnóstico" |
+| `registrar_dictamen` | `POST …/articulos/{articulo_id}/dictamen` | "Registrar dictamen" |
+| `cambio_fisico` | `POST …/articulos/{articulo_id}/cambio-fisico` | "Autorizar cambio físico" |
+| `no_devuelto` | `POST …/articulos/{articulo_id}/no-devuelto` | "Marcar no devuelto" |
+| `registrar_desenlace` | `POST …/articulos/{articulo_id}/desenlace` | "Registrar destino" |
+| `mover_articulo` | `POST …/articulos/{articulo_id}/mover` | "Mover de ubicación" |
+
+- `etapa_destino` sólo viene con `avanzar_articulo`. Las etiquetas de avanzar
+  son las mismas que usa `siguiente_paso` para el mismo destino.
+- Las acciones de folio (`agregar_articulo`, `iniciar_proceso`,
+  `marcar_listo_entrega`, `entregar`, `cerrar`, cancelar) no van aquí.
+  `respuesta_cliente` tampoco: sus tres opciones vienen como entradas propias
+  (`avanzar_articulo` a `listo_entrega`, `cambio_fisico`, `no_devuelto`).
+- Diagnóstico, dictamen, destino y mover piden un valor (ruta, dictamen,
+  desenlace, ubicación). Si la acción viene en la lista, todos los valores del
+  catálogo son aceptados, salvo: en `registrar_desenlace` sólo los desenlaces
+  con `registrable: true`, y en `mover_articulo` sólo las ubicaciones manuales
+  distintas de la actual (no `entregado` ni `baja`).
+- La lista cubre las reglas de estado (estado del folio, etapa, origen, ruta,
+  rol del artículo). No revisa permisos ni el cuerpo: un usuario sin
+  `garantias:…` sigue recibiendo 403 y un cuerpo sin `rol_decisor`, 422.
+- La lista se calcula con las mismas guardas que usan los comandos; una
+  prueba recorre todas las combinaciones de estado de folio × origen × etapa ×
+  rol × ruta × ubicación y comprueba que cada acción listada la acepta su
+  comando y cada una no listada la rechaza.
 
 ### Vistas de la bandeja
 

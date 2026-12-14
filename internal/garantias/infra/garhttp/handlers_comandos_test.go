@@ -55,7 +55,12 @@ const garantiaJSONCompleto = `{
 			"etapa": "en_taller",
 			"ubicacion": "taller",
 			"created_at": "2026-10-13T15:00:00Z",
-			"updated_at": "2026-10-13T15:30:00Z"
+			"updated_at": "2026-10-13T15:30:00Z",
+			"acciones_disponibles": [
+				{"accion": "avanzar_articulo", "etiqueta": "Marcar reparado", "etapa_destino": "reparado_taller"},
+				{"accion": "cambio_fisico", "etiqueta": "Autorizar cambio físico"},
+				{"accion": "mover_articulo", "etiqueta": "Mover de ubicación"}
+			]
 		}
 	]
 }`

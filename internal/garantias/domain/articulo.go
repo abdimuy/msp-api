@@ -129,8 +129,8 @@ func HydrateArticulo(p HydrateArticuloParams) *Articulo {
 // folio may walk (R1) and AvanzarArticulo's reach is bounded by R2; both rules
 // are resolved against the single table in transiciones.go via puedeAvanzar.
 func (a *Articulo) avanzar(hasta Etapa, origen OrigenFolio, now time.Time) error {
-	if !puedeAvanzar(a.etapa, hasta, origen) {
-		return ErrTransicionEtapaNoPermitida
+	if err := a.guardaAvanzar(hasta, origen); err != nil {
+		return err
 	}
 	a.etapa = hasta
 	a.aplicarUbicacion(hasta)
@@ -207,10 +207,10 @@ func diagnosticoTarget(r RutaReparacion) Etapa {
 // to the matching stage (en_taller for the workshop, orden_generada for the
 // supplier). DICTAMEN stays empty; it only applies to the supplier route.
 func (a *Articulo) registrarDiagnostico(r RutaReparacion, now time.Time) error {
-	hasta := diagnosticoTarget(r)
-	if !a.etapa.CanTransitionTo(hasta) {
-		return ErrTransicionEtapaNoPermitida
+	if err := a.guardaDiagnostico(r); err != nil {
+		return err
 	}
+	hasta := diagnosticoTarget(r)
 	ruta := r
 	a.ruta = &ruta
 	a.etapa = hasta
@@ -239,16 +239,10 @@ func dictamenTarget(d Dictamen) Etapa {
 // reparado_proveedor -> listo_entrega and espera_respuesta_cliente ->
 // listo_entrega edges would otherwise let a second verdict be applied.
 func (a *Articulo) registrarDictamen(d Dictamen, now time.Time) error {
-	if a.ruta == nil || !a.ruta.EsProveedor() {
-		return ErrArticuloDictamenSoloProveedor
-	}
-	if a.etapa != EtapaDictamenRecibido {
-		return ErrTransicionEtapaNoPermitida
+	if err := a.guardaDictamen(d); err != nil {
+		return err
 	}
 	hasta := dictamenTarget(d)
-	if !a.etapa.CanTransitionTo(hasta) {
-		return ErrTransicionEtapaNoPermitida
-	}
 	dictamen := d
 	a.dictamen = &dictamen
 	a.etapa = hasta
@@ -319,8 +313,8 @@ func desenlaceTarget(d Desenlace) (Etapa, error) {
 // registrarDesenlace applies a parallel-flow outcome from standby and, in the
 // same call, advances to the stage chosen by desenlaceTarget.
 func (a *Articulo) registrarDesenlace(d Desenlace, hasta Etapa, now time.Time) error {
-	if !a.etapa.CanTransitionTo(hasta) {
-		return ErrTransicionEtapaNoPermitida
+	if err := a.guardaDesenlace(hasta); err != nil {
+		return err
 	}
 	desenlace := d
 	a.desenlace = &desenlace
@@ -335,8 +329,8 @@ func (a *Articulo) registrarDesenlace(d Desenlace, hasta Etapa, now time.Time) e
 // take back a working item. It is a decision, so the aggregate requires a
 // decider role. The location is untouched — standby does not move the item.
 func (a *Articulo) marcarNoDevuelto(now time.Time) error {
-	if a.etapa != EtapaEsperaRespuestaCliente {
-		return ErrTransicionEtapaNoPermitida
+	if err := a.guardaNoDevuelto(); err != nil {
+		return err
 	}
 	a.etapa = EtapaStandby
 	a.tocar(now)
@@ -360,14 +354,8 @@ func (a *Articulo) entregar(now time.Time) {
 // actually move the item; the caller builds the articulo_movido event from the
 // from/to pair.
 func (a *Articulo) moverA(hasta Ubicacion, now time.Time) error {
-	if a.etapa.EsTerminal() {
-		return ErrArticuloTerminalNoSeMueve
-	}
-	if !ubicacionManualPermitida(hasta) {
-		return ErrUbicacionManualNoPermitida
-	}
-	if hasta == a.ubicacion {
-		return ErrUbicacionSinCambio
+	if err := a.guardaMover(hasta); err != nil {
+		return err
 	}
 	a.ubicacion = hasta
 	a.tocar(now)

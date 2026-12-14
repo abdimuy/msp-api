@@ -157,9 +157,19 @@ type ArticuloDTO struct {
 	CerradoEn   *string `json:"cerrado_en,omitempty" format:"date-time"`
 	CreatedAt   string  `json:"created_at" format:"date-time"`
 	UpdatedAt   string  `json:"updated_at" format:"date-time"`
+	// AccionesDisponibles viaja siempre (bandeja, detalle y comandos), vacía
+	// si el artículo no acepta nada.
+	AccionesDisponibles []AccionDisponibleDTO `json:"acciones_disponibles" doc:"Comandos de este artículo que el API acepta ahora; lista vacía si ninguno"`
 	// RutaArticulo y SiguientePaso sólo viajan en el detalle.
 	RutaArticulo  *RutaArticuloDTO  `json:"ruta_articulo,omitempty"`
 	SiguientePaso *SiguientePasoDTO `json:"siguiente_paso,omitempty"`
+}
+
+// AccionDisponibleDTO es un comando que el artículo acepta en su estado actual.
+type AccionDisponibleDTO struct {
+	Accion       string  `json:"accion" doc:"avanzar_articulo (…/avanzar), registrar_diagnostico (…/diagnostico), registrar_dictamen (…/dictamen), cambio_fisico (…/cambio-fisico), no_devuelto (…/no-devuelto), registrar_desenlace (…/desenlace) o mover_articulo (…/mover)"`
+	Etiqueta     string  `json:"etiqueta"`
+	EtapaDestino *string `json:"etapa_destino,omitempty" doc:"Sólo con avanzar_articulo: una entrada por etapa destino válida"`
 }
 
 // EventoDTO representa una entrada de la línea de tiempo.
