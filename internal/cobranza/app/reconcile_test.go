@@ -449,31 +449,33 @@ func TestReconciler_Run_PagosTombstoneCleanup_DisabledWhenRetentionZero(t *testi
 
 // ─── Changelog pruner fake repos ────────────────────────────────────────────
 
-// fakeChangelogRepo records DeleteOlderThan calls and satisfies both
-// outbound.PagosChangelogRepo and outbound.SaldosChangelogRepo.
+// fakeChangelogRepo records DeleteBatchOlderThan calls and satisfies both
+// outbound.PagosChangelogRepo and outbound.SaldosChangelogRepo. Without a
+// script every call answers Found=false (nothing left to purge).
 type fakeChangelogRepo struct {
-	mu         sync.Mutex
-	callCount  int
-	lastCutoff time.Time
-	lastMaxN   int
-	deleted    int
-	err        error
+	mu            sync.Mutex
+	callCount     int
+	lastCutoff    time.Time
+	lastAfterSeq  int64
+	lastBatchSize int
+	err           error
 }
 
 func (f *fakeChangelogRepo) Since(_ context.Context, _, _ int64, _ int) ([]outbound.ChangelogEntry, error) {
 	return nil, nil
 }
 
-func (f *fakeChangelogRepo) DeleteOlderThan(_ context.Context, cutoff time.Time, maxN int) (int, error) {
+func (f *fakeChangelogRepo) DeleteBatchOlderThan(_ context.Context, cutoff time.Time, afterSeq int64, batchSize int) (outbound.ChangelogPruneBatch, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.callCount++
 	f.lastCutoff = cutoff
-	f.lastMaxN = maxN
+	f.lastAfterSeq = afterSeq
+	f.lastBatchSize = batchSize
 	if f.err != nil {
-		return 0, f.err
+		return outbound.ChangelogPruneBatch{}, f.err
 	}
-	return f.deleted, nil
+	return outbound.ChangelogPruneBatch{}, nil
 }
 
 func (f *fakeChangelogRepo) MaxSeqID(_ context.Context, _ int64) (int64, error) {
@@ -498,8 +500,8 @@ func TestPruner_DeletesOlderThanRetention(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
-	pagos := &fakeChangelogRepo{deleted: 3}
-	saldos := &fakeChangelogRepo{deleted: 2}
+	pagos := &fakeChangelogRepo{}
+	saldos := &fakeChangelogRepo{}
 
 	r := newReconciler(t, app.ReconcilerDeps{
 		SaldosLister:        &fakeLister{pages: [][]int{{}}},
@@ -509,11 +511,11 @@ func TestPruner_DeletesOlderThanRetention(t *testing.T) {
 		SaldosChangelogRepo: saldos,
 		Clock:               fixedClock{T: now},
 		Config: app.ReconcilerConfig{
-			Interval:                 7 * 24 * time.Hour,
-			PageSize:                 100,
-			ChangelogRetentionDays:   7,
-			ChangelogPruneInterval:   30 * time.Millisecond,
-			ChangelogPruneMaxPerCall: 50_000,
+			Interval:                7 * 24 * time.Hour,
+			PageSize:                100,
+			ChangelogRetentionDays:  7,
+			ChangelogPruneInterval:  30 * time.Millisecond,
+			ChangelogPruneBatchSize: 5_000,
 		},
 	})
 
@@ -535,11 +537,12 @@ func TestPruner_DeletesOlderThanRetention(t *testing.T) {
 	wantCutoff := now.Add(-7 * 24 * time.Hour)
 	assert.Equal(t, wantCutoff, pagos.lastCutoff, "pagos cutoff should be now-7d")
 	assert.Equal(t, wantCutoff, saldos.lastCutoff, "saldos cutoff should be now-7d")
-	assert.Equal(t, 50_000, pagos.lastMaxN, "pagos maxN should be 50_000")
-	assert.Equal(t, 50_000, saldos.lastMaxN, "saldos maxN should be 50_000")
+	assert.Equal(t, 5_000, pagos.lastBatchSize, "pagos batch size should be 5_000")
+	assert.Equal(t, 5_000, saldos.lastBatchSize, "saldos batch size should be 5_000")
+	assert.Equal(t, int64(0), pagos.lastAfterSeq, "nothing purged yet: the floor stays at 0")
 }
 
-func TestPruner_RespectsMaxPerCall(t *testing.T) {
+func TestPruner_RespectsBatchSize(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
@@ -552,11 +555,11 @@ func TestPruner_RespectsMaxPerCall(t *testing.T) {
 		PagosChangelogRepo: pagos,
 		Clock:              fixedClock{T: now},
 		Config: app.ReconcilerConfig{
-			Interval:                 7 * 24 * time.Hour,
-			PageSize:                 100,
-			ChangelogRetentionDays:   7,
-			ChangelogPruneInterval:   30 * time.Millisecond,
-			ChangelogPruneMaxPerCall: 100,
+			Interval:                7 * 24 * time.Hour,
+			PageSize:                100,
+			ChangelogRetentionDays:  7,
+			ChangelogPruneInterval:  30 * time.Millisecond,
+			ChangelogPruneBatchSize: 100,
 		},
 	})
 
@@ -571,7 +574,7 @@ func TestPruner_RespectsMaxPerCall(t *testing.T) {
 
 	pagos.mu.Lock()
 	defer pagos.mu.Unlock()
-	assert.Equal(t, 100, pagos.lastMaxN)
+	assert.Equal(t, 100, pagos.lastBatchSize)
 }
 
 func TestPruner_DisabledWhenRetentionZero(t *testing.T) {

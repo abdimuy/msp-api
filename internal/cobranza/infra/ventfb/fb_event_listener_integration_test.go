@@ -488,6 +488,11 @@ func TestE2E_FbEventListener_RealDB(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, listener.Start(ctx))
 
+	// Start returns before the cursor exists; the event loop subscribes only
+	// after the background initialization (E-COB-067).
+	require.Eventually(t, listener.Initialized, 30*time.Second, 10*time.Millisecond,
+		"el listener no inicializó su cursor")
+
 	// Allow the subscription to register with the Firebird server.
 	time.Sleep(300 * time.Millisecond)
 

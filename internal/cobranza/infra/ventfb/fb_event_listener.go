@@ -120,7 +120,8 @@ type FbEventListener struct {
 	wg      sync.WaitGroup
 
 	// lastSeenSeq holds the highest SEQ_ID we have published per topic.
-	// Reset on Stop; re-initialized on every Start from MaxSeqID(watermark).
+	// nil until the cursor is initialized from MaxSeqID(watermark) by the
+	// goroutine Start launches; reset to nil on every Start (E-COB-067).
 	// Access serialized by lastSeenMu (separate from the lifecycle mu to avoid
 	// contention between Start/Stop and the drain hot path).
 	//
@@ -135,7 +136,8 @@ type FbEventListener struct {
 // NewFbEventListener builds a listener. source must be constructed before
 // calling this; bus is the shared in-process event bus wired at the
 // composition root. pool, pagosChangelog, and saldosChangelog must all be
-// non-nil; Start returns an error if the changelog repos are unavailable.
+// non-nil. A changelog that cannot be queried does not fail Start: the
+// cursor initialization retries in the background (E-COB-067).
 func NewFbEventListener(
 	source outbound.FbEventSource,
 	bus *eventbus.Bus,
@@ -169,13 +171,29 @@ func NewFbEventListener(
 	return l
 }
 
-// Start spins up the listener goroutine. Idempotent: a second Start while
-// already running is a no-op.
+// initStatementTimeout is the server-side ceiling of each statement of one
+// cursor-initialization attempt (watermark probe and the two MaxSeqID). The
+// driver ignores context cancellation, so this is what bounds an attempt.
+// MaxSeqID took 4.47 s with a warm cache on 2026-12-10 and more than 15 s
+// cold in the incident that took the API down (E-COB-066).
+const initStatementTimeout = 60 * time.Second
+
+// initErrorEvery is how many consecutive failed initialization attempts
+// produce one ERROR line (the others are WARN). With the default backoff
+// schedule the first ERROR comes ~2.5 min after Start and then every ~5 min.
+const initErrorEvery = 10
+
+// Start launches the listener and returns at once. Idempotent: a second Start
+// while already running is a no-op.
 //
-// On every Start the cursor is re-initialized from MaxSeqID(watermark) so
-// historical entries are never replayed. If the MaxSeqID probe fails, Start
-// returns an error — a working listener requires a queryable changelog, and
-// fx treats that error as a startup failure.
+// E-COB-067: Start does NOT query Firebird. Before, it ran the watermark probe
+// and both MaxSeqID inside fx's OnStart, and a cold MaxSeqID beyond the 15 s
+// StartTimeout made fx kill the whole API (E-COB-066). Now a single goroutine
+// initializes the cursor with retries and backoff, and only after a
+// successful initialization does it start the watermark-probe loop and run the
+// event loop. Until then handleEvent and probeWatermarkOnce do nothing, so
+// nothing is ever published from a nil map or from cursor 0 (which would
+// re-publish the whole changelog). Stop cancels the retry and waits for it.
 //
 // NOTA: el ctx que pasa fx a OnStart tiene un timeout (default 15s) y se
 // cancela cuando la fase de startup termina, no cuando la app baja. Si
@@ -189,61 +207,120 @@ func (l *FbEventListener) Start(_ context.Context) error { //nolint:contextcheck
 		return nil
 	}
 
-	// Initialize lastSeenSeq from the changelog. Use a fresh short ctx so
-	// a slow Firebird doesn't block app startup forever.
-	initCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	watermark, err := l.watermarkProbe(initCtx) //nolint:contextcheck // intentional: fresh init ctx
-	if err != nil {
-		return fmt.Errorf("listener start: watermark probe: %w", err)
-	}
-
-	pagosMax, err := l.pagosChangelog.MaxSeqID(initCtx, watermark) //nolint:contextcheck // initCtx is intentional: bounded startup probe
-	if err != nil {
-		return fmt.Errorf("listener start: pagos max_seq_id: %w", err)
-	}
-	saldosMax, err := l.saldosChangelog.MaxSeqID(initCtx, watermark) //nolint:contextcheck // same as above
-	if err != nil {
-		return fmt.Errorf("listener start: saldos max_seq_id: %w", err)
-	}
-
+	// A previous run's cursor must never survive into this one: the guard in
+	// handleEvent keys off it.
 	l.lastSeenMu.Lock()
-	l.lastSeenSeq = map[string]int64{
-		topicPagos:  pagosMax,
-		topicSaldos: saldosMax,
-	}
+	l.lastSeenSeq = nil
+	l.lastObservedWatermark = 0
 	l.lastSeenMu.Unlock()
 
-	l.logger.InfoContext(initCtx, "fb_event_listener.initialized_cursor", //nolint:contextcheck // same as above
-		slog.Int64("pagos_last_seen_seq", pagosMax),
-		slog.Int64("saldos_last_seen_seq", saldosMax),
-		slog.Int64("watermark", watermark),
-	)
-
-	// loopCtx is intentionally derived from Background(): the loop goroutine
-	// outlives the fx OnStart context (which is cancelled after startup).
-	// The loop is only cancelled by l.cancel() in Stop().
-	loopCtx, cancel2 := context.WithCancel(context.Background()) //nolint:contextcheck,gosec // intentional — loop outlives Start ctx; cancel2 is stored in l.cancel and called by Stop
-	l.cancel = cancel2
+	// loopCtx is intentionally derived from Background(): the goroutines
+	// outlive the fx OnStart context (which is cancelled after startup).
+	// They are only cancelled by l.cancel() in Stop().
+	loopCtx, cancel := context.WithCancel(context.Background()) //nolint:contextcheck,gosec // intentional — loop outlives Start ctx; cancel is stored in l.cancel and called by Stop
+	l.cancel = cancel
 	l.running = true
 
-	// Spawn the main event loop and the watermark-probe loop. Both share loopCtx
-	// and both call wg.Done() when they exit. Stop() waits on the WaitGroup.
 	l.wg.Add(1)
 	go func() { //nolint:contextcheck // loopCtx is the long-lived context; this is correct by design
 		defer l.wg.Done()
+		if !l.initCursorWithRetry(loopCtx) {
+			return // Stop arrived before the cursor could be initialized.
+		}
+		// Both loops start only after a successful initialization, from the
+		// same goroutine that did it. The counter is > 0 here (this goroutine
+		// holds one), so Add cannot race with Stop's Wait.
+		if l.watermarkProbeInterval > 0 {
+			l.wg.Add(1)
+			go func() {
+				defer l.wg.Done()
+				l.watermarkProbeLoop(loopCtx)
+			}()
+		}
 		l.loop(loopCtx)
 	}()
-
-	if l.watermarkProbeInterval > 0 {
-		l.wg.Add(1)
-		go func() { //nolint:contextcheck // loopCtx is the long-lived context; this is correct by design
-			defer l.wg.Done()
-			l.watermarkProbeLoop(loopCtx)
-		}()
-	}
 	return nil
+}
+
+// Initialized reports whether the cursor has been initialized in the current
+// run, i.e. whether the listener is delivering. False before the first
+// successful MaxSeqID and after a new Start.
+func (l *FbEventListener) Initialized() bool {
+	l.lastSeenMu.Lock()
+	defer l.lastSeenMu.Unlock()
+	return l.lastSeenSeq != nil
+}
+
+// initCursorWithRetry initializes lastSeenSeq, retrying with the reconnect
+// backoff schedule until it succeeds (true) or ctx is cancelled (false).
+// Every failed attempt is logged; every initErrorEvery-th at ERROR level.
+func (l *FbEventListener) initCursorWithRetry(ctx context.Context) bool {
+	begun := time.Now()
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil {
+			return false
+		}
+		cur, err := l.initCursorOnce(ctx)
+		if err == nil {
+			l.lastSeenMu.Lock()
+			l.lastSeenSeq = map[string]int64{
+				topicPagos:  cur.pagosMax,
+				topicSaldos: cur.saldosMax,
+			}
+			l.lastSeenMu.Unlock()
+			l.logger.InfoContext(ctx, "fb_event_listener.initialized_cursor",
+				slog.Int64("pagos_last_seen_seq", cur.pagosMax),
+				slog.Int64("saldos_last_seen_seq", cur.saldosMax),
+				slog.Int64("watermark", cur.watermark),
+				slog.Int("attempts", attempt+1),
+				slog.Duration("elapsed", time.Since(begun).Round(time.Millisecond)),
+			)
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+
+		failures := attempt + 1
+		level, msg := slog.LevelWarn, "fb_event_listener.init_failed"
+		if failures%initErrorEvery == 0 {
+			level, msg = slog.LevelError, "fb_event_listener.init_still_failing"
+		}
+		l.logger.LogAttrs(ctx, level, msg,
+			slog.Int("failed_attempts", failures),
+			slog.Duration("elapsed", time.Since(begun).Round(time.Millisecond)),
+			slog.Duration("next_retry_in", l.backoffAt(attempt)),
+			slog.String("error", err.Error()),
+		)
+		if !l.waitBackoff(ctx, attempt) {
+			return false
+		}
+	}
+}
+
+// initialCursor is what one successful initialization attempt read.
+type initialCursor struct {
+	pagosMax, saldosMax, watermark int64
+}
+
+// initCursorOnce is one initialization attempt: the watermark, then the
+// highest SEQ_ID visible under it in each changelog.
+func (l *FbEventListener) initCursorOnce(ctx context.Context) (initialCursor, error) {
+	ctx = firebird.WithStatementTimeout(ctx, initStatementTimeout)
+
+	watermark, err := l.watermarkProbe(ctx)
+	if err != nil {
+		return initialCursor{}, fmt.Errorf("listener init: watermark probe: %w", err)
+	}
+	pagosMax, err := l.pagosChangelog.MaxSeqID(ctx, watermark)
+	if err != nil {
+		return initialCursor{}, fmt.Errorf("listener init: pagos max_seq_id: %w", err)
+	}
+	saldosMax, err := l.saldosChangelog.MaxSeqID(ctx, watermark)
+	if err != nil {
+		return initialCursor{}, fmt.Errorf("listener init: saldos max_seq_id: %w", err)
+	}
+	return initialCursor{pagosMax: pagosMax, saldosMax: saldosMax, watermark: watermark}, nil
 }
 
 // Stop signals the listener to stop and waits for all goroutines to exit.
@@ -354,6 +431,15 @@ func (l *FbEventListener) drain(ctx context.Context, eventCh <-chan outbound.FbE
 // subscribers cursor-sync to recover. The bus subscriber's cursor sync round
 // is the authoritative safety net for any missed entries.
 func (l *FbEventListener) handleEvent(ctx context.Context, ev outbound.FbEvent) {
+	// E-COB-067: before the cursor is initialized there is no position to read
+	// from. A nil map would panic on the write below, and an empty one would
+	// read 0 and re-publish the whole changelog.
+	if !l.Initialized() {
+		l.logger.DebugContext(ctx, "fb_event_listener.event_before_init",
+			slog.String("topic", ev.Name))
+		return
+	}
+
 	var sinceFunc func(context.Context, int64, int64, int) ([]outbound.ChangelogEntry, error)
 	switch ev.Name {
 	case topicPagos:
@@ -417,9 +503,7 @@ func (l *FbEventListener) handleEvent(ctx context.Context, ev outbound.FbEvent) 
 
 	l.bus.Publish(ev.Name, ids)
 
-	l.lastSeenMu.Lock()
-	l.lastSeenSeq[ev.Name] = maxSeq
-	l.lastSeenMu.Unlock()
+	l.advanceCursor(ev.Name, maxSeq)
 
 	l.logger.DebugContext(ctx, "fb_event_listener.published_ids",
 		slog.String("topic", ev.Name),
@@ -431,20 +515,38 @@ func (l *FbEventListener) handleEvent(ctx context.Context, ev outbound.FbEvent) 
 	)
 }
 
+// advanceCursor stores seq as the topic's cursor, unless a new Start reset
+// the cursor to nil while the event was in flight (E-COB-068): writing into
+// a nil map would panic, and recreating it would resurrect the previous run's
+// position.
+func (l *FbEventListener) advanceCursor(topic string, seq int64) {
+	l.lastSeenMu.Lock()
+	defer l.lastSeenMu.Unlock()
+	if l.lastSeenSeq != nil {
+		l.lastSeenSeq[topic] = seq
+	}
+}
+
 // waitBackoff sleeps for the backoff duration at the given attempt index,
 // returning true if the sleep completed or false if ctx was cancelled.
 func (l *FbEventListener) waitBackoff(ctx context.Context, attempt int) bool {
-	idx := attempt
-	if idx >= len(l.backoff) {
-		idx = len(l.backoff) - 1
-	}
-	d := l.backoff[idx]
+	d := l.backoffAt(attempt)
 	select {
 	case <-l.clock.After(d):
 		return true
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// backoffAt is the backoff duration for the given attempt index; past the end
+// of the schedule the last entry is reused.
+func (l *FbEventListener) backoffAt(attempt int) time.Duration {
+	idx := attempt
+	if idx >= len(l.backoff) {
+		idx = len(l.backoff) - 1
+	}
+	return l.backoff[idx]
 }
 
 // watermarkProbeLoop runs in parallel to loop(). Every watermarkProbeInterval
@@ -486,9 +588,15 @@ func (l *FbEventListener) ProbeWatermarkOnce(ctx context.Context) { l.probeWater
 // On the first call (prev=0), the condition watermark > prev is true for any
 // real watermark value, so we always do one sanity probe at startup. This is
 // harmless — handleEvent's Since(lastSeenSeq, watermark) won't publish anything
-// if the cursor is already up to date (which it is: Start initialized it via
-// MaxSeqID). Subsequent ticks only fire when watermark strictly advances.
+// if the cursor is already up to date (which it is: the probe loop only starts
+// after the cursor was initialized via MaxSeqID). Subsequent ticks only fire
+// when watermark strictly advances.
 func (l *FbEventListener) probeWatermarkOnce(ctx context.Context) {
+	// Before the cursor exists there is nothing to advance; probing would
+	// also consume the first-tick sentinel below (E-COB-067).
+	if !l.Initialized() {
+		return
+	}
 	watermark, err := l.watermarkProbe(ctx)
 	if err != nil {
 		l.logger.WarnContext(ctx, "fb_event_listener.watermark_probe_failed",
