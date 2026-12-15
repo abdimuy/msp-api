@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -40,10 +41,15 @@ type ReconcilerConfig struct {
 	// ChangelogPruneInterval is how often the changelog pruner runs. Defaults
 	// to 1 hour. Independent of Interval (which controls the full reconcile pass).
 	ChangelogPruneInterval time.Duration
-	// ChangelogPruneMaxPerCall is the upper bound on rows deleted per pruner
-	// call, per changelog table. Caps lock contention on very large catch-up
-	// passes (e.g. first run after the migration shipped). Defaults to 50_000.
-	ChangelogPruneMaxPerCall int
+	// ChangelogPruneBatchSize is how many rows one purge batch deletes at
+	// most. Each batch is its own short transaction made of two range
+	// statements on the primary key (E-COB-065). Defaults to 5_000.
+	ChangelogPruneBatchSize int
+	// ChangelogPruneBudget bounds how long one pass keeps issuing batches for
+	// ONE changelog table. When it runs out the pass stops, logs pending=true
+	// and the next pass continues from where this one stopped. Defaults to
+	// 90 s. Nothing in the pass is held across batches (E-COB-065).
+	ChangelogPruneBudget time.Duration
 }
 
 func (c *ReconcilerConfig) applyDefaults() {
@@ -60,8 +66,11 @@ func (c *ReconcilerConfig) applyDefaults() {
 	if c.ChangelogPruneInterval <= 0 {
 		c.ChangelogPruneInterval = time.Hour
 	}
-	if c.ChangelogPruneMaxPerCall <= 0 {
-		c.ChangelogPruneMaxPerCall = 50_000
+	if c.ChangelogPruneBatchSize <= 0 {
+		c.ChangelogPruneBatchSize = 5_000
+	}
+	if c.ChangelogPruneBudget <= 0 {
+		c.ChangelogPruneBudget = 90 * time.Second
 	}
 }
 
@@ -126,6 +135,15 @@ type Reconciler struct {
 	running bool
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
+
+	// pruneFloor is, per changelog kind, the SEQ_ID up to which the purge has
+	// already walked in this process: every row at or below it with
+	// COMMIT_AT < the cutoff of its batch was deleted. The next batch starts
+	// above it so deleted versions that Firebird has not collected (the OST
+	// was stuck for days in production, E-COB-065) are not walked again on
+	// every pass. In memory only: a restart walks from 0 once. Touched only
+	// by the pruner goroutine (or a test calling pruneChangelogs directly).
+	pruneFloor map[string]int64
 }
 
 // NewReconciler builds a Reconciler from a deps struct.
@@ -304,42 +322,111 @@ func (r *Reconciler) changelogPruneLoop(ctx context.Context) {
 	}
 }
 
+// errPruneFloorStuck reports a purge batch whose upper bound did not move
+// past the lower bound it was given.
+var errPruneFloorStuck = errors.New("cobranza: changelog purge batch did not advance")
+
+// changelogBatchDeleter is the purge half of both changelog ports.
+type changelogBatchDeleter interface {
+	DeleteBatchOlderThan(ctx context.Context, cutoff time.Time, afterSeq int64, batchSize int) (outbound.ChangelogPruneBatch, error)
+}
+
 // pruneChangelogs hard-deletes rows older than ChangelogRetentionDays from
-// MSP_PAGOS_CHANGELOG and MSP_SALDOS_CHANGELOG. Each table is capped at
-// ChangelogPruneMaxPerCall rows per call to avoid lock escalation on Firebird.
-// Errors are logged and do not abort the pass — the next tick will retry.
+// MSP_PAGOS_CHANGELOG and MSP_SALDOS_CHANGELOG, in bounded batches.
+//
+// E-COB-064: the previous single DELETE ... WHERE SEQ_ID IN (SELECT FIRST n
+// ...) was quadratic (NATURAL scan outside, subquery re-run per row). In
+// production it failed 197 times out of 197 at the 600 s statement timeout,
+// and while it ran its write transaction pinned the watermark of the
+// listener and of the cursor sync. E-COB-065: now each batch is two range
+// statements on the PK in its own short transaction, the lower bound
+// advances, and each table gets ChangelogPruneBudget per pass. Errors are
+// logged and do not abort the other table; the next tick retries.
 func (r *Reconciler) pruneChangelogs(ctx context.Context) {
 	if r.deps.Config.ChangelogRetentionDays <= 0 {
 		return
 	}
 	cutoff := r.deps.Clock.Now().Add(-time.Duration(r.deps.Config.ChangelogRetentionDays) * 24 * time.Hour)
-	maxN := r.deps.Config.ChangelogPruneMaxPerCall
 
 	if r.deps.PagosChangelogRepo != nil {
-		deleted, err := r.deps.PagosChangelogRepo.DeleteOlderThan(ctx, cutoff, maxN)
-		if err != nil {
-			r.deps.Logger.WarnContext(ctx, "cobranza.changelog_prune_failed",
-				slog.String("kind", "pagos"),
-				slog.String("error", err.Error()))
-		} else {
-			r.deps.Logger.InfoContext(ctx, "cobranza.changelog_pruned",
-				slog.String("kind", "pagos"),
-				slog.Int("deleted", deleted),
-				slog.Time("cutoff", cutoff))
-		}
+		r.pruneChangelog(ctx, "pagos", r.deps.PagosChangelogRepo, cutoff)
 	}
 	if r.deps.SaldosChangelogRepo != nil {
-		deleted, err := r.deps.SaldosChangelogRepo.DeleteOlderThan(ctx, cutoff, maxN)
-		if err != nil {
-			r.deps.Logger.WarnContext(ctx, "cobranza.changelog_prune_failed",
-				slog.String("kind", "saldos"),
-				slog.String("error", err.Error()))
-		} else {
-			r.deps.Logger.InfoContext(ctx, "cobranza.changelog_pruned",
-				slog.String("kind", "saldos"),
-				slog.Int("deleted", deleted),
-				slog.Time("cutoff", cutoff))
+		r.pruneChangelog(ctx, "saldos", r.deps.SaldosChangelogRepo, cutoff)
+	}
+}
+
+// changelogPruneResult summarises one table's pass for the log line.
+type changelogPruneResult struct {
+	deleted int
+	batches int
+	pending bool
+	err     error
+}
+
+// pruneChangelog runs batches against one table until none is left (Found ==
+// false), the budget runs out, ctx is cancelled or a batch fails. Rows deleted
+// by batches that committed before a failure stay deleted and are reported.
+func (r *Reconciler) pruneChangelog(ctx context.Context, kind string, repo changelogBatchDeleter, cutoff time.Time) {
+	if r.pruneFloor == nil {
+		r.pruneFloor = make(map[string]int64, 2)
+	}
+	floorStart := r.pruneFloor[kind]
+	started := r.deps.Clock.Now()
+
+	res := r.runPruneBatches(ctx, kind, repo, cutoff)
+
+	attrs := []slog.Attr{
+		slog.String("kind", kind),
+		slog.Int("deleted", res.deleted),
+		slog.Int("batches", res.batches),
+		slog.Bool("pending", res.pending),
+		slog.Int64("duration_ms", r.deps.Clock.Now().Sub(started).Milliseconds()),
+		slog.Int64("floor_seq_from", floorStart),
+		slog.Int64("floor_seq_to", r.pruneFloor[kind]),
+		slog.Time("cutoff", cutoff),
+	}
+	if res.err != nil {
+		attrs = append(attrs, slog.String("error", res.err.Error()))
+		r.deps.Logger.LogAttrs(ctx, slog.LevelWarn, "cobranza.changelog_prune_failed", attrs...)
+		return
+	}
+	r.deps.Logger.LogAttrs(ctx, slog.LevelInfo, "cobranza.changelog_pruned", attrs...)
+}
+
+// runPruneBatches is the batch loop of pruneChangelog. It advances
+// r.pruneFloor[kind] after every committed batch.
+func (r *Reconciler) runPruneBatches(ctx context.Context, kind string, repo changelogBatchDeleter, cutoff time.Time) changelogPruneResult {
+	cfg := r.deps.Config
+	started := r.deps.Clock.Now()
+	res := changelogPruneResult{pending: true}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			res.err = err
+			return res
 		}
+		// The first batch always runs; later ones only within the budget.
+		if res.batches > 0 && r.deps.Clock.Now().Sub(started) >= cfg.ChangelogPruneBudget {
+			return res
+		}
+		batch, err := repo.DeleteBatchOlderThan(ctx, cutoff, r.pruneFloor[kind], cfg.ChangelogPruneBatchSize)
+		if err != nil {
+			res.err = err
+			return res
+		}
+		if !batch.Found {
+			res.pending = false
+			return res
+		}
+		if batch.UpperSeq <= r.pruneFloor[kind] {
+			// A batch that does not advance would repeat forever.
+			res.err = fmt.Errorf("%w: floor=%d upper=%d", errPruneFloorStuck, r.pruneFloor[kind], batch.UpperSeq)
+			return res
+		}
+		res.batches++
+		res.deleted += batch.Deleted
+		r.pruneFloor[kind] = batch.UpperSeq
 	}
 }
 

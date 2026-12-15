@@ -273,8 +273,7 @@ func TestDeleteOlderThan_RespectsCommitAt_E_COB_063(t *testing.T) {
 	requireMigration000022(t)
 
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := cobranzaventfb.NewPagosChangelogRepo(pool)
-	ctx := context.Background()
+	repo := pagosRepoSoloEnTxDePrueba(t, pool)
 
 	// Insertar filas viejas (deben eliminarse) y nuevas (deben sobrevivir).
 	pastSeqs := insertPagosChangelogRows(t, pool, 3, 1, purgaFilaViejaAt)
@@ -282,36 +281,28 @@ func TestDeleteOlderThan_RespectsCommitAt_E_COB_063(t *testing.T) {
 
 	requirePurgaSoloAlcanzaFilasDeLaPrueba(t, pool, purgaCutoff, pastSeqs)
 
-	deleted, err := repo.DeleteOlderThan(ctx, purgaCutoff, 1000)
-	require.NoError(t, err, "DeleteOlderThan")
-	assert.Equal(t, len(pastSeqs), deleted,
-		"DeleteOlderThan debe eliminar exactamente las filas viejas que insertamos")
+	// Purga y verificación dentro de la transacción de prueba, que se revierte
+	// (E-COB-068); las filas las borra el t.Cleanup del helper.
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		deleted, err := purgarHastaTerminar(ctx, repo, purgaCutoff, 2, cotaDeLaPrueba(pastSeqs))
+		require.NoError(t, err, "purga")
+		assert.Equal(t, len(pastSeqs), deleted,
+			"la purga debe eliminar exactamente las filas viejas que insertamos")
 
-	// Filas nuevas deben seguir existiendo.
-	for _, seq := range futureSeqs {
-		var count int
-		require.NoError(t,
-			pool.QueryRowContext(
-				ctx,
+		countSeq := func(seq int64) int {
+			var count int
+			require.NoError(t, firebird.GetQuerier(ctx, pool.DB).QueryRowContext(ctx,
 				`SELECT COUNT(*) FROM MSP_PAGOS_CHANGELOG WHERE SEQ_ID = ?`, seq,
-			).Scan(&count),
-			"verificar fila nueva SEQ_ID=%d", seq,
-		)
-		assert.NotZero(t, count,
-			"DeleteOlderThan borró fila nueva SEQ_ID=%d (COMMIT_AT > cutoff)", seq)
-	}
-
-	// Filas viejas deben haber sido eliminadas.
-	for _, seq := range pastSeqs {
-		var count int
-		require.NoError(t,
-			pool.QueryRowContext(
-				ctx,
-				`SELECT COUNT(*) FROM MSP_PAGOS_CHANGELOG WHERE SEQ_ID = ?`, seq,
-			).Scan(&count),
-			"verificar fila vieja SEQ_ID=%d", seq,
-		)
-		assert.Zero(t, count,
-			"DeleteOlderThan dejó fila vieja SEQ_ID=%d (COMMIT_AT < cutoff)", seq)
-	}
+			).Scan(&count), "verificar SEQ_ID=%d", seq)
+			return count
+		}
+		for _, seq := range futureSeqs {
+			assert.NotZero(t, countSeq(seq),
+				"la purga borró fila nueva SEQ_ID=%d (COMMIT_AT > cutoff)", seq)
+		}
+		for _, seq := range pastSeqs {
+			assert.Zero(t, countSeq(seq),
+				"la purga dejó fila vieja SEQ_ID=%d (COMMIT_AT < cutoff)", seq)
+		}
+	})
 }

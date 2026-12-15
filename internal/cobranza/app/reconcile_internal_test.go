@@ -125,30 +125,35 @@ func TestReconcilerConfig_ApplyDefaults_ChangelogPruneInterval(t *testing.T) {
 	}
 }
 
-// TestReconcilerConfig_ApplyDefaults_ChangelogPruneMaxPerCall verifies that a
-// zero or negative ChangelogPruneMaxPerCall is replaced with 50_000.
-func TestReconcilerConfig_ApplyDefaults_ChangelogPruneMaxPerCall(t *testing.T) {
+// TestReconcilerConfig_ApplyDefaults_ChangelogPruneLote_E_COB_065 verifies
+// that a zero or negative batch size becomes 5_000 and a zero or negative
+// budget becomes 90 s; positive values are kept.
+func TestReconcilerConfig_ApplyDefaults_ChangelogPruneLote_E_COB_065(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		in      int
-		wantMax int
+		name       string
+		batch      int
+		budget     time.Duration
+		wantBatch  int
+		wantBudget time.Duration
 	}{
-		{"zero_becomes_50k", 0, 50_000},
-		{"negative_becomes_50k", -1, 50_000},
-		{"positive_unchanged", 100, 100},
+		{"cero_toma_default", 0, 0, 5_000, 90 * time.Second},
+		{"negativo_toma_default", -1, -1, 5_000, 90 * time.Second},
+		{"positivo_se_conserva", 100, time.Second, 100, time.Second},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := ReconcilerConfig{
-				Interval:                 time.Hour,
-				PageSize:                 1,
-				ChangelogPruneMaxPerCall: tc.in,
+				Interval:                time.Hour,
+				PageSize:                1,
+				ChangelogPruneBatchSize: tc.batch,
+				ChangelogPruneBudget:    tc.budget,
 			}
 			cfg.applyDefaults()
-			assert.Equal(t, tc.wantMax, cfg.ChangelogPruneMaxPerCall)
+			assert.Equal(t, tc.wantBatch, cfg.ChangelogPruneBatchSize)
+			assert.Equal(t, tc.wantBudget, cfg.ChangelogPruneBudget)
 		})
 	}
 }
