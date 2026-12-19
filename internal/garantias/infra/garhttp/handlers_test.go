@@ -71,6 +71,10 @@ func TestListarGarantias_CaminoFeliz_JSONCompleto(t *testing.T) {
 				"abierto_por": "ruben",
 				"created_at": "2026-10-13T15:00:00Z",
 				"updated_at": "2026-10-13T15:30:00Z",
+				"acciones_disponibles": [
+					{"accion": "agregar_articulo", "etiqueta": "Agregar artículo"},
+					{"accion": "cancelar", "etiqueta": "Cancelar garantía"}
+				],
 				"articulos": [
 					{
 						"id": "22222222-2222-2222-2222-222222222222",
@@ -217,6 +221,10 @@ func TestObtenerGarantia_CaminoFeliz_JSONCompleto(t *testing.T) {
 			"abierto_por": "ruben",
 			"created_at": "2026-10-13T15:00:00Z",
 			"updated_at": "2026-10-13T15:30:00Z",
+			"acciones_disponibles": [
+				{"accion": "agregar_articulo", "etiqueta": "Agregar artículo"},
+				{"accion": "cancelar", "etiqueta": "Cancelar garantía"}
+			],
 			"articulos": [
 				{
 					"id": "22222222-2222-2222-2222-222222222222",

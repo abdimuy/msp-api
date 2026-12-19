@@ -327,8 +327,8 @@ type AgregarArticuloParams struct {
 // cliente, almacen_revision for piso). Only abierto and en_proceso folios
 // admit new articles.
 func (g *Garantia) AgregarArticulo(p AgregarArticuloParams, actor ActorParams, now time.Time) error {
-	if !folioAdmiteOperacion(g.estado, opAgregarArticulo, "") {
-		return ErrFolioNoAdmiteArticulos
+	if err := g.puedeAgregarArticulo(); err != nil {
+		return err
 	}
 	ubicacion := UbicacionAlmacenRevision
 	if g.origen.EsCliente() {
@@ -607,11 +607,8 @@ func (g *Garantia) MoverArticulo(articuloID uuid.UUID, hasta Ubicacion, actor Ac
 // least one article; a folio without articles cannot start the process. It
 // emits the folio_en_proceso event (R7), not the stage event.
 func (g *Garantia) IniciarProceso(actor ActorParams, now time.Time) error {
-	if !g.estado.CanTransitionTo(EstadoFolioEnProceso) {
-		return ErrTransicionEstadoNoPermitida
-	}
-	if len(g.articulos) == 0 {
-		return ErrGarantiaSinArticulos
+	if err := g.puedeIniciarProceso(); err != nil {
+		return err
 	}
 	e, err := g.buildEvent(actor, now, TipoEventoFolioEnProceso, nil, "", nil, nil, nil, nil)
 	if err != nil {
@@ -631,10 +628,7 @@ func (g *Garantia) IniciarProceso(actor ActorParams, now time.Time) error {
 // ErrArticuloPisoSinReingresar, and a cliente one with
 // ErrArticulosNoListosParaEntrega.
 func (g *Garantia) MarcarListoEntrega(actor ActorParams, now time.Time) error {
-	if !g.estado.CanTransitionTo(EstadoFolioListoEntrega) {
-		return ErrTransicionEstadoNoPermitida
-	}
-	if err := g.verificarListosParaEntrega(); err != nil {
+	if err := g.puedeMarcarListoEntrega(); err != nil {
 		return err
 	}
 	e, err := g.buildEvent(actor, now, TipoEventoFolioListoEntrega, nil, "", nil, nil, nil, nil)
@@ -703,13 +697,10 @@ func listoParaEntrega(e Etapa, origen OrigenFolio) bool {
 // go first (they validate the actor when there is something to deliver); the
 // folio event closes the batch.
 func (g *Garantia) Entregar(firma string, actor ActorParams, now time.Time) error {
-	if !g.estado.CanTransitionTo(EstadoFolioEntregado) {
-		return ErrTransicionEstadoNoPermitida
-	}
-	firma = normalizarNFC(strings.TrimSpace(firma))
-	if err := g.verificarListosParaEntrega(); err != nil {
+	if err := g.puedeEntregar(); err != nil {
 		return err
 	}
+	firma = normalizarNFC(strings.TrimSpace(firma))
 	type entregaPendiente struct {
 		articulo *Articulo
 		evento   *Evento
@@ -827,8 +818,8 @@ func (g *Garantia) RegistrarEntregaFallida(motivo MotivoNoEntrega, nota string, 
 // the folio_cerrado event; a deviation above the threshold demands a
 // justification, and the error leaves the folio untouched.
 func (g *Garantia) Cerrar(entrega *PuntoGPS, recolecciones []PuntoGPS, justificacion string, actor ActorParams, now time.Time) error {
-	if !g.estado.CanTransitionTo(EstadoFolioCerrado) {
-		return ErrTransicionEstadoNoPermitida
+	if err := g.puedeCerrar(); err != nil {
+		return err
 	}
 	auditoria, err := AuditarEntrega(entrega, recolecciones, justificacion)
 	if err != nil {
@@ -847,19 +838,16 @@ func (g *Garantia) Cerrar(entrega *PuntoGPS, recolecciones []PuntoGPS, justifica
 }
 
 // Cancelar voids an open or in-process folio. The reason travels in the
-// folio_cancelado event description.
+// folio_cancelado event description. The state rules (puedeCancelar) are
+// checked before the reason, so an article still out (R5) is reported even
+// when the reason is also missing.
 func (g *Garantia) Cancelar(motivo string, actor ActorParams, now time.Time) error {
-	if !g.estado.CanTransitionTo(EstadoFolioCancelado) {
-		return ErrTransicionEstadoNoPermitida
+	if err := g.puedeCancelar(); err != nil {
+		return err
 	}
 	motivo = strings.TrimSpace(motivo)
 	if motivo == "" {
 		return ErrMotivoCancelacionObligatorio
-	}
-	for _, a := range g.articulos {
-		if ubicacionFueraDelTaller(a.Ubicacion()) {
-			return ErrFolioConArticuloFuera
-		}
 	}
 	e, err := g.buildEvent(actor, now, TipoEventoFolioCancelado, nil, motivo, nil, nil, nil, nil)
 	if err != nil {

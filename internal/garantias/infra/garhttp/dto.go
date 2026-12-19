@@ -141,6 +141,10 @@ type GarantiaDTO struct {
 	CreatedAt      string        `json:"created_at" format:"date-time"`
 	UpdatedAt      string        `json:"updated_at" format:"date-time"`
 	Articulos      []ArticuloDTO `json:"articulos"`
+	// AccionesDisponibles viaja siempre (bandeja, detalle y comandos), vacía
+	// si el folio no acepta ningún comando de folio. Es lo permitido; el
+	// botón sugerido es seguimiento.siguiente_paso.
+	AccionesDisponibles []AccionFolioDTO `json:"acciones_disponibles" doc:"Comandos de folio que el API acepta ahora por el estado del folio y sus artículos; lista vacía si ninguno. No revisa permisos ni el cuerpo"`
 	// Seguimiento viaja en la bandeja y en el detalle; las respuestas de los
 	// comandos no lo traen.
 	Seguimiento *SeguimientoDTO `json:"seguimiento,omitempty"`
@@ -176,6 +180,12 @@ type AccionDisponibleDTO struct {
 	Accion       string  `json:"accion" doc:"avanzar_articulo (…/avanzar), registrar_diagnostico (…/diagnostico), registrar_dictamen (…/dictamen), cambio_fisico (…/cambio-fisico), no_devuelto (…/no-devuelto), registrar_desenlace (…/desenlace) o mover_articulo (…/mover)"`
 	Etiqueta     string  `json:"etiqueta"`
 	EtapaDestino *string `json:"etapa_destino,omitempty" doc:"Sólo con avanzar_articulo: una entrada por etapa destino válida"`
+}
+
+// AccionFolioDTO es un comando de folio que el folio acepta en su estado actual.
+type AccionFolioDTO struct {
+	Accion   string `json:"accion" doc:"agregar_articulo (POST /garantias/{id}/articulos), iniciar_proceso (…/iniciar-proceso), marcar_listo_entrega (…/listo-entrega), entregar (…/entregar), cerrar (…/cerrar) o cancelar (…/cancelar)"`
+	Etiqueta string `json:"etiqueta"`
 }
 
 // EventoDTO representa una entrada de la línea de tiempo.

@@ -79,8 +79,15 @@ func (*AccionDisponibleDTO) TransformSchema(_ huma.Registry, s *huma.Schema) *hu
 	return s
 }
 
+// TransformSchema deriva el enum de accion del vocabulario de folio del dominio.
+func (*AccionFolioDTO) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	enumDesdeDominio(s, campoAccion, domain.AccionesDeFolio())
+	return s
+}
+
 var (
 	_ huma.SchemaTransformer = (*AccionDisponibleDTO)(nil)
+	_ huma.SchemaTransformer = (*AccionFolioDTO)(nil)
 	_ huma.SchemaTransformer = (*RegistrarDiagnosticoBody)(nil)
 	_ huma.SchemaTransformer = (*RegistrarDictamenBody)(nil)
 	_ huma.SchemaTransformer = (*AutorizarCambioFisicoBody)(nil)

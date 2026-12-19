@@ -24,6 +24,8 @@ func garantiaDTO(g *domain.Garantia) GarantiaDTO {
 		CreatedAt:   formatTime(g.CreatedAt()),
 		UpdatedAt:   formatTime(g.UpdatedAt()),
 		Articulos:   make([]ArticuloDTO, 0, g.ArticulosCount()),
+
+		AccionesDisponibles: accionesFolioDTO(domain.AccionesDisponiblesFolio(g)),
 	}
 
 	if estadoCuenta := g.EstadoCuenta(); estadoCuenta != nil {
@@ -189,6 +191,14 @@ func accionesDisponiblesDTO(acciones []domain.AccionDisponible) []AccionDisponib
 			dto.EtapaDestino = &v
 		}
 		out = append(out, dto)
+	}
+	return out
+}
+
+func accionesFolioDTO(acciones []domain.AccionDisponible) []AccionFolioDTO {
+	out := make([]AccionFolioDTO, 0, len(acciones))
+	for _, a := range acciones {
+		out = append(out, AccionFolioDTO{Accion: a.Accion.String(), Etiqueta: a.Etiqueta})
 	}
 	return out
 }

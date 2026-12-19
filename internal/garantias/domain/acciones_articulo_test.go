@@ -100,7 +100,7 @@ func comandosArticulo() []comandoArticulo {
 // accionesFolio are the folio-level actions that must never appear per article.
 var accionesFolio = []domain.Accion{
 	domain.AccionAgregarArticulo, domain.AccionIniciarProceso, domain.AccionRespuestaCliente,
-	domain.AccionMarcarListoEntrega, domain.AccionEntregar, domain.AccionCerrar,
+	domain.AccionMarcarListoEntrega, domain.AccionEntregar, domain.AccionCerrar, domain.AccionCancelar,
 }
 
 // TestAccionesDisponibles_CoincidenConLosComandos is the property behind
