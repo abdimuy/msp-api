@@ -24,6 +24,7 @@ viajan en RFC3339 UTC (`2026-12-09T15:00:00Z`); las que son sólo día, como
 | 5 | Mis folios | `GET /garantias?mios=true`, `GET /garantias/contadores?mios=true` |
 | 6 | Seguimiento por folio (fase, días, detenido, siguiente paso, vista, hitos) y contadores por vista | `GET /garantias`, `GET /garantias/{id}`, `GET /garantias/contadores` (nuevo) |
 | 6 | Acciones disponibles de cada artículo (menú "Más acciones") | `GET /garantias`, `GET /garantias/{id}`, respuestas de los comandos |
+| 6 | Acciones disponibles de cada folio (botones del folio, incluido Cancelar) | `GET /garantias`, `GET /garantias/{id}`, respuestas de los comandos |
 | 7 | Ruta de cada artículo con pasos y fechas | `GET /garantias/{id}` |
 
 ---
@@ -311,6 +312,74 @@ Acciones de `siguiente_paso.accion` y el endpoint que corresponde:
 El servidor sólo propone pasos que el comando acepta: un botón que muestra el
 API nunca termina en un 422 por regla de estado.
 
+`siguiente_paso` es **la sugerencia**, no la lista de lo permitido: es un solo
+botón y puede apuntar a un artículo aunque el folio acepte también otro
+comando. Para habilitar o deshabilitar los botones del folio se usa
+`acciones_disponibles` del folio (abajo), nunca `siguiente_paso`.
+
+### `acciones_disponibles` en cada folio
+
+Cada folio (`GET /garantias` en cada elemento de `items`, `GET /garantias/{id}`
+en `garantia`, y la respuesta de **todos** los comandos) trae
+`acciones_disponibles`: los comandos de folio que el API acepta ahora. Siempre
+viene; si el folio no acepta ninguno es `[]`. Los botones del folio ("Agregar
+artículo", "Iniciar proceso", "Listo para entrega", "Entregar", "Cerrar",
+"Cancelar") se habilitan si su acción viene en la lista y se deshabilitan si no
+viene; la pantalla no arma la regla.
+
+Ejemplo (folio de cliente en proceso, con el original en standby después de
+un "no devuelto"; respuesta real de la prueba
+`TestAccionesFolio_SerializadasEnDetalleYBandeja`):
+
+```json
+"estado": "en_proceso",
+"acciones_disponibles": [
+  {"accion": "agregar_articulo", "etiqueta": "Agregar artículo"},
+  {"accion": "marcar_listo_entrega", "etiqueta": "Marcar listo para entrega"},
+  {"accion": "cancelar", "etiqueta": "Cancelar garantía"}
+],
+"seguimiento": {
+  "siguiente_paso": {"accion": "registrar_desenlace", "etiqueta": "Registrar destino", "articulo_id": "…"}
+}
+```
+
+Aquí `siguiente_paso` sugiere registrar el destino del artículo en standby,
+pero el folio ya se puede marcar listo para entrega (standby cuenta como listo,
+y el destino también se puede registrar después de cerrar). El botón "Listo
+para entrega" va habilitado porque viene en `acciones_disponibles`.
+
+Con un artículo en el proveedor o en tránsito, el folio no se puede cancelar:
+
+```json
+"estado": "en_proceso",
+"acciones_disponibles": [
+  {"accion": "agregar_articulo", "etiqueta": "Agregar artículo"}
+]
+```
+
+| `accion` | Endpoint | Etiqueta | Viene cuando |
+|----------|----------|----------|--------------|
+| `agregar_articulo` | `POST /garantias/{id}/articulos` | "Agregar artículo" | Folio abierto o en proceso |
+| `iniciar_proceso` | `POST /garantias/{id}/iniciar-proceso` | "Iniciar proceso" | Folio abierto con al menos un artículo |
+| `marcar_listo_entrega` | `POST /garantias/{id}/listo-entrega` | "Marcar listo para entrega" | Folio en proceso y cada artículo listo: en standby o terminado, o en `listo_entrega` si el folio es de cliente (uno de piso se reingresa antes) |
+| `entregar` | `POST /garantias/{id}/entregar` | "Entregar" | Folio listo para entrega, con la misma regla de artículos listos |
+| `cerrar` | `POST /garantias/{id}/cerrar` | "Cerrar garantía" | Folio entregado |
+| `cancelar` | `POST /garantias/{id}/cancelar` | "Cancelar garantía" | Folio abierto o en proceso, sin ningún artículo en `proveedor` ni `en_transito`. Un folio listo para entrega ya no se cancela |
+
+- Las etiquetas son las mismas que usa `siguiente_paso` para la misma acción.
+- Igual que la lista de cada artículo, cubre sólo las reglas de estado (estado
+  del folio, origen, etapa y ubicación de los artículos). **No revisa
+  permisos** ni el cuerpo: sin `garantias:cerrar` cancelar sigue respondiendo
+  403, y sin `motivo` responde 422 aunque `cancelar` venga en la lista. Lo
+  mismo con la `justificacion_desvio` de cerrar.
+- `POST /garantias/{id}/no-entregado` ("No se pudo entregar") no está en esta
+  lista.
+- Cada comando revisa su regla con la misma función que arma la lista; una
+  prueba recorre cada estado de folio × origen × conjunto de artículos
+  (ninguno, uno en cada etapa y ubicación, original en standby con su
+  reemplazo en cada etapa) y comprueba que cada acción listada la acepta su
+  comando y cada una no listada la rechaza.
+
 ### `acciones_disponibles` en cada artículo
 
 Cada artículo de `articulos[]` trae `acciones_disponibles`: los comandos de
@@ -355,7 +424,8 @@ el API respondía 422 `warranty_folio_operation_not_allowed`).
 - `etapa_destino` sólo viene con `avanzar_articulo`. Las etiquetas de avanzar
   son las mismas que usa `siguiente_paso` para el mismo destino.
 - Las acciones de folio (`agregar_articulo`, `iniciar_proceso`,
-  `marcar_listo_entrega`, `entregar`, `cerrar`, cancelar) no van aquí.
+  `marcar_listo_entrega`, `entregar`, `cerrar`, `cancelar`) no van aquí: van
+  en el `acciones_disponibles` del folio.
   `respuesta_cliente` tampoco: sus tres opciones vienen como entradas propias
   (`avanzar_articulo` a `listo_entrega`, `cambio_fisico`, `no_devuelto`).
 - Diagnóstico, dictamen, destino y mover piden un valor (ruta, dictamen,
