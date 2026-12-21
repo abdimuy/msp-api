@@ -75,7 +75,8 @@ func folioConArticuloEn(t *testing.T, origen domain.OrigenFolio, desde domain.Et
 // mutant D2 (allowing an exit from dictamen_recibido) make it fail.
 var avanzarEsperado = map[domain.OrigenFolio]map[domain.Etapa][]domain.Etapa{
 	domain.OrigenFolioCliente: {
-		domain.EtapaRegistrado:             {domain.EtapaPendienteRecoleccion},
+		// recolectado is recolectar en domicilio: two hops in one command.
+		domain.EtapaRegistrado:             {domain.EtapaPendienteRecoleccion, domain.EtapaRecolectado},
 		domain.EtapaPendienteRecoleccion:   {domain.EtapaRecolectado},
 		domain.EtapaRecolectado:            {domain.EtapaEnRevision},
 		domain.EtapaEnRevision:             {},
@@ -118,6 +119,16 @@ var avanzarEsperado = map[domain.OrigenFolio]map[domain.Etapa][]domain.Etapa{
 	},
 }
 
+// eventosDeAvanzar is how many events an accepted move queues on an
+// en_proceso folio: one, except recolectar en domicilio, which writes one
+// etapa_avanzada per collection hop.
+func eventosDeAvanzar(origen domain.OrigenFolio, desde, hasta domain.Etapa) int {
+	if origen.EsCliente() && desde == domain.EtapaRegistrado && hasta == domain.EtapaRecolectado {
+		return 2
+	}
+	return 1
+}
+
 // TestAvanzarArticulo_Exhaustivo drives every (origen × etapa × destino) triple
 // and checks AvanzarArticulo accepts exactly the R1+R2 oracle. Every rejection
 // also proves the two halves: stage unchanged and no event queued.
@@ -144,8 +155,8 @@ func TestAvanzarArticulo_Exhaustivo(t *testing.T) {
 						if a.Etapa() != hasta {
 							t.Fatalf("etapa = %q, want %q", a.Etapa(), hasta)
 						}
-						if countPending(g) != 1 {
-							t.Fatalf("pending events = %d, want 1", countPending(g))
+						if want := eventosDeAvanzar(origen, desde, hasta); countPending(g) != want {
+							t.Fatalf("pending events = %d, want %d", countPending(g), want)
 						}
 						return
 					}

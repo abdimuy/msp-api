@@ -133,6 +133,32 @@ func puedeAvanzar(desde, hasta Etapa, origen OrigenFolio) bool {
 	return transicionPermitidaPorOrigen(desde, hasta, origen)
 }
 
+// rutaRecoleccionEnDomicilio is the stage walk of recolectar en domicilio:
+// the two collection hops the office used to run as separate commands.
+var rutaRecoleccionEnDomicilio = []Etapa{EtapaPendienteRecoleccion, EtapaRecolectado}
+
+// esRecoleccionDirecta reports whether desde -> hasta is the shape of
+// recolectar en domicilio: a cliente article still registrado sent straight to
+// recolectado. The cobrador opens the warranty at the client's home and takes
+// the article right then, so the two collection hops happen at once.
+func esRecoleccionDirecta(desde, hasta Etapa, origen OrigenFolio) bool {
+	return origen.EsCliente() && desde == EtapaRegistrado && hasta == EtapaRecolectado
+}
+
+// recoleccionDirectaPermitida checks every hop of rutaRecoleccionEnDomicilio
+// against the single oracle (R1 + R2), so the shortcut can never walk an edge
+// the machine does not have.
+func recoleccionDirectaPermitida(origen OrigenFolio) bool {
+	desde := EtapaRegistrado
+	for _, hop := range rutaRecoleccionEnDomicilio {
+		if !puedeAvanzar(desde, hop, origen) {
+			return false
+		}
+		desde = hop
+	}
+	return true
+}
+
 // ubicacionPorEtapa is the R3 table: arriving at one of these stages moves the
 // article to the listed location automatically. Stages absent from the table
 // leave the location untouched on purpose — dictamen_recibido does not move the
@@ -203,10 +229,14 @@ func ubicacionFueraDelTaller(u Ubicacion) bool {
 //
 // The result is never nil, so the wire shape is [] rather than null when a stage
 // (dictamen_recibido, standby, a terminal one) has no advance exit.
+//
+// Like the command, it includes recolectar en domicilio (registrado ->
+// recolectado on a cliente folio). The catalog does not know the folio state:
+// what a given article accepts right now is AccionesDisponibles.
 func SiguientesPorAvanzar(etapa Etapa, origen OrigenFolio) []Etapa {
 	siguientes := make([]Etapa, 0, len(etapasOrdenadas))
 	for _, hasta := range etapasOrdenadas {
-		if puedeAvanzar(etapa, hasta, origen) {
+		if puedeAvanzar(etapa, hasta, origen) || (esRecoleccionDirecta(etapa, hasta, origen) && recoleccionDirectaPermitida(origen)) {
 			siguientes = append(siguientes, hasta)
 		}
 	}

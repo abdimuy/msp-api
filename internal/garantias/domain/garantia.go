@@ -364,10 +364,17 @@ func (g *Garantia) AgregarArticulo(p AgregarArticuloParams, actor ActorParams, n
 // exits of dictamen_recibido and standby are rejected here and belong to their
 // own commands. Anything rejected leaves both the stage and the pending-event
 // buffer untouched.
+//
+// One move is not a single hop: recolectar en domicilio (see
+// esRecoleccionEnDomicilio) walks registrado -> pendiente_recoleccion ->
+// recolectado, starting the process first when the folio is still abierto.
 func (g *Garantia) AvanzarArticulo(articuloID uuid.UUID, hasta Etapa, actor ActorParams, now time.Time) error {
 	articulo, err := g.findArticulo(articuloID)
 	if err != nil {
 		return err
+	}
+	if g.esRecoleccionEnDomicilio(articulo, hasta) {
+		return g.recolectarEnDomicilio(articulo, actor, now)
 	}
 	if err := g.exigirOperacion(opAvanzar, articulo.Etapa()); err != nil {
 		return err
@@ -607,15 +614,113 @@ func (g *Garantia) MoverArticulo(articuloID uuid.UUID, hasta Ubicacion, actor Ac
 // least one article; a folio without articles cannot start the process. It
 // emits the folio_en_proceso event (R7), not the stage event.
 func (g *Garantia) IniciarProceso(actor ActorParams, now time.Time) error {
-	if err := g.puedeIniciarProceso(); err != nil {
-		return err
-	}
-	e, err := g.buildEvent(actor, now, TipoEventoFolioEnProceso, nil, "", nil, nil, nil, nil)
+	e, err := g.eventoIniciarProceso(actor, now)
 	if err != nil {
 		return err
 	}
+	g.aplicarIniciarProceso(e, now)
+	return nil
+}
+
+// eventoIniciarProceso runs the rule of IniciarProceso and builds its
+// folio_en_proceso event without touching the folio, so a command that starts
+// the process as one of several steps (recolectarEnDomicilio) can build every
+// event before it mutates anything.
+func (g *Garantia) eventoIniciarProceso(actor ActorParams, now time.Time) (*Evento, error) {
+	if err := g.puedeIniciarProceso(); err != nil {
+		return nil, err
+	}
+	return g.buildEvent(actor, now, TipoEventoFolioEnProceso, nil, "", nil, nil, nil, nil)
+}
+
+// aplicarIniciarProceso is the state change of IniciarProceso, once
+// eventoIniciarProceso accepted it.
+func (g *Garantia) aplicarIniciarProceso(e *Evento, now time.Time) {
 	g.estado = EstadoFolioEnProceso
 	g.eventosPendientes = append(g.eventosPendientes, e)
+	g.audit.MarkUpdatedAt(now)
+}
+
+// esRecoleccionEnDomicilio reports whether AvanzarArticulo(a -> hasta) is
+// recolectar en domicilio (esRecoleccionDirecta) on a folio where the field
+// collection happens: abierto or en_proceso. Any other move is a single hop,
+// ruled as before.
+func (g *Garantia) esRecoleccionEnDomicilio(a *Articulo, hasta Etapa) bool {
+	return esRecoleccionDirecta(a.etapa, hasta, g.origen) &&
+		(g.estado == EstadoFolioAbierto || g.estado == EstadoFolioEnProceso)
+}
+
+// puedeRecolectarEnDomicilio is the rule of recolectar en domicilio, composed
+// from the rules of the steps it replaces: IniciarProceso's when the folio is
+// abierto (puedeIniciarProceso), otherwise R4 for avanzar, and R1 + R2 for each
+// collection hop (recoleccionDirectaPermitida).
+func (g *Garantia) puedeRecolectarEnDomicilio(a *Articulo) error {
+	if g.estado == EstadoFolioAbierto {
+		if err := g.puedeIniciarProceso(); err != nil {
+			return err
+		}
+	} else if err := g.exigirOperacion(opAvanzar, a.etapa); err != nil {
+		return err
+	}
+	if !recoleccionDirectaPermitida(g.origen) {
+		return ErrTransicionEtapaNoPermitida
+	}
+	return nil
+}
+
+// recolectarEnDomicilio runs, as one command, what the office used to run as
+// three: IniciarProceso when the folio is abierto, then AvanzarArticulo to
+// pendiente_recoleccion and to recolectado. The timeline gets the same events
+// those steps write (folio_en_proceso, then one etapa_avanzada per hop), with
+// the same actor, device time and GPS — the recolectado one is what Cerrar
+// audits the delivery against. Every event is built before anything changes,
+// so a refusal leaves the folio untouched.
+//
+// CLAVE_IDEMPOTENCIA is UNIQUE, so only the first article hop carries the
+// command key (the row a replay looks up, as in AutorizarCambioFisico); the
+// other events carry keys derived from it.
+func (g *Garantia) recolectarEnDomicilio(a *Articulo, actor ActorParams, now time.Time) error {
+	if err := g.puedeRecolectarEnDomicilio(a); err != nil {
+		return err
+	}
+	var inicio *Evento
+	if g.estado == EstadoFolioAbierto {
+		actorInicio := actor
+		actorInicio.ClaveIdempotencia = claveDerivada(actor.ClaveIdempotencia, g.id.String()+"/iniciar_proceso")
+		e, err := g.eventoIniciarProceso(actorInicio, now)
+		if err != nil {
+			return err
+		}
+		inicio = e
+	}
+	eventos := make([]*Evento, 0, len(rutaRecoleccionEnDomicilio))
+	desde, ubicacion := a.etapa, a.ubicacion
+	for i, hop := range rutaRecoleccionEnDomicilio {
+		actorHop := actor
+		if i > 0 {
+			actorHop.ClaveIdempotencia = claveDerivada(actor.ClaveIdempotencia, a.id.String()+"/"+hop.String())
+		}
+		desdeHop, hastaHop := desde, hop
+		ubicDesde, ubicHasta := cambioUbicacionPorEtapa(ubicacion, hop)
+		e, err := g.buildEvent(actorHop, now, TipoEventoEtapaAvanzada, &a.id, "", &desdeHop, &hastaHop, ubicDesde, ubicHasta)
+		if err != nil {
+			return err
+		}
+		eventos = append(eventos, e)
+		desde = hop
+		if ubicHasta != nil {
+			ubicacion = *ubicHasta
+		}
+	}
+	if inicio != nil {
+		g.aplicarIniciarProceso(inicio, now)
+	}
+	for _, hop := range rutaRecoleccionEnDomicilio {
+		if err := a.avanzar(hop, g.origen, now); err != nil {
+			return err
+		}
+	}
+	g.eventosPendientes = append(g.eventosPendientes, eventos...)
 	g.audit.MarkUpdatedAt(now)
 	return nil
 }

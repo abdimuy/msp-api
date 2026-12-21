@@ -122,6 +122,8 @@ func folioAdmiteOperacion(estado EstadoFolio, op operacionArticulo, etapa Etapa)
 	switch estado {
 	case EstadoFolioAbierto:
 		// Nothing moves until the process starts; the folio only takes articles.
+		// Recolectar en domicilio is not an exception: the command starts the
+		// process first (Garantia.recolectarEnDomicilio).
 		return op == opAgregarArticulo
 	case EstadoFolioEnProceso:
 		return true

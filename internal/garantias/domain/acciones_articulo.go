@@ -63,6 +63,20 @@ func (a *Articulo) guardaAvanzar(hasta Etapa, origen OrigenFolio) error {
 	return nil
 }
 
+// puedeAvanzarArticulo is the whole state rule of AvanzarArticulo(a -> hasta),
+// in the order the command applies it: recolectar en domicilio has its own
+// composed rule, and every other move is R4 (folioAdmiteOperacion) plus the
+// article rule (guardaAvanzar).
+func (g *Garantia) puedeAvanzarArticulo(a *Articulo, hasta Etapa) error {
+	if g.esRecoleccionEnDomicilio(a, hasta) {
+		return g.puedeRecolectarEnDomicilio(a)
+	}
+	if err := g.exigirOperacion(opAvanzar, a.etapa); err != nil {
+		return err
+	}
+	return a.guardaAvanzar(hasta, g.origen)
+}
+
 // guardaDiagnostico is the article rule of RegistrarDiagnostico: the route's
 // landing stage must be an edge of the machine from the current stage.
 func (a *Articulo) guardaDiagnostico(r RutaReparacion) error {
@@ -158,12 +172,10 @@ func (a *Articulo) desenlaceAdmitido(d Desenlace) error {
 // checked by the command as before.
 func AccionesDisponibles(g *Garantia, a *Articulo) []AccionDisponible {
 	out := make([]AccionDisponible, 0, 4)
-	if folioAdmiteOperacion(g.estado, opAvanzar, a.etapa) {
-		for _, hasta := range etapasOrdenadas {
-			if a.guardaAvanzar(hasta, g.origen) == nil {
-				d := hasta
-				out = append(out, AccionDisponible{Accion: AccionAvanzarArticulo, Etiqueta: EtiquetaAvanzarA(hasta), EtapaDestino: &d})
-			}
+	for _, hasta := range etapasOrdenadas {
+		if g.puedeAvanzarArticulo(a, hasta) == nil {
+			d := hasta
+			out = append(out, AccionDisponible{Accion: AccionAvanzarArticulo, Etiqueta: EtiquetaAvanzarA(hasta), EtapaDestino: &d})
 		}
 	}
 	porComando := []struct {

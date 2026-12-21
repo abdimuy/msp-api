@@ -124,13 +124,16 @@ func TestAccionesDisponibles_CoincidenConLosComandos(t *testing.T) {
 		for _, origen := range []domain.OrigenFolio{domain.OrigenFolioCliente, domain.OrigenFolioPiso} {
 			t.Run(estado.String()+"_"+origen.String(), func(t *testing.T) {
 				t.Parallel()
-				combos := 0
+				combos, recoleccionesEnDomicilio := 0, 0
 				for _, etapa := range domain.Etapas() {
 					for _, rol := range roles {
 						for _, ruta := range rutas {
 							for _, ubicacion := range domain.Ubicaciones() {
 								p := hidratarParams{origen: origen, estado: estado, etapa: etapa, rol: rol, ruta: ruta, ubicacion: ubicacion}
-								verificarCombinacion(t, p)
+								destinos := verificarCombinacion(t, p)
+								if etapa == domain.EtapaRegistrado && destinos[domain.EtapaRecolectado] {
+									recoleccionesEnDomicilio++
+								}
 								combos++
 							}
 						}
@@ -139,12 +142,26 @@ func TestAccionesDisponibles_CoincidenConLosComandos(t *testing.T) {
 				if combos == 0 {
 					t.Fatal("control positivo: no se generó ninguna combinación")
 				}
+				// Recolectar en domicilio (registrado -> recolectado in one
+				// command) exists only for cliente folios, abierto or
+				// en_proceso. Without this count the property would also pass
+				// if neither the list nor the command offered it.
+				quiere := origen == domain.OrigenFolioCliente &&
+					(estado == domain.EstadoFolioAbierto || estado == domain.EstadoFolioEnProceso)
+				if quiere && recoleccionesEnDomicilio == 0 {
+					t.Error("control positivo: registrado -> recolectado nunca se listó")
+				}
+				if !quiere && recoleccionesEnDomicilio != 0 {
+					t.Errorf("registrado -> recolectado listado %d veces fuera de cliente abierto/en_proceso", recoleccionesEnDomicilio)
+				}
 			})
 		}
 	}
 }
 
-func verificarCombinacion(t *testing.T, p hidratarParams) {
+// verificarCombinacion checks one combination and returns the avanzar
+// destinations it listed.
+func verificarCombinacion(t *testing.T, p hidratarParams) map[domain.Etapa]bool {
 	t.Helper()
 	nombre := fmt.Sprintf("%s/%s/%s/%s/ruta=%v/%s", p.estado, p.origen, p.etapa, p.rol, rutaTexto(p.ruta), p.ubicacion)
 	g, a := hidratarFolio(t, p)
@@ -213,6 +230,7 @@ func verificarCombinacion(t *testing.T, p hidratarParams) {
 			}
 		}
 	}
+	return destinos
 }
 
 func rutaTexto(r *domain.RutaReparacion) string {
