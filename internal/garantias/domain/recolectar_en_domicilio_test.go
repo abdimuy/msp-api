@@ -255,3 +255,20 @@ func TestRecolectarEnDomicilio_RechazoNoTocaNada(t *testing.T) {
 		t.Fatalf("el rechazo cambió algo: folio %q artículo %q eventos %d", g.Estado(), a.Etapa(), countPending(g))
 	}
 }
+
+// TestRecolectarEnDomicilio_RechazoAMedioCaminoNoTocaNada: with an invalid
+// idempotency key the folio_en_proceso event (derived key, always a valid
+// UUID) builds fine and the first article hop fails. The folio must stay
+// abierto with nothing queued: every event is built before anything mutates.
+func TestRecolectarEnDomicilio_RechazoAMedioCaminoNoTocaNada(t *testing.T) {
+	t.Parallel()
+	g, a := folioClienteRegistrado(t, domain.EstadoFolioAbierto)
+	act := actor("juan")
+	act.ClaveIdempotencia = "no-es-uuid"
+	if err := g.AvanzarArticulo(a.ID(), domain.EtapaRecolectado, act, fixed); err == nil {
+		t.Fatal("control positivo: una clave inválida debía rechazarse en el primer salto")
+	}
+	if g.Estado() != domain.EstadoFolioAbierto || a.Etapa() != domain.EtapaRegistrado || countPending(g) != 0 {
+		t.Fatalf("el rechazo cambió algo: folio %q artículo %q eventos %d", g.Estado(), a.Etapa(), countPending(g))
+	}
+}
