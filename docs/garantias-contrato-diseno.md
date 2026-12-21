@@ -24,6 +24,7 @@ viajan en RFC3339 UTC (`2026-12-09T15:00:00Z`); las que son sólo día, como
 | 5 | Mis folios | `GET /garantias?mios=true`, `GET /garantias/contadores?mios=true` |
 | 6 | Seguimiento por folio (fase, días, detenido, siguiente paso, vista, hitos) y contadores por vista | `GET /garantias`, `GET /garantias/{id}`, `GET /garantias/contadores` (nuevo) |
 | 6 | Acciones disponibles de cada artículo (menú "Más acciones") | `GET /garantias`, `GET /garantias/{id}`, respuestas de los comandos |
+| 6 | "Recolectar" en domicilio: el artículo registrado de un folio de cliente abierto se recolecta en un paso | `POST /garantias/{id}/articulos/{articulo_id}/avanzar` |
 | 6 | Acciones disponibles de cada folio (botones del folio, incluido Cancelar) | `GET /garantias`, `GET /garantias/{id}`, respuestas de los comandos |
 | 7 | Ruta de cada artículo con pasos y fechas | `GET /garantias/{id}` |
 
@@ -413,7 +414,7 @@ el API respondía 422 `warranty_folio_operation_not_allowed`).
 
 | `accion` | Endpoint | Etiqueta |
 |----------|----------|----------|
-| `avanzar_articulo` | `POST …/articulos/{articulo_id}/avanzar` con `etapa_destino` | Una entrada por cada etapa destino válida: "Programar recolección", "Recolectar", "Recibir en revisión", "Enviar a proveedor", "Recibir dictamen", "Marcar reparado", "Marcar listo para entrega", "Reingresar a inventario" |
+| `avanzar_articulo` | `POST …/articulos/{articulo_id}/avanzar` con `etapa_destino` | Una entrada por cada etapa destino válida: "Programar recolección", "Recolectar", "Recibir en revisión", "Enviar a proveedor", "Recibir dictamen", "Marcar reparado", "Marcar listo para entrega", "Reingresar a inventario". En un folio de cliente abierto o en proceso, el artículo en `registrado` trae también "Recolectar" (`recolectado`): ver "Recolectar en domicilio" abajo |
 | `registrar_diagnostico` | `POST …/articulos/{articulo_id}/diagnostico` | "Registrar diagnóstico" |
 | `registrar_dictamen` | `POST …/articulos/{articulo_id}/dictamen` | "Registrar dictamen" |
 | `cambio_fisico` | `POST …/articulos/{articulo_id}/cambio-fisico` | "Autorizar cambio físico" |
@@ -440,6 +441,83 @@ el API respondía 422 `warranty_folio_operation_not_allowed`).
   prueba recorre todas las combinaciones de estado de folio × origen × etapa ×
   rol × ruta × ubicación y comprueba que cada acción listada la acepta su
   comando y cada una no listada la rechaza.
+
+#### Recolectar en domicilio
+
+En la operación real el cobrador abre la garantía en casa del cliente y se
+lleva el artículo en ese momento. Por eso, en un folio de **cliente** en
+`abierto` o `en_proceso`, el artículo en `registrado` trae:
+
+```json
+{"accion": "avanzar_articulo", "etiqueta": "Recolectar", "etapa_destino": "recolectado"}
+```
+
+y `POST …/articulos/{articulo_id}/avanzar` con `"etapa_destino": "recolectado"`
+lo acepta. El servidor hace, en una sola operación y en la misma transacción,
+lo que antes eran tres pasos de oficina:
+
+1. Si el folio está `abierto`, lo pasa a `en_proceso` (lo mismo que "Iniciar
+   proceso", con su misma regla: al menos un artículo).
+2. Avanza el artículo `registrado → pendiente_recoleccion`.
+3. Lo avanza `pendiente_recoleccion → recolectado`; la ubicación pasa de
+   `domicilio_cliente` a `en_transito`.
+
+La bitácora queda igual que si se hubieran hecho los pasos por separado, con el
+mismo usuario, `device_created_at` y GPS en los tres eventos (el GPS del evento
+de `recolectado` es el que audita el cierre):
+
+| # | `tipo` | Artículo | `etapa_desde → etapa_hasta` | Ubicación |
+|---|--------|----------|-----------------------------|-----------|
+| 1 | `folio_en_proceso` | — | — | — |
+| 2 | `etapa_avanzada` | sí | `registrado → pendiente_recoleccion` | sin cambio |
+| 3 | `etapa_avanzada` | sí | `pendiente_recoleccion → recolectado` | `domicilio_cliente → en_transito` |
+
+El evento 1 sólo aparece si el folio estaba `abierto`. El reintento del
+teléfono con el mismo `Idempotency-Key` y el mismo cuerpo responde 200 sin
+escribir; con otro cuerpo, 409 `warranty_idempotency_key_mismatch`, igual que
+los demás comandos.
+
+Ejemplo (folio de cliente abierto con su artículo recién registrado; respuesta
+real de la prueba `TestRecolectarEnDomicilio_DetalleDelFolioAbierto`):
+
+```json
+"estado": "abierto",
+"acciones_disponibles": [
+  {"accion": "agregar_articulo", "etiqueta": "Agregar artículo"},
+  {"accion": "iniciar_proceso", "etiqueta": "Iniciar proceso"},
+  {"accion": "cancelar", "etiqueta": "Cancelar garantía"}
+],
+"seguimiento": {
+  "siguiente_paso": {"accion": "iniciar_proceso", "etiqueta": "Iniciar proceso"}
+},
+"articulos": [
+  {
+    "etapa": "registrado",
+    "ubicacion": "domicilio_cliente",
+    "acciones_disponibles": [
+      {"accion": "avanzar_articulo", "etiqueta": "Recolectar", "etapa_destino": "recolectado"}
+    ]
+  }
+]
+```
+
+- En `en_proceso` el artículo en `registrado` trae las dos: "Programar
+  recolección" (`pendiente_recoleccion`, la oficina programa la visita) y
+  "Recolectar" (`recolectado`, el cobrador ya lo tiene).
+- Un artículo en `pendiente_recoleccion` sigue igual: "Recolectar" de un solo
+  paso, sólo con el folio en proceso.
+- **Folios de piso no**: el artículo ya está en la tienda, no hay recolección.
+- `listo_entrega`, `entregado`, `cerrado` y `cancelado` no la ofrecen y el
+  comando la rechaza.
+- El folio sigue ofreciendo "Iniciar proceso" y `siguiente_paso` no cambia
+  (en `abierto` sigue siendo "Iniciar proceso"): es el botón principal del
+  escritorio, y la oficina puede seguir iniciando el proceso y programando la
+  recolección como antes. El teléfono pinta "Recolectar" desde
+  `acciones_disponibles` del artículo, no desde `siguiente_paso`.
+- El catálogo `transiciones` de `GET /garantias/catalogos` incluye
+  `recolectado` entre los siguientes de `registrado` para origen `cliente`,
+  porque el comando lo acepta. El catálogo no conoce el estado del folio; lo
+  que vale para un artículo concreto es su `acciones_disponibles`.
 
 ### Vistas de la bandeja
 
