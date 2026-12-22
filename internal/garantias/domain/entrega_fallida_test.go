@@ -120,8 +120,9 @@ func TestRegistrarEntregaFallida_Rechazos(t *testing.T) {
 			domain.MotivoNoEntregaNoHabiaNadie, "", domain.ErrFolioNoAdmiteOperacion,
 		},
 		"piso": {
+			// Un folio de piso no se entrega: se cierra desde listo_entrega.
 			domain.OrigenFolioPiso, domain.EstadoFolioListoEntrega, domain.EtapaReingresadoInventario,
-			domain.MotivoNoEntregaNoHabiaNadie, "", domain.ErrFolioNoAdmiteOperacion,
+			domain.MotivoNoEntregaNoHabiaNadie, "", domain.ErrFolioPisoSinEntrega,
 		},
 		"motivo_desconocido": {
 			domain.OrigenFolioCliente, domain.EstadoFolioListoEntrega, domain.EtapaListoEntrega,

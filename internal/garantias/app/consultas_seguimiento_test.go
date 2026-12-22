@@ -187,6 +187,43 @@ func TestConsultas_Detalle_AuditoriaGuardadaAlCerrar(t *testing.T) {
 	require.False(t, d.Auditoria.RequiereJustificacion)
 }
 
+// TestConsultas_Detalle_PisoCerradoSinEntrega: a piso folio closes straight
+// from listo_entrega, so its timeline has a folio_cerrado and no
+// folio_entregado. The detail shows the stored no_aplica with no delivery date
+// and no distance; before closing, the piso folio in listo_entrega shows no
+// audit and suggests cerrar.
+func TestConsultas_Detalle_PisoCerradoSinEntrega(t *testing.T) {
+	t.Parallel()
+	creado := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	g := folioHidratado(domain.EstadoFolioCerrado, domain.OrigenFolioPiso, creado, domain.EtapaReingresadoInventario)
+	noAplica := domain.AuditoriaGPSNoAplica
+	cerrado := domain.HydrateEvento(domain.HydrateEventoParams{
+		ID: uuid.New(), GarantiaID: g.ID(), Tipo: domain.TipoEventoFolioCerrado, Usuario: "Rubén Ortiz Medina",
+		CreatedAt: creado, DeviceCreatedAt: creado, AuditoriaGPS: &noAplica,
+	})
+	garantias := &fakeConsultaGarantiaRepo{garantia: g, eventos: []*domain.Evento{cerrado}}
+	c := app.NewConsultas(app.ConsultasDeps{
+		Garantias: garantias, Imagenes: &fakeConsultaImagenRepo{}, Identity: identidadLectora(),
+		Clock: relojConsulta{creado.Add(time.Hour)},
+	})
+	d, err := c.Detalle(context.Background(), g.ID())
+	require.NoError(t, err)
+	require.NotNil(t, d.Auditoria)
+	require.Equal(t, domain.AuditoriaGPSNoAplica, d.Auditoria.Resultado)
+	require.Nil(t, d.Auditoria.EntregadoEn)
+	require.Nil(t, d.Auditoria.DistanciaM)
+	require.False(t, d.Auditoria.RequiereJustificacion)
+	require.Equal(t, domain.GrupoAppTerminado, d.Seguimiento.GrupoApp)
+
+	g2 := folioHidratado(domain.EstadoFolioListoEntrega, domain.OrigenFolioPiso, creado, domain.EtapaReingresadoInventario)
+	garantias.garantia, garantias.eventos = g2, nil
+	d, err = c.Detalle(context.Background(), g2.ID())
+	require.NoError(t, err)
+	require.Nil(t, d.Auditoria)
+	require.Equal(t, domain.AccionCerrar, d.Seguimiento.SiguientePaso.Accion)
+	require.Equal(t, domain.VistaPorCerrar, *d.Seguimiento.Vista)
+}
+
 // TestConsultas_Bandeja_MiosNormalizaComoAlGuardar: ABIERTO_POR se guarda
 // recortado y en NFC; el filtro de "Mis folios" compara con el mismo texto,
 // aunque la identidad llegue con espacios o con acentos descompuestos.

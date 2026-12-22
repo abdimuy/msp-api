@@ -787,15 +787,12 @@ func listoParaEntrega(e Etapa, origen OrigenFolio) bool {
 // hangs from the folio_entregado event of this call, and its id is derived from
 // the command key so a retry is idempotent.
 //
-// On a cliente folio every article in listo_entrega becomes entregado, with its
+// Only a cliente folio is delivered: a piso folio is refused with
+// ErrFolioPisoSinEntrega and closes straight from listo_entrega instead
+// (Cerrar). Every article in listo_entrega becomes entregado, with its
 // location and its R6 outcome, and leaves one event of its own, plus the
 // folio_entregado. Articles in standby are not touched: the folio may close
-// with one still there (§3.2). A piso folio moves no articles — entregado
-// exists only for cliente items (R1) — and simply records the folio fact; it
-// also re-checks regla 1 as a defence, so a hydrated inconsistent floor folio
-// with an article still in listo_entrega is refused with
-// ErrArticuloPisoSinReingresar instead of freezing that article without an
-// outcome.
+// with one still there (§3.2).
 //
 // Every event and the signature are built before the first mutation, so an
 // invalid actor or path leaves the aggregate untouched. The per-article events
@@ -811,27 +808,25 @@ func (g *Garantia) Entregar(firma string, actor ActorParams, now time.Time) erro
 		evento   *Evento
 	}
 	var entregas []entregaPendiente
-	if g.origen.EsCliente() {
-		for _, a := range g.articulos {
-			if a.etapa != EtapaListoEntrega {
-				continue
-			}
-			desde := EtapaListoEntrega
-			hasta := EtapaEntregado
-			ubicDesde, ubicHasta := cambioUbicacionPorEtapa(a.ubicacion, hasta)
-			// Each delivered article gets its own key derived from the
-			// command's: CLAVE_IDEMPOTENCIA is UNIQUE, so reusing the
-			// command's key for every article would violate the index on
-			// the second one. The folio event keeps the original key; it
-			// is the row the replay lookup finds by TIPO.
-			actorArticulo := actor
-			actorArticulo.ClaveIdempotencia = claveDerivada(actor.ClaveIdempotencia, a.id.String())
-			ev, err := g.buildEvent(actorArticulo, now, TipoEventoEtapaAvanzada, &a.id, "", &desde, &hasta, ubicDesde, ubicHasta)
-			if err != nil {
-				return err
-			}
-			entregas = append(entregas, entregaPendiente{articulo: a, evento: ev})
+	for _, a := range g.articulos {
+		if a.etapa != EtapaListoEntrega {
+			continue
 		}
+		desde := EtapaListoEntrega
+		hasta := EtapaEntregado
+		ubicDesde, ubicHasta := cambioUbicacionPorEtapa(a.ubicacion, hasta)
+		// Each delivered article gets its own key derived from the
+		// command's: CLAVE_IDEMPOTENCIA is UNIQUE, so reusing the
+		// command's key for every article would violate the index on
+		// the second one. The folio event keeps the original key; it
+		// is the row the replay lookup finds by TIPO.
+		actorArticulo := actor
+		actorArticulo.ClaveIdempotencia = claveDerivada(actor.ClaveIdempotencia, a.id.String())
+		ev, err := g.buildEvent(actorArticulo, now, TipoEventoEtapaAvanzada, &a.id, "", &desde, &hasta, ubicDesde, ubicHasta)
+		if err != nil {
+			return err
+		}
+		entregas = append(entregas, entregaPendiente{articulo: a, evento: ev})
 	}
 	e, err := g.buildEvent(actor, now, TipoEventoFolioEntregado, nil, "", nil, nil, nil, nil)
 	if err != nil {
@@ -881,11 +876,15 @@ const notaNoEntregaMaxRunes = 500
 // not ("No se pudo entregar"): the reason comes from the catalog and the note
 // is optional. Nothing changes state — the folio stays in listo_entrega, so it
 // is still open and still waiting to be delivered, and the article is back at
-// the office. Only a cliente folio in listo_entrega takes the fact; any other
-// folio fails with ErrFolioNoAdmiteOperacion. The event belongs to the folio,
+// the office. Only a cliente folio in listo_entrega takes the fact: a piso
+// folio is never delivered (ErrFolioPisoSinEntrega) and a cliente folio in any
+// other state fails with ErrFolioNoAdmiteOperacion. The event belongs to the folio,
 // not to an article, like folio_entregado.
 func (g *Garantia) RegistrarEntregaFallida(motivo MotivoNoEntrega, nota string, actor ActorParams, now time.Time) error {
-	if g.estado != EstadoFolioListoEntrega || !g.origen.EsCliente() {
+	if g.origen.EsPiso() {
+		return ErrFolioPisoSinEntrega
+	}
+	if g.estado != EstadoFolioListoEntrega {
 		return ErrFolioNoAdmiteOperacion
 	}
 	if !motivo.IsValid() {
@@ -918,15 +917,22 @@ func (g *Garantia) RegistrarEntregaFallida(motivo MotivoNoEntrega, nota string, 
 	return nil
 }
 
-// Cerrar seals a delivered folio as cerrado. The delivery audit of §4.1
-// compares the delivery point with every pickup point and stores the result on
-// the folio_cerrado event; a deviation above the threshold demands a
-// justification, and the error leaves the folio untouched.
+// Cerrar seals a folio as cerrado. A cliente folio closes once delivered: the
+// delivery audit of §4.1 compares the delivery point with every pickup point
+// and stores the result on the folio_cerrado event; a deviation above the
+// threshold demands a justification, and the error leaves the folio
+// untouched.
+//
+// A piso folio closes straight from listo_entrega (owner's decision, 2026-12):
+// its articles are already back in the inventory, so there is no delivery, no
+// signature and nothing to audit. entrega and recolecciones are ignored, no
+// justification is demanded, and the folio_cerrado event records no_aplica
+// with no distance. A justification sent anyway is kept, as for cliente.
 func (g *Garantia) Cerrar(entrega *PuntoGPS, recolecciones []PuntoGPS, justificacion string, actor ActorParams, now time.Time) error {
 	if err := g.puedeCerrar(); err != nil {
 		return err
 	}
-	auditoria, err := AuditarEntrega(entrega, recolecciones, justificacion)
+	auditoria, err := g.auditoriaDeCierre(entrega, recolecciones, justificacion)
 	if err != nil {
 		return err
 	}
@@ -940,6 +946,18 @@ func (g *Garantia) Cerrar(entrega *PuntoGPS, recolecciones []PuntoGPS, justifica
 	g.eventosPendientes = append(g.eventosPendientes, e)
 	g.audit.MarkUpdatedAt(now)
 	return nil
+}
+
+// auditoriaDeCierre returns the audit Cerrar stores: the delivery audit for a
+// cliente folio, and no_aplica for a piso folio, which is never delivered.
+func (g *Garantia) auditoriaDeCierre(entrega *PuntoGPS, recolecciones []PuntoGPS, justificacion string) (AuditoriaEntrega, error) {
+	if g.origen.EsPiso() {
+		return AuditoriaEntrega{
+			Resultado:     AuditoriaGPSNoAplica,
+			Justificacion: normalizarNFC(strings.TrimSpace(justificacion)),
+		}, nil
+	}
+	return AuditarEntrega(entrega, recolecciones, justificacion)
 }
 
 // Cancelar voids an open or in-process folio. The reason travels in the

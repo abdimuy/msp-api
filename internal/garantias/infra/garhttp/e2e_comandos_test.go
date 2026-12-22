@@ -399,11 +399,13 @@ func blobsFirma(t *testing.T, baseDir string) []string {
 	return nombres
 }
 
-// TestE2EHTTP_PisoEntregaCierraYReintenta recorre la historia 1 del §8 por
-// HTTP. El folio de piso se entrega en mostrador con firma y cierra con
-// auditoría no_aplica. Además, sobre la entrega, el mismo POST se manda dos
-// veces con la misma clave y una tercera con otro cuerpo.
-func TestE2EHTTP_PisoEntregaCierraYReintenta(t *testing.T) {
+// TestE2EHTTP_PisoCierraSinEntrega recorre la historia 1 del §8 por HTTP con
+// la decisión del dueño (2026-12): el folio de piso no se entrega, porque sus
+// artículos ya regresaron al inventario, y se cierra directo desde
+// listo_entrega, sin justificación ni GPS. Entregar y "no se pudo entregar"
+// responden 422 sin dejar rastro, y el cierre queda con auditoría no_aplica y
+// sin folio_entregado en la línea de tiempo.
+func TestE2EHTTP_PisoCierraSinEntrega(t *testing.T) {
 	pool := fbtestutil.NewTestFirebirdPool(t)
 
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
@@ -425,63 +427,40 @@ func TestE2EHTTP_PisoEntregaCierraYReintenta(t *testing.T) {
 		articuloID := agregada.Articulos[0].ID
 
 		ent.jsonOK(ctx, t, "/garantias/"+id+"/iniciar-proceso", clave(), ent.cuerpo(nil))
-
 		ent.avanzar(ctx, t, id, articuloID, domain.EtapaEnRevision, clave(), nil, nil)
-
 		ent.jsonOK(ctx, t, "/garantias/"+id+"/articulos/"+articuloID+"/diagnostico", clave(), ent.cuerpo(map[string]any{
 			"ruta":        "taller",
 			"rol_decisor": "tecnica",
 		}))
-
 		ent.avanzar(ctx, t, id, articuloID, domain.EtapaReparadoTaller, clave(), nil, nil)
 		ent.avanzar(ctx, t, id, articuloID, domain.EtapaListoEntrega, clave(), nil, nil)
 		ent.avanzar(ctx, t, id, articuloID, domain.EtapaReingresadoInventario, clave(), nil, nil)
 
-		ent.jsonOK(ctx, t, "/garantias/"+id+"/listo-entrega", clave(), ent.cuerpo(nil))
+		lista := ent.jsonOK(ctx, t, "/garantias/"+id+"/listo-entrega", clave(), ent.cuerpo(nil))
+		require.Equal(t, "listo_entrega", lista.Estado)
+		require.Equal(t, []garhttp.AccionFolioDTO{{Accion: "cerrar", Etiqueta: "Cerrar garantía"}}, lista.AccionesDisponibles,
+			"un folio de piso listo para entrega se cierra, no se entrega")
 
-		// La entrega de piso es en mostrador y con GPS: es la que habilita el
-		// cierre. La firma viaja en el multipart.
-		claveEntrega := clave()
-		lat, lon := 19.4326, -99.1332
-		// La marca se pide una vez: los tres intentos son el mismo comando y
-		// el tercero sólo cambia la firma, que es lo que debe dar 409.
-		marcaEntrega := ent.marcaDeDispositivo()
+		// Entregar y "no se pudo entregar" se rechazan sin escribir nada.
+		rec := ent.entrega(ctx, t, id, clave(), 19.4326, -99.1332, firmaJPEGDePrueba, ent.marcaDeDispositivo())
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), domain.ErrFolioPisoSinEntrega.Code)
+		require.Empty(t, blobsFirma(t, ent.storage), "el rechazo no deja la firma en disco")
 
-		primera := ent.entrega(ctx, t, id, claveEntrega, lat, lon, firmaJPEGDePrueba, marcaEntrega)
-		folioDeRespuesta(t, primera)
-
-		if tarea10AplicadaHTTP(ctx, t, ent.pool) {
-			// Misma clave y mismo cuerpo: repetición, 200 y una sola fila.
-			segunda := ent.entrega(ctx, t, id, claveEntrega, lat, lon, firmaJPEGDePrueba, marcaEntrega)
-			folioDeRespuesta(t, segunda)
-
-			// Misma clave y otra firma: la clave es la misma, el contenido no.
-			otraFirma := append(append([]byte{}, firmaJPEGDePrueba...), 0x00)
-
-			tercera := ent.entrega(ctx, t, id, claveEntrega, lat, lon, otraFirma, marcaEntrega)
-			require.Equal(t, http.StatusConflict, tercera.Code, tercera.Body.String())
-			require.Contains(t, tercera.Body.String(), domain.ErrClaveIdempotenciaMismatch.Code)
-
-			evs, err := ent.eventos.ListarPorGarantia(ctx, uuidDe(id))
-			require.NoError(t, err)
-			require.Equal(t, 1, eventosConClave(evs, claveEntrega),
-				"la repetición y el conflicto no escriben otra fila")
-
-			// De los tres intentos, el que ganó fue el primero: sólo queda su
-			// blob y las dos rutas del reintento y del conflicto se borraron.
-			require.Len(t, blobsFirma(t, ent.storage), 1)
-		} else {
-			t.Fatalf("reintento y huella sin verificar: falta la migración 000071 en la base")
-		}
-
-		ent.jsonOK(ctx, t, "/garantias/"+id+"/cerrar", clave(), ent.cuerpo(map[string]any{
-			"gps_lat": lat,
-			"gps_lon": lon,
+		rec = ent.json(ctx, t, "/garantias/"+id+"/no-entregado", clave(), ent.cuerpo(map[string]any{
+			"motivo": "no_habia_nadie",
 		}))
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), domain.ErrFolioPisoSinEntrega.Code)
+
+		// Cierre directo: sin justificación ni GPS.
+		cerrada := ent.jsonOK(ctx, t, "/garantias/"+id+"/cerrar", clave(), ent.cuerpo(nil))
+		require.Equal(t, "cerrado", cerrada.Estado)
 
 		final, err := ent.garantias.Obtener(ctx, uuidDe(id))
 		require.NoError(t, err)
 		require.Equal(t, domain.EstadoFolioCerrado, final.Estado())
+		require.NotNil(t, final.CerradoEn())
 
 		articulo := final.ArticulosForRepo()[0]
 		require.Equal(t, domain.EtapaReingresadoInventario, articulo.Etapa())
@@ -491,15 +470,106 @@ func TestE2EHTTP_PisoEntregaCierraYReintenta(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, evs)
 		require.Equal(t, domain.TipoEventoFolioCerrado, evs[len(evs)-1].Tipo())
+		for _, e := range evs {
+			require.NotEqual(t, domain.TipoEventoFolioEntregado, e.Tipo(), "un folio de piso no deja folio_entregado")
+			require.NotEqual(t, domain.TipoEventoEntregaFallida, e.Tipo(), "el rechazo no deja entrega_fallida")
+		}
 
 		if !tarea10AplicadaHTTP(ctx, t, ent.pool) {
-			t.Fatalf("auditoría GPS e imagen de firma sin verificar: falta la migración 000071 en la base")
+			t.Fatalf("auditoría GPS sin verificar: falta la migración 000071 en la base")
 		}
 
 		cerrado := eventoFolio(t, evs, domain.TipoEventoFolioCerrado)
 		require.NotNil(t, cerrado.AuditoriaGPS())
 		require.Equal(t, domain.AuditoriaGPSNoAplica, *cerrado.AuditoriaGPS())
 		require.Nil(t, cerrado.DistanciaEntregaM())
+		require.Empty(t, imagenesFirmaDelFolio(ctx, t, ent.pool, id))
+
+		// El detalle de un folio cerrado sin entrega: no_aplica, sin fecha de
+		// entrega, grupo terminado.
+		req := httptest.NewRequest(http.MethodGet, "/garantias/"+id, nil).WithContext(ctx)
+		rec = httptest.NewRecorder()
+		ent.router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var detalle garhttp.ObtenerGarantiaResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detalle.Body))
+		require.NotNil(t, detalle.Body.Auditoria)
+		require.Equal(t, "no_aplica", detalle.Body.Auditoria.Resultado)
+		require.Nil(t, detalle.Body.Auditoria.EntregadoEn)
+		require.Equal(t, "terminado", detalle.Body.Garantia.Seguimiento.GrupoApp.Codigo)
+		require.Empty(t, detalle.Body.Garantia.AccionesDisponibles)
+	})
+}
+
+// TestE2EHTTP_ClienteEntregaReintenta: sobre la entrega de un folio de
+// cliente, el mismo POST se manda dos veces con la misma clave y una tercera
+// con otra firma. La repetición responde 200 sin otra fila, el conflicto 409,
+// y sólo queda el blob del intento que ganó.
+func TestE2EHTTP_ClienteEntregaReintenta(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		ent := nuevoEntornoE2EHTTP(t, pool)
+		clave := func() string { return uuid.NewString() }
+
+		abierta := ent.jsonOK(ctx, t, "/garantias", clave(), ent.cuerpo(map[string]any{
+			"origen":      "cliente",
+			"cliente_id":  983401,
+			"venta_id":    983402,
+			"description": "Sillón con costura abierta",
+		}))
+		id := abierta.ID
+
+		agregada := ent.jsonOK(ctx, t, "/garantias/"+id+"/articulos", clave(), ent.cuerpo(map[string]any{
+			"articulo_id": 983403,
+			"clave":       "SIL-001",
+			"description": "Sillón de tres plazas",
+		}))
+		articuloID := agregada.Articulos[0].ID
+
+		ent.jsonOK(ctx, t, "/garantias/"+id+"/iniciar-proceso", clave(), ent.cuerpo(nil))
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaPendienteRecoleccion, clave(), nil, nil)
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaRecolectado, clave(), nil, nil)
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaEnRevision, clave(), nil, nil)
+		ent.jsonOK(ctx, t, "/garantias/"+id+"/articulos/"+articuloID+"/diagnostico", clave(), ent.cuerpo(map[string]any{
+			"ruta": "taller", "rol_decisor": "tecnica",
+		}))
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaReparadoTaller, clave(), nil, nil)
+		ent.avanzar(ctx, t, id, articuloID, domain.EtapaListoEntrega, clave(), nil, nil)
+		ent.jsonOK(ctx, t, "/garantias/"+id+"/listo-entrega", clave(), ent.cuerpo(nil))
+
+		claveEntrega := clave()
+		lat, lon := 19.4326, -99.1332
+		// La marca se pide una vez: los tres intentos son el mismo comando y
+		// el tercero sólo cambia la firma, que es lo que debe dar 409.
+		marcaEntrega := ent.marcaDeDispositivo()
+
+		primera := ent.entrega(ctx, t, id, claveEntrega, lat, lon, firmaJPEGDePrueba, marcaEntrega)
+		require.Equal(t, "entregado", folioDeRespuesta(t, primera).Estado)
+
+		if !tarea10AplicadaHTTP(ctx, t, ent.pool) {
+			t.Fatalf("reintento y huella sin verificar: falta la migración 000071 en la base")
+		}
+
+		// Misma clave y mismo cuerpo: repetición, 200 y una sola fila.
+		segunda := ent.entrega(ctx, t, id, claveEntrega, lat, lon, firmaJPEGDePrueba, marcaEntrega)
+		folioDeRespuesta(t, segunda)
+
+		// Misma clave y otra firma: la clave es la misma, el contenido no.
+		otraFirma := append(append([]byte{}, firmaJPEGDePrueba...), 0x00)
+
+		tercera := ent.entrega(ctx, t, id, claveEntrega, lat, lon, otraFirma, marcaEntrega)
+		require.Equal(t, http.StatusConflict, tercera.Code, tercera.Body.String())
+		require.Contains(t, tercera.Body.String(), domain.ErrClaveIdempotenciaMismatch.Code)
+
+		evs, err := ent.eventos.ListarPorGarantia(ctx, uuidDe(id))
+		require.NoError(t, err)
+		require.Equal(t, 1, eventosConClave(evs, claveEntrega),
+			"la repetición y el conflicto no escriben otra fila")
+
+		// De los tres intentos, el que ganó fue el primero: sólo queda su
+		// blob y las dos rutas del reintento y del conflicto se borraron.
+		require.Len(t, blobsFirma(t, ent.storage), 1)
 
 		rutas := imagenesFirmaDelFolio(ctx, t, ent.pool, id)
 		require.Len(t, rutas, 1, "la firma queda colgada del folio_entregado")

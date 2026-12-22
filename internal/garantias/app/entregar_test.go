@@ -133,57 +133,32 @@ func TestEntregar_EstadoNoCorresponde(t *testing.T) {
 	}
 }
 
-// TestEntregar_FolioDePiso pins R1: entregado is a customer stage, so a floor
-// folio closes without touching its articles.
+// TestEntregar_FolioDePiso: a piso folio is never delivered (owner's
+// decision, 2026-12) — it closes straight from listo_entrega. Entregar is
+// refused with the clear error before any write, whatever its articles hold,
+// and the signature blob written ahead is discarded.
 func TestEntregar_FolioDePiso(t *testing.T) {
 	t.Parallel()
-	svc, grepo, _, _, _, _, clk, _ := setupService()
-	s := sembrar(t, grepo, domain.EstadoFolioListoEntrega, piso(), domain.EtapaReingresadoInventario)
-	lat, lon := gpsPrueba()
+	for _, etapa := range []domain.Etapa{domain.EtapaReingresadoInventario, domain.EtapaListoEntrega} {
+		svc, grepo, _, _, _, _, clk, _ := setupService()
+		s := sembrar(t, grepo, domain.EstadoFolioListoEntrega, piso(), etapa)
+		lat, lon := gpsPrueba()
 
-	res, err := svc.Entregar(context.Background(), app.EntregarCmd{
-		GarantiaID:        s.g.ID(),
-		Firma:             firmaPNGPrueba(),
-		FirmaContentType:  "image/png",
-		ClaveIdempotencia: clave(),
-		DeviceCreatedAt:   clk.Now(),
-		GPSLat:            lat,
-		GPSLon:            lon,
-	})
-	if err != nil {
-		t.Fatalf("Entregar: %v", err)
-	}
-	if res.Estado() != domain.EstadoFolioEntregado {
-		t.Errorf("estado = %s, want entregado", res.Estado())
-	}
-	if art := articuloDe(t, res, s.primero()); art.Etapa() != domain.EtapaReingresadoInventario {
-		t.Errorf("etapa del articulo = %s, want reingresado_inventario: un folio de piso no entrega articulos", art.Etapa())
-	}
-}
-
-// TestEntregar_FolioDePisoConListoEntrega pins the defensive check of regla 1:
-// a piso folio stored in listo_entrega with an article still in listo_entrega
-// is refused before any write, so R4 cannot strand the article.
-func TestEntregar_FolioDePisoConListoEntrega(t *testing.T) {
-	t.Parallel()
-	svc, grepo, _, _, _, _, clk, _ := setupService()
-	s := sembrar(t, grepo, domain.EstadoFolioListoEntrega, piso(), domain.EtapaListoEntrega)
-	lat, lon := gpsPrueba()
-
-	_, err := svc.Entregar(context.Background(), app.EntregarCmd{
-		GarantiaID:        s.g.ID(),
-		Firma:             firmaPNGPrueba(),
-		FirmaContentType:  "image/png",
-		ClaveIdempotencia: clave(),
-		DeviceCreatedAt:   clk.Now(),
-		GPSLat:            lat,
-		GPSLon:            lon,
-	})
-	if !errors.Is(err, domain.ErrArticuloPisoSinReingresar) {
-		t.Fatalf("want ErrArticuloPisoSinReingresar, got %v", err)
-	}
-	if !sinFilas(grepo) {
-		t.Errorf("no debe escribir: saved=%d created=%d", len(grepo.saved), len(grepo.created))
+		_, err := svc.Entregar(context.Background(), app.EntregarCmd{
+			GarantiaID:        s.g.ID(),
+			Firma:             firmaPNGPrueba(),
+			FirmaContentType:  "image/png",
+			ClaveIdempotencia: clave(),
+			DeviceCreatedAt:   clk.Now(),
+			GPSLat:            lat,
+			GPSLon:            lon,
+		})
+		if !errors.Is(err, domain.ErrFolioPisoSinEntrega) {
+			t.Fatalf("%s: want ErrFolioPisoSinEntrega, got %v", etapa, err)
+		}
+		if !sinFilas(grepo) {
+			t.Errorf("%s: no debe escribir: saved=%d created=%d", etapa, len(grepo.saved), len(grepo.created))
+		}
 	}
 }
 

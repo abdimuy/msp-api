@@ -352,22 +352,25 @@ func TestVistaDeFolio(t *testing.T) {
 	casos := []struct {
 		nombre string
 		estado domain.EstadoFolio
+		origen domain.OrigenFolio
 		etapas []domain.Etapa
 		want   domain.Vista
 		ok     bool
 	}{
-		{"sin articulos", domain.EstadoFolioAbierto, nil, domain.VistaPorRecibir, true},
-		{"recolectado gana", ep, []domain.Etapa{domain.EtapaEnTaller, domain.EtapaRecolectado}, domain.VistaPorRecibir, true},
-		{"revision gana a taller", ep, []domain.Etapa{domain.EtapaEnTaller, domain.EtapaEnRevision}, domain.VistaEnRevision, true},
-		{"taller", ep, []domain.Etapa{domain.EtapaReparadoTaller, domain.EtapaListoEntrega}, domain.VistaProveedorTaller, true},
-		{"standby no cuenta", ep, []domain.Etapa{domain.EtapaStandby, domain.EtapaListoEntrega}, domain.VistaPorEntregar, true},
-		{"listo_entrega", domain.EstadoFolioListoEntrega, []domain.Etapa{domain.EtapaListoEntrega}, domain.VistaPorEntregar, true},
-		{"entregado", domain.EstadoFolioEntregado, nil, domain.VistaPorCerrar, true},
-		{"cerrado", domain.EstadoFolioCerrado, nil, "", false},
-		{"cancelado", domain.EstadoFolioCancelado, []domain.Etapa{domain.EtapaRegistrado}, "", false},
+		{"sin articulos", domain.EstadoFolioAbierto, domain.OrigenFolioCliente, nil, domain.VistaPorRecibir, true},
+		{"recolectado gana", ep, domain.OrigenFolioCliente, []domain.Etapa{domain.EtapaEnTaller, domain.EtapaRecolectado}, domain.VistaPorRecibir, true},
+		{"revision gana a taller", ep, domain.OrigenFolioCliente, []domain.Etapa{domain.EtapaEnTaller, domain.EtapaEnRevision}, domain.VistaEnRevision, true},
+		{"taller", ep, domain.OrigenFolioCliente, []domain.Etapa{domain.EtapaReparadoTaller, domain.EtapaListoEntrega}, domain.VistaProveedorTaller, true},
+		{"standby no cuenta", ep, domain.OrigenFolioCliente, []domain.Etapa{domain.EtapaStandby, domain.EtapaListoEntrega}, domain.VistaPorEntregar, true},
+		{"listo_entrega", domain.EstadoFolioListoEntrega, domain.OrigenFolioCliente, []domain.Etapa{domain.EtapaListoEntrega}, domain.VistaPorEntregar, true},
+		// A piso folio is never delivered: in listo_entrega the office closes it.
+		{"listo_entrega piso", domain.EstadoFolioListoEntrega, domain.OrigenFolioPiso, []domain.Etapa{domain.EtapaReingresadoInventario}, domain.VistaPorCerrar, true},
+		{"entregado", domain.EstadoFolioEntregado, domain.OrigenFolioCliente, nil, domain.VistaPorCerrar, true},
+		{"cerrado", domain.EstadoFolioCerrado, domain.OrigenFolioCliente, nil, "", false},
+		{"cancelado", domain.EstadoFolioCancelado, domain.OrigenFolioCliente, []domain.Etapa{domain.EtapaRegistrado}, "", false},
 	}
 	for _, c := range casos {
-		got, ok := domain.VistaDeFolio(c.estado, c.etapas)
+		got, ok := domain.VistaDeFolio(c.estado, c.origen, c.etapas)
 		if got != c.want || ok != c.ok {
 			t.Errorf("%s: %q/%v, want %q/%v", c.nombre, got, ok, c.want, c.ok)
 		}
@@ -540,8 +543,9 @@ func TestSeguimiento_EtiquetasYCodigos(t *testing.T) {
 	if _, ok := domain.UmbralDetenidoDias(domain.EstadoFolioCancelado); ok {
 		t.Errorf("cancelado no tiene umbral")
 	}
-	if domain.GrupoAppDeFolio(domain.EstadoFolioListoEntrega, nil) != domain.GrupoAppPorEntregar ||
-		domain.GrupoAppDeFolio(domain.EstadoFolioEnProceso, []domain.Etapa{domain.EtapaEnTaller}) != domain.GrupoAppEnOficina {
+	if domain.GrupoAppDeFolio(domain.EstadoFolioListoEntrega, domain.OrigenFolioCliente, nil) != domain.GrupoAppPorEntregar ||
+		domain.GrupoAppDeFolio(domain.EstadoFolioListoEntrega, domain.OrigenFolioPiso, nil) != domain.GrupoAppEnOficina ||
+		domain.GrupoAppDeFolio(domain.EstadoFolioEnProceso, domain.OrigenFolioCliente, []domain.Etapa{domain.EtapaEnTaller}) != domain.GrupoAppEnOficina {
 		t.Errorf("grupos de app")
 	}
 }

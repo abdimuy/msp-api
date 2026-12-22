@@ -189,6 +189,8 @@ abierto → en_proceso → listo_entrega → entregado → cerrado
 
 **Decidido el 2026-10-26: las dos entran en v1.**
 
+**Folio de piso (decisión del dueño, 2026-12):** un folio de piso no se entrega ni se firma — sus artículos ya regresaron al inventario — y se cierra **directo desde `listo_entrega`**: `listo_entrega → cerrado`, sin justificación ni GPS, con `AUDITORIA_GPS='no_aplica'` y sin evento `folio_entregado`. `Entregar` y "no se pudo entregar" sobre un folio de piso responden **422 `warranty_floor_folio_not_deliverable`** (`ErrFolioPisoSinEntrega`). El folio de cliente no cambia: `listo_entrega → entregado → cerrado`. La tabla de estados es una sola y el origen filtra sus aristas (`transicionFolioPermitidaPorOrigen`), igual que R1 con las etapas. Lo que sigue sobre firma y auditoría aplica al folio de cliente.
+
 **Firma de conformidad, en `Entregar`.**
 - `Entregar` exige la firma del cliente. Sin firma → **422 `warranty_signature_required`** (`ErrFirmaRequerida`), sin tocar el folio ni encolar eventos.
 - La firma es una imagen de `TIPO='firma'` colgada del evento `folio_entregado` que la misma llamada crea. La crea el agregado (`ImagenesPendientesForRepo`) y `GarantiaRepo.Guardar` la inserta en la **misma transacción** que el evento, después de él. No hay entrega sin firma ni firma sin entrega.

@@ -123,7 +123,9 @@ func SiguientePasoArticulo(g *Garantia, a *Articulo) (SiguientePaso, bool) {
 //   - en_proceso: the next step of the first article (in folio order) that
 //     has one; when none has and every article is ready (regla 1),
 //     marcar_listo_entrega.
-//   - listo_entrega: a piso article still to reinstate first, else entregar.
+//   - listo_entrega: entregar for a cliente folio; for a piso folio a piso
+//     article still to reinstate first, else cerrar (a piso folio is never
+//     delivered, it closes straight from listo_entrega).
 //   - entregado: cerrar.
 //   - cerrado/cancelado: registrar_desenlace for an article left in standby
 //     (§3.2), else nothing.
@@ -143,10 +145,13 @@ func SiguientePasoFolio(g *Garantia) (SiguientePaso, bool) {
 		}
 		return SiguientePaso{}, false
 	case EstadoFolioListoEntrega:
-		if p, ok := g.primerPasoDeArticulo(); ok && g.origen.EsPiso() {
+		if !g.origen.EsPiso() {
+			return SiguientePaso{Accion: AccionEntregar, Etiqueta: "Entregar"}, true
+		}
+		if p, ok := g.primerPasoDeArticulo(); ok {
 			return p, true
 		}
-		return SiguientePaso{Accion: AccionEntregar, Etiqueta: "Entregar"}, true
+		return SiguientePaso{Accion: AccionCerrar, Etiqueta: "Cerrar garantía"}, true
 	case EstadoFolioEntregado:
 		return SiguientePaso{Accion: AccionCerrar, Etiqueta: "Cerrar garantía"}, true
 	case EstadoFolioCerrado, EstadoFolioCancelado:

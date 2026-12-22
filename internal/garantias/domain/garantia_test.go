@@ -1400,19 +1400,12 @@ func TestMutaciones_RechazanActorInvalido(t *testing.T) {
 	})
 	t.Run("entregar", func(t *testing.T) {
 		t.Parallel()
-		g := openPiso(t)
-		a := addArticle(t, g, "silla")
-		if err := g.IniciarProceso(actor("juan"), fixed); err != nil {
-			t.Fatalf("setup: %v", err)
-		}
-		a = advance(t, g, a, domain.EtapaEnRevision)
-		a = diagnostico(t, g, a, domain.RutaReparacionTaller)
-		a = advance(t, g, a, domain.EtapaReparadoTaller)
-		a = advance(t, g, a, domain.EtapaListoEntrega)
-		advance(t, g, a, domain.EtapaReingresadoInventario)
-		if err := g.MarcarListoEntrega(actor("juan"), fixed); err != nil {
-			t.Fatalf("setup: %v", err)
-		}
+		// Only a cliente folio is delivered; its only article waits in
+		// standby, so the folio event is the one that validates the actor.
+		g, _ := hidratarFolio(t, hidratarParams{
+			origen: domain.OrigenFolioCliente, estado: domain.EstadoFolioListoEntrega,
+			etapa: domain.EtapaStandby,
+		})
 		pendientes := countPending(g)
 		// Entregar checks the GPS before building any event, so this actor
 		// carries coordinates while staying invalid on the user field: the
@@ -1442,15 +1435,13 @@ func TestMutaciones_RechazanActorInvalido(t *testing.T) {
 		if err := g.MarcarListoEntrega(actor("juan"), fixed); err != nil {
 			t.Fatalf("setup: %v", err)
 		}
-		if err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed); err != nil {
-			t.Fatalf("setup: %v", err)
-		}
+		// A piso folio closes straight from listo_entrega.
 		pendientes := countPending(g)
 		err := g.Cerrar(nil, nil, "", malo, fixed)
 		if !errors.Is(err, domain.ErrEventoUsuarioObligatorio) {
 			t.Fatalf("want ErrEventoUsuarioObligatorio, got %v", err)
 		}
-		if g.Estado() != domain.EstadoFolioEntregado || g.CerradoEn() != nil || countPending(g) != pendientes {
+		if g.Estado() != domain.EstadoFolioListoEntrega || g.CerradoEn() != nil || countPending(g) != pendientes {
 			t.Fatalf("no mutation/event expected")
 		}
 	})
@@ -1692,8 +1683,9 @@ func TestMarcarListoEntrega_Guardia(t *testing.T) {
 	t.Run("piso_standby_hasta_cierre_y_desenlace", func(t *testing.T) {
 		t.Parallel()
 		// Regla 1 + R4: one article reinstated and one in standby. The folio
-		// is marked ready, delivered and closed, and the standby article still
-		// takes its outcome afterwards (the R4 exception).
+		// is marked ready and closed straight from listo_entrega (a piso folio
+		// is never delivered), and the standby article still takes its
+		// outcome afterwards (the R4 exception).
 		g := openPiso(t)
 		a := addArticle(t, g, "silla")
 		b := addArticle(t, g, "mesa")
@@ -1709,9 +1701,6 @@ func TestMarcarListoEntrega_Guardia(t *testing.T) {
 
 		if err := g.MarcarListoEntrega(actor("juan"), fixed); err != nil {
 			t.Fatalf("MarcarListoEntrega: %v", err)
-		}
-		if err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed); err != nil {
-			t.Fatalf("Entregar: %v", err)
 		}
 		if err := g.Cerrar(nil, nil, "", actor("juan"), fixed); err != nil {
 			t.Fatalf("Cerrar: %v", err)
@@ -1793,7 +1782,11 @@ func TestMarcarListoEntrega_Guardia(t *testing.T) {
 	})
 }
 
-func TestFolio_EntregaYCierra(t *testing.T) {
+// TestFolio_PisoCierraDesdeListoEntrega pins the owner's decision (2026-12): a
+// piso folio is never delivered — its articles are already back in the
+// inventory — so Entregar is refused and Cerrar works straight from
+// listo_entrega, with no justification, no GPS and no folio_entregado.
+func TestFolio_PisoCierraDesdeListoEntrega(t *testing.T) {
 	t.Parallel()
 	g := openPiso(t)
 	a := addArticle(t, g, "silla")
@@ -1809,28 +1802,16 @@ func TestFolio_EntregaYCierra(t *testing.T) {
 		t.Fatalf("setup: %v", err)
 	}
 
-	// entregar
-	err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed)
-	if err != nil {
-		t.Fatalf("Entregar: %v", err)
-	}
-	if g.Estado() != domain.EstadoFolioEntregado {
-		t.Fatalf("Estado() = %q, want entregado", g.Estado())
-	}
-	if e := lastEvent(t, g); e.Tipo() != domain.TipoEventoFolioEntregado {
-		t.Fatalf("evento = %q, want folio_entregado", e.Tipo())
-	}
-
-	// entregar de nuevo no procede
+	// entregar no procede: un folio de piso no se entrega
 	pendientes := countPending(g)
-	if err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed); !errors.Is(err, domain.ErrTransicionEstadoNoPermitida) {
-		t.Fatalf("double Entregar: want ErrTransicionEstadoNoPermitida, got %v", err)
+	if err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed); !errors.Is(err, domain.ErrFolioPisoSinEntrega) {
+		t.Fatalf("Entregar piso: want ErrFolioPisoSinEntrega, got %v", err)
 	}
-	if g.Estado() != domain.EstadoFolioEntregado || countPending(g) != pendientes {
+	if g.Estado() != domain.EstadoFolioListoEntrega || countPending(g) != pendientes {
 		t.Fatalf("no mutation/event expected")
 	}
 
-	// cerrar
+	// cerrar directo, sin justificación ni GPS
 	if err := g.Cerrar(nil, nil, "", actor("juan"), fixed); err != nil {
 		t.Fatalf("Cerrar: %v", err)
 	}
@@ -1840,8 +1821,26 @@ func TestFolio_EntregaYCierra(t *testing.T) {
 	if g.CerradoEn() == nil || !g.CerradoEn().Equal(fixed) {
 		t.Fatalf("CerradoEn() = %v, want %v", g.CerradoEn(), fixed)
 	}
-	if e := lastEvent(t, g); e.Tipo() != domain.TipoEventoFolioCerrado {
+	e := lastEvent(t, g)
+	if e.Tipo() != domain.TipoEventoFolioCerrado {
 		t.Fatalf("evento = %q, want folio_cerrado", e.Tipo())
+	}
+	if e.AuditoriaGPS() == nil || *e.AuditoriaGPS() != domain.AuditoriaGPSNoAplica || e.DistanciaEntregaM() != nil {
+		t.Fatalf("auditoría = %v/%v, want no_aplica sin distancia", e.AuditoriaGPS(), e.DistanciaEntregaM())
+	}
+	for ev := range g.EventosPendientes() {
+		if ev.Tipo() == domain.TipoEventoFolioEntregado {
+			t.Fatalf("un folio de piso no deja folio_entregado")
+		}
+	}
+
+	// cerrar de nuevo no procede
+	pendientes = countPending(g)
+	if err := g.Cerrar(nil, nil, "", actor("juan"), fixed); !errors.Is(err, domain.ErrTransicionEstadoNoPermitida) {
+		t.Fatalf("double Cerrar: want ErrTransicionEstadoNoPermitida, got %v", err)
+	}
+	if countPending(g) != pendientes {
+		t.Fatalf("no event expected")
 	}
 }
 

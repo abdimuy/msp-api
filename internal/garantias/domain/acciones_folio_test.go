@@ -227,6 +227,12 @@ func TestAccionesDisponiblesFolio_Casos(t *testing.T) {
 			want: []domain.Accion{},
 		},
 		{
+			// Un folio de piso no se entrega: se cierra desde listo_entrega.
+			nombre: "listo_entrega_piso_reingresado", origen: domain.OrigenFolioPiso, estado: domain.EstadoFolioListoEntrega,
+			arts: []articuloHidratado{en(domain.EtapaReingresadoInventario, domain.UbicacionAlmacenRevision)},
+			want: []domain.Accion{domain.AccionCerrar},
+		},
+		{
 			nombre: "entregado", origen: domain.OrigenFolioCliente, estado: domain.EstadoFolioEntregado,
 			arts: []articuloHidratado{en(domain.EtapaEntregado, domain.UbicacionEntregado)},
 			want: []domain.Accion{domain.AccionCerrar},

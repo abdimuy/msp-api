@@ -117,6 +117,8 @@ func TestEstadoFolio_CanTransitionTo(t *testing.T) {
 
 		{domain.EstadoFolioListoEntrega, domain.EstadoFolioEntregado, true},
 		{domain.EstadoFolioListoEntrega, domain.EstadoFolioCancelado, false},
+		// Edge of the table; only a piso folio walks it (origin filter).
+		{domain.EstadoFolioListoEntrega, domain.EstadoFolioCerrado, true},
 
 		{domain.EstadoFolioEntregado, domain.EstadoFolioCerrado, true},
 		{domain.EstadoFolioEntregado, domain.EstadoFolioCancelado, false},

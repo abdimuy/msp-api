@@ -216,6 +216,15 @@ var (
 		"en un folio de piso, todos los artículos deben estar reingresados al inventario, en standby o con su desenlace",
 	)
 
+	// ErrFolioPisoSinEntrega is returned by Entregar and RegistrarEntregaFallida
+	// on a piso folio. Its articles are already back in the inventory, so nobody
+	// delivers it: it closes straight from listo_entrega (Cerrar), with no
+	// signature, GPS or delivery audit.
+	ErrFolioPisoSinEntrega = apperror.NewValidation(
+		"warranty_floor_folio_not_deliverable",
+		"un folio de piso no se entrega: se cierra directamente desde listo para entrega",
+	)
+
 	// ErrArticuloDictamenSoloProveedor is returned when a dictamen is
 	// recorded for an article whose route is not proveedor.
 	ErrArticuloDictamenSoloProveedor = apperror.NewValidation(

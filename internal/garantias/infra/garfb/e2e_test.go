@@ -464,10 +464,10 @@ func TestE2E_PisoDeLaRecepcionAlCierre(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		// Cerrado solo se alcanza pasando por entregado: el folio de piso se
-		// entrega en mostrador (con GPS) y hasta entonces cierra. La entrega no
-		// mueve al artículo —entregado es etapa de cliente (R1)—, así que el
-		// mueble sigue reingresado_inventario en el almacén.
+		// Un folio de piso no se entrega (decisión del dueño, 2026-12): sus
+		// artículos ya regresaron al inventario, así que se cierra directo
+		// desde listo_entrega, sin firma, GPS ni justificación. Entregar se
+		// rechaza sin escribir nada.
 		lat, lon := 19.4326, -99.1332
 		_, err = svc.Entregar(ctx, app.EntregarCmd{
 			GarantiaID:        id,
@@ -478,7 +478,7 @@ func TestE2E_PisoDeLaRecepcionAlCierre(t *testing.T) {
 			GPSLat:            &lat,
 			GPSLon:            &lon,
 		})
-		require.NoError(t, err)
+		require.ErrorIs(t, err, domain.ErrFolioPisoSinEntrega)
 
 		_, err = svc.Cerrar(ctx, app.CerrarCmd{
 			GarantiaID:        id,
@@ -530,14 +530,13 @@ func TestE2E_PisoDeLaRecepcionAlCierre(t *testing.T) {
 					ubicDesde: domain.UbicacionTaller, ubicHasta: domain.UbicacionAlmacenRevision,
 				},
 				{tipo: domain.TipoEventoFolioListoEntrega},
-				// La entrega de piso no mueve artículos: sólo el hecho del folio.
-				{tipo: domain.TipoEventoFolioEntregado},
+				// Sin folio_entregado: el folio de piso cierra desde listo_entrega.
 				{tipo: domain.TipoEventoFolioCerrado},
 			})
 
-		// Piso no recolecciona: no hay punto de recolección con GPS contra el
-		// cual comparar la entrega, así que la auditoría es no_aplica y el
-		// folio cierra igual.
+		// Piso no se entrega: no hay entrega que auditar, así que la auditoría
+		// es no_aplica, sin distancia, y CERRADO_EN queda puesto.
+		require.NotNil(t, cargada.CerradoEn())
 		if tarea10Aplicada(ctx, t, pool) {
 			cerrado := eventoDeTipo(t, evs, domain.TipoEventoFolioCerrado)
 			require.NotNil(t, cerrado.AuditoriaGPS())

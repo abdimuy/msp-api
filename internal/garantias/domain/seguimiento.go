@@ -67,7 +67,7 @@ func CalcularSeguimiento(g *Garantia, eventos []*Evento, ahora time.Time) Seguim
 
 	s := Seguimiento{
 		EnFaseDesde: inicioDeFase(g, propios),
-		GrupoApp:    GrupoAppDeFolio(g.estado, etapas),
+		GrupoApp:    GrupoAppDeFolio(g.estado, g.origen, etapas),
 	}
 	s.Fase, _ = NumeroFase(g.estado)
 	s.DiasEnFase = DiasCompletos(s.EnFaseDesde, ahora)
@@ -78,7 +78,7 @@ func CalcularSeguimiento(g *Garantia, eventos []*Evento, ahora time.Time) Seguim
 	if p, ok := SiguientePasoFolio(g); ok {
 		s.SiguientePaso = &p
 	}
-	if v, ok := VistaDeFolio(g.estado, etapas); ok {
+	if v, ok := VistaDeFolio(g.estado, g.origen, etapas); ok {
 		s.Vista = &v
 	}
 	if p, ok := PasoAppDeFolio(g.estado, g.origen, etapas); ok {
@@ -139,9 +139,10 @@ func fechaDeEvento(eventos []*Evento, tipo TipoEvento) *time.Time {
 // hitosDeFolio builds the bitácora the desktop opens over the Fase column:
 // "Folio abierto", then the route of the main article without its first
 // internal steps (registrado, pendiente_recoleccion), then the folio tail
-// (Cerrado, or Cancelado). For a physical swap the original's steps stop at
-// cambio_autorizado and the replacement's follow, labelled as such. A
-// cancelled folio keeps only what was reached.
+// (Cerrado, or Cancelado; a piso folio in listo_entrega already shows Cerrado
+// as its next milestone, since it closes straight from there). For a physical
+// swap the original's steps stop at cambio_autorizado and the replacement's
+// follow, labelled as such. A cancelled folio keeps only what was reached.
 func hitosDeFolio(g *Garantia, principal *Articulo, eventos []*Evento) []PasoRuta {
 	abierto := fechaDeEvento(eventos, TipoEventoFolioAbierto)
 	if abierto == nil {
@@ -167,18 +168,34 @@ func hitosDeFolio(g *Garantia, principal *Articulo, eventos []*Evento) []PasoRut
 			Codigo: TipoEventoFolioCancelado.String(), Etiqueta: "Cancelado",
 			Fecha: fechaDeEvento(eventos, TipoEventoFolioCancelado), Estado: EstadoPasoHecho,
 		})
-	case EstadoFolioEntregado, EstadoFolioCerrado:
-		cierre := PasoRuta{Codigo: TipoEventoFolioCerrado.String(), Etiqueta: "Cerrado", Estado: EstadoPasoPendiente}
-		if g.estado == EstadoFolioCerrado {
-			cierre.Fecha = fechaDeEvento(eventos, TipoEventoFolioCerrado)
-			cierre.Estado = EstadoPasoHecho
-		} else if n := len(hitos); n > 0 && hitos[n-1].Estado == EstadoPasoHecho {
-			cierre.Estado = EstadoPasoActual
+	case EstadoFolioListoEntrega:
+		// A piso folio closes straight from here, so its next milestone is
+		// Cerrado, as for a delivered cliente folio.
+		if !g.origen.EsPiso() {
+			return hitos
 		}
-		return append(hitos, cierre)
-	case EstadoFolioAbierto, EstadoFolioEnProceso, EstadoFolioListoEntrega:
+		return append(hitos, hitoCierrePendiente(hitos))
+	case EstadoFolioEntregado, EstadoFolioCerrado:
+		if g.estado == EstadoFolioCerrado {
+			return append(hitos, PasoRuta{
+				Codigo: TipoEventoFolioCerrado.String(), Etiqueta: "Cerrado",
+				Fecha: fechaDeEvento(eventos, TipoEventoFolioCerrado), Estado: EstadoPasoHecho,
+			})
+		}
+		return append(hitos, hitoCierrePendiente(hitos))
+	case EstadoFolioAbierto, EstadoFolioEnProceso:
 	}
 	return hitos
+}
+
+// hitoCierrePendiente is the Cerrado milestone of a folio that can close next:
+// actual when the milestone before it is done, pendiente otherwise.
+func hitoCierrePendiente(hitos []PasoRuta) PasoRuta {
+	cierre := PasoRuta{Codigo: TipoEventoFolioCerrado.String(), Etiqueta: "Cerrado", Estado: EstadoPasoPendiente}
+	if n := len(hitos); n > 0 && hitos[n-1].Estado == EstadoPasoHecho {
+		cierre.Estado = EstadoPasoActual
+	}
+	return cierre
 }
 
 func pasosDeHito(g *Garantia, a *Articulo, eventos []*Evento) []PasoRuta {

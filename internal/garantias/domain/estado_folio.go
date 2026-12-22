@@ -27,11 +27,16 @@ var estadosFolioOrdenados = []EstadoFolio{
 // the caller may keep or reorder.
 func EstadosFolio() []EstadoFolio { return slices.Clone(estadosFolioOrdenados) }
 
-// validEstadoFolioTransitions defines the allowed state transitions.
+// validEstadoFolioTransitions defines the allowed state transitions. Like the
+// stage machine, it is a single table filtered by origin
+// (transicionFolioPermitidaPorOrigen): listo_entrega has two exits, entregado
+// for a cliente folio (the cobrador hands the item back) and cerrado for a
+// piso folio, whose articles are already back in the inventory and which
+// nobody delivers (owner's decision, 2026-12).
 var validEstadoFolioTransitions = map[EstadoFolio][]EstadoFolio{
 	EstadoFolioAbierto:      {EstadoFolioEnProceso, EstadoFolioCancelado},
 	EstadoFolioEnProceso:    {EstadoFolioListoEntrega, EstadoFolioCancelado},
-	EstadoFolioListoEntrega: {EstadoFolioEntregado},
+	EstadoFolioListoEntrega: {EstadoFolioEntregado, EstadoFolioCerrado},
 	EstadoFolioEntregado:    {EstadoFolioCerrado},
 	EstadoFolioCerrado:      {}, // terminal, sin salida
 	EstadoFolioCancelado:    {}, // terminal, sin salida
@@ -86,6 +91,24 @@ func (e EstadoFolio) CanTransitionTo(t EstadoFolio) bool {
 		}
 	}
 	return false
+}
+
+// transicionFolioPermitidaPorOrigen reports whether the folio state machine,
+// filtered by origin, allows desde -> hasta. entregado exists only for cliente
+// folios, and the listo_entrega -> cerrado shortcut only for piso folios: a
+// cliente folio always closes after its delivery, with the delivery audit.
+// Every other edge is the same for both origins.
+func transicionFolioPermitidaPorOrigen(desde, hasta EstadoFolio, origen OrigenFolio) bool {
+	if !desde.CanTransitionTo(hasta) {
+		return false
+	}
+	if hasta == EstadoFolioEntregado {
+		return origen.EsCliente()
+	}
+	if desde == EstadoFolioListoEntrega && hasta == EstadoFolioCerrado {
+		return origen.EsPiso()
+	}
+	return true
 }
 
 // IsTerminal reports whether e is a terminal state (cerrado or cancelado).

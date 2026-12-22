@@ -235,7 +235,7 @@ func (c *Consultas) foliosDeVista(ctx context.Context, f outbound.ListarGarantia
 	}
 	ids := make([]uuid.UUID, 0)
 	for _, r := range resumen {
-		if v, ok := domain.VistaDeFolio(r.Estado, r.Etapas); ok && v == vista {
+		if v, ok := domain.VistaDeFolio(r.Estado, r.Origen, r.Etapas); ok && v == vista {
 			ids = append(ids, r.ID)
 		}
 	}

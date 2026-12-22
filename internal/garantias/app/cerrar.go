@@ -10,12 +10,13 @@ import (
 	"github.com/abdimuy/msp-api/internal/garantias/domain"
 )
 
-// CerrarCmd contains input to seal a delivered folio.
+// CerrarCmd contains input to seal a folio: a delivered cliente folio, or a
+// piso folio in listo_entrega.
 //
 // JustificacionDesvio is the explanation the operator writes when the delivery
 // GPS is farther from the pickup than the threshold of spec §4.1. The domain
-// only demands it when the audit found a deviation; when it does not, a
-// provided one is stored anyway.
+// only demands it when the audit found a deviation (never on a piso folio);
+// when it does not, a provided one is stored anyway.
 type CerrarCmd struct {
 	GarantiaID          uuid.UUID
 	JustificacionDesvio string
@@ -25,10 +26,13 @@ type CerrarCmd struct {
 	GPSLon              *float64
 }
 
-// Cerrar seals a delivered folio as cerrado. With the folio locked it reads the
+// Cerrar seals a folio as cerrado. With the folio locked it reads the
 // timeline and hands the domain the delivery point and the pickups; the
 // distance, the outcome and the justification live in the domain (D3). The
-// domain rejects a folio that is not entregado with ErrTransicionEstadoNoPermitida.
+// domain rejects a cliente folio that is not entregado, and a piso folio that
+// is not listo_entrega, with ErrTransicionEstadoNoPermitida. A piso folio has
+// no delivery: the domain ignores the points and records no_aplica, so this
+// path needs no folio_entregado event.
 func (s *Service) Cerrar(ctx context.Context, cmd CerrarCmd) (*domain.Garantia, error) {
 	huella := huellaDe(cmd)
 	return s.ejecutarFolio(ctx, cmd.GarantiaID, domain.PermisoCerrar,

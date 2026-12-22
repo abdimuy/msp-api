@@ -36,7 +36,7 @@ func (g *Garantia) puedeAgregarArticulo() error {
 // puedeIniciarProceso is the state rule of IniciarProceso: abierto, with at
 // least one article.
 func (g *Garantia) puedeIniciarProceso() error {
-	if !g.estado.CanTransitionTo(EstadoFolioEnProceso) {
+	if !transicionFolioPermitidaPorOrigen(g.estado, EstadoFolioEnProceso, g.origen) {
 		return ErrTransicionEstadoNoPermitida
 	}
 	if len(g.articulos) == 0 {
@@ -48,26 +48,37 @@ func (g *Garantia) puedeIniciarProceso() error {
 // puedeMarcarListoEntrega is the state rule of MarcarListoEntrega: en_proceso
 // and every article ready (regla 1; standby counts as ready).
 func (g *Garantia) puedeMarcarListoEntrega() error {
-	if !g.estado.CanTransitionTo(EstadoFolioListoEntrega) {
+	if !transicionFolioPermitidaPorOrigen(g.estado, EstadoFolioListoEntrega, g.origen) {
 		return ErrTransicionEstadoNoPermitida
 	}
 	return g.verificarListosParaEntrega()
 }
 
-// puedeEntregar is the state rule of Entregar: listo_entrega and regla 1 still
-// holding (the defence against a hydrated inconsistent floor folio).
+// puedeEntregar is the state rule of Entregar: a cliente folio in
+// listo_entrega with regla 1 still holding. A piso folio is never delivered —
+// its articles are already back in the inventory and it closes straight from
+// listo_entrega — so it is refused with ErrFolioPisoSinEntrega in any state.
 func (g *Garantia) puedeEntregar() error {
-	if !g.estado.CanTransitionTo(EstadoFolioEntregado) {
+	if g.origen.EsPiso() {
+		return ErrFolioPisoSinEntrega
+	}
+	if !transicionFolioPermitidaPorOrigen(g.estado, EstadoFolioEntregado, g.origen) {
 		return ErrTransicionEstadoNoPermitida
 	}
 	return g.verificarListosParaEntrega()
 }
 
-// puedeCerrar is the state rule of Cerrar: only an entregado folio closes. The
+// puedeCerrar is the state rule of Cerrar: a cliente folio closes once it is
+// entregado; a piso folio closes straight from listo_entrega, with regla 1
+// still holding (the defence against a hydrated inconsistent floor folio with
+// an article left in listo_entrega, which R4 would strand once cerrado). The
 // deviation justification is part of the request, not of the state.
 func (g *Garantia) puedeCerrar() error {
-	if !g.estado.CanTransitionTo(EstadoFolioCerrado) {
+	if !transicionFolioPermitidaPorOrigen(g.estado, EstadoFolioCerrado, g.origen) {
 		return ErrTransicionEstadoNoPermitida
+	}
+	if g.origen.EsPiso() {
+		return g.verificarListosParaEntrega()
 	}
 	return nil
 }
@@ -76,7 +87,7 @@ func (g *Garantia) puedeCerrar() error {
 // article at the supplier or in transit (R5). The reason is part of the
 // request, not of the state.
 func (g *Garantia) puedeCancelar() error {
-	if !g.estado.CanTransitionTo(EstadoFolioCancelado) {
+	if !transicionFolioPermitidaPorOrigen(g.estado, EstadoFolioCancelado, g.origen) {
 		return ErrTransicionEstadoNoPermitida
 	}
 	for _, a := range g.articulos {

@@ -49,55 +49,33 @@ func TestEntregar(t *testing.T) {
 		}
 	})
 
-	t.Run("piso_rechaza_listo_entrega", func(t *testing.T) {
+	t.Run("piso_se_rechaza", func(t *testing.T) {
 		t.Parallel()
-		// Regla 1, defensive: a hydrated inconsistent piso folio with an
-		// article still in listo_entrega is refused. Delivering it would let
-		// R4 freeze the article without an outcome.
-		g, a := hidratarFolio(t, hidratarParams{
-			origen:    domain.OrigenFolioPiso,
-			estado:    domain.EstadoFolioListoEntrega,
-			etapa:     domain.EtapaListoEntrega,
-			ubicacion: domain.UbicacionAlmacenRevision,
-		})
-		pendientes := g.EventosPendientesCount()
-		err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed)
-		if !errors.Is(err, domain.ErrArticuloPisoSinReingresar) {
-			t.Fatalf("want ErrArticuloPisoSinReingresar, got %v", err)
-		}
-		if g.Estado() != domain.EstadoFolioListoEntrega {
-			t.Fatalf("estado mutado: %q", g.Estado())
-		}
-		if a.Etapa() != domain.EtapaListoEntrega || a.Ubicacion() != domain.UbicacionAlmacenRevision {
-			t.Fatalf("artículo mutado: %q/%q", a.Etapa(), a.Ubicacion())
-		}
-		if g.EventosPendientesCount() != pendientes {
-			t.Fatalf("evento encolado pese al rechazo")
-		}
-	})
-
-	t.Run("piso_reingresado_no_mueve_articulos", func(t *testing.T) {
-		t.Parallel()
-		// entregado only exists for cliente items (R1): a piso folio records the
-		// folio fact and moves no article.
-		g, a := hidratarFolio(t, hidratarParams{
-			origen:    domain.OrigenFolioPiso,
-			estado:    domain.EstadoFolioListoEntrega,
-			etapa:     domain.EtapaReingresadoInventario,
-			ubicacion: domain.UbicacionAlmacenRevision,
-		})
-		pendientes := g.EventosPendientesCount()
-		if err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed); err != nil {
-			t.Fatalf("Entregar: %v", err)
-		}
-		if a.Etapa() != domain.EtapaReingresadoInventario || a.Ubicacion() != domain.UbicacionAlmacenRevision {
-			t.Fatalf("el artículo de piso se movió: %q/%q", a.Etapa(), a.Ubicacion())
-		}
-		if got := g.EventosPendientesCount() - pendientes; got != 1 {
-			t.Fatalf("eventos encolados = %d, want 1 (folio_entregado)", got)
-		}
-		if e := lastEvent(t, g); e.Tipo() != domain.TipoEventoFolioEntregado {
-			t.Fatalf("último evento = %q, want folio_entregado", e.Tipo())
+		// A piso folio is never delivered (owner's decision, 2026-12): its
+		// articles are already back in the inventory and it closes straight
+		// from listo_entrega. Entregar is refused whatever its articles hold,
+		// and nothing moves.
+		for _, etapa := range []domain.Etapa{domain.EtapaReingresadoInventario, domain.EtapaListoEntrega} {
+			g, a := hidratarFolio(t, hidratarParams{
+				origen:    domain.OrigenFolioPiso,
+				estado:    domain.EstadoFolioListoEntrega,
+				etapa:     etapa,
+				ubicacion: domain.UbicacionAlmacenRevision,
+			})
+			pendientes := g.EventosPendientesCount()
+			err := g.Entregar(firmaPrueba, actorEntrega("juan"), fixed)
+			if !errors.Is(err, domain.ErrFolioPisoSinEntrega) {
+				t.Fatalf("%s: want ErrFolioPisoSinEntrega, got %v", etapa, err)
+			}
+			if g.Estado() != domain.EstadoFolioListoEntrega {
+				t.Fatalf("%s: estado mutado: %q", etapa, g.Estado())
+			}
+			if a.Etapa() != etapa || a.Ubicacion() != domain.UbicacionAlmacenRevision {
+				t.Fatalf("%s: artículo mutado: %q/%q", etapa, a.Etapa(), a.Ubicacion())
+			}
+			if g.EventosPendientesCount() != pendientes || len(g.ImagenesPendientesForRepo()) != 0 {
+				t.Fatalf("%s: evento o firma encolados pese al rechazo", etapa)
+			}
 		}
 	})
 
@@ -177,11 +155,11 @@ func TestEntregar(t *testing.T) {
 
 	t.Run("actor_invalido_sin_listo_entrega", func(t *testing.T) {
 		t.Parallel()
-		// With nothing to deliver, the folio event is the one that validates the
-		// actor.
+		// With nothing to deliver (the only article waits in standby), the
+		// folio event is the one that validates the actor.
 		g, _ := hidratarFolio(t, hidratarParams{
-			origen: domain.OrigenFolioPiso, estado: domain.EstadoFolioListoEntrega,
-			etapa: domain.EtapaReingresadoInventario,
+			origen: domain.OrigenFolioCliente, estado: domain.EstadoFolioListoEntrega,
+			etapa: domain.EtapaStandby,
 		})
 		pendientes := g.EventosPendientesCount()
 		err := g.Entregar(firmaPrueba, actorEntrega(""), fixed)

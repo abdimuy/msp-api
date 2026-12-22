@@ -49,8 +49,11 @@ func DiasCompletos(desde, ahora time.Time) int {
 // The rule, in priority order, over the folio state and the stages of its
 // active articles (not terminal and not standby):
 //
-//   - por_cerrar: the folio is entregado — the office has to close it.
-//   - por_entregar: the folio is listo_entrega, or it is abierto/en_proceso
+//   - por_cerrar: the folio is entregado, or it is a piso folio in
+//     listo_entrega (never delivered, it closes straight from there) — the
+//     office has to close it.
+//   - por_entregar: the folio is a cliente folio in listo_entrega, or it is
+//     abierto/en_proceso
 //     with at least one article and none of its active articles still in
 //     pickup, revision or repair (every article is ready: the next step is
 //     "Marcar listo para entrega").
@@ -129,11 +132,14 @@ func etapaActiva(e Etapa) bool { return !e.EsTerminal() && e != EtapaStandby }
 
 // VistaDeFolio applies the view rule documented on Vista. The bool is false
 // for cerrado and cancelado folios, which belong to no view.
-func VistaDeFolio(estado EstadoFolio, etapas []Etapa) (Vista, bool) {
+func VistaDeFolio(estado EstadoFolio, origen OrigenFolio, etapas []Etapa) (Vista, bool) {
 	switch estado {
 	case EstadoFolioEntregado:
 		return VistaPorCerrar, true
 	case EstadoFolioListoEntrega:
+		if origen.EsPiso() {
+			return VistaPorCerrar, true
+		}
 		return VistaPorEntregar, true
 	case EstadoFolioCerrado, EstadoFolioCancelado:
 		return "", false
@@ -170,7 +176,7 @@ func ContadoresVistas(folios []ResumenFolio) map[Vista]int {
 		out[v] = 0
 	}
 	for _, f := range folios {
-		if v, ok := VistaDeFolio(f.Estado, f.Etapas); ok {
+		if v, ok := VistaDeFolio(f.Estado, f.Origen, f.Etapas); ok {
 			out[v]++
 		}
 	}
@@ -188,10 +194,11 @@ type ResumenFolio struct {
 // GrupoApp is how the cobrador's app groups its folios (D1): by what the
 // cobrador has to do next.
 //
-//   - por_entregar: the folio is listo_entrega.
+//   - por_entregar: the folio is a cliente folio in listo_entrega.
 //   - por_recolectar: abierto/en_proceso cliente folio with an active article
 //     still at the client (registrado or pendiente_recoleccion).
-//   - en_oficina: any other abierto/en_proceso folio.
+//   - en_oficina: any other abierto/en_proceso folio, and a piso folio in
+//     listo_entrega: the cobrador never delivers it, the office closes it.
 //   - terminado: entregado, cerrado or cancelado ("Ver entregados y cerrados").
 //
 // "Con problema" (D1, D6) is a phone-side state — a send that is pending or
@@ -225,9 +232,12 @@ func (g GrupoApp) Etiqueta() string {
 func (g GrupoApp) String() string { return string(g) }
 
 // GrupoAppDeFolio applies the rule documented on GrupoApp.
-func GrupoAppDeFolio(estado EstadoFolio, etapas []Etapa) GrupoApp {
+func GrupoAppDeFolio(estado EstadoFolio, origen OrigenFolio, etapas []Etapa) GrupoApp {
 	switch estado {
 	case EstadoFolioListoEntrega:
+		if origen.EsPiso() {
+			return GrupoAppEnOficina
+		}
 		return GrupoAppPorEntregar
 	case EstadoFolioEntregado, EstadoFolioCerrado, EstadoFolioCancelado:
 		return GrupoAppTerminado

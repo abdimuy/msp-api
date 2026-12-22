@@ -129,27 +129,3 @@ func TestEntregar_ImagenDeFirma(t *testing.T) {
 		}
 	}
 }
-
-// TestEntregar_ImagenEnFolioDePiso: a floor folio moves no article, so the only
-// event of the call is folio_entregado; the signature hangs from it.
-func TestEntregar_ImagenEnFolioDePiso(t *testing.T) {
-	t.Parallel()
-	g, _ := hidratarFolio(t, hidratarParams{
-		origen:    domain.OrigenFolioPiso,
-		estado:    domain.EstadoFolioListoEntrega,
-		etapa:     domain.EtapaReingresadoInventario,
-		ubicacion: domain.UbicacionAlmacenRevision,
-	})
-	actor := actorEntrega("juan")
-
-	if err := g.Entregar(firmaPrueba, actor, fixed); err != nil {
-		t.Fatalf("Entregar: %v", err)
-	}
-	imagenes := g.ImagenesPendientesForRepo()
-	if len(imagenes) != 1 {
-		t.Fatalf("imagenes pendientes = %d, want 1", len(imagenes))
-	}
-	if got := imagenes[0].EventoID(); got != lastEvent(t, g).ID() {
-		t.Errorf("la firma cuelga de %s, want el folio_entregado", got)
-	}
-}

@@ -27,6 +27,7 @@ viajan en RFC3339 UTC (`2026-12-09T15:00:00Z`); las que son sólo día, como
 | 6 | "Recolectar" en domicilio: el artículo registrado de un folio de cliente abierto se recolecta en un paso | `POST /garantias/{id}/articulos/{articulo_id}/avanzar` |
 | 6 | Acciones disponibles de cada folio (botones del folio, incluido Cancelar) | `GET /garantias`, `GET /garantias/{id}`, respuestas de los comandos |
 | 7 | Ruta de cada artículo con pasos y fechas | `GET /garantias/{id}` |
+| 8 | El folio de piso se cierra directo desde `listo_entrega`, sin entrega ni firma | `POST /garantias/{id}/cerrar`, `POST /garantias/{id}/entregar`, `POST /garantias/{id}/no-entregado`, `GET /garantias`, `GET /garantias/{id}` |
 
 ---
 
@@ -50,7 +51,7 @@ nuevo:
 |-----------------|----------|--------|
 | `sin_desvio` | Sin desvío | La entrega quedó a 300 m o menos de la recolección. |
 | `con_desvio` | Con desvío | A más de 300 m. Cerrar exige `justificacion_desvio`. |
-| `no_aplica` | No aplica | La entrega tiene ubicación pero no hay recolección con ubicación (p. ej. folio de piso). |
+| `no_aplica` | No aplica | La entrega tiene ubicación pero no hay recolección con ubicación, o el folio es de piso (se cierra sin entrega, §8). |
 | `sin_ubicacion` | **Sin ubicación** (nuevo) | La entrega se guardó sin ubicación. No pide justificación. |
 
 El catálogo `auditorias_gps` ya trae el valor nuevo con su etiqueta.
@@ -76,7 +77,8 @@ comandos). Permiso: `garantias:cerrar` (el mismo de entregar).
 - `motivo` es obligatorio y sale del catálogo `motivos_no_entrega`.
 - `nota` es opcional, hasta 500 caracteres. La ubicación es opcional.
 - Sólo para folios de cliente en `listo_entrega`; en otro estado responde 422
-  `warranty_folio_operation_not_allowed`.
+  `warranty_folio_operation_not_allowed`. Un folio de piso responde 422
+  `warranty_floor_folio_not_deliverable` (no se entrega, §8).
 - El folio **sigue en `listo_entrega`**: no cambia ningún estado. Queda un
   evento `entrega_fallida` ("No se pudo entregar") en la línea de tiempo, con
   `motivo` y la nota en `description`.
@@ -293,7 +295,7 @@ traen.
 | `grupo_app` | Grupo de la app (D1). |
 | `paso_app` | Uno de los cinco pasos simples de la app (D2). No viene si está cancelado. |
 | `articulo_principal` | Descripción del primer artículo: columna Artículo de la bandeja. |
-| `hitos` | Bitácora al pasar el cursor por la Fase. `estado`: `hecho`, `actual` o `pendiente`; los pendientes no traen `fecha`. Antes del diagnóstico aparece `segun_diagnostico` ("Según el diagnóstico"). Con folio entregado o cerrado se agrega `folio_cerrado` ("Cerrado"); con folio cancelado se quitan los pendientes y se agrega `folio_cancelado` ("Cancelado"). En un cambio físico se sigue al original hasta el cambio y después al reemplazo ("Reemplazo listo para entrega"). |
+| `hitos` | Bitácora al pasar el cursor por la Fase. `estado`: `hecho`, `actual` o `pendiente`; los pendientes no traen `fecha`. Antes del diagnóstico aparece `segun_diagnostico` ("Según el diagnóstico"). Con folio entregado o cerrado, o de piso en `listo_entrega`, se agrega `folio_cerrado` ("Cerrado"); con folio cancelado se quitan los pendientes y se agrega `folio_cancelado` ("Cancelado"). En un cambio físico se sigue al original hasta el cambio y después al reemplazo ("Reemplazo listo para entrega"). |
 
 Acciones de `siguiente_paso.accion` y el endpoint que corresponde:
 
@@ -363,8 +365,8 @@ Con un artículo en el proveedor o en tránsito, el folio no se puede cancelar:
 | `agregar_articulo` | `POST /garantias/{id}/articulos` | "Agregar artículo" | Folio abierto o en proceso |
 | `iniciar_proceso` | `POST /garantias/{id}/iniciar-proceso` | "Iniciar proceso" | Folio abierto con al menos un artículo |
 | `marcar_listo_entrega` | `POST /garantias/{id}/listo-entrega` | "Marcar listo para entrega" | Folio en proceso y cada artículo listo: en standby o terminado, o en `listo_entrega` si el folio es de cliente (uno de piso se reingresa antes) |
-| `entregar` | `POST /garantias/{id}/entregar` | "Entregar" | Folio listo para entrega, con la misma regla de artículos listos |
-| `cerrar` | `POST /garantias/{id}/cerrar` | "Cerrar garantía" | Folio entregado |
+| `entregar` | `POST /garantias/{id}/entregar` | "Entregar" | Folio **de cliente** listo para entrega, con la misma regla de artículos listos. Nunca en un folio de piso |
+| `cerrar` | `POST /garantias/{id}/cerrar` | "Cerrar garantía" | Folio de cliente entregado, o folio **de piso** listo para entrega (con sus artículos reingresados, en standby o con su desenlace; §8) |
 | `cancelar` | `POST /garantias/{id}/cancelar` | "Cancelar garantía" | Folio abierto o en proceso, sin ningún artículo en `proveedor` ni `en_transito`. Un folio listo para entrega ya no se cancela |
 
 - Las etiquetas son las mismas que usa `siguiente_paso` para la misma acción.
@@ -530,8 +532,8 @@ espera de destino):
 | `por_recibir` | Por recibir | Abierto o en proceso, sin artículos o con alguno en `registrado`, `pendiente_recoleccion` o `recolectado`. |
 | `en_revision` | En revisión | Si no, con alguno en `en_revision` (espera diagnóstico). |
 | `proveedor_taller` | Proveedor y taller | Si no, con alguno en `orden_generada`, `enviado_proveedor`, `dictamen_recibido`, `reparado_proveedor`, `espera_respuesta_cliente`, `en_taller`, `reparado_taller` o `cambio_autorizado`. |
-| `por_entregar` | Por entregar | Folio en `listo_entrega`, o en proceso con todos sus artículos listos (falta marcarlo listo para entrega). |
-| `por_cerrar` | Por cerrar | Folio `entregado`. |
+| `por_entregar` | Por entregar | Folio de cliente en `listo_entrega`, o en proceso con todos sus artículos listos (falta marcarlo listo para entrega). |
+| `por_cerrar` | Por cerrar | Folio `entregado`, o folio de piso en `listo_entrega` (se cierra sin entrega, §8). |
 
 Cerrados y cancelados no están en ninguna vista; sólo en "Todas".
 
@@ -586,9 +588,9 @@ contador). App · Garantías (grupos, aviso de detenido, pasos simples).
 
 | `grupo_app` | Etiqueta | Folios |
 |-------------|----------|--------|
-| `por_entregar` | Por entregar | Folio en `listo_entrega`. |
+| `por_entregar` | Por entregar | Folio de cliente en `listo_entrega`. |
 | `por_recolectar` | Por recolectar | Abierto o en proceso con algún artículo todavía con el cliente (`registrado` o `pendiente_recoleccion`). |
-| `en_oficina` | En la oficina | El resto de abiertos o en proceso. |
+| `en_oficina` | En la oficina | El resto de abiertos o en proceso, y el folio de piso en `listo_entrega` (lo cierra la oficina, el cobrador no lo entrega). |
 | `terminado` | Entregados y cerrados | Entregado, cerrado o cancelado ("Ver entregados y cerrados"). |
 
 "Con problema" (D1, D6) es lo que el teléfono no ha podido enviar o el API le
@@ -597,7 +599,7 @@ rechazó; lo sabe el teléfono, no el servidor.
 `paso_app`: 1 Abierto (algún artículo sigue con el cliente o no hay
 artículos), 2 Recolectado (recogido, aún no recibido en la oficina), 3 En la
 oficina, 4 Listo para entregar, 5 Entregado (también cerrado). Un folio de piso
-empieza en 3.
+empieza en 3; cerrado sin entrega también es 5.
 
 ## 7 · Ruta de cada artículo y detalle
 
@@ -680,12 +682,70 @@ guarda en la base: se calcula de las etapas y los eventos.
 Con el folio entregado muestra lo que resultaría al cerrar en este momento;
 `requiere_justificacion: true` cuando hay desvío y Cerrar pedirá la
 justificación. Con el folio cerrado muestra lo que se guardó al cerrar. Trae
-`distancia_m` cuando hay distancia que medir.
+`distancia_m` cuando hay distancia que medir. Un folio de piso en
+`listo_entrega` no trae `auditoria_entrega`; cerrado, trae `no_aplica` sin
+`entregado_en` ni `distancia_m` (§8).
 
 **Pantallas:** Escritorio · Detalle del folio (línea de 5 pasos con
 `seguimiento.fase`, botón Siguiente paso, Ruta del artículo por artículo,
 pestaña Auditoría). App · Detalle del folio (paso simple, botón Entregar sólo
 cuando `siguiente_paso.accion` es `entregar`).
+
+---
+
+## 8 · El folio de piso se cierra sin entrega
+
+Decisión del dueño (2026-12): un folio de piso **no se entrega ni se firma**,
+porque sus artículos ya regresaron al inventario. Se cierra directo desde
+`listo_entrega`. El folio de cliente no cambia: `listo_entrega → entregado →
+cerrado`, con auditoría de la entrega y justificación de desvío.
+
+| Origen | Camino |
+|--------|--------|
+| `cliente` | `listo_entrega → entregado → cerrado` |
+| `piso` | `listo_entrega → cerrado` |
+
+Folio de piso en `listo_entrega`:
+
+- `acciones_disponibles` trae `cerrar` ("Cerrar garantía") y **nunca**
+  `entregar`. Ejemplo (prueba `TestDetalle_FolioPisoListoEntrega_ListaCerrar`):
+
+  ```json
+  "estado": "listo_entrega",
+  "acciones_disponibles": [{"accion": "cerrar", "etiqueta": "Cerrar garantía"}]
+  ```
+
+- `seguimiento.siguiente_paso` es `cerrar` (o, antes, reingresar un artículo
+  que siga en `listo_entrega`), `vista` es `por_cerrar`, `grupo_app` es
+  `en_oficina` y la bitácora termina en "Cerrado" como paso actual.
+- No trae `auditoria_entrega`.
+
+`POST /garantias/{id}/cerrar` sobre un folio de piso en `listo_entrega`:
+
+- Sólo pide `device_created_at`. No pide `justificacion_desvio` ni GPS; si
+  llega una justificación, se guarda igual que en uno de cliente.
+- Cada artículo tiene que estar reingresado, en standby o con su desenlace;
+  uno que siga en `listo_entrega` responde 422
+  `warranty_floor_article_not_reinstated`.
+- Deja `cerrado_en` y un evento `folio_cerrado` con `auditoria_gps:
+  "no_aplica"` y sin distancia. No hay `folio_entregado` en la línea de tiempo.
+- Después, el detalle trae `auditoria_entrega` con `resultado: "no_aplica"`,
+  sin `entregado_en` ni `distancia_m`; `grupo_app` es `terminado` y `paso_app`
+  es 5.
+
+`POST /garantias/{id}/entregar` y `POST /garantias/{id}/no-entregado` sobre un
+folio de piso responden 422 `warranty_floor_folio_not_deliverable` ("un folio
+de piso no se entrega: se cierra directamente desde listo para entrega") y no
+escriben nada.
+
+Un folio de piso que ya se había entregado antes de este cambio queda en
+`entregado` y se cierra como siempre; su cierre también queda `no_aplica`.
+
+No hay migración: el estado y la auditoría ya existían.
+
+**Pantallas:** Escritorio · Detalle del folio y bandeja: el botón "Cerrar
+garantía" sale de `acciones_disponibles`, como los demás. App · no cambia: un
+folio de piso nunca trae `entregar`.
 
 ---
 

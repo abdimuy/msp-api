@@ -322,3 +322,54 @@ func TestCerrar_SoloLaRecoleccionEsPuntoDeComparacion(t *testing.T) {
 		t.Errorf("distancia = %v, want ~0: solo cuenta la recoleccion del mismo punto", d)
 	}
 }
+
+// TestCerrar_PisoDesdeListoEntrega: a piso folio closes straight from
+// listo_entrega (owner's decision, 2026-12). There is no folio_entregado in its
+// timeline, no justification and no GPS: the close goes through, stamps
+// cerradoEn and records no_aplica with no distance.
+func TestCerrar_PisoDesdeListoEntrega(t *testing.T) {
+	t.Parallel()
+	svc, grepo, _, _, tx, _, clk, _ := setupService()
+	s := sembrar(t, grepo, domain.EstadoFolioListoEntrega, piso(), domain.EtapaReingresadoInventario)
+
+	res, err := svc.Cerrar(context.Background(), app.CerrarCmd{
+		GarantiaID:        s.g.ID(),
+		ClaveIdempotencia: clave(),
+		DeviceCreatedAt:   clk.Now(),
+	})
+	if err != nil {
+		t.Fatalf("Cerrar piso: %v", err)
+	}
+	if res.Estado() != domain.EstadoFolioCerrado || res.CerradoEn() == nil {
+		t.Errorf("estado/cerradoEn = %s/%v, want cerrado con fecha", res.Estado(), res.CerradoEn())
+	}
+	if tx.calls != 1 || len(grepo.saved) != 1 {
+		t.Errorf("tx = %d, saved = %d; want 1 y 1", tx.calls, len(grepo.saved))
+	}
+	ev := eventoEscrito(t, grepo)
+	if ev.Tipo() != domain.TipoEventoFolioCerrado || ev.AuditoriaGPS() == nil ||
+		*ev.AuditoriaGPS() != domain.AuditoriaGPSNoAplica || ev.DistanciaEntregaM() != nil {
+		t.Errorf("evento %s auditoría=%v distancia=%v, want folio_cerrado no_aplica sin distancia",
+			ev.Tipo(), ev.AuditoriaGPS(), ev.DistanciaEntregaM())
+	}
+}
+
+// TestCerrar_ClienteListoEntregaRechazado: the shortcut is piso only; a
+// cliente folio still has to be delivered before it closes.
+func TestCerrar_ClienteListoEntregaRechazado(t *testing.T) {
+	t.Parallel()
+	svc, grepo, _, _, _, _, clk, _ := setupService()
+	s := sembrar(t, grepo, domain.EstadoFolioListoEntrega, cliente(), domain.EtapaListoEntrega)
+
+	_, err := svc.Cerrar(context.Background(), app.CerrarCmd{
+		GarantiaID:        s.g.ID(),
+		ClaveIdempotencia: clave(),
+		DeviceCreatedAt:   clk.Now(),
+	})
+	if !errors.Is(err, domain.ErrTransicionEstadoNoPermitida) {
+		t.Fatalf("want ErrTransicionEstadoNoPermitida, got %v", err)
+	}
+	if !sinFilas(grepo) {
+		t.Errorf("no debe escribir: saved=%d created=%d", len(grepo.saved), len(grepo.created))
+	}
+}
