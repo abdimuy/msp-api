@@ -21,6 +21,7 @@ viajan en RFC3339 UTC (`2026-12-09T15:00:00Z`); las que son sólo día, como
 | 2 | La entrega se guarda sin ubicación; el cierre lo audita como "Sin ubicación" | `POST /garantias/{id}/entregar`, `POST /garantias/{id}/cerrar`, `GET /garantias/{id}` |
 | 3 | "No se pudo entregar" con motivo del catálogo | `POST /garantias/{id}/no-entregado` (nuevo), `GET /garantias/catalogos` |
 | 4 | El folio de cliente se abre desde una venta; el servidor deriva vigencia, estado de cuenta y domicilio | `POST /garantias`, `GET /garantias/clientes/{cliente_id}/ventas` (nuevo) |
+| 4b | Abrir un folio de cliente **sin señal**: por `venta_folio`, o sin venta ("venta por vincular"), y vincular la venta después | `POST /garantias`, `POST /garantias/{id}/vincular-venta` (nuevo) |
 | 5 | Mis folios | `GET /garantias?mios=true`, `GET /garantias/contadores?mios=true` |
 | 6 | Seguimiento por folio (fase, días, detenido, siguiente paso, vista, hitos) y contadores por vista | `GET /garantias`, `GET /garantias/{id}`, `GET /garantias/contadores` (nuevo) |
 | 6 | Acciones disponibles de cada artículo (menú "Más acciones") | `GET /garantias`, `GET /garantias/{id}`, respuestas de los comandos |
@@ -231,6 +232,94 @@ clave, descripción y falla.
 → ¿qué le pasó?) y App · Abrir garantía desde el cliente (chip con el folio y
 Ver folio).
 
+### Abrir sin señal: tres formas y "venta por vincular"
+
+El cobrador sin señal no puede elegir la venta de la lista del servidor. El
+mismo `POST /garantias` de origen `cliente` acepta ahora **tres formas**, según
+cómo se nombre la venta:
+
+| Forma | Cuerpo | Resultado |
+|-------|--------|-----------|
+| a. `venta_id` | `"venta_id": 118233` | Igual que siempre: la venta se lee por su id. |
+| b. `venta_folio` | `"venta_folio": "S00118233"` | El folio de venta que el teléfono tiene en local (el `FOLIO` de la venta, como en cobranza). El servidor lo busca **entre todas las ventas de ese cliente** (no sólo las 20 más recientes), sin distinguir mayúsculas ni espacios en los extremos. Si lo encuentra, el resultado es **idéntico a (a)**. Si **ninguna** venta del cliente lo tiene, **no se rechaza**: el folio se abre "por vincular" (c) y el texto queda guardado. Máximo 20 caracteres. |
+| c. ninguno | sin `venta_id` ni `venta_folio` | Folio **"venta por vincular"**: `cliente_nombre` y domicilio salen del domicilio principal del cliente en Microsip (con el mismo respaldo de `calle` del teléfono); `estado_cuenta`, `vigencia_hasta` y `venta_id` van **ausentes**. El cliente debe existir (422 `warranty_client_not_found`). La regla de una garantía abierta por venta no aplica: no hay venta. |
+
+`venta_id` y `venta_folio` juntos responden **422**
+`warranty_sale_id_and_folio_exclusive` ("manda el id de la venta o su folio, no
+los dos"). `venta_folio` en un folio de piso responde 422
+`warranty_sale_folio_not_allowed`. La huella de idempotencia incluye
+`venta_folio`: reenviar la misma `Idempotency-Key` con otro `venta_folio` es
+`warranty_idempotency_key_mismatch`, no un reenvío.
+
+**Dónde queda el `venta_folio` que nadie resolvió.** No hay columna para él (no
+se creó migración): va en la descripción del evento `folio_abierto`
+(`Folio de venta capturado en el teléfono: S-0099`) y el servidor lo devuelve
+como `venta_folio_capturado` mientras el folio siga sin venta. Una vez
+vinculado, deja de viajar (el evento conserva el texto en la línea de tiempo).
+
+#### Campos nuevos del folio
+
+Todo folio (`GET /garantias`, `GET /garantias/{id}` y la respuesta de cada
+comando) trae:
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `venta_por_vincular` | `bool`, siempre presente | `true` si es un folio de **cliente sin venta** (`venta_id` ausente). Los de piso y los que tienen venta, `false`. |
+| `venta_folio_capturado` | `string`, ausente si no hay | El folio de venta que mandó el teléfono y que ninguna venta del cliente tenía. Sólo mientras `venta_por_vincular` sea `true`. |
+
+`venta_id`, `estado_cuenta` y `vigencia_hasta` **pueden venir ausentes** en un
+folio de cliente por vincular; las pantallas no deben asumirlos presentes.
+
+#### Vincular la venta
+
+`POST /garantias/{id}/vincular-venta`, con `Idempotency-Key` como los demás
+comandos:
+
+```json
+{
+  "venta_id": 118233,
+  "gps_lat": 19.4126,
+  "gps_lon": -102.0569,
+  "device_created_at": "2026-12-22T17:40:00Z"
+}
+```
+
+(`gps_lat`/`gps_lon` opcionales, como en los demás comandos.) Responde 200 con
+el folio completo. El servidor toma de la venta `venta_id`, `estado_cuenta` y
+`vigencia_hasta`; el folio **conserva su estado** y se registra el evento
+`venta_vinculada` ("Venta vinculada", con el folio de la venta como descripción).
+Permisos: los mismos que abrir un folio de cliente, `garantias:crear` y
+`clientes:leer`.
+
+| Caso | Respuesta |
+|------|-----------|
+| La venta no existe o es de otro cliente | 422 `warranty_sale_not_of_client` |
+| El cliente del folio ya no existe en Microsip | 422 `warranty_client_not_found` |
+| La venta ya tiene un folio abierto (no cerrado ni cancelado) | **409** `warranty_sale_has_open_folio`, con el folio en el mensaje |
+| El folio ya tiene venta | 422 `warranty_sale_already_linked` ("el folio ya tiene una venta vinculada") |
+| Folio de piso | 422 `warranty_sale_not_allowed` |
+| Folio cerrado o cancelado | 422 `warranty_state_transition_forbidden` |
+| Reintento idéntico (misma clave, mismo cuerpo) | 200 con el folio vinculado, sin escribir |
+| Misma clave con otra `venta_id` | 409 `warranty_idempotency_key_mismatch` |
+
+#### La compuerta: sin venta no se avanza más allá de recolectado
+
+Mientras `venta_por_vincular` sea `true` y el folio no esté cerrado ni
+cancelado, el folio **sí** puede: agregar artículos, recolectar (iniciar
+proceso, `pendiente_recoleccion`, `recolectado`, incluida la recolección en
+domicilio de un paso), cancelar y vincular la venta. **Todo lo demás** responde
+**422** `warranty_sale_not_linked` ("vincula la venta antes de continuar"):
+avanzar un artículo a cualquier etapa después de `recolectado`, registrar
+diagnóstico o dictamen, cambio físico, no devuelto, desenlace, mover de
+ubicación, marcar listo para entrega, entregar y cerrar.
+
+El servidor es la fuente de verdad: `acciones_disponibles` del folio y de cada
+artículo ya reflejan la compuerta (no ofrecen lo que respondería
+`warranty_sale_not_linked`), y la pantalla sólo pinta lo que viene. En
+`seguimiento`, el `siguiente_paso` de un folio por vincular es
+`{"accion": "vincular_venta", "etiqueta": "Vincular venta"}`. Al vincular, la
+compuerta se levanta y el folio sigue donde iba.
+
 ## 5 · Mis folios
 
 `GET /garantias?mios=true` deja sólo los folios que abrió el usuario
@@ -322,6 +411,10 @@ comando. Para habilitar o deshabilitar los botones del folio se usa
 
 ### `acciones_disponibles` en cada folio
 
+Con `venta_por_vincular=true` la lista **no trae** `marcar_listo_entrega`,
+`entregar` ni `cerrar` (compuerta de §4, "Abrir sin señal") y `siguiente_paso` es
+`vincular_venta`.
+
 Cada folio (`GET /garantias` en cada elemento de `items`, `GET /garantias/{id}`
 en `garantia`, y la respuesta de **todos** los comandos) trae
 `acciones_disponibles`: los comandos de folio que el API acepta ahora. Siempre
@@ -363,6 +456,7 @@ Con un artículo en el proveedor o en tránsito, el folio no se puede cancelar:
 | `accion` | Endpoint | Etiqueta | Viene cuando |
 |----------|----------|----------|--------------|
 | `agregar_articulo` | `POST /garantias/{id}/articulos` | "Agregar artículo" | Folio abierto o en proceso |
+| `vincular_venta` | `POST /garantias/{id}/vincular-venta` | "Vincular venta" | Folio **de cliente** con `venta_por_vincular=true` que no está cerrado ni cancelado |
 | `iniciar_proceso` | `POST /garantias/{id}/iniciar-proceso` | "Iniciar proceso" | Folio abierto con al menos un artículo |
 | `marcar_listo_entrega` | `POST /garantias/{id}/listo-entrega` | "Marcar listo para entrega" | Folio en proceso y cada artículo listo: en standby o terminado, o en `listo_entrega` si el folio es de cliente (uno de piso se reingresa antes) |
 | `entregar` | `POST /garantias/{id}/entregar` | "Entregar" | Folio **de cliente** listo para entrega, con la misma regla de artículos listos. Nunca en un folio de piso |
