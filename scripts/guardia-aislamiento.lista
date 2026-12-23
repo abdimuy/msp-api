@@ -179,3 +179,6 @@ cmd/api/failedintent_wiring.go
 @permitir internal/clientes/clientes_contracts.go # Garantías: contrato VentasConArticulosReader (solo lectura); autorizado por el dueño 2026-12-09
 @permitir-nuevo internal/clientes/infra/clientesfb/ventas_con_articulos.go # Garantías: lector del contrato VentasConArticulosReader (solo lectura); autorizado por el dueño 2026-12-09
 @permitir-nuevo internal/clientes/infra/clientesfb/ventas_con_articulos_integration_test.go # Garantías: prueba del lector VentasConArticulosReader (solo prueba); autorizado por el dueño 2026-12-09
+# Garantías: abrir folio sin señal con el folio de venta del teléfono. El lector VentasConArticulosReader suma ClienteConVentaPorFolio (busca por folio entre todas las ventas del cliente). Autorizado por el dueño 2026-12-23 sólo para esa lectura; no cambia nada de lo que ya existe en clientes.
+@permitir internal/clientes/infra/clientesfb/ventas_con_articulos.go # Garantías: ClienteConVentaPorFolio (solo lectura); autorizado por el dueño 2026-12-23
+@permitir internal/clientes/infra/clientesfb/ventas_con_articulos_integration_test.go # Garantías: prueba de ClienteConVentaPorFolio (solo prueba); autorizado por el dueño 2026-12-23
