@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -105,9 +106,11 @@ func (s *Service) AbrirGarantia(ctx context.Context, cmd AbrirGarantiaCmd) (*dom
 			return nil // replay: its folio is re-read below, not rebuilt
 		}
 
-		if err := s.exigirVentaSinFolioAbierto(ctx, derivado); err != nil {
+		params, err := s.aplicarReglaDeVentaUnica(ctx, cmd, derivado)
+		if err != nil {
 			return err
 		}
+		derivado = params
 		abierta, err := s.crearFolio(ctx, derivado, actor)
 		if err != nil {
 			return err
@@ -222,6 +225,39 @@ func (s *Service) derivarDeLaVenta(ctx context.Context, cmd AbrirGarantiaCmd) (d
 	return params, nil
 }
 
+// aplicarReglaDeVentaUnica runs the one-open-folio-per-sale rule on the
+// derived parameters. The sale was named by its folio text, offline: the item
+// is already collected, so a 409 would make the phone drop the capture. That
+// opening becomes por vincular and keeps the text; whoever links it later meets
+// the rule (409 on vincular). Only the venta_id path answers 409 here.
+func (s *Service) aplicarReglaDeVentaUnica(
+	ctx context.Context,
+	cmd AbrirGarantiaCmd,
+	derivado domain.AbrirGarantiaParams,
+) (domain.AbrirGarantiaParams, error) {
+	err := s.exigirVentaSinFolioAbierto(ctx, derivado)
+	if err == nil {
+		return derivado, nil
+	}
+	if !errors.Is(err, domain.ErrVentaConFolioAbierto) || cmd.VentaID != nil {
+		return derivado, err
+	}
+	return comoPorVincular(derivado, strings.TrimSpace(cmd.VentaFolio)), nil
+}
+
+// comoPorVincular turns the parameters of an opening into a "venta por
+// vincular": no sale and nothing derived from it, the phone's text kept.
+func comoPorVincular(p domain.AbrirGarantiaParams, ventaFolio string) domain.AbrirGarantiaParams {
+	p.VentaID, p.EstadoCuenta, p.VigenciaHasta = nil, nil, nil
+	p.VentaFolioCapturado = ventaFolio
+	return p
+}
+
+// anchoFolioVenta is the width of DOCTOS_PV.FOLIO (VARCHAR(9), measured in dev
+// on 2026-12-23). A longer text can match no sale, and asking Firebird for it
+// raises a string truncation, a 500 the phone would retry forever.
+const anchoFolioVenta = 9
+
 // textoSiPiso returns texto for a piso folio and "" for any other origin.
 func textoSiPiso(origen domain.OrigenFolio, texto string) string {
 	if origen.EsPiso() {
@@ -241,7 +277,12 @@ func (s *Service) leerVentaDeApertura(
 	if ventaID != nil {
 		return s.ventas.VentasDeCliente(ctx, clienteID, ventaID)
 	}
-	// A blank folio matches no sale, which is the cheap "client only" read.
+	// A blank folio matches no sale, which is the cheap "client only" read; a
+	// text wider than the column cannot match one either, so it is read the
+	// same way and never reaches the query (E-GAR: truncation is a 500).
+	if utf8.RuneCountInString(ventaFolio) > anchoFolioVenta {
+		ventaFolio = ""
+	}
 	return s.ventas.VentaDeClientePorFolio(ctx, clienteID, ventaFolio)
 }
 

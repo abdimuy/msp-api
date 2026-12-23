@@ -185,13 +185,6 @@ func TestPorVincular_Compuerta(t *testing.T) {
 			},
 		},
 		{
-			"mover", domain.EstadoFolioEnProceso,
-			articuloHidratado{etapa: domain.EtapaRecolectado, ubicacion: domain.UbicacionEnTransito},
-			func(g *domain.Garantia, a *domain.Articulo) error {
-				return g.MoverArticulo(a.ID(), domain.UbicacionTaller, actor("juan"), fixed)
-			},
-		},
-		{
 			"listo para entrega", domain.EstadoFolioEnProceso,
 			articuloHidratado{etapa: domain.EtapaListoEntrega},
 			func(g *domain.Garantia, _ *domain.Articulo) error { return g.MarcarListoEntrega(actor("juan"), fixed) },
@@ -301,6 +294,11 @@ func TestPorVincular_AccionesYSiguientePaso(t *testing.T) {
 	if paso, ok := domain.SiguientePasoFolio(g); !ok || paso.Accion != domain.AccionVincularVenta {
 		t.Errorf("siguiente paso = %v %v, want vincular_venta", paso, ok)
 	}
+	if vacio, _ := hidratarFolioConVenta(t, domain.OrigenFolioCliente, domain.EstadoFolioAbierto, nil); true {
+		if paso, ok := domain.SiguientePasoFolio(vacio); !ok || paso.Accion != domain.AccionAgregarArticulo {
+			t.Errorf("sin artículos, siguiente paso = %v %v, want agregar_articulo", paso, ok)
+		}
+	}
 	for _, a := range domain.AccionesDisponibles(g, arts[0]) {
 		if a.Accion != domain.AccionAvanzarArticulo || a.EtapaDestino == nil {
 			continue
@@ -371,5 +369,76 @@ func TestAbrirGarantia_VentaFolioLimite(t *testing.T) {
 	p.VentaFolioCapturado = strings.Repeat("A", 21)
 	if _, err := domain.AbrirGarantia(p); !errors.Is(err, domain.ErrVentaFolioMuyLargo) {
 		t.Fatalf("21 caracteres: want ErrVentaFolioMuyLargo, got %v", err)
+	}
+}
+
+// abrirPorVincularReal opens a cliente folio without a sale and walks it the
+// way the phone does, with no hydration shortcut: add an article, start the
+// process and collect it.
+func abrirPorVincularReal(t *testing.T) (*domain.Garantia, *domain.Articulo) {
+	t.Helper()
+	g, err := domain.AbrirGarantia(porVincularParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clave := domain.AgregarArticuloParams{Clave: "SALA", Description: "sala rota"}
+	if err := g.AgregarArticulo(clave, actor("juan"), fixed); err != nil {
+		t.Fatal(err)
+	}
+	art := g.ArticulosForRepo()[0]
+	if err := g.IniciarProceso(actor("juan"), fixed); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.AvanzarArticulo(art.ID(), domain.EtapaRecolectado, actor("juan"), fixed); err != nil {
+		t.Fatal(err)
+	}
+	return g, art
+}
+
+// TestPorVincular_RecolectarMoverCancelar_CaminoReal: collecting leaves the
+// article en_transito, which blocks Cancelar (R5). Without a sale the office
+// must still be able to move it back and void the folio, or a folio whose sale
+// never turns up could never close.
+func TestPorVincular_RecolectarMoverCancelar_CaminoReal(t *testing.T) {
+	t.Parallel()
+	g, art := abrirPorVincularReal(t)
+	if art.Ubicacion() != domain.UbicacionEnTransito {
+		t.Fatalf("ubicación tras recolectar = %s, want en_transito", art.Ubicacion())
+	}
+	if err := g.Cancelar("no apareció la venta", actor("juan"), fixed); !errors.Is(err, domain.ErrFolioConArticuloFuera) {
+		t.Fatalf("Cancelar con el artículo en tránsito = %v, want R5", err)
+	}
+	ofrece := false
+	for _, a := range domain.AccionesDisponibles(g, art) {
+		ofrece = ofrece || a.Accion == domain.AccionMoverArticulo
+	}
+	if !ofrece {
+		t.Error("el artículo no ofrece mover_articulo sin venta")
+	}
+	if err := g.MoverArticulo(art.ID(), domain.UbicacionAlmacenRevision, actor("juan"), fixed); err != nil {
+		t.Fatalf("MoverArticulo sin venta: %v", err)
+	}
+	if err := g.Cancelar("no apareció la venta", actor("juan"), fixed); err != nil {
+		t.Fatalf("Cancelar tras mover: %v", err)
+	}
+}
+
+// TestVentaFolioCapturado_PrefijoFijo pins the stored prefix: the captured
+// text of every folio already opened is read back by it, so changing it would
+// silently erase the field on those folios.
+func TestVentaFolioCapturado_PrefijoFijo(t *testing.T) {
+	t.Parallel()
+	const guardada = "Folio de venta capturado en el teléfono: S-0099"
+	if got := domain.VentaFolioDeDescripcion(guardada); got != "S-0099" {
+		t.Errorf("lee %q de una descripción ya guardada, want S-0099", got)
+	}
+	p := porVincularParams()
+	p.VentaFolioCapturado = "S-0099"
+	g, err := domain.AbrirGarantia(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := g.EventosPendientesForRepo()[0].Description(); d != guardada {
+		t.Errorf("descripción = %q, want %q", d, guardada)
 	}
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -50,6 +51,7 @@ func huellaDe(cmd any) string {
 	h := sha256.New()
 	// hash.Hash never returns an error from Write; it is here to keep the
 	// hash explicit instead of concatenating a string.
+	contenido = sinVentaFolioVacio(contenido)
 	_, _ = h.Write([]byte(v.Type().Name()))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write(contenido)
@@ -102,4 +104,15 @@ func huellaDeEntregar(cmd EntregarCmd) string {
 		copia.FirmaContentType = http.DetectContentType(copia.Firma)
 	}
 	return huellaDe(copia)
+}
+
+// sinVentaFolioVacio drops an empty VentaFolio from the JSON of the command.
+// The field was added after commands were already stored with a fingerprint
+// that did not have it: an opening sent by an older client and retried after
+// the deploy must still match. A raw `"VentaFolio":""` cannot appear inside a
+// string value (its quotes would be escaped), so the replacement only touches
+// the field itself.
+func sinVentaFolioVacio(contenido []byte) []byte {
+	contenido = bytes.Replace(contenido, []byte(`"VentaFolio":"",`), nil, 1)
+	return bytes.Replace(contenido, []byte(`,"VentaFolio":""`), nil, 1)
 }

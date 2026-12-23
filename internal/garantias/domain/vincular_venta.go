@@ -19,6 +19,10 @@ const ventaFolioMaxRunes = 20
 // of a folio opened with a sale folio text that matched no sale. The text is
 // stored there and not in a column of MSP_GA_GARANTIA: the migration numbering
 // is closed, and the timeline reads like a sentence.
+//
+// DO NOT CHANGE the text: folios already opened keep it in their event, and
+// VentaFolioDeDescripcion reads the captured folio back by this exact prefix
+// (pinned by TestVentaFolioCapturado_PrefijoFijo).
 const prefijoVentaFolioCapturado = "Folio de venta capturado en el teléfono: "
 
 // descripcionVentaFolioCapturado builds the folio_abierto description for the
@@ -49,11 +53,15 @@ func (g *Garantia) PorVincular() bool {
 // the article operation op. Adding articles and moving them toward recolectado
 // (opAvanzar, bounded by exigirEtapaSinVenta) stay open; every operation of
 // the repair process needs the sale.
+//
+// Moving an article stays open on purpose: recolectado leaves it en_transito
+// (R3), which blocks Cancelar (R5), so without MoverArticulo a folio whose sale
+// never turns up could neither be linked nor closed. Moving is not repair.
 func (g *Garantia) sinVentaBloquea(op operacionArticulo) bool {
 	if !g.PorVincular() || g.estado.IsTerminal() {
 		return false
 	}
-	return op != opAgregarArticulo && op != opAvanzar
+	return op != opAgregarArticulo && op != opAvanzar && op != opMoverArticulo
 }
 
 // exigirVentaVinculada refuses a folio-level command that goes beyond

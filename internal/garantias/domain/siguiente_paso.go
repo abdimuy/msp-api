@@ -136,6 +136,9 @@ func SiguientePasoArticulo(g *Garantia, a *Articulo) (SiguientePaso, bool) {
 //     (§3.2), else nothing.
 func SiguientePasoFolio(g *Garantia) (SiguientePaso, bool) {
 	if g.PorVincular() && !g.estado.IsTerminal() {
+		if len(g.articulos) == 0 {
+			return SiguientePaso{Accion: AccionAgregarArticulo, Etiqueta: "Agregar artículo"}, true
+		}
 		return SiguientePaso{Accion: AccionVincularVenta, Etiqueta: "Vincular venta"}, true
 	}
 	switch g.estado {

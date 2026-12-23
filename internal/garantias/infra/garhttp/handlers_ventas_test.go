@@ -96,3 +96,40 @@ func TestVentasDeCliente_Errores(t *testing.T) {
 		require.Equal(t, status, rec.Code, url+": "+rec.Body.String())
 	}
 }
+
+// TestVentasDeCliente_PorFolio: con ?folio= la respuesta trae sólo esa venta
+// (cero o una), con la misma forma; sin el parámetro no cambia; sin permiso de
+// clientes se niega igual.
+func TestVentasDeCliente_PorFolio(t *testing.T) {
+	t.Parallel()
+	pedir := func(t *testing.T, r http.Handler, query string) (int, string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/garantias/clientes/25/ventas"+query, nil))
+		return rec.Code, rec.Body.String()
+	}
+	r := buildHTTPRouter(identidadHTTPLectora(), nil, &fakeHTTPBandejaRepo{}, nil)
+
+	code, body := pedir(t, r, "?folio=s00000080")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"folio":"S00000080"`)
+	require.Contains(t, body, `"venta_id":80`)
+	require.Contains(t, body, `"nombre":"Martha Elena Cisneros"`)
+
+	code, body = pedir(t, r, "?folio=NO-EXISTE")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"ventas":[]`)
+	require.Contains(t, body, `"cliente_id":25`)
+
+	code, body = pedir(t, r, "?folio=S0000008099")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"ventas":[]`)
+
+	_, sin := pedir(t, r, "")
+	require.Contains(t, sin, `"venta_id":80`, "sin folio, la lista de siempre")
+
+	denegado := buildHTTPRouterConVentas(identidadHTTPLectora(), &fakeHTTPBandejaRepo{}, ventasSinPermiso{})
+	code, body = pedir(t, denegado, "?folio=S00000080")
+	require.Equal(t, http.StatusForbidden, code, body)
+	require.NotContains(t, body, "Reforma")
+}

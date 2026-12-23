@@ -3,6 +3,9 @@ package garhttp
 // VentasDeClienteRequest es la entrada de GET /garantias/clientes/{cliente_id}/ventas.
 type VentasDeClienteRequest struct {
 	ClienteID string `path:"cliente_id"`
+	// Folio es opcional: con él la respuesta trae sólo esa venta (cero o una),
+	// de cualquier antigüedad. Sin él, las ventas recientes.
+	Folio string `query:"folio" maxLength:"64" doc:"Folio de venta: devuelve sólo esa venta del cliente, de cualquier antigüedad"`
 }
 
 // DomicilioClienteDTO es el domicilio principal del cliente. Los campos que

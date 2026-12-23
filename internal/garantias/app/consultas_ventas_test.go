@@ -32,7 +32,7 @@ func TestConsultas_VentasDeCliente(t *testing.T) {
 	identity := identidadLectora()
 	c := consultasConVentas(identity, bandeja, nuevasVentasFake(), time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC))
 
-	got, err := c.VentasDeCliente(context.Background(), cliente)
+	got, err := c.VentasDeCliente(context.Background(), cliente, "")
 	require.NoError(t, err)
 	require.Equal(t, domain.PermisoCrear, identity.ultimoPermiso)
 	require.Equal(t, "Mariana Quintero Salas", got.Cliente.Nombre)
@@ -59,18 +59,18 @@ func TestConsultas_VentasDeCliente(t *testing.T) {
 func TestConsultas_VentasDeCliente_Errores(t *testing.T) {
 	t.Parallel()
 	c := consultasConVentas(identidadLectora(), &fakeConsultaBandejaRepo{}, nuevasVentasFake(), time.Now())
-	_, err := c.VentasDeCliente(context.Background(), 404)
+	_, err := c.VentasDeCliente(context.Background(), 404, "")
 	require.ErrorIs(t, err, domain.ErrClienteNoEncontrado)
 
 	caido := errors.New("microsip no responde")
 	c = consultasConVentas(identidadLectora(), &fakeConsultaBandejaRepo{}, &fakeVentas{err: caido}, time.Now())
-	_, err = c.VentasDeCliente(context.Background(), 77)
+	_, err = c.VentasDeCliente(context.Background(), 77, "")
 	require.ErrorIs(t, err, caido)
 
 	sinPermiso := &fakeConsultaIdentity{usuario: outbound.Usuario{Nombre: "x"}}
 	ventas := nuevasVentasFake()
 	c = consultasConVentas(sinPermiso, &fakeConsultaBandejaRepo{}, ventas, time.Now())
-	_, err = c.VentasDeCliente(context.Background(), 77)
+	_, err = c.VentasDeCliente(context.Background(), 77, "")
 	require.ErrorIs(t, err, domain.ErrPermisoDenegado)
 	require.Zero(t, ventas.calls)
 
@@ -78,7 +78,7 @@ func TestConsultas_VentasDeCliente_Errores(t *testing.T) {
 	sinClientes := nuevasVentasFake()
 	sinClientes.sinPermiso = true
 	c = consultasConVentas(identidadLectora(), &fakeConsultaBandejaRepo{}, sinClientes, time.Now())
-	_, err = c.VentasDeCliente(context.Background(), 77)
+	_, err = c.VentasDeCliente(context.Background(), 77, "")
 	require.ErrorIs(t, err, domain.ErrPermisoDenegado)
 	require.Zero(t, sinClientes.calls)
 }

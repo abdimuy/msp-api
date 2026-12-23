@@ -371,7 +371,7 @@ func (h *Handlers) VentasDeCliente(
 		))
 	}
 
-	res, err := h.consultas.VentasDeCliente(ctx, *clienteID)
+	res, err := h.consultas.VentasDeCliente(ctx, *clienteID, in.Folio)
 	if err != nil {
 		return nil, mapAppError(ctx, err)
 	}

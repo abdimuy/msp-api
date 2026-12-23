@@ -232,6 +232,13 @@ clave, descripción y falla.
 → ¿qué le pasó?) y App · Abrir garantía desde el cliente (chip con el folio y
 Ver folio).
 
+#### Buscar una venta por folio (escritorio)
+
+`GET /garantias/clientes/{cliente_id}/ventas?folio=S00118233` devuelve la
+**misma forma** de respuesta pero sólo con esa venta del cliente (cero o una),
+de cualquier antigüedad (la lista sin `folio` trae sólo las recientes). Mismos
+permisos (`garantias:crear` y `clientes:leer`). Sin el parámetro, no cambia.
+
 ### Abrir sin señal: tres formas y "venta por vincular"
 
 El cobrador sin señal no puede elegir la venta de la lista del servidor. El
@@ -241,7 +248,7 @@ cómo se nombre la venta:
 | Forma | Cuerpo | Resultado |
 |-------|--------|-----------|
 | a. `venta_id` | `"venta_id": 118233` | Igual que siempre: la venta se lee por su id. |
-| b. `venta_folio` | `"venta_folio": "S00118233"` | El folio de venta que el teléfono tiene en local (el `FOLIO` de la venta, como en cobranza). El servidor lo busca **entre todas las ventas de ese cliente** (no sólo las 20 más recientes), sin distinguir mayúsculas ni espacios en los extremos. Si lo encuentra, el resultado es **idéntico a (a)**. Si **ninguna** venta del cliente lo tiene, **no se rechaza**: el folio se abre "por vincular" (c) y el texto queda guardado. Máximo 20 caracteres. |
+| b. `venta_folio` | `"venta_folio": "S00118233"` | El folio de venta que el teléfono tiene en local (el `FOLIO` de la venta, como en cobranza). El servidor lo busca **entre todas las ventas de ese cliente** (no sólo las 20 más recientes), sin distinguir mayúsculas ni espacios en los extremos. Si lo encuentra, el resultado es **idéntico a (a)**. Si **ninguna** venta del cliente lo tiene, **no se rechaza**: el folio se abre "por vincular" (c) y el texto queda guardado. Máximo 20 caracteres, contados después de quitar espacios de los extremos. Si el texto es más ancho que la columna del folio de venta (9 caracteres), no puede coincidir con ninguna venta y se abre por vincular sin consultar. **Si resuelve a una venta que ya tiene un folio abierto, tampoco es 409**: el teléfono ya recolectó, así que se abre por vincular con el texto guardado (el 409 llega al vincular). |
 | c. ninguno | sin `venta_id` ni `venta_folio` | Folio **"venta por vincular"**: `cliente_nombre` y domicilio salen del domicilio principal del cliente en Microsip (con el mismo respaldo de `calle` del teléfono); `estado_cuenta`, `vigencia_hasta` y `venta_id` van **ausentes**. El cliente debe existir (422 `warranty_client_not_found`). La regla de una garantía abierta por venta no aplica: no hay venta. |
 
 `venta_id` y `venta_folio` juntos responden **422**
@@ -296,9 +303,10 @@ Permisos: los mismos que abrir un folio de cliente, `garantias:crear` y
 | La venta no existe o es de otro cliente | 422 `warranty_sale_not_of_client` |
 | El cliente del folio ya no existe en Microsip | 422 `warranty_client_not_found` |
 | La venta ya tiene un folio abierto (no cerrado ni cancelado) | **409** `warranty_sale_has_open_folio`, con el folio en el mensaje |
-| El folio ya tiene venta | 422 `warranty_sale_already_linked` ("el folio ya tiene una venta vinculada") |
+| El folio ya tiene **otra** venta | 422 `warranty_sale_already_linked` ("el folio ya tiene una venta vinculada") |
 | Folio de piso | 422 `warranty_sale_not_allowed` |
 | Folio cerrado o cancelado | 422 `warranty_state_transition_forbidden` |
+| La misma venta que el folio ya tiene, con **otra** clave | 200 con el folio, sin escribir (ya está hecho); otra venta distinta es 422 `warranty_sale_already_linked` |
 | Reintento idéntico (misma clave, mismo cuerpo) | 200 con el folio vinculado, sin escribir |
 | Misma clave con otra `venta_id` | 409 `warranty_idempotency_key_mismatch` |
 
@@ -307,7 +315,10 @@ Permisos: los mismos que abrir un folio de cliente, `garantias:crear` y
 Mientras `venta_por_vincular` sea `true` y el folio no esté cerrado ni
 cancelado, el folio **sí** puede: agregar artículos, recolectar (iniciar
 proceso, `pendiente_recoleccion`, `recolectado`, incluida la recolección en
-domicilio de un paso), cancelar y vincular la venta. **Todo lo demás** responde
+domicilio de un paso), **mover de ubicación** un artículo, cancelar y vincular la venta. Mover queda
+abierto porque recolectar deja el artículo en tránsito, y en tránsito el folio
+no se puede cancelar (`warranty_folio_item_outside`): sin poder moverlo a
+almacén, un folio cuya venta nunca aparece no tendría salida. **Todo lo demás** responde
 **422** `warranty_sale_not_linked` ("vincula la venta antes de continuar"):
 avanzar un artículo a cualquier etapa después de `recolectado`, registrar
 diagnóstico o dictamen, cambio físico, no devuelto, desenlace, mover de
@@ -317,7 +328,9 @@ El servidor es la fuente de verdad: `acciones_disponibles` del folio y de cada
 artículo ya reflejan la compuerta (no ofrecen lo que respondería
 `warranty_sale_not_linked`), y la pantalla sólo pinta lo que viene. En
 `seguimiento`, el `siguiente_paso` de un folio por vincular es
-`{"accion": "vincular_venta", "etiqueta": "Vincular venta"}`. Al vincular, la
+`{"accion": "vincular_venta", "etiqueta": "Vincular venta"}` cuando el folio ya
+tiene artículos; mientras no tiene ninguno, el siguiente paso es
+`agregar_articulo`. Al vincular, la
 compuerta se levanta y el folio sigue donde iba.
 
 ## 5 · Mis folios

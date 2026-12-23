@@ -4,7 +4,9 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -488,7 +490,12 @@ type VentasCliente struct {
 // de abrir folios, porque es el primer paso de abrir uno, y además el de leer
 // clientes (clientes:leer): son datos del cliente, y abrir garantías no debe
 // bastar para consultarlos.
-func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int) (VentasCliente, error) {
+//
+// Con folio (no vacío) devuelve sólo esa venta del cliente, de cualquier
+// antigüedad, o ninguna; sin folio devuelve las recientes. Es lo que la
+// pantalla de escritorio usa para vincular una venta que no está entre las
+// recientes.
+func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int, folio string) (VentasCliente, error) {
 	if _, err := c.identity.UsuarioActual(ctx); err != nil {
 		return VentasCliente{}, err
 	}
@@ -509,7 +516,7 @@ func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int) (VentasC
 	if !puede {
 		return VentasCliente{}, domain.ErrPermisoDenegado
 	}
-	cliente, ok, err := c.ventas.VentasDeCliente(ctx, clienteID, nil)
+	cliente, ok, err := c.leerVentas(ctx, clienteID, strings.TrimSpace(folio))
 	if err != nil {
 		return VentasCliente{}, err
 	}
@@ -533,6 +540,19 @@ func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int) (VentasC
 		})
 	}
 	return out, nil
+}
+
+// leerVentas lee las ventas recientes del cliente, o sólo la del folio dado.
+// Un folio más ancho que la columna no puede coincidir con ninguna: se lee
+// como "ninguna venta" sin llegar a la consulta.
+func (c *Consultas) leerVentas(ctx context.Context, clienteID int, folio string) (outbound.ClienteVentas, bool, error) {
+	if folio == "" {
+		return c.ventas.VentasDeCliente(ctx, clienteID, nil)
+	}
+	if utf8.RuneCountInString(folio) > anchoFolioVenta {
+		folio = ""
+	}
+	return c.ventas.VentaDeClientePorFolio(ctx, clienteID, folio)
 }
 
 // foliosAbiertosPorVenta devuelve, por venta, el folio del cliente que no está

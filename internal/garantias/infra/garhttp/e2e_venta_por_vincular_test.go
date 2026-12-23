@@ -65,13 +65,15 @@ func TestE2EHTTP_VentaPorVincular(t *testing.T) {
 
 		det := ent.detalleE2E(ctx, t, folio.ID)
 		require.True(t, det.Body.Garantia.VentaPorVincular)
-		require.Equal(t, "vincular_venta", det.Body.Garantia.Seguimiento.SiguientePaso.Accion)
+		require.Equal(t, "agregar_articulo", det.Body.Garantia.Seguimiento.SiguientePaso.Accion, "sin artículos aún")
 
 		// 2. Agrega un artículo y lo recolecta: lo que sí se puede sin venta.
 		art := ent.jsonOK(ctx, t, "/garantias/"+folio.ID+"/articulos", uuid.NewString(),
 			ent.cuerpo(map[string]any{"clave": "COM-6", "description": "Comedor Lyon"}))
 		artID := art.Articulos[0].ID
 		ent.avanzar(ctx, t, folio.ID, artID, domain.EtapaRecolectado, uuid.NewString(), nil, nil)
+		det = ent.detalleE2E(ctx, t, folio.ID)
+		require.Equal(t, "vincular_venta", det.Body.Garantia.Seguimiento.SiguientePaso.Accion, "con artículos, lo que falta es la venta")
 
 		// 3. Más allá de recolectado: 422 con su código, y nada se escribe.
 		rec := ent.json(ctx, t, "/garantias/"+folio.ID+"/articulos/"+artID+"/avanzar", uuid.NewString(),
@@ -119,6 +121,11 @@ func TestE2EHTTP_VentaPorVincular(t *testing.T) {
 		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Body.String(), "warranty_sale_already_linked")
 
+		// La misma venta con otra clave: ya está hecho, 200 sin escribir.
+		mismaVenta := ent.jsonOK(ctx, t, rutaVincular, uuid.NewString(), cuerpoVincular)
+		require.Equal(t, 983402, *mismaVenta.VentaID)
+		require.Equal(t, vinculado.UpdatedAt, mismaVenta.UpdatedAt)
+
 		// 6. Ya con venta, el folio sigue: diagnóstico en revisión.
 		ent.avanzar(ctx, t, folio.ID, artID, domain.EtapaEnRevision, uuid.NewString(), nil, nil)
 		det = ent.detalleE2E(ctx, t, folio.ID)
@@ -155,6 +162,15 @@ func TestE2EHTTP_VentaFolio(t *testing.T) {
 		require.Nil(t, resuelto.VentaFolioCapturado)
 		require.NotNil(t, resuelto.EstadoCuenta)
 
+		// La venta resuelta ya tiene un folio abierto (el de arriba): el teléfono ya
+		// recolectó, así que no es 409; abre por vincular y conserva el texto.
+		repetida := folioDeRespuesta(t, abrirCon(map[string]any{"venta_folio": "S00000080"}))
+		require.True(t, repetida.VentaPorVincular)
+		require.Nil(t, repetida.VentaID)
+		require.Equal(t, "S00000080", *repetida.VentaFolioCapturado)
+		porID := abrirCon(map[string]any{"venta_id": 80})
+		require.Equal(t, http.StatusConflict, porID.Code, porID.Body.String())
+
 		sinResolver := folioDeRespuesta(t, abrirCon(map[string]any{"venta_folio": "NOEXISTE-7"}))
 		require.True(t, sinResolver.VentaPorVincular)
 		require.Nil(t, sinResolver.VentaID)
@@ -190,5 +206,40 @@ func TestE2EHTTP_VentaFolio(t *testing.T) {
 		rec = abrirCon(map[string]any{"cliente_id": clienteNoExiste})
 		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Body.String(), "warranty_client_not_found")
+	})
+}
+
+// TestE2EHTTP_PorVincularSinSalida contra Firebird: el camino real, sin
+// hidratar nada. Recolectar deja el artículo en tránsito, que bloquea Cancelar;
+// sin venta el artículo todavía se puede mover, y entonces el folio se cancela.
+func TestE2EHTTP_PorVincularSinSalida(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		ent := nuevoEntornoE2EHTTP(t, pool)
+		folio := ent.jsonOK(ctx, t, "/garantias", uuid.NewString(), ent.cuerpo(map[string]any{
+			"origen": "cliente", "cliente_id": 983421, "description": "Buró sin cajón",
+		}))
+		art := ent.jsonOK(ctx, t, "/garantias/"+folio.ID+"/articulos", uuid.NewString(),
+			ent.cuerpo(map[string]any{"clave": "BUR-2", "description": "Buró"}))
+		artID := art.Articulos[0].ID
+		ent.avanzar(ctx, t, folio.ID, artID, domain.EtapaRecolectado, uuid.NewString(), nil, nil)
+
+		motivo := map[string]any{"motivo": "la venta no apareció"}
+		rec := ent.json(ctx, t, "/garantias/"+folio.ID+"/cancelar", uuid.NewString(), ent.cuerpo(motivo))
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "warranty_folio_item_outside")
+
+		det := ent.detalleE2E(ctx, t, folio.ID)
+		var ofrece bool
+		for _, a := range det.Body.Garantia.Articulos[0].AccionesDisponibles {
+			ofrece = ofrece || a.Accion == "mover_articulo"
+		}
+		require.True(t, ofrece, "el artículo recolectado ofrece mover sin venta")
+
+		ent.jsonOK(ctx, t, "/garantias/"+folio.ID+"/articulos/"+artID+"/mover", uuid.NewString(),
+			ent.cuerpo(map[string]any{"ubicacion": "almacen_revision"}))
+		cancelado := ent.jsonOK(ctx, t, "/garantias/"+folio.ID+"/cancelar", uuid.NewString(), ent.cuerpo(motivo))
+		require.Equal(t, "cancelado", cancelado.Estado)
 	})
 }

@@ -27,6 +27,17 @@ type VincularVentaCmd struct {
 // exist or a sale that is not the client's fails without locking anything. The
 // one-open-folio-per-sale rule runs inside the transaction with the folio
 // locked.
+//
+// Accepted window: two folios linking the same sale at the same time can both
+// pass exigirVentaLibre, because each sees the other only once it commits and
+// there is no UNIQUE in the database, by decision (the same window
+// exigirVentaSinFolioAbierto documents for an opening). The window is the
+// length of one transaction; the rule is not a guarantee against that race.
+//
+// Linking the same sale a folio already has is a success without a write, for
+// any key: the phone that lost the answer retries with a fresh key and must
+// not see a refusal for what already happened. Another sale is
+// ErrVentaYaVinculada.
 func (s *Service) VincularVenta(ctx context.Context, cmd VincularVentaCmd) (*domain.Garantia, error) {
 	huella := huellaDe(cmd)
 	if _, err := s.usuario(ctx); err != nil {
@@ -54,6 +65,11 @@ func (s *Service) VincularVenta(ctx context.Context, cmd VincularVentaCmd) (*dom
 	}
 	if repite {
 		return s.garantias.Obtener(ctx, cmd.GarantiaID)
+	}
+
+	if g, err := s.garantias.Obtener(ctx, cmd.GarantiaID); err == nil &&
+		g.VentaID() != nil && *g.VentaID() == cmd.VentaID {
+		return g, nil
 	}
 
 	venta, err := s.ventaParaVincular(ctx, cmd)

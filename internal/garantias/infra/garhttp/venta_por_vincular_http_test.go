@@ -28,7 +28,8 @@ func detalleJSON(t *testing.T, g *domain.Garantia) map[string]json.RawMessage {
 }
 
 // TestDetalle_VentaPorVincular: the folio without a sale says so, carries the
-// text the phone sent, offers vincular_venta and proposes it as next step; its
+// text the phone sent, offers vincular_venta and, with no article yet, proposes
+// agregar_articulo as next step (vincular_venta once it has one); its
 // nullable fields are absent, not zero.
 func TestDetalle_VentaPorVincular(t *testing.T) {
 	t.Parallel()
@@ -41,7 +42,7 @@ func TestDetalle_VentaPorVincular(t *testing.T) {
 		require.False(t, presente, "%s debe ir ausente sin venta", campo)
 	}
 	require.Contains(t, string(g["acciones_disponibles"]), `"vincular_venta"`)
-	require.Contains(t, string(g["seguimiento"]), `"accion":"vincular_venta"`)
+	require.Contains(t, string(g["seguimiento"]), `"accion":"agregar_articulo"`)
 }
 
 // TestDetalle_ConVentaNoEsPorVincular is the control: a folio with its sale
@@ -90,7 +91,7 @@ func TestVincularVenta_Rechazos_HTTP(t *testing.T) {
 		status int
 		codigo string
 	}{
-		{"ya vinculado", 80, vinculado, http.StatusUnprocessableEntity, "warranty_sale_already_linked"},
+		{"ya vinculado a otra venta", 81, vinculado, http.StatusUnprocessableEntity, "warranty_sale_already_linked"},
 		{"venta ajena", ventaAjena, folioPorVincularDeComando(), http.StatusUnprocessableEntity, "warranty_sale_not_of_client"},
 	}
 	for _, c := range casos {
