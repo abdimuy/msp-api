@@ -191,3 +191,6 @@ cmd/api/failedintent_wiring.go
 @permitir-nuevo internal/cobranza/infra/ventfb/changelog_purga_lotes_integration_test.go # Solo prueba E-COB-064/068; compuertas ANTES+DESPUÉS; autorizado por el dueño 2026-12-15
 @permitir-nuevo internal/cobranza/infra/ventfb/export_listener_test.go # Solo prueba E-COB-067; compuertas ANTES+DESPUÉS; autorizado por el dueño 2026-12-15
 @permitir-nuevo internal/cobranza/infra/ventfb/fb_event_listener_init_test.go # Solo prueba E-COB-066/067/068; compuertas ANTES+DESPUÉS; autorizado por el dueño 2026-12-15
+# Garantías: abrir folio sin señal con el folio de venta del teléfono. El lector VentasConArticulosReader suma ClienteConVentaPorFolio (busca por folio entre todas las ventas del cliente). Autorizado por el dueño 2026-12-23 sólo para esa lectura; no cambia nada de lo que ya existe en clientes.
+@permitir internal/clientes/infra/clientesfb/ventas_con_articulos.go # Garantías: ClienteConVentaPorFolio (solo lectura); autorizado por el dueño 2026-12-23
+@permitir internal/clientes/infra/clientesfb/ventas_con_articulos_integration_test.go # Garantías: prueba de ClienteConVentaPorFolio (solo prueba); autorizado por el dueño 2026-12-23
