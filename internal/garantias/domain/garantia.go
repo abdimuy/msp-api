@@ -23,27 +23,31 @@ import (
 // (transiciones.go) driven by the methods below. No method mutates without
 // checking its transition first.
 type Garantia struct {
-	id             uuid.UUID
-	folio          Folio
-	origen         OrigenFolio
-	clienteID      *int
-	clienteNombre  string
-	ventaID        *int
-	estadoCuenta   *EstadoCuenta
-	estado         EstadoFolio
-	description    string
-	vigenciaHasta  *time.Time
-	calle          string
-	numeroExterior string
-	colonia        string
-	localidad      string
-	ciudad         string
-	codigoPostal   string
-	gpsLat         *float64
-	gpsLon         *float64
-	abiertoPor     string
-	cerradoEn      *time.Time
-	audit          audit.Timestamped
+	id            uuid.UUID
+	folio         Folio
+	origen        OrigenFolio
+	clienteID     *int
+	clienteNombre string
+	ventaID       *int
+	estadoCuenta  *EstadoCuenta
+	estado        EstadoFolio
+	description   string
+	vigenciaHasta *time.Time
+	// ventaFolioCapturado is the sale folio the phone sent when no sale of
+	// the client carried it. It lives in the folio_abierto event; the
+	// repository reads it back while the folio has no sale.
+	ventaFolioCapturado string
+	calle               string
+	numeroExterior      string
+	colonia             string
+	localidad           string
+	ciudad              string
+	codigoPostal        string
+	gpsLat              *float64
+	gpsLon              *float64
+	abiertoPor          string
+	cerradoEn           *time.Time
+	audit               audit.Timestamped
 
 	articulos          []*Articulo
 	eventosPendientes  []*Evento
@@ -78,22 +82,25 @@ type AbrirGarantiaParams struct {
 	ClienteID *int
 	// ClienteNombre is the client's name as the sales system has it when the
 	// folio opens: a snapshot, like the address. Empty on a piso folio.
-	ClienteNombre  string
-	VentaID        *int
-	EstadoCuenta   *EstadoCuenta
-	Description    string
-	VigenciaHasta  *time.Time
-	Calle          string
-	NumeroExterior string
-	Colonia        string
-	Localidad      string
-	Ciudad         string
-	CodigoPostal   string
-	GPSLat         *float64
-	GPSLon         *float64
-	AbiertoPor     string
-	Now            time.Time
-	Actor          ActorParams
+	ClienteNombre string
+	VentaID       *int
+	// VentaFolioCapturado is the sale folio text the phone sent that no sale
+	// of the client carried. Only a cliente folio without VentaID takes it.
+	VentaFolioCapturado string
+	EstadoCuenta        *EstadoCuenta
+	Description         string
+	VigenciaHasta       *time.Time
+	Calle               string
+	NumeroExterior      string
+	Colonia             string
+	Localidad           string
+	Ciudad              string
+	CodigoPostal        string
+	GPSLat              *float64
+	GPSLon              *float64
+	AbiertoPor          string
+	Now                 time.Time
+	Actor               ActorParams
 }
 
 // validarOrigenPiso rejects client and sale data on a piso folio.
@@ -110,6 +117,9 @@ func validarOrigenPiso(p AbrirGarantiaParams) error {
 	if p.VentaID != nil {
 		return ErrVentaIDNoPermitido
 	}
+	if strings.TrimSpace(p.VentaFolioCapturado) != "" {
+		return ErrVentaFolioNoPermitido
+	}
 	if p.EstadoCuenta != nil {
 		return ErrEstadoCuentaNoPermitido
 	}
@@ -122,8 +132,8 @@ func validarOrigenPiso(p AbrirGarantiaParams) error {
 	return nil
 }
 
-// validarOrigenCliente requires client, sale, account state and an address on
-// a cliente folio. The address is now taken from the sale's client in Microsip
+// validarOrigenCliente requires the client and an address on a cliente folio,
+// and the account state when it has a sale. The address is now taken from the sale's client in Microsip
 // (diseño de garantías 2026-12), where the postal code is missing in 5,906 of
 // 43,834 main addresses and the street number in 51 (dev, 2026-12-09): only
 // the street is required, the rest travels as Microsip has it. GPS stays
@@ -135,11 +145,19 @@ func validarOrigenCliente(p AbrirGarantiaParams) error {
 	if p.ClienteID == nil {
 		return ErrClienteIDObligatorio
 	}
-	if p.VentaID == nil {
-		return ErrVentaIDObligatorio
+	// Without a sale the folio opens "venta por vincular": no account state,
+	// and the sale folio the phone typed (when any) is only a note.
+	if p.VentaID == nil && p.EstadoCuenta != nil {
+		return ErrEstadoCuentaSinVenta
 	}
-	if p.EstadoCuenta == nil {
+	if p.VentaID != nil && p.EstadoCuenta == nil {
 		return ErrEstadoCuentaObligatorio
+	}
+	if p.VentaID != nil && strings.TrimSpace(p.VentaFolioCapturado) != "" {
+		return ErrVentaIDYFolioExcluyentes
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(p.VentaFolioCapturado)) > ventaFolioMaxRunes {
+		return ErrVentaFolioMuyLargo
 	}
 	if strings.TrimSpace(p.Calle) == "" {
 		return ErrDomicilioObligatorio
@@ -240,7 +258,8 @@ func AbrirGarantia(p AbrirGarantiaParams) (*Garantia, error) {
 		abiertoPor:     abiertoPor,
 		audit:          audit.NewTimestamped(p.Now),
 	}
-	e, err := g.buildEvent(p.Actor, p.Now, TipoEventoFolioAbierto, nil, "", nil, nil, nil, nil)
+	g.ventaFolioCapturado = normalizarNFC(strings.TrimSpace(p.VentaFolioCapturado))
+	e, err := g.buildEvent(p.Actor, p.Now, TipoEventoFolioAbierto, nil, descripcionVentaFolioCapturado(g.ventaFolioCapturado), nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +317,9 @@ func (g *Garantia) buildEventConAuditoria(actor ActorParams, now time.Time, audi
 // refusal to its sentinel. Every article mutator calls it before touching
 // anything, so the estado × operación table is the only place the rule lives.
 func (g *Garantia) exigirOperacion(op operacionArticulo, etapa Etapa) error {
+	if g.sinVentaBloquea(op) {
+		return ErrVentaSinVincular
+	}
 	if !folioAdmiteOperacion(g.estado, op, etapa) {
 		return ErrFolioNoAdmiteOperacion
 	}
@@ -371,6 +393,9 @@ func (g *Garantia) AgregarArticulo(p AgregarArticuloParams, actor ActorParams, n
 func (g *Garantia) AvanzarArticulo(articuloID uuid.UUID, hasta Etapa, actor ActorParams, now time.Time) error {
 	articulo, err := g.findArticulo(articuloID)
 	if err != nil {
+		return err
+	}
+	if err := g.exigirEtapaSinVenta(hasta); err != nil {
 		return err
 	}
 	if g.esRecoleccionEnDomicilio(articulo, hasta) {
@@ -985,57 +1010,61 @@ func (g *Garantia) Cancelar(motivo string, actor ActorParams, now time.Time) err
 // HydrateGarantiaParams is the persisted shape used to rebuild a folio over
 // Firebird.
 type HydrateGarantiaParams struct {
-	ID             uuid.UUID
-	Folio          Folio
-	Origen         OrigenFolio
-	ClienteID      *int
-	ClienteNombre  string
-	VentaID        *int
-	EstadoCuenta   *EstadoCuenta
-	Estado         EstadoFolio
-	Description    string
-	VigenciaHasta  *time.Time
-	Calle          string
-	NumeroExterior string
-	Colonia        string
-	Localidad      string
-	Ciudad         string
-	CodigoPostal   string
-	GPSLat         *float64
-	GPSLon         *float64
-	AbiertoPor     string
-	CerradoEn      *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	Articulos      []*Articulo
+	ID            uuid.UUID
+	Folio         Folio
+	Origen        OrigenFolio
+	ClienteID     *int
+	ClienteNombre string
+	VentaID       *int
+	// VentaFolioCapturado is the sale folio the phone sent, read from the
+	// folio_abierto event; empty when none.
+	VentaFolioCapturado string
+	EstadoCuenta        *EstadoCuenta
+	Estado              EstadoFolio
+	Description         string
+	VigenciaHasta       *time.Time
+	Calle               string
+	NumeroExterior      string
+	Colonia             string
+	Localidad           string
+	Ciudad              string
+	CodigoPostal        string
+	GPSLat              *float64
+	GPSLon              *float64
+	AbiertoPor          string
+	CerradoEn           *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	Articulos           []*Articulo
 }
 
 // HydrateGarantia rebuilds a Garantia from a persisted row without any
 // validation; the repository only calls it with rows it already wrote.
 func HydrateGarantia(p HydrateGarantiaParams) *Garantia {
 	return &Garantia{
-		id:             p.ID,
-		folio:          p.Folio,
-		origen:         p.Origen,
-		clienteID:      p.ClienteID,
-		clienteNombre:  p.ClienteNombre,
-		ventaID:        p.VentaID,
-		estadoCuenta:   p.EstadoCuenta,
-		estado:         p.Estado,
-		description:    p.Description,
-		vigenciaHasta:  p.VigenciaHasta,
-		calle:          p.Calle,
-		numeroExterior: p.NumeroExterior,
-		colonia:        p.Colonia,
-		localidad:      p.Localidad,
-		ciudad:         p.Ciudad,
-		codigoPostal:   p.CodigoPostal,
-		gpsLat:         p.GPSLat,
-		gpsLon:         p.GPSLon,
-		abiertoPor:     p.AbiertoPor,
-		cerradoEn:      p.CerradoEn,
-		audit:          audit.HydrateTimestamped(p.CreatedAt, p.UpdatedAt),
-		articulos:      p.Articulos,
+		id:                  p.ID,
+		folio:               p.Folio,
+		origen:              p.Origen,
+		clienteID:           p.ClienteID,
+		clienteNombre:       p.ClienteNombre,
+		ventaID:             p.VentaID,
+		ventaFolioCapturado: p.VentaFolioCapturado,
+		estadoCuenta:        p.EstadoCuenta,
+		estado:              p.Estado,
+		description:         p.Description,
+		vigenciaHasta:       p.VigenciaHasta,
+		calle:               p.Calle,
+		numeroExterior:      p.NumeroExterior,
+		colonia:             p.Colonia,
+		localidad:           p.Localidad,
+		ciudad:              p.Ciudad,
+		codigoPostal:        p.CodigoPostal,
+		gpsLat:              p.GPSLat,
+		gpsLon:              p.GPSLon,
+		abiertoPor:          p.AbiertoPor,
+		cerradoEn:           p.CerradoEn,
+		audit:               audit.HydrateTimestamped(p.CreatedAt, p.UpdatedAt),
+		articulos:           p.Articulos,
 	}
 }
 
@@ -1060,6 +1089,11 @@ const clienteNombreMaxRunes = 200
 
 // VentaID returns the sale identifier for cliente folios, if any.
 func (g *Garantia) VentaID() *int { return g.ventaID }
+
+// VentaFolioCapturado returns the sale folio the phone sent when no sale of the
+// client carried it; empty when the folio was opened with its sale or never
+// had a folio text.
+func (g *Garantia) VentaFolioCapturado() string { return g.ventaFolioCapturado }
 
 // EstadoCuenta returns the account balance snapshot for cliente folios.
 func (g *Garantia) EstadoCuenta() *EstadoCuenta { return g.estadoCuenta }

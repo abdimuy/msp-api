@@ -56,6 +56,13 @@ type VentasClientes interface {
 	// ventaID set, only that sale (Ventas is empty when it is not one of
 	// the client's). ok is false when the client does not exist.
 	VentasDeCliente(ctx context.Context, clienteID int, ventaID *int) (c ClienteVentas, ok bool, err error)
+	// VentaDeClientePorFolio returns the client with, in Ventas, the sale
+	// whose folio is folio (any of the client's sales, not only the most
+	// recent ones; the newest when several share it). Ventas is empty when
+	// none matches, and always empty for a blank folio, so it also answers
+	// "the client and its address, without sales". ok is false when the
+	// client does not exist.
+	VentaDeClientePorFolio(ctx context.Context, clienteID int, folio string) (c ClienteVentas, ok bool, err error)
 	// PuedeVerClientes reports whether the authenticated user may read
 	// clients' data (the clientes:leer permission of the module that owns
 	// it). Listing a client's sales asks for it on top of garantias:crear.

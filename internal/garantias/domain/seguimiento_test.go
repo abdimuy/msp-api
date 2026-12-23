@@ -261,7 +261,7 @@ func hidratarConReemplazo(t *testing.T, orig articuloHidratado, _ uuid.UUID) (*d
 		Etapa: domain.EtapaListoEntrega, Ubicacion: domain.UbicacionAlmacenRevision, CreatedAt: fixed, UpdatedAt: fixed,
 	})
 	g := domain.HydrateGarantia(domain.HydrateGarantiaParams{
-		ID: gID, Folio: domain.Folio("GA-002750"), Origen: domain.OrigenFolioCliente, Estado: domain.EstadoFolioEnProceso,
+		ID: gID, Folio: domain.Folio("GA-002750"), Origen: domain.OrigenFolioCliente, VentaID: ventaDeFixture(domain.OrigenFolioCliente), Estado: domain.EstadoFolioEnProceso,
 		Description: "no prende", AbiertoPor: "Lucía Hernández Vega", CreatedAt: fixed, UpdatedAt: fixed,
 		Articulos: []*domain.Articulo{original, reemplazo},
 	})

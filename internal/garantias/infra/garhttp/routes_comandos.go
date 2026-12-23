@@ -43,6 +43,18 @@ func registrarComandos(api huma.API, servicio *app.Service) {
 	}, handlers.AbrirGarantia)
 
 	huma.Register(api, huma.Operation{
+		OperationID:   "vincular-venta",
+		Method:        http.MethodPost,
+		Path:          "/garantias/{id}/vincular-venta",
+		Summary:       "Vincular venta",
+		Description:   "Vincula a su venta un folio de cliente abierto sin venta (venta_por_vincular). La venta debe ser del cliente del folio; el estado de cuenta y la vigencia se derivan de ella. Un folio que ya tiene venta responde 422 warranty_sale_already_linked.",
+		Tags:          []string{"garantias"},
+		Security:      security,
+		DefaultStatus: http.StatusOK,
+		Errors:        errores,
+	}, handlers.VincularVenta)
+
+	huma.Register(api, huma.Operation{
 		OperationID:   "iniciar-proceso",
 		Method:        http.MethodPost,
 		Path:          "/garantias/{id}/iniciar-proceso",

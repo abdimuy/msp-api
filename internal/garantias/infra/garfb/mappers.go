@@ -57,6 +57,9 @@ type garantiaRow struct {
 	createdRaw     any
 	updatedRaw     any
 	clienteNombre  sql.NullString
+	// ventaFolioEvento is the description of the folio_abierto event, read
+	// only while the folio has no sale (nil otherwise).
+	ventaFolioEvento []byte
 }
 
 type articuloRow struct {
@@ -103,6 +106,7 @@ func scanGarantia(row rowScanner) (*garantiaRow, error) {
 		&r.createdRaw,
 		&r.updatedRaw,
 		&r.clienteNombre,
+		&r.ventaFolioEvento,
 	)
 	if err != nil {
 		return nil, firebird.MapError(err)
@@ -358,29 +362,30 @@ func hydrateGarantia(
 	}
 
 	return domain.HydrateGarantia(domain.HydrateGarantiaParams{
-		ID:             id,
-		Folio:          folio,
-		Origen:         origen,
-		ClienteID:      intPtr(r.clienteID),
-		ClienteNombre:  r.clienteNombre.String,
-		VentaID:        intPtr(r.ventaID),
-		EstadoCuenta:   estadoCuenta,
-		Estado:         estado,
-		Description:    string(r.description),
-		VigenciaHasta:  datePtr(r.vigenciaHasta),
-		Calle:          r.calle.String,
-		NumeroExterior: r.numeroExterior.String,
-		Colonia:        r.colonia.String,
-		Localidad:      r.localidad.String,
-		Ciudad:         r.ciudad.String,
-		CodigoPostal:   r.codigoPostal.String,
-		GPSLat:         floatPtr(r.gpsLat),
-		GPSLon:         floatPtr(r.gpsLon),
-		AbiertoPor:     r.abiertoPor,
-		CerradoEn:      nullTimePtr(cerrado),
-		CreatedAt:      createdAt,
-		UpdatedAt:      updatedAt,
-		Articulos:      articulos,
+		ID:                  id,
+		Folio:               folio,
+		Origen:              origen,
+		ClienteID:           intPtr(r.clienteID),
+		ClienteNombre:       r.clienteNombre.String,
+		VentaID:             intPtr(r.ventaID),
+		VentaFolioCapturado: domain.VentaFolioDeDescripcion(string(r.ventaFolioEvento)),
+		EstadoCuenta:        estadoCuenta,
+		Estado:              estado,
+		Description:         string(r.description),
+		VigenciaHasta:       datePtr(r.vigenciaHasta),
+		Calle:               r.calle.String,
+		NumeroExterior:      r.numeroExterior.String,
+		Colonia:             r.colonia.String,
+		Localidad:           r.localidad.String,
+		Ciudad:              r.ciudad.String,
+		CodigoPostal:        r.codigoPostal.String,
+		GPSLat:              floatPtr(r.gpsLat),
+		GPSLon:              floatPtr(r.gpsLon),
+		AbiertoPor:          r.abiertoPor,
+		CerradoEn:           nullTimePtr(cerrado),
+		CreatedAt:           createdAt,
+		UpdatedAt:           updatedAt,
+		Articulos:           articulos,
 	}), nil
 }
 

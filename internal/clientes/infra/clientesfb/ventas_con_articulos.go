@@ -62,12 +62,40 @@ JOIN ARTICULOS a ON a.ARTICULO_ID = det.ARTICULO_ID
 WHERE det.ROL IN ('N', 'J')
   AND det.DOCTO_PV_ID IN (`
 
+// filtroVentas narrows the sales read: by DOCTO_PV_ID, by folio, or neither.
+type filtroVentas struct {
+	doctoPVID *int
+	folio     string // already trimmed and upper-case; blank means "no filter"
+}
+
 // ClienteConVentas implements the contract.
 func (r *VentasConArticulosReader) ClienteConVentas(
 	ctx context.Context,
 	clienteID int,
 	doctoPVID *int,
 	limite int,
+) (clientes.ClienteConVentasContrato, bool, error) {
+	return r.leer(ctx, clienteID, filtroVentas{doctoPVID: doctoPVID}, limite, true)
+}
+
+// ClienteConVentaPorFolio implements the contract. The folio is compared
+// ignoring case and the padding of the CHAR column, among every sale of the
+// client; a blank folio reads no sales.
+func (r *VentasConArticulosReader) ClienteConVentaPorFolio(
+	ctx context.Context,
+	clienteID int,
+	folio string,
+) (clientes.ClienteConVentasContrato, bool, error) {
+	folio = strings.ToUpper(strings.TrimSpace(folio))
+	return r.leer(ctx, clienteID, filtroVentas{folio: folio}, 1, folio != "")
+}
+
+func (r *VentasConArticulosReader) leer(
+	ctx context.Context,
+	clienteID int,
+	filtro filtroVentas,
+	limite int,
+	conVentas bool,
 ) (clientes.ClienteConVentasContrato, bool, error) {
 	out := clientes.ClienteConVentasContrato{ClienteID: clienteID}
 	encontrado := false
@@ -78,7 +106,11 @@ func (r *VentasConArticulosReader) ClienteConVentas(
 		if err != nil || !encontrado {
 			return err
 		}
-		out.Ventas, err = leerVentasConArticulos(ctx, q, clienteID, doctoPVID, limite)
+		if !conVentas {
+			out.Ventas = []clientes.VentaConArticulosContrato{}
+			return nil
+		}
+		out.Ventas, err = leerVentasConArticulos(ctx, q, clienteID, filtro, limite)
 		return err
 	})
 	if err != nil {
@@ -125,14 +157,18 @@ func leerVentasConArticulos(
 	ctx context.Context,
 	q firebird.Querier,
 	clienteID int,
-	doctoPVID *int,
+	filtro filtroVentas,
 	limite int,
 ) ([]clientes.VentaConArticulosContrato, error) {
 	query := queryListarVentasBase
 	args := []any{limite, clienteID}
-	if doctoPVID != nil {
+	if filtro.doctoPVID != nil {
 		query += " AND pv.DOCTO_PV_ID = ?"
-		args = append(args, *doctoPVID)
+		args = append(args, *filtro.doctoPVID)
+	}
+	if filtro.folio != "" {
+		query += " AND UPPER(pv.FOLIO) = ?"
+		args = append(args, filtro.folio)
 	}
 	query += " ORDER BY pv.FECHA DESC, pv.DOCTO_PV_ID DESC"
 

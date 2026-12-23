@@ -22,6 +22,12 @@ func comandosFolio() []comandoFolio {
 		{domain.AccionAgregarArticulo, func(g *domain.Garantia) error {
 			return g.AgregarArticulo(domain.AgregarArticuloParams{Clave: "SILLA-01", Description: "silla"}, actor("juan"), fixed)
 		}},
+		{domain.AccionVincularVenta, func(g *domain.Garantia) error {
+			return g.VincularVenta(domain.VincularVentaParams{
+				VentaID: 9001, VentaFolio: "S00118233",
+				EstadoCuenta: domain.EstadoCuentaLiquidada, VigenciaHasta: fixed.AddDate(1, 0, 0),
+			}, actor("juan"), fixed)
+		}},
 		{domain.AccionIniciarProceso, func(g *domain.Garantia) error {
 			return g.IniciarProceso(actor("juan"), fixed)
 		}},
@@ -86,51 +92,68 @@ func TestAccionesDisponiblesFolio_CoincidenConLosComandos(t *testing.T) {
 	t.Parallel()
 	for _, estado := range domain.EstadosFolio() {
 		for _, origen := range []domain.OrigenFolio{domain.OrigenFolioCliente, domain.OrigenFolioPiso} {
-			t.Run(estado.String()+"_"+origen.String(), func(t *testing.T) {
-				t.Parallel()
-				aceptadas, rechazadas := 0, 0
-				for _, arts := range articulosDePrueba() {
-					nombre := fmt.Sprintf("%s/%s/%s", estado, origen, describirArticulos(arts))
-					g, _ := hidratarFolioCon(t, origen, estado, arts...)
-					acciones := domain.AccionesDisponiblesFolio(g)
-					if acciones == nil {
-						t.Fatalf("%s: AccionesDisponiblesFolio devolvió nil, want []", nombre)
+			for _, sinVenta := range []bool{false, true} {
+				t.Run(estado.String()+"_"+origen.String()+"_"+nombreVenta(sinVenta), func(t *testing.T) {
+					t.Parallel()
+					hidratar := func(arts []articuloHidratado) *domain.Garantia {
+						venta := ventaDeFixture(origen)
+						if sinVenta {
+							venta = nil
+						}
+						g, _ := hidratarFolioConVenta(t, origen, estado, venta, arts...)
+						return g
 					}
-					listadas := map[domain.Accion]bool{}
-					for _, a := range acciones {
-						if !slices.Contains(domain.AccionesDeFolio(), a.Accion) {
-							t.Errorf("%s: %q fuera del vocabulario", nombre, a.Accion)
+					aceptadas, rechazadas := 0, 0
+					for _, arts := range articulosDePrueba() {
+						nombre := fmt.Sprintf("%s/%s/%s", estado, origen, describirArticulos(arts))
+						g := hidratar(arts)
+						acciones := domain.AccionesDisponiblesFolio(g)
+						if acciones == nil {
+							t.Fatalf("%s: AccionesDisponiblesFolio devolvió nil, want []", nombre)
 						}
-						if a.Etiqueta == "" || a.EtapaDestino != nil {
-							t.Errorf("%s: %q con forma inválida: %+v", nombre, a.Accion, a)
+						listadas := map[domain.Accion]bool{}
+						for _, a := range acciones {
+							if !slices.Contains(domain.AccionesDeFolio(), a.Accion) {
+								t.Errorf("%s: %q fuera del vocabulario", nombre, a.Accion)
+							}
+							if a.Etiqueta == "" || a.EtapaDestino != nil {
+								t.Errorf("%s: %q con forma inválida: %+v", nombre, a.Accion, a)
+							}
+							if listadas[a.Accion] {
+								t.Errorf("%s: %q repetida", nombre, a.Accion)
+							}
+							listadas[a.Accion] = true
 						}
-						if listadas[a.Accion] {
-							t.Errorf("%s: %q repetida", nombre, a.Accion)
+						for _, c := range comandosFolio() {
+							g := hidratar(arts)
+							err := c.llamar(g)
+							switch {
+							case listadas[c.accion] && err != nil:
+								t.Errorf("%s: %q listada pero el comando la rechaza: %v", nombre, c.accion, err)
+							case !listadas[c.accion] && err == nil:
+								t.Errorf("%s: %q no listada pero el comando la acepta", nombre, c.accion)
+							}
+							if err == nil {
+								aceptadas++
+							} else {
+								rechazadas++
+							}
 						}
-						listadas[a.Accion] = true
 					}
-					for _, c := range comandosFolio() {
-						g, _ := hidratarFolioCon(t, origen, estado, arts...)
-						err := c.llamar(g)
-						switch {
-						case listadas[c.accion] && err != nil:
-							t.Errorf("%s: %q listada pero el comando la rechaza: %v", nombre, c.accion, err)
-						case !listadas[c.accion] && err == nil:
-							t.Errorf("%s: %q no listada pero el comando la acepta", nombre, c.accion)
-						}
-						if err == nil {
-							aceptadas++
-						} else {
-							rechazadas++
-						}
+					if aceptadas+rechazadas == 0 {
+						t.Fatal("control positivo: no se corrió ningún comando")
 					}
-				}
-				if aceptadas+rechazadas == 0 {
-					t.Fatal("control positivo: no se corrió ningún comando")
-				}
-			})
+				})
+			}
 		}
 	}
+}
+
+func nombreVenta(sinVenta bool) string {
+	if sinVenta {
+		return "sin_venta"
+	}
+	return "con_venta"
 }
 
 // TestAccionesDisponiblesFolio_VocabularioCubiertoPorLaPrueba: the property

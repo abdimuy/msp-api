@@ -100,7 +100,10 @@ func SiguientePasoArticulo(g *Garantia, a *Articulo) (SiguientePaso, bool) {
 		}
 		accion, etiqueta, destino = p.accion, p.etiqueta, p.destino
 	}
-	if !folioAdmiteOperacion(g.estado, operacionDeAccion(accion), a.etapa) {
+	if !g.admiteOperacion(operacionDeAccion(accion), a.etapa) {
+		return SiguientePaso{}, false
+	}
+	if accion == AccionAvanzarArticulo && g.exigirEtapaSinVenta(destino) != nil {
 		return SiguientePaso{}, false
 	}
 	if accion == AccionAvanzarArticulo && !puedeAvanzar(a.etapa, destino, g.origen) {
@@ -119,6 +122,8 @@ func SiguientePasoArticulo(g *Garantia, a *Articulo) (SiguientePaso, bool) {
 
 // SiguientePasoFolio returns the one main action of the folio:
 //
+//   - cliente folio without a sale (venta por vincular), not terminal:
+//     vincular_venta, whatever its state.
 //   - abierto: agregar_articulo while it has none, then iniciar_proceso.
 //   - en_proceso: the next step of the first article (in folio order) that
 //     has one; when none has and every article is ready (regla 1),
@@ -130,6 +135,9 @@ func SiguientePasoArticulo(g *Garantia, a *Articulo) (SiguientePaso, bool) {
 //   - cerrado/cancelado: registrar_desenlace for an article left in standby
 //     (§3.2), else nothing.
 func SiguientePasoFolio(g *Garantia) (SiguientePaso, bool) {
+	if g.PorVincular() && !g.estado.IsTerminal() {
+		return SiguientePaso{Accion: AccionVincularVenta, Etiqueta: "Vincular venta"}, true
+	}
 	switch g.estado {
 	case EstadoFolioAbierto:
 		if len(g.articulos) == 0 {

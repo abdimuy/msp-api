@@ -2,6 +2,7 @@ package garfb_test
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -16,6 +17,13 @@ import (
 type ventasEco struct{}
 
 const clienteNoExiste = 404404
+
+// ventaAjena is a sale id that belongs to no client ventasEco knows.
+const ventaAjena = 7777777
+
+// folioDeVentaEco is the folio of the one sale ventasEco knows; any other
+// non-blank folio matches no sale.
+const folioDeVentaEco = "S00000080"
 
 // ventasSinPermiso is ventasEco for a user without clientes:leer.
 type ventasSinPermiso struct{ ventasEco }
@@ -40,6 +48,9 @@ func (ventasEco) VentasDeCliente(_ context.Context, clienteID int, ventaID *int)
 	if ventaID != nil {
 		venta = *ventaID
 	}
+	if venta == ventaAjena {
+		return c, true, nil
+	}
 	{
 		c.Ventas = []outbound.VentaCliente{{
 			VentaID: venta, Folio: "S00000080", Fecha: time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC),
@@ -48,4 +59,14 @@ func (ventasEco) VentasDeCliente(_ context.Context, clienteID int, ventaID *int)
 		}}
 	}
 	return c, true, nil
+}
+
+// VentaDeClientePorFolio resolves folioDeVentaEco (any case) to the same sale
+// VentasDeCliente answers; a blank or unknown folio matches no sale.
+func (e ventasEco) VentaDeClientePorFolio(ctx context.Context, clienteID int, folio string) (outbound.ClienteVentas, bool, error) {
+	if !strings.EqualFold(strings.TrimSpace(folio), folioDeVentaEco) {
+		sinVenta := ventaAjena
+		return e.VentasDeCliente(ctx, clienteID, &sinVenta)
+	}
+	return e.VentasDeCliente(ctx, clienteID, nil)
 }

@@ -11,19 +11,22 @@ import (
 
 func garantiaDTO(g *domain.Garantia) GarantiaDTO {
 	dto := GarantiaDTO{
-		ID:          g.ID().String(),
-		Folio:       g.Folio().String(),
-		Origen:      g.Origen().String(),
-		ClienteID:   g.ClienteID(),
-		VentaID:     g.VentaID(),
-		Estado:      g.Estado().String(),
-		Description: g.Description(),
-		GPSLat:      g.GPSLat(),
-		GPSLon:      g.GPSLon(),
-		AbiertoPor:  g.AbiertoPor(),
-		CreatedAt:   formatTime(g.CreatedAt()),
-		UpdatedAt:   formatTime(g.UpdatedAt()),
-		Articulos:   make([]ArticuloDTO, 0, g.ArticulosCount()),
+		ID:        g.ID().String(),
+		Folio:     g.Folio().String(),
+		Origen:    g.Origen().String(),
+		ClienteID: g.ClienteID(),
+		VentaID:   g.VentaID(),
+
+		VentaPorVincular:    g.PorVincular(),
+		VentaFolioCapturado: stringOpcional(g.VentaFolioCapturado()),
+		Estado:              g.Estado().String(),
+		Description:         g.Description(),
+		GPSLat:              g.GPSLat(),
+		GPSLon:              g.GPSLon(),
+		AbiertoPor:          g.AbiertoPor(),
+		CreatedAt:           formatTime(g.CreatedAt()),
+		UpdatedAt:           formatTime(g.UpdatedAt()),
+		Articulos:           make([]ArticuloDTO, 0, g.ArticulosCount()),
 
 		AccionesDisponibles: accionesFolioDTO(domain.AccionesDisponiblesFolio(g)),
 	}

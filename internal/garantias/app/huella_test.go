@@ -43,6 +43,7 @@ func comandosDePrueba() map[string]any {
 		"RegistrarDiagnosticoCmd":    app.RegistrarDiagnosticoCmd{},
 		"RegistrarDictamenCmd":       app.RegistrarDictamenCmd{},
 		"RegistrarEntregaFallidaCmd": app.RegistrarEntregaFallidaCmd{},
+		"VincularVentaCmd":           app.VincularVentaCmd{},
 	}
 }
 

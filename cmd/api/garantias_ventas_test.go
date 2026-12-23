@@ -18,10 +18,19 @@ type lectorVentas struct {
 	cliente clientes.ClienteConVentasContrato
 	limite  int
 	ventaID *int
+	folio   string
 }
 
 func (f *lectorVentas) ClienteConVentas(_ context.Context, clienteID int, ventaID *int, limite int) (clientes.ClienteConVentasContrato, bool, error) {
 	f.limite, f.ventaID = limite, ventaID
+	if clienteID != f.cliente.ClienteID {
+		return clientes.ClienteConVentasContrato{}, false, nil
+	}
+	return f.cliente, true, nil
+}
+
+func (f *lectorVentas) ClienteConVentaPorFolio(_ context.Context, clienteID int, folio string) (clientes.ClienteConVentasContrato, bool, error) {
+	f.folio = folio
 	if clienteID != f.cliente.ClienteID {
 		return clientes.ClienteConVentasContrato{}, false, nil
 	}
@@ -67,6 +76,34 @@ func TestGarantiasVentasAdapter(t *testing.T) {
 	require.Equal(t, &venta, lector.ventaID)
 
 	_, ok, err = a.VentasDeCliente(context.Background(), 404, nil)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+// TestGarantiasVentasAdapter_PorFolio: the folio goes to the reader as it came
+// and the answer is mapped like the one of VentasDeCliente (sale, address).
+func TestGarantiasVentasAdapter_PorFolio(t *testing.T) {
+	t.Parallel()
+	fecha := firebird.FromWallClock(time.Date(2026, 3, 14, 0, 0, 0, 0, time.Local))
+	lector := &lectorVentas{cliente: clientes.ClienteConVentasContrato{
+		ClienteID: 77, Nombre: "JOSÉ LUIS RAMÍREZ OCHOA",
+		Domicilio: clientes.DomicilioContrato{Calle: "AV 15 DE MAYO OTE", Poblacion: "TEHUACÁN"},
+		Ventas: []clientes.VentaConArticulosContrato{{
+			DoctoPVID: 9001, Folio: "S00118233", Fecha: fecha,
+			Total: decimal.RequireFromString("24600"), Saldo: decimal.Zero,
+		}},
+	}}
+	a := &garantiasVentasAdapter{reader: lector}
+
+	got, ok, err := a.VentaDeClientePorFolio(context.Background(), 77, "s00118233")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "s00118233", lector.folio)
+	require.Equal(t, 9001, got.Ventas[0].VentaID)
+	require.Equal(t, "TEHUACÁN", got.Domicilio.Ciudad, "sin ciudad, la población")
+	require.Equal(t, time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC), got.Ventas[0].Fecha)
+
+	_, ok, err = a.VentaDeClientePorFolio(context.Background(), 404, "S1")
 	require.NoError(t, err)
 	require.False(t, ok)
 }

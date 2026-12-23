@@ -22,8 +22,12 @@ import (
 // vary, but every route answers with the same full folio so the JSON assertion
 // is written once.
 type fakeComandoGarantiaRepo struct {
-	paraActualizar    *domain.Garantia
-	respuesta         *domain.Garantia
+	paraActualizar *domain.Garantia
+	respuesta      *domain.Garantia
+	// preLectura, when set, is what Obtener answers until the first save: the
+	// commands that read the folio before locking it (vincular-venta) must see
+	// its state before the write, and the response after it.
+	preLectura        *domain.Garantia
 	imagenes          *fakeComandoImagenRepo
 	eventos           *fakeComandoEventoRepo
 	errParaActualizar error
@@ -85,6 +89,9 @@ func (f *fakeComandoGarantiaRepo) Obtener(
 	_ context.Context,
 	_ uuid.UUID,
 ) (*domain.Garantia, error) {
+	if f.preLectura != nil && f.guardados == 0 {
+		return f.preLectura, nil
+	}
 	return f.respuesta, nil
 }
 
@@ -371,6 +378,9 @@ func nuevoRouterCompletoCon(op string, identity *fakeComandoIdentity) *comandoFa
 		imagenes:       imagenes,
 		eventos:        eventos,
 	}
+	if op == "vincular-venta" {
+		repositorio.preLectura = folioPorVincularDeComando()
+	}
 
 	return &comandoFakes{
 		router:      buildCommandRouterCon(identity, repositorio, eventos, imagenes, storage),
@@ -440,6 +450,26 @@ func folioDeComando(estado domain.EstadoFolio, etapa domain.Etapa, ubicacion dom
 	})
 }
 
+// folioPorVincularDeComando is the folio of vincular-venta: a cliente folio of
+// client 25 opened without its sale.
+func folioPorVincularDeComando() *domain.Garantia {
+	clienteID := 25
+	creado := time.Date(2026, time.October, 13, 9, 0, 0, 0, time.UTC)
+	return domain.HydrateGarantia(domain.HydrateGarantiaParams{
+		ID:                  uuid.MustParse(idGarantiaEjemplo),
+		Folio:               domain.Folio("GA-000123"),
+		Origen:              domain.OrigenFolioCliente,
+		ClienteID:           &clienteID,
+		VentaFolioCapturado: "S-0099",
+		Estado:              domain.EstadoFolioAbierto,
+		Description:         "Garantía de sala",
+		Calle:               "Reforma",
+		AbiertoPor:          "ruben",
+		CreatedAt:           creado,
+		UpdatedAt:           creado,
+	})
+}
+
 // folioPara returns the precondition aggregate of each operation.
 //
 //nolint:cyclop // one case per route, each one a fixture.
@@ -451,6 +481,8 @@ func folioPara(operationID string) *domain.Garantia {
 	case "abrir-garantia":
 		// AbrirGarantia creates the aggregate; no precondition to load.
 		return nil
+	case "vincular-venta":
+		return folioPorVincularDeComando()
 	case "iniciar-proceso":
 		return folioDeComando(domain.EstadoFolioAbierto, domain.EtapaRegistrado, domain.UbicacionAlmacenRevision, nil)
 	case "marcar-listo-entrega":

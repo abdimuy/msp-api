@@ -20,6 +20,16 @@ var relojBase = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 type opcionesSemilla struct {
 	origen domain.OrigenFolio
 	ruta   *domain.RutaReparacion
+	// clienteID is the client of a cliente folio; sinVenta seeds it "venta por
+	// vincular".
+	clienteID *int
+	sinVenta  bool
+}
+
+// porVincular is the customer-origin seed of client 77 without a sale.
+func porVincular() opcionesSemilla {
+	c := 77
+	return opcionesSemilla{origen: domain.OrigenFolioCliente, clienteID: &c, sinVenta: true}
 }
 
 // piso is the floor-origin seed almost every command test uses.
@@ -135,6 +145,8 @@ func sembrar(t *testing.T, repo *fakeGarantiaRepo, estado domain.EstadoFolio, op
 		ID:          id,
 		Folio:       folio,
 		Origen:      ops.origen,
+		ClienteID:   ops.clienteID,
+		VentaID:     ops.venta(),
 		Estado:      estado,
 		Description: "silla de oficina desarmada",
 		AbiertoPor:  "Juan",

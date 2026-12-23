@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -15,6 +16,8 @@ type fakeVentas struct {
 	err        error
 	calls      int
 	sinPermiso bool
+	// foliosPedidos records the folios VentaDeClientePorFolio was asked for.
+	foliosPedidos []string
 }
 
 func (f *fakeVentas) PuedeVerClientes(context.Context) (bool, error) { return !f.sinPermiso, nil }
@@ -37,6 +40,29 @@ func (f *fakeVentas) VentasDeCliente(_ context.Context, clienteID int, ventaID *
 		}
 		c.Ventas = una
 	}
+	return c, true, nil
+}
+
+// VentaDeClientePorFolio narrows the client to the sale with that folio
+// (compared ignoring case); a blank folio matches none.
+func (f *fakeVentas) VentaDeClientePorFolio(_ context.Context, clienteID int, folio string) (outbound.ClienteVentas, bool, error) {
+	f.calls++
+	f.foliosPedidos = append(f.foliosPedidos, folio)
+	if f.err != nil {
+		return outbound.ClienteVentas{}, false, f.err
+	}
+	c, ok := f.clientes[clienteID]
+	if !ok {
+		return outbound.ClienteVentas{}, false, nil
+	}
+	var una []outbound.VentaCliente
+	for _, v := range c.Ventas {
+		if folio != "" && strings.EqualFold(v.Folio, folio) {
+			una = append(una, v)
+			break
+		}
+	}
+	c.Ventas = una
 	return c, true, nil
 }
 

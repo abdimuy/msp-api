@@ -51,7 +51,7 @@ type ContadoresResponse struct {
 
 // SiguientePasoDTO es el botón principal que propone el servidor.
 type SiguientePasoDTO struct {
-	Accion       string  `json:"accion" doc:"Comando a ejecutar: agregar_articulo, iniciar_proceso, avanzar_articulo, registrar_diagnostico, registrar_dictamen, respuesta_cliente, registrar_desenlace, marcar_listo_entrega, entregar o cerrar"`
+	Accion       string  `json:"accion" doc:"Comando a ejecutar: agregar_articulo, vincular_venta, iniciar_proceso, avanzar_articulo, registrar_diagnostico, registrar_dictamen, respuesta_cliente, registrar_desenlace, marcar_listo_entrega, entregar o cerrar"`
 	Etiqueta     string  `json:"etiqueta"`
 	ArticuloID   *string `json:"articulo_id,omitempty" format:"uuid"`
 	EtapaDestino *string `json:"etapa_destino,omitempty" doc:"Sólo con avanzar_articulo"`
@@ -118,29 +118,33 @@ type ObtenerGarantiaRequest struct {
 
 // GarantiaDTO es la representación HTTP de un folio.
 type GarantiaDTO struct {
-	ID             string        `json:"id" format:"uuid"`
-	Folio          string        `json:"folio"`
-	Origen         string        `json:"origen"`
-	ClienteID      *int          `json:"cliente_id,omitempty"`
-	ClienteNombre  *string       `json:"cliente_nombre,omitempty" doc:"Nombre del cliente guardado al abrir el folio; no viaja en folios de piso"`
-	VentaID        *int          `json:"venta_id,omitempty"`
-	EstadoCuenta   *string       `json:"estado_cuenta,omitempty"`
-	Estado         string        `json:"estado"`
-	Description    string        `json:"description"`
-	VigenciaHasta  *string       `json:"vigencia_hasta,omitempty" format:"date"`
-	Calle          *string       `json:"calle,omitempty"`
-	NumeroExterior *string       `json:"numero_exterior,omitempty"`
-	Colonia        *string       `json:"colonia,omitempty"`
-	Localidad      *string       `json:"localidad,omitempty"`
-	Ciudad         *string       `json:"ciudad,omitempty"`
-	CodigoPostal   *string       `json:"codigo_postal,omitempty"`
-	GPSLat         *float64      `json:"gps_lat,omitempty"`
-	GPSLon         *float64      `json:"gps_lon,omitempty"`
-	AbiertoPor     string        `json:"abierto_por"`
-	CerradoEn      *string       `json:"cerrado_en,omitempty" format:"date-time"`
-	CreatedAt      string        `json:"created_at" format:"date-time"`
-	UpdatedAt      string        `json:"updated_at" format:"date-time"`
-	Articulos      []ArticuloDTO `json:"articulos"`
+	ID            string  `json:"id" format:"uuid"`
+	Folio         string  `json:"folio"`
+	Origen        string  `json:"origen"`
+	ClienteID     *int    `json:"cliente_id,omitempty"`
+	ClienteNombre *string `json:"cliente_nombre,omitempty" doc:"Nombre del cliente guardado al abrir el folio; no viaja en folios de piso"`
+	VentaID       *int    `json:"venta_id,omitempty"`
+	// VentaPorVincular viaja siempre: true cuando es un folio de cliente sin
+	// venta. Mientras sea true el folio sólo avanza hasta recolectado.
+	VentaPorVincular    bool          `json:"venta_por_vincular" doc:"true si es un folio de cliente sin venta; la acción vincular_venta lo resuelve"`
+	VentaFolioCapturado *string       `json:"venta_folio_capturado,omitempty" doc:"Folio de venta que mandó el teléfono y que ninguna venta del cliente tenía; sólo mientras el folio sigue sin venta"`
+	EstadoCuenta        *string       `json:"estado_cuenta,omitempty"`
+	Estado              string        `json:"estado"`
+	Description         string        `json:"description"`
+	VigenciaHasta       *string       `json:"vigencia_hasta,omitempty" format:"date"`
+	Calle               *string       `json:"calle,omitempty"`
+	NumeroExterior      *string       `json:"numero_exterior,omitempty"`
+	Colonia             *string       `json:"colonia,omitempty"`
+	Localidad           *string       `json:"localidad,omitempty"`
+	Ciudad              *string       `json:"ciudad,omitempty"`
+	CodigoPostal        *string       `json:"codigo_postal,omitempty"`
+	GPSLat              *float64      `json:"gps_lat,omitempty"`
+	GPSLon              *float64      `json:"gps_lon,omitempty"`
+	AbiertoPor          string        `json:"abierto_por"`
+	CerradoEn           *string       `json:"cerrado_en,omitempty" format:"date-time"`
+	CreatedAt           string        `json:"created_at" format:"date-time"`
+	UpdatedAt           string        `json:"updated_at" format:"date-time"`
+	Articulos           []ArticuloDTO `json:"articulos"`
 	// AccionesDisponibles viaja siempre (bandeja, detalle y comandos), vacía
 	// si el folio no acepta ningún comando de folio. Es lo permitido; el
 	// botón sugerido es seguimiento.siguiente_paso.
@@ -184,7 +188,7 @@ type AccionDisponibleDTO struct {
 
 // AccionFolioDTO es un comando de folio que el folio acepta en su estado actual.
 type AccionFolioDTO struct {
-	Accion   string `json:"accion" doc:"agregar_articulo (POST /garantias/{id}/articulos), iniciar_proceso (…/iniciar-proceso), marcar_listo_entrega (…/listo-entrega), entregar (…/entregar), cerrar (…/cerrar) o cancelar (…/cancelar)"`
+	Accion   string `json:"accion" doc:"agregar_articulo (POST /garantias/{id}/articulos), vincular_venta (…/vincular-venta), iniciar_proceso (…/iniciar-proceso), marcar_listo_entrega (…/listo-entrega), entregar (…/entregar), cerrar (…/cerrar) o cancelar (…/cancelar)"`
 	Etiqueta string `json:"etiqueta"`
 }
 

@@ -22,6 +22,7 @@ import (
 var (
 	accionPorRutaDeFolio = map[string]domain.Accion{
 		"articulos":       domain.AccionAgregarArticulo,
+		"vincular-venta":  domain.AccionVincularVenta,
 		"iniciar-proceso": domain.AccionIniciarProceso,
 		"listo-entrega":   domain.AccionMarcarListoEntrega,
 		"entregar":        domain.AccionEntregar,

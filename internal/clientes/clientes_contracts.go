@@ -68,4 +68,11 @@ type VentasConArticulosReader interface {
 	// Ventas when it is not one of the client's). ok is false when the client
 	// does not exist.
 	ClienteConVentas(ctx context.Context, clienteID int, doctoPVID *int, limite int) (c ClienteConVentasContrato, ok bool, err error)
+	// ClienteConVentaPorFolio returns the client and, in Ventas, the sale of
+	// that client whose folio is folio (any of its sales, not only the most
+	// recent; the newest one when several share it). Ventas is empty when none
+	// matches and always empty for a blank folio, which makes it the cheap
+	// read of "the client and its address". ok is false when the client does
+	// not exist.
+	ClienteConVentaPorFolio(ctx context.Context, clienteID int, folio string) (c ClienteConVentasContrato, ok bool, err error)
 }

@@ -70,7 +70,7 @@ func TestCatalogos_RespuestaCompleta(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.Len(t, got.TiposEvento, 18)
+	require.Len(t, got.TiposEvento, 19)
 	for _, tipo := range got.TiposEvento {
 		_, err := domain.ParseTipoEvento(tipo)
 		require.NoError(t, err)

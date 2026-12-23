@@ -36,7 +36,7 @@ func folioHidratado(estado domain.EstadoFolio, origen domain.OrigenFolio, creado
 		}))
 	}
 	return domain.HydrateGarantia(domain.HydrateGarantiaParams{
-		ID: id, Folio: domain.Folio("GA-002801"), Origen: origen, Estado: estado,
+		ID: id, Folio: domain.Folio("GA-002801"), Origen: origen, VentaID: ventaDeFixture(origen), Estado: estado,
 		Description: "pata floja", AbiertoPor: "Rubén Ortiz Medina", CreatedAt: creado, UpdatedAt: creado, Articulos: arts,
 	})
 }

@@ -33,6 +33,9 @@ const (
 	// delivery ("No se pudo entregar"). It changes no state: the folio stays
 	// in listo_entrega and the article goes back to the office.
 	TipoEventoEntregaFallida TipoEvento = "entrega_fallida"
+	// TipoEventoVentaVinculada records the link of a "venta por vincular" folio
+	// to its sale. It changes the sale columns of the folio, never its state.
+	TipoEventoVentaVinculada TipoEvento = "venta_vinculada"
 )
 
 // tiposEventoOrdenados lists every event type once, in the declaration order
@@ -57,6 +60,7 @@ var tiposEventoOrdenados = []TipoEvento{
 	TipoEventoCorrection,
 	TipoEventoNota,
 	TipoEventoEntregaFallida,
+	TipoEventoVentaVinculada,
 }
 
 // TiposEvento returns every event type in a stable order, as a fresh slice the
@@ -99,6 +103,7 @@ var etiquetasTipoEvento = map[TipoEvento]string{
 	TipoEventoCorrection:            "Corrección",
 	TipoEventoNota:                  "Nota",
 	TipoEventoEntregaFallida:        "No se pudo entregar",
+	TipoEventoVentaVinculada:        "Venta vinculada",
 }
 
 // Etiqueta returns the Spanish label the screens show for t. An unknown value

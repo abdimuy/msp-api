@@ -67,6 +67,7 @@ func (h *commandHandlers) AbrirGarantia(
 		Origen:         origen,
 		ClienteID:      in.Body.ClienteID,
 		VentaID:        in.Body.VentaID,
+		VentaFolio:     in.Body.VentaFolio,
 		EstadoCuenta:   estadoCuenta,
 		Description:    in.Body.Description,
 		VigenciaHasta:  in.Body.VigenciaHasta,
@@ -84,6 +85,27 @@ func (h *commandHandlers) AbrirGarantia(
 		GPSLon:            in.Body.GPSLon,
 		ClaveIdempotencia: in.IdempotencyKey,
 		DeviceCreatedAt:   in.Body.DeviceCreatedAt,
+	})
+	return h.responder(ctx, garantia, err)
+}
+
+// VincularVenta atiende POST /garantias/{id}/vincular-venta.
+func (h *commandHandlers) VincularVenta(
+	ctx context.Context,
+	in *VincularVentaRequest,
+) (*GarantiaRespuesta, error) {
+	id, err := parseUUIDDeRuta(in.ID, "la garantía")
+	if err != nil {
+		return nil, mapAppError(ctx, err)
+	}
+
+	garantia, err := h.servicio.VincularVenta(ctx, app.VincularVentaCmd{
+		GarantiaID:        id,
+		VentaID:           in.Body.VentaID,
+		ClaveIdempotencia: in.IdempotencyKey,
+		DeviceCreatedAt:   in.Body.DeviceCreatedAt,
+		GPSLat:            in.Body.GPSLat,
+		GPSLon:            in.Body.GPSLon,
 	})
 	return h.responder(ctx, garantia, err)
 }

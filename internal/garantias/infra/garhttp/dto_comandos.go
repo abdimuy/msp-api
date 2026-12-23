@@ -22,7 +22,8 @@ type AbrirGarantiaBody struct {
 	ComandoBase
 	Origen         string     `json:"origen"                    enum:"piso,cliente"`
 	ClienteID      *int       `json:"cliente_id,omitempty"      minimum:"1"`
-	VentaID        *int       `json:"venta_id,omitempty"        minimum:"1"`
+	VentaID        *int       `json:"venta_id,omitempty"        minimum:"1" doc:"Venta del cliente. Mutuamente exclusivo con venta_folio; sin ninguno de los dos el folio queda por vincular"`
+	VentaFolio     string     `json:"venta_folio,omitempty"     maxLength:"20" doc:"Folio de la venta que tiene el teléfono; el servidor lo busca entre las ventas del cliente y, si ninguna lo tiene, el folio queda por vincular y el texto se guarda"`
 	EstadoCuenta   *string    `json:"estado_cuenta,omitempty"   enum:"liquidada,saldo_pendiente"`
 	Description    string     `json:"description,omitempty"     maxLength:"500"`
 	VigenciaHasta  *time.Time `json:"vigencia_hasta,omitempty"  format:"date-time"`
@@ -32,6 +33,12 @@ type AbrirGarantiaBody struct {
 	Localidad      string     `json:"localidad,omitempty"       maxLength:"100"`
 	Ciudad         string     `json:"ciudad,omitempty"          maxLength:"100"`
 	CodigoPostal   string     `json:"codigo_postal,omitempty"   maxLength:"10"`
+}
+
+// VincularVentaBody es el cuerpo de POST /garantias/{id}/vincular-venta.
+type VincularVentaBody struct {
+	ComandoBase
+	VentaID int `json:"venta_id" minimum:"1" doc:"Venta del cliente del folio (DOCTO_PV_ID)"`
 }
 
 // IniciarProcesoBody es el cuerpo de POST /garantias/{id}/iniciar-proceso.
@@ -136,6 +143,13 @@ type RegistrarDesenlaceBody struct {
 type AbrirGarantiaRequest struct {
 	EncabezadoIdempotencia
 	Body AbrirGarantiaBody
+}
+
+// VincularVentaRequest es la entrada de POST /garantias/{id}/vincular-venta.
+type VincularVentaRequest struct {
+	EncabezadoIdempotencia
+	ID   string `path:"id" format:"uuid"`
+	Body VincularVentaBody
 }
 
 // IniciarProcesoRequest es la entrada de POST /garantias/{id}/iniciar-proceso.

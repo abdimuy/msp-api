@@ -59,6 +59,26 @@ func (a *garantiasVentasAdapter) VentasDeCliente(
 	ventaID *int,
 ) (garantiasoutbound.ClienteVentas, bool, error) {
 	c, ok, err := a.reader.ClienteConVentas(ctx, clienteID, ventaID, ventasParaGarantiaLimite)
+	return clienteVentasParaGarantia(c, ok, err)
+}
+
+// VentaDeClientePorFolio implements the garantías port: the sale is looked up
+// among all of the client's sales, not only the most recent ones the opening
+// screen lists.
+func (a *garantiasVentasAdapter) VentaDeClientePorFolio(
+	ctx context.Context,
+	clienteID int,
+	folio string,
+) (garantiasoutbound.ClienteVentas, bool, error) {
+	c, ok, err := a.reader.ClienteConVentaPorFolio(ctx, clienteID, folio)
+	return clienteVentasParaGarantia(c, ok, err)
+}
+
+func clienteVentasParaGarantia(
+	c clientes.ClienteConVentasContrato,
+	ok bool,
+	err error,
+) (garantiasoutbound.ClienteVentas, bool, error) {
 	if err != nil || !ok {
 		return garantiasoutbound.ClienteVentas{}, ok, err
 	}

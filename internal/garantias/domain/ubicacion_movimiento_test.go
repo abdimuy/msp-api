@@ -51,6 +51,13 @@ func hidratarFolioCon(t *testing.T, origen domain.OrigenFolio, estado domain.Est
 	if origen == "" {
 		origen = domain.OrigenFolioPiso
 	}
+	return hidratarFolioConVenta(t, origen, estado, ventaDeFixture(origen), arts...)
+}
+
+// hidratarFolioConVenta is hidratarFolioCon with the sale chosen by the test:
+// nil on a cliente folio is "venta por vincular".
+func hidratarFolioConVenta(t *testing.T, origen domain.OrigenFolio, estado domain.EstadoFolio, ventaID *int, arts ...articuloHidratado) (*domain.Garantia, []*domain.Articulo) {
+	t.Helper()
 	if estado == "" {
 		estado = domain.EstadoFolioEnProceso
 	}
@@ -88,6 +95,7 @@ func hidratarFolioCon(t *testing.T, origen domain.OrigenFolio, estado domain.Est
 		ID:          gID,
 		Folio:       domain.Folio("GA-000042"),
 		Origen:      origen,
+		VentaID:     ventaID,
 		Estado:      estado,
 		Description: "silla rota",
 		AbiertoPor:  "juan",

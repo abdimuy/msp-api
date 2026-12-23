@@ -77,6 +77,7 @@ type filaGarantia struct {
 	cerrado, created  any
 	updated           any
 	clienteNombre     sql.NullString
+	ventaFolioEvento  []byte
 }
 
 func (g filaGarantia) valores() []any {
@@ -103,6 +104,7 @@ func (g filaGarantia) valores() []any {
 		g.created,
 		g.updated,
 		g.clienteNombre,
+		g.ventaFolioEvento,
 	}
 }
 

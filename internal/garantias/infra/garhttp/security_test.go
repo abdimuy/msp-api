@@ -89,6 +89,7 @@ func tablaSeguridad(t *testing.T) []seguridadOperacion {
 		"cerrar-garantia":           domain.PermisoCerrar,
 		"cancelar-garantia":         domain.PermisoCerrar,
 		"registrar-entrega-fallida": domain.PermisoCerrar,
+		"vincular-venta":            domain.PermisoCrear,
 	}
 
 	operaciones := []seguridadOperacion{
@@ -367,7 +368,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		}
 	}
 
-	const operacionesEsperadas = 22
+	const operacionesEsperadas = 23
 
 	idsEsperados := []string{
 		"abrir-garantia",
@@ -392,6 +393,7 @@ func TestSeguridad_TablaCoincideConOpenAPI(t *testing.T) {
 		"registrar-dictamen",
 		"registrar-entrega-fallida",
 		"ventas-de-cliente",
+		"vincular-venta",
 	}
 
 	require.Len(t, idsEsperados, operacionesEsperadas)

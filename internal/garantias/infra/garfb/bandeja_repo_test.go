@@ -981,6 +981,7 @@ func TestBandejaRepo_ListarYObtener_ArticulosOrdenados(t *testing.T) {
 			ID:          garantiaID,
 			Folio:       folio,
 			Origen:      origen,
+			VentaID:     ventaDeFixture(origen),
 			Estado:      domain.EstadoFolioAbierto,
 			Description: "Garantía para probar orden de artículos",
 			AbiertoPor:  "ruben",

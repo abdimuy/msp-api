@@ -306,7 +306,12 @@ func TestAbrirGarantia_ClienteRejections(t *testing.T) {
 		{"ciudad_muy_larga", func(p *domain.AbrirGarantiaParams) { p.Ciudad = strings.Repeat("a", 101) }, domain.ErrCiudadMuyLarga},
 		{"codigo_postal_muy_largo", func(p *domain.AbrirGarantiaParams) { p.CodigoPostal = strings.Repeat("a", 11) }, domain.ErrCodigoPostalMuyLargo},
 		{"cliente_nil", func(p *domain.AbrirGarantiaParams) { p.ClienteID = nil }, domain.ErrClienteIDObligatorio},
-		{"venta_nil", func(p *domain.AbrirGarantiaParams) { p.VentaID = nil }, domain.ErrVentaIDObligatorio},
+		{"venta_nil_con_estado_de_cuenta", func(p *domain.AbrirGarantiaParams) { p.VentaID = nil }, domain.ErrEstadoCuentaSinVenta},
+		{"venta_y_folio", func(p *domain.AbrirGarantiaParams) { p.VentaFolioCapturado = "S00118233" }, domain.ErrVentaIDYFolioExcluyentes},
+		{"venta_folio_muy_largo", func(p *domain.AbrirGarantiaParams) {
+			p.VentaID, p.EstadoCuenta, p.VigenciaHasta = nil, nil, nil
+			p.VentaFolioCapturado = strings.Repeat("A", 21)
+		}, domain.ErrVentaFolioMuyLargo},
 		{"estado_cuenta_nil", func(p *domain.AbrirGarantiaParams) { p.EstadoCuenta = nil }, domain.ErrEstadoCuentaObligatorio},
 		{"domicilio_calle_vacia", func(p *domain.AbrirGarantiaParams) { p.Calle = "  " }, domain.ErrDomicilioObligatorio},
 	}

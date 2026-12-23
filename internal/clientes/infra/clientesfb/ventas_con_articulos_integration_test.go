@@ -3,6 +3,7 @@ package clientesfb_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,6 +76,32 @@ func TestVentasConArticulosReader_ClienteSembrado(t *testing.T) {
 		require.Empty(t, ninguna.Ventas, "la venta de otro cliente no se entrega")
 
 		_, ok, err = reader.ClienteConVentas(ctx, -1, nil, 50)
+		require.NoError(t, err)
+		require.False(t, ok)
+
+		// Por folio: entre todas las ventas del cliente (aquí la más vieja, que
+		// con limite 1 no saldría en la lista), sin importar mayúsculas ni
+		// espacios; la venta de otro cliente no se entrega.
+		porFolio, ok, err := reader.ClienteConVentaPorFolio(ctx, clienteID, "  "+strings.ToLower(vieja.Folio)+" ")
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, porFolio.Ventas, 1)
+		require.Equal(t, vieja.DoctoPVID, porFolio.Ventas[0].DoctoPVID)
+		require.Len(t, porFolio.Ventas[0].Articulos, 1)
+		require.Equal(t, "AV 15 DE MAYO OTE", porFolio.Domicilio.Calle)
+
+		ajenaPorFolio, ok, err := reader.ClienteConVentaPorFolio(ctx, clienteID, ajena.Folio)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Empty(t, ajenaPorFolio.Ventas)
+
+		sinFolio, ok, err := reader.ClienteConVentaPorFolio(ctx, clienteID, "  ")
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Empty(t, sinFolio.Ventas, "un folio en blanco no trae ventas")
+		require.Equal(t, "GUADALUPE ÁVILA ÑUÑEZ", sinFolio.Nombre)
+
+		_, ok, err = reader.ClienteConVentaPorFolio(ctx, -1, vieja.Folio)
 		require.NoError(t, err)
 		require.False(t, ok)
 	})

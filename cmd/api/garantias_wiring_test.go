@@ -393,6 +393,7 @@ func TestGarantiasRouter_OpenAPI22Operaciones(t *testing.T) {
 		"registrar-dictamen",
 		"registrar-entrega-fallida",
 		"ventas-de-cliente",
+		"vincular-venta",
 	}
 
 	require.Len(t, ids, len(esperadas))

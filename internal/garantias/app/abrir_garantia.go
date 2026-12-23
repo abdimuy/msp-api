@@ -10,13 +10,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abdimuy/msp-api/internal/garantias/domain"
+	"github.com/abdimuy/msp-api/internal/garantias/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/apperror"
 )
 
 // AbrirGarantiaCmd contains the input to open a warranty folio.
 //
-// For a cliente folio only ClienteID, VentaID, the description and the agent
-// GPS count: the client's name, the account state, the validity and the
+// For a cliente folio only ClienteID, VentaID or VentaFolio (or neither: the
+// folio opens "venta por vincular"), the description and the agent GPS count: the client's name, the account state, the validity and the
 // address (with its GPS) are derived by the server from the sale (diseño de garantías 2026-12), and
 // whatever the caller sends in EstadoCuenta, VigenciaHasta, the address
 // fields or DomicilioGPS* is ignored. For a piso folio those fields are still
@@ -28,9 +29,13 @@ import (
 // client lives, it belongs to the folio's address, and the domain rejects it
 // on piso folios along with the rest of the address.
 type AbrirGarantiaCmd struct {
-	Origen            domain.OrigenFolio
-	ClienteID         *int
-	VentaID           *int
+	Origen    domain.OrigenFolio
+	ClienteID *int
+	VentaID   *int
+	// VentaFolio is the sale folio the phone has locally. The server looks it
+	// up among the client's sales; when none carries it the folio opens "venta
+	// por vincular" and the text is kept. Mutually exclusive with VentaID.
+	VentaFolio        string
 	EstadoCuenta      *domain.EstadoCuenta
 	Description       string
 	VigenciaHasta     *time.Time
@@ -154,6 +159,7 @@ var errVentasSinConfigurar = apperror.NewInternal("warranty_sales_unavailable", 
 // sale that is not the client's fails without locking or numbering anything —
 // and takes the account state, the validity and the address from there.
 func (s *Service) derivarDeLaVenta(ctx context.Context, cmd AbrirGarantiaCmd) (domain.AbrirGarantiaParams, error) {
+	ventaFolio := strings.TrimSpace(cmd.VentaFolio)
 	params := domain.AbrirGarantiaParams{
 		Origen:         cmd.Origen,
 		ClienteID:      cmd.ClienteID,
@@ -169,35 +175,74 @@ func (s *Service) derivarDeLaVenta(ctx context.Context, cmd AbrirGarantiaCmd) (d
 		CodigoPostal:   cmd.CodigoPostal,
 		GPSLat:         cmd.DomicilioGPSLat,
 		GPSLon:         cmd.DomicilioGPSLon,
+		// Only a piso folio keeps the text as it came, so the domain rejects
+		// it; a cliente folio decides below whether the text is kept.
+		VentaFolioCapturado: textoSiPiso(cmd.Origen, ventaFolio),
 	}
-	if !cmd.Origen.EsCliente() || cmd.ClienteID == nil || cmd.VentaID == nil {
-		// Missing ids: the domain answers with its own sentinel.
+	if !cmd.Origen.EsCliente() || cmd.ClienteID == nil {
+		// Missing client id: the domain answers with its own sentinel.
 		return params, nil
+	}
+	if cmd.VentaID != nil && ventaFolio != "" {
+		return domain.AbrirGarantiaParams{}, domain.ErrVentaIDYFolioExcluyentes
 	}
 	if s.ventas == nil {
 		return domain.AbrirGarantiaParams{}, errVentasSinConfigurar
 	}
-	cliente, ok, err := s.ventas.VentasDeCliente(ctx, *cmd.ClienteID, cmd.VentaID)
+	cliente, ok, err := s.leerVentaDeApertura(ctx, *cmd.ClienteID, cmd.VentaID, ventaFolio)
 	if err != nil {
 		return domain.AbrirGarantiaParams{}, err
 	}
 	if !ok {
 		return domain.AbrirGarantiaParams{}, domain.ErrClienteNoEncontrado
 	}
+	d := cliente.Domicilio
+	params.ClienteNombre = cliente.Nombre
+	params.Calle, params.NumeroExterior, params.Colonia = calleConRespaldo(d.Calle, cmd.Calle), d.NumeroExterior, d.Colonia
+	params.Localidad, params.Ciudad, params.CodigoPostal = d.Localidad, d.Ciudad, d.CodigoPostal
+	params.GPSLat, params.GPSLon = d.GPSLat, d.GPSLon
 	if len(cliente.Ventas) == 0 {
-		return domain.AbrirGarantiaParams{}, domain.ErrVentaNoEsDelCliente
+		if cmd.VentaID != nil {
+			return domain.AbrirGarantiaParams{}, domain.ErrVentaNoEsDelCliente
+		}
+		// Venta por vincular: no sale, so nothing to derive an account state
+		// or a validity from; the phone's folio text is only a note.
+		params.VentaID, params.EstadoCuenta, params.VigenciaHasta = nil, nil, nil
+		params.VentaFolioCapturado = ventaFolio
+		return params, nil
 	}
 	venta := cliente.Ventas[0]
 	estado := domain.EstadoCuentaDeSaldo(venta.Saldo)
 	vigencia := domain.VigenciaDeVenta(venta.Fecha)
-	d := cliente.Domicilio
-	params.ClienteNombre = cliente.Nombre
+	ventaID := venta.VentaID
+	params.VentaID = &ventaID
 	params.EstadoCuenta = &estado
 	params.VigenciaHasta = &vigencia
-	params.Calle, params.NumeroExterior, params.Colonia = calleConRespaldo(d.Calle, cmd.Calle), d.NumeroExterior, d.Colonia
-	params.Localidad, params.Ciudad, params.CodigoPostal = d.Localidad, d.Ciudad, d.CodigoPostal
-	params.GPSLat, params.GPSLon = d.GPSLat, d.GPSLon
+	params.VentaFolioCapturado = ""
 	return params, nil
+}
+
+// textoSiPiso returns texto for a piso folio and "" for any other origin.
+func textoSiPiso(origen domain.OrigenFolio, texto string) string {
+	if origen.EsPiso() {
+		return texto
+	}
+	return ""
+}
+
+// leerVentaDeApertura reads the client and, by the way the phone named the
+// sale, that sale: by id, by folio, or none (the client and its address only).
+func (s *Service) leerVentaDeApertura(
+	ctx context.Context,
+	clienteID int,
+	ventaID *int,
+	ventaFolio string,
+) (outbound.ClienteVentas, bool, error) {
+	if ventaID != nil {
+		return s.ventas.VentasDeCliente(ctx, clienteID, ventaID)
+	}
+	// A blank folio matches no sale, which is the cheap "client only" read.
+	return s.ventas.VentaDeClientePorFolio(ctx, clienteID, ventaFolio)
 }
 
 // exigirVerClientes asks a cliente folio for clientes:leer on top of
@@ -290,10 +335,16 @@ func (s *Service) exigirVentaSinFolioAbierto(ctx context.Context, p domain.Abrir
 	if !p.Origen.EsCliente() || p.ClienteID == nil || p.VentaID == nil {
 		return nil
 	}
+	return s.exigirVentaLibre(ctx, *p.ClienteID, *p.VentaID)
+}
+
+// exigirVentaLibre fails with ErrVentaConFolioAbierto when the sale already has
+// an open folio.
+func (s *Service) exigirVentaLibre(ctx context.Context, clienteID, ventaID int) error {
 	if s.bandeja == nil {
 		return errVentasSinConfigurar
 	}
-	abiertos, err := s.bandeja.FoliosAbiertosDeCliente(ctx, *p.ClienteID)
+	abiertos, err := s.bandeja.FoliosAbiertosDeCliente(ctx, clienteID)
 	if err != nil {
 		return err
 	}
@@ -301,5 +352,5 @@ func (s *Service) exigirVentaSinFolioAbierto(ctx context.Context, p domain.Abrir
 	for _, f := range abiertos {
 		folios = append(folios, domain.FolioAbiertoDeVenta{Folio: f.Folio, VentaID: f.VentaID})
 	}
-	return domain.ExigirVentaSinFolioAbierto(*p.VentaID, folios)
+	return domain.ExigirVentaSinFolioAbierto(ventaID, folios)
 }

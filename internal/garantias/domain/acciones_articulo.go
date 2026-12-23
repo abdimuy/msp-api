@@ -68,6 +68,9 @@ func (a *Articulo) guardaAvanzar(hasta Etapa, origen OrigenFolio) error {
 // composed rule, and every other move is R4 (folioAdmiteOperacion) plus the
 // article rule (guardaAvanzar).
 func (g *Garantia) puedeAvanzarArticulo(a *Articulo, hasta Etapa) error {
+	if err := g.exigirEtapaSinVenta(hasta); err != nil {
+		return err
+	}
 	if g.esRecoleccionEnDomicilio(a, hasta) {
 		return g.puedeRecolectarEnDomicilio(a)
 	}
@@ -204,7 +207,7 @@ func AccionesDisponibles(g *Garantia, a *Articulo) []AccionDisponible {
 		}},
 	}
 	for _, c := range porComando {
-		if folioAdmiteOperacion(g.estado, c.op, a.etapa) && c.guarda() {
+		if g.admiteOperacion(c.op, a.etapa) && c.guarda() {
 			out = append(out, AccionDisponible{Accion: c.accion, Etiqueta: c.etiqueta})
 		}
 	}

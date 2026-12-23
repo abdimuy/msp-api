@@ -53,7 +53,7 @@ func TestComandos_ReintentoMismoInstanteOtroHuso_NoEs409(t *testing.T) {
 	t.Parallel()
 
 	ejemplos := ejemplosComandos()
-	require.Len(t, ejemplos, 15, "los quince comandos con device_created_at")
+	require.Len(t, ejemplos, 16, "los dieciséis comandos con device_created_at")
 
 	for _, ejemplo := range ejemplos {
 		op := ejemplo.OperationID
@@ -87,7 +87,7 @@ func TestComandos_ReintentoOtroInstante_409(t *testing.T) {
 	t.Parallel()
 
 	ejemplos := ejemplosComandos()
-	require.Len(t, ejemplos, 15, "los quince comandos con device_created_at")
+	require.Len(t, ejemplos, 16, "los dieciséis comandos con device_created_at")
 
 	for _, ejemplo := range ejemplos {
 		op := ejemplo.OperationID

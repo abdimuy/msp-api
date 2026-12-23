@@ -671,4 +671,46 @@ var (
 		"warranty_client_name_too_long",
 		"el nombre del cliente no puede exceder 200 caracteres",
 	)
+
+	// ErrEstadoCuentaSinVenta is returned when a cliente folio without a sale
+	// carries an account state: the state comes from the sale.
+	ErrEstadoCuentaSinVenta = apperror.NewValidation(
+		"warranty_account_state_without_sale",
+		"el estado de cuenta sale de la venta; sin venta no se manda",
+	)
+
+	// ErrVentaIDYFolioExcluyentes is returned by AbrirGarantia when a cliente
+	// folio names its sale twice, by id and by folio.
+	ErrVentaIDYFolioExcluyentes = apperror.NewValidation(
+		"warranty_sale_id_and_folio_exclusive",
+		"manda el id de la venta o su folio, no los dos",
+	)
+
+	// ErrVentaFolioNoPermitido is returned when a piso folio carries a sale
+	// folio text.
+	ErrVentaFolioNoPermitido = apperror.NewValidation(
+		"warranty_sale_folio_not_allowed",
+		"folio de venta no permitido en folio de piso",
+	)
+
+	// ErrVentaFolioMuyLargo is returned when the sale folio the phone sent
+	// exceeds 20 characters.
+	ErrVentaFolioMuyLargo = apperror.NewValidation(
+		"warranty_sale_folio_too_long",
+		"el folio de la venta no puede exceder 20 caracteres",
+	)
+
+	// ErrVentaYaVinculada is returned by VincularVenta on a folio that already
+	// has its sale.
+	ErrVentaYaVinculada = apperror.NewValidation(
+		"warranty_sale_already_linked",
+		"el folio ya tiene una venta vinculada",
+	)
+
+	// ErrVentaSinVincular is returned by every command that goes beyond
+	// recolectado on a cliente folio that still has no sale.
+	ErrVentaSinVincular = apperror.NewValidation(
+		"warranty_sale_not_linked",
+		"vincula la venta antes de continuar",
+	)
 )

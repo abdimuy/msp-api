@@ -17,7 +17,7 @@ const AccionCancelar Accion = "cancelar"
 // the order AccionesDisponiblesFolio lists them: one action per folio
 // endpoint that changes the folio's state or its article list.
 var accionesDeFolio = []Accion{
-	AccionAgregarArticulo, AccionIniciarProceso, AccionMarcarListoEntrega,
+	AccionAgregarArticulo, AccionVincularVenta, AccionIniciarProceso, AccionMarcarListoEntrega,
 	AccionEntregar, AccionCerrar, AccionCancelar,
 }
 
@@ -48,6 +48,9 @@ func (g *Garantia) puedeIniciarProceso() error {
 // puedeMarcarListoEntrega is the state rule of MarcarListoEntrega: en_proceso
 // and every article ready (regla 1; standby counts as ready).
 func (g *Garantia) puedeMarcarListoEntrega() error {
+	if err := g.exigirVentaVinculada(); err != nil {
+		return err
+	}
 	if !transicionFolioPermitidaPorOrigen(g.estado, EstadoFolioListoEntrega, g.origen) {
 		return ErrTransicionEstadoNoPermitida
 	}
@@ -59,6 +62,9 @@ func (g *Garantia) puedeMarcarListoEntrega() error {
 // its articles are already back in the inventory and it closes straight from
 // listo_entrega — so it is refused with ErrFolioPisoSinEntrega in any state.
 func (g *Garantia) puedeEntregar() error {
+	if err := g.exigirVentaVinculada(); err != nil {
+		return err
+	}
 	if g.origen.EsPiso() {
 		return ErrFolioPisoSinEntrega
 	}
@@ -74,6 +80,9 @@ func (g *Garantia) puedeEntregar() error {
 // an article left in listo_entrega, which R4 would strand once cerrado). The
 // deviation justification is part of the request, not of the state.
 func (g *Garantia) puedeCerrar() error {
+	if err := g.exigirVentaVinculada(); err != nil {
+		return err
+	}
 	if !transicionFolioPermitidaPorOrigen(g.estado, EstadoFolioCerrado, g.origen) {
 		return ErrTransicionEstadoNoPermitida
 	}
@@ -110,6 +119,7 @@ func AccionesDisponiblesFolio(g *Garantia) []AccionDisponible {
 		guarda   func() error
 	}{
 		{AccionAgregarArticulo, "Agregar artículo", g.puedeAgregarArticulo},
+		{AccionVincularVenta, "Vincular venta", g.puedeVincularVenta},
 		{AccionIniciarProceso, "Iniciar proceso", g.puedeIniciarProceso},
 		{AccionMarcarListoEntrega, "Marcar listo para entrega", g.puedeMarcarListoEntrega},
 		{AccionEntregar, "Entregar", g.puedeEntregar},

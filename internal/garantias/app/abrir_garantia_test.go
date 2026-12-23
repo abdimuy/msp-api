@@ -267,21 +267,6 @@ func TestAbrirGarantia_ClienteOVentaQueNoExisten(t *testing.T) {
 	}
 }
 
-// TestAbrirGarantia_ClienteSinVentaID: without a sale there is nothing to read;
-// the domain answers with its own sentinel.
-func TestAbrirGarantia_ClienteSinVentaID(t *testing.T) {
-	t.Parallel()
-	svc, _, _, _, _, _, clk, _ := setupService()
-	cliente := 77
-	_, err := svc.AbrirGarantia(context.Background(), app.AbrirGarantiaCmd{
-		Origen: domain.OrigenFolioCliente, ClienteID: &cliente,
-		Description: "no enfría", ClaveIdempotencia: clave(), DeviceCreatedAt: clk.Now(),
-	})
-	if !errors.Is(err, domain.ErrVentaIDObligatorio) {
-		t.Fatalf("want ErrVentaIDObligatorio, got %v", err)
-	}
-}
-
 // TestAbrirGarantia_DevuelveElFolioReleido pins review nota 1 (R12): the command
 // answers with the folio re-read from the store, not with the aggregate it built
 // in memory. The two are distinguishable here: the aggregate handed to Crear

@@ -28,6 +28,7 @@ const garantiaJSONCompleto = `{
 	"cliente_id": 25,
 	"cliente_nombre": "Martha Elena Cisneros",
 	"venta_id": 80,
+	"venta_por_vincular": false,
 	"estado_cuenta": "liquidada",
 	"estado": "en_proceso",
 	"description": "Garantía de sala",
@@ -158,11 +159,11 @@ func cuerpoConEnumInvalido(t *testing.T, cuerpo []byte, campo string) []byte {
 	return out
 }
 
-func TestEjemplosComandos_QuinceOperacionesUnicas(t *testing.T) {
+func TestEjemplosComandos_OperacionesUnicas(t *testing.T) {
 	t.Parallel()
 
 	ejemplos := ejemplosComandos()
-	require.Len(t, ejemplos, 15)
+	require.Len(t, ejemplos, 16)
 
 	vistas := make(map[string]bool, len(ejemplos))
 
@@ -175,7 +176,7 @@ func TestEjemplosComandos_QuinceOperacionesUnicas(t *testing.T) {
 		require.NotEmpty(t, ejemplo.Body)
 	}
 
-	require.Len(t, ejemplosJSONComandos(), 14)
+	require.Len(t, ejemplosJSONComandos(), 15)
 }
 
 func TestComandos_CaminoFeliz_JSONCompleto(t *testing.T) {

@@ -59,6 +59,7 @@ func folioConArticuloEn(t *testing.T, origen domain.OrigenFolio, desde domain.Et
 		ID:          gID,
 		Folio:       domain.Folio("GA-000042"),
 		Origen:      origen,
+		VentaID:     ventaDeFixture(origen),
 		Estado:      domain.EstadoFolioEnProceso,
 		Description: "silla rota",
 		AbiertoPor:  "juan",

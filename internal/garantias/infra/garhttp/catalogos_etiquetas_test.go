@@ -92,7 +92,7 @@ func TestCatalogos_Etiquetas_TodasLasListas(t *testing.T) {
 		{"etapas_detalle", got.EtapasDetalle, esperadoDe(domain.Etapas()), 19},
 		{"ubicaciones_detalle", got.UbicacionesDetalle, esperadoDe(domain.Ubicaciones()), 8},
 		{"estados_detalle", got.EstadosDetalle, esperadoDe(domain.EstadosFolio()), 6},
-		{"tipos_evento_detalle", got.TiposEventoDetalle, esperadoDe(domain.TiposEvento()), 18},
+		{"tipos_evento_detalle", got.TiposEventoDetalle, esperadoDe(domain.TiposEvento()), 19},
 		{"origenes", got.Origenes, esperadoDe(domain.OrigenesFolio()), 2},
 		{"estados_cuenta", got.EstadosCuenta, esperadoDe(domain.EstadosCuenta()), 2},
 		{"roles_articulo", got.RolesArticulo, esperadoDe(domain.RolesArticulo()), 2},

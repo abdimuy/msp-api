@@ -98,6 +98,9 @@ func (r *GarantiaRepo) Guardar(ctx context.Context, g *domain.Garantia) error {
 		string(g.Estado()),
 		timeArg(g.CerradoEn()),
 		firebird.ToWallClock(g.UpdatedAt()),
+		g.VentaID(),
+		estadoCuentaArg(g.EstadoCuenta()),
+		dateArg(g.VigenciaHasta()),
 		g.ID().String(),
 	)
 	if err != nil {
