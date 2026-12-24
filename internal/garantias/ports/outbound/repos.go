@@ -103,6 +103,11 @@ type BandejaRepo interface {
 	// cerrado or cancelado and names a sale, oldest first. Not paginated: a
 	// client has few open folios.
 	FoliosAbiertosDeCliente(ctx context.Context, clienteID int) ([]FolioDeVenta, error)
+	// GarantiasAbiertasDeCliente returns every folio of the client that is
+	// not cerrado or cancelado, with or without a sale, each with its
+	// articles, oldest first (CREATED_AT, ID). Not paginated: a client has
+	// few open folios. It feeds the warranty band of the cobrador's app.
+	GarantiasAbiertasDeCliente(ctx context.Context, clienteID int) ([]*domain.Garantia, error)
 	// EventosDeFolios returns the timeline of each folio in ids in ONE
 	// query, each list in the order ListarPorGarantia promises. A folio with
 	// no events is absent from the map; an empty ids returns an empty map.

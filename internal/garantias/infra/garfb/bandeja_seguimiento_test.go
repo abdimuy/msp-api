@@ -166,3 +166,57 @@ func TestBandejaRepo_FoliosAbiertosDeCliente(t *testing.T) {
 		require.Equal(t, *abierto.VentaID(), got[0].VentaID)
 	})
 }
+
+// TestBandejaRepo_GarantiasAbiertasDeCliente: the client's folios that are not
+// cerrado or cancelado, with or without a sale, each with its articles, oldest
+// first; other clients' folios stay out.
+func TestBandejaRepo_GarantiasAbiertasDeCliente(t *testing.T) {
+	pool := fbtestutil.NewTestFirebirdPool(t)
+	garantiaRepo := garfb.NewGarantiaRepo(pool)
+	bandejaRepo := garfb.NewBandejaRepo(pool)
+	folios := garfb.NewFolioGenerator(pool)
+
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		base := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+		clienteID := 983301
+		conVenta := crearGarantiaClienteParaBandeja(t, ctx, garantiaRepo, folios, base, clienteID)
+		cancelado := crearGarantiaClienteParaBandeja(t, ctx, garantiaRepo, folios, base.Add(time.Hour), clienteID)
+		_ = crearGarantiaClienteParaBandeja(t, ctx, garantiaRepo, folios, base, clienteID+7)
+
+		g, err := garantiaRepo.ObtenerParaActualizar(ctx, cancelado.ID())
+		require.NoError(t, err)
+		require.NoError(t, g.Cancelar("el cliente desistió", domain.ActorParams{
+			Usuario: "ruben", ClaveIdempotencia: uuid.NewString(), DeviceCreatedAt: base.Add(2 * time.Hour),
+		}, base.Add(2*time.Hour)))
+		require.NoError(t, garantiaRepo.Guardar(ctx, g))
+
+		numero, err := folios.Siguiente(ctx)
+		require.NoError(t, err)
+		folio, err := domain.NewFolio(numero)
+		require.NoError(t, err)
+		creado := base.Add(3 * time.Hour)
+		sinVenta, err := domain.AbrirGarantia(domain.AbrirGarantiaParams{
+			Folio: folio, Origen: domain.OrigenFolioCliente, ClienteID: &clienteID,
+			Description: "Colchón matrimonial hundido", Calle: "Avenida Juárez", NumeroExterior: "100",
+			Colonia: "Centro", Localidad: "Puebla", Ciudad: "Puebla", CodigoPostal: "72000",
+			AbiertoPor: "ruben", Now: creado,
+			Actor: domain.ActorParams{Usuario: "ruben", ClaveIdempotencia: uuid.NewString(), DeviceCreatedAt: creado},
+		})
+		require.NoError(t, err)
+		require.NoError(t, garantiaRepo.Crear(ctx, sinVenta))
+
+		got, err := bandejaRepo.GarantiasAbiertasDeCliente(ctx, clienteID)
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		require.Equal(t, conVenta.ID(), got[0].ID(), "el más antiguo primero")
+		require.Equal(t, *conVenta.VentaID(), *got[0].VentaID())
+		require.Len(t, got[0].ArticulosForRepo(), 1, "con sus artículos")
+		require.Equal(t, sinVenta.ID(), got[1].ID())
+		require.True(t, got[1].PorVincular())
+		require.Empty(t, got[1].ArticulosForRepo())
+
+		ninguno, err := bandejaRepo.GarantiasAbiertasDeCliente(ctx, clienteID+99)
+		require.NoError(t, err)
+		require.Empty(t, ninguno)
+	})
+}

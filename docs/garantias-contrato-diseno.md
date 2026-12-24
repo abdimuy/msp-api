@@ -156,7 +156,34 @@ En la línea de tiempo del detalle el evento se ve así:
       "articulos": [
         {"articulo_id": 6101, "clave": "LAV-19", "nombre": "LAVADORA 19 KG", "unidades": "1"}
       ],
-      "garantia_abierta": {"id": "8d0c6f0e-3b0a-4a77-9a55-2a8f5c1d7e10", "folio": "GA-002781"}
+      "garantia_abierta": {
+        "id": "8d0c6f0e-3b0a-4a77-9a55-2a8f5c1d7e10",
+        "folio": "GA-002781",
+        "estado": "en_oficina",
+        "paso": 3,
+        "pasos_total": 5,
+        "etiqueta": "En la oficina",
+        "desde": "2026-12-19T16:00:00Z",
+        "dias_en_fase": 4,
+        "detenido": false,
+        "tono": "en_curso",
+        "te_toca": ""
+      }
+    }
+  ],
+  "garantias_por_vincular": [
+    {
+      "id": "3f1e2d4c-5b6a-4789-8a9b-0c1d2e3f4a5b",
+      "folio": "GA-002790",
+      "estado": "por_recolectar",
+      "paso": 1,
+      "pasos_total": 5,
+      "etiqueta": "Abierto",
+      "desde": "2026-12-22T17:40:00Z",
+      "dias_en_fase": 0,
+      "detenido": false,
+      "tono": "te_toca",
+      "te_toca": "Te toca recolectarlo"
     }
   ]
 }
@@ -174,6 +201,13 @@ En la línea de tiempo del detalle el evento se ve así:
 - `garantia_abierta` aparece cuando la venta ya tiene un folio que no está
   cerrado ni cancelado: la pantalla muestra el chip con el folio y **Ver
   folio** en lugar de abrir otro.
+- `garantia_abierta` y cada elemento de `garantias_por_vincular` traen la
+  **banda de garantía** que la app del cobrador pinta en el detalle de venta y
+  en el detalle de cliente (ver "Banda de garantía" abajo).
+- `garantias_por_vincular` (siempre presente, `[]` si no hay) son los folios de
+  **cliente** del cliente que no están cerrados ni cancelados y todavía **no
+  tienen venta** (`venta_por_vincular=true`): no salen en ninguna venta de la
+  lista. Los folios de piso no salen. Viene igual con `?folio=`.
 - Los campos del domicilio que Microsip no tiene no viajan (en dev, 5,906 de
   43,834 domicilios principales no tienen código postal). `localidad` es la
   población; `ciudad` es la ciudad del domicilio y, sólo si Microsip no la
@@ -231,6 +265,36 @@ clave, descripción y falla.
 **Pantallas:** App · Abrir folio desde una venta (cliente → venta → artículos
 → ¿qué le pasó?) y App · Abrir garantía desde el cliente (chip con el folio y
 Ver folio).
+
+#### Banda de garantía (detalle de venta y de cliente en la app)
+
+"Garantía · En la oficina · paso 3 de 5 · desde 19 dic", con el subtítulo de lo
+que le toca al cobrador y un color. **Todo lo decide el servidor**; el teléfono
+no deriva nada del estado ni de las etapas.
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `estado` | `por_recolectar` · `en_oficina` · `por_entregar` · `terminado` | El grupo de la lista de garantías de la app (mismo código). `terminado` aquí sólo puede ser un folio **entregado** que espera cierre. |
+| `paso`, `pasos_total` | `int` (1–5), siempre 5 | El paso simple de la app: 1 Abierto, 2 Recolectado, 3 En la oficina, 4 Listo para entregar, 5 Entregado. |
+| `etiqueta` | `string` | El nombre del paso, con las mismas palabras que la lista de garantías de la app. |
+| `desde` | RFC3339 UTC | Cuándo entró el folio a su **estado** actual (el `en_fase_desde` del seguimiento). |
+| `dias_en_fase` | `int` | Días completos en ese estado. |
+| `detenido` | `bool` | Lleva el umbral de días de su estado o más (abierto 2, en proceso 10, listo para entrega 3). |
+| `tono` | `en_curso` · `te_toca` · `lista` · `atencion` | El color. En orden: `atencion` si está detenido; si no, `lista` cuando es `por_entregar`, `te_toca` cuando es `por_recolectar`, y `en_curso` en lo demás. |
+| `te_toca` | `string` | Lo que le toca al cobrador: `Te toca recolectarlo` (por recolectar), `Te toca entregarla en tu visita` (por entregar). **Vacío** cuando no le toca nada; el teléfono muestra entonces "No te toca nada por ahora". |
+
+Un ejemplo por estado:
+
+| Folio | `estado` | `paso` · `etiqueta` | `tono` | `te_toca` |
+|-------|----------|---------------------|--------|-----------|
+| Artículo todavía en casa del cliente | `por_recolectar` | 1 · Abierto | `te_toca` | Te toca recolectarlo |
+| Recolectado, aún no recibido en oficina | `en_oficina` | 2 · Recolectado | `en_curso` | (vacío) |
+| En revisión, proveedor o taller | `en_oficina` | 3 · En la oficina | `en_curso` | (vacío) |
+| Listo para entregar | `por_entregar` | 4 · Listo para entregar | `lista` | Te toca entregarla en tu visita |
+| Entregado, falta cerrar | `terminado` | 5 · Entregado | `en_curso` | (vacío) |
+| Cualquiera de los anteriores, detenido | (igual) | (igual) | `atencion` | (igual) |
+
+Cerrados y cancelados no salen: no son garantías abiertas.
 
 #### Buscar una venta por folio (escritorio)
 

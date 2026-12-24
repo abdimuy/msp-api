@@ -410,9 +410,32 @@ func (h *Handlers) VentasDeCliente(
 			})
 		}
 		if v.GarantiaAbierta != nil {
-			dto.GarantiaAbierta = &FolioRefDTO{ID: v.GarantiaAbierta.ID.String(), Folio: v.GarantiaAbierta.Folio.String()}
+			ref := folioRefDTO(*v.GarantiaAbierta)
+			dto.GarantiaAbierta = &ref
 		}
 		out.Body.Ventas = append(out.Body.Ventas, dto)
 	}
+	out.Body.GarantiasPorVincular = make([]FolioRefDTO, 0, len(res.PorVincular))
+	for _, f := range res.PorVincular {
+		out.Body.GarantiasPorVincular = append(out.Body.GarantiasPorVincular, folioRefDTO(f))
+	}
 	return out, nil
+}
+
+// folioRefDTO es la banda de garantía tal cual la calculó el dominio.
+func folioRefDTO(f app.FolioRef) FolioRefDTO {
+	r := f.Resumen
+	return FolioRefDTO{
+		ID:         f.ID.String(),
+		Folio:      f.Folio.String(),
+		Estado:     r.Estado.String(),
+		Paso:       r.Paso,
+		PasosTotal: r.PasosTotal,
+		Etiqueta:   r.Etiqueta,
+		Desde:      formatTime(r.Desde),
+		DiasEnFase: r.DiasEnFase,
+		Detenido:   r.Detenido,
+		Tono:       r.Tono.String(),
+		TeToca:     r.TeToca,
+	}
 }

@@ -462,10 +462,12 @@ func (c *Consultas) AutorizarCatalogos(ctx context.Context) error {
 	return c.autorizarLectura(ctx)
 }
 
-// FolioRef identifica un folio.
+// FolioRef identifica un folio abierto y trae la banda de la app del
+// cobrador: en qué paso va, desde cuándo, su tono y lo que le toca.
 type FolioRef struct {
-	ID    uuid.UUID
-	Folio domain.Folio
+	ID      uuid.UUID
+	Folio   domain.Folio
+	Resumen domain.ResumenCobrador
 }
 
 // VentaParaGarantia es una venta del cliente lista para elegir en "Abrir
@@ -479,10 +481,13 @@ type VentaParaGarantia struct {
 	GarantiaAbierta *FolioRef
 }
 
-// VentasCliente es el cliente con sus ventas para abrir un folio.
+// VentasCliente es el cliente con sus ventas para abrir un folio y los folios
+// abiertos que todavía no tienen venta (por vincular), que no salen en
+// ninguna venta.
 type VentasCliente struct {
-	Cliente outbound.ClienteVentas
-	Ventas  []VentaParaGarantia
+	Cliente     outbound.ClienteVentas
+	Ventas      []VentaParaGarantia
+	PorVincular []FolioRef
 }
 
 // VentasDeCliente devuelve las ventas del cliente con sus artículos, la
@@ -523,12 +528,14 @@ func (c *Consultas) VentasDeCliente(ctx context.Context, clienteID int, folio st
 	if !ok {
 		return VentasCliente{}, domain.ErrClienteNoEncontrado
 	}
-	abiertos, err := c.foliosAbiertosPorVenta(ctx, clienteID)
+	abiertos, porVincular, err := c.foliosAbiertosDeCliente(ctx, clienteID)
 	if err != nil {
 		return VentasCliente{}, err
 	}
 	hoy := domain.HoyEnNegocio(c.clock.Now())
-	out := VentasCliente{Cliente: cliente, Ventas: make([]VentaParaGarantia, 0, len(cliente.Ventas))}
+	out := VentasCliente{
+		Cliente: cliente, Ventas: make([]VentaParaGarantia, 0, len(cliente.Ventas)), PorVincular: porVincular,
+	}
 	for _, v := range cliente.Ventas {
 		vigencia := domain.VigenciaDeVenta(v.Fecha)
 		out.Ventas = append(out.Ventas, VentaParaGarantia{
@@ -555,21 +562,46 @@ func (c *Consultas) leerVentas(ctx context.Context, clienteID int, folio string)
 	return c.ventas.VentaDeClientePorFolio(ctx, clienteID, folio)
 }
 
-// foliosAbiertosPorVenta devuelve, por venta, el folio del cliente que no está
-// cerrado ni cancelado (el más antiguo si hubiera dos). El repositorio filtra
-// por estado; no hay tope de página.
-func (c *Consultas) foliosAbiertosPorVenta(ctx context.Context, clienteID int) (map[int]*FolioRef, error) {
-	abiertos, err := c.bandeja.FoliosAbiertosDeCliente(ctx, clienteID)
+// foliosAbiertosDeCliente devuelve, por venta, el folio del cliente que no
+// está cerrado ni cancelado (el más antiguo si hubiera dos), y aparte los
+// folios de cliente abiertos sin venta (por vincular), cada uno con su banda
+// calculada aquí sobre su seguimiento. El repositorio filtra por estado; no
+// hay tope de página. Son dos consultas más la de artículos, sin importar
+// cuántos folios tenga el cliente.
+func (c *Consultas) foliosAbiertosDeCliente(ctx context.Context, clienteID int) (map[int]*FolioRef, []FolioRef, error) {
+	abiertas, err := c.bandeja.GarantiasAbiertasDeCliente(ctx, clienteID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := map[int]*FolioRef{}
-	for _, f := range abiertos {
-		if _, ya := out[f.VentaID]; !ya {
-			out[f.VentaID] = &FolioRef{ID: f.ID, Folio: f.Folio}
+	porVenta := map[int]*FolioRef{}
+	porVincular := []FolioRef{}
+	if len(abiertas) == 0 {
+		return porVenta, porVincular, nil
+	}
+	ids := make([]uuid.UUID, 0, len(abiertas))
+	for _, g := range abiertas {
+		ids = append(ids, g.ID())
+	}
+	eventos, err := c.bandeja.EventosDeFolios(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	ahora := c.clock.Now()
+	for _, g := range abiertas {
+		ref := FolioRef{
+			ID: g.ID(), Folio: g.Folio(),
+			Resumen: domain.ResumenCobradorDe(domain.CalcularSeguimiento(g, eventos[g.ID()], ahora)),
+		}
+		switch venta := g.VentaID(); {
+		case g.PorVincular():
+			porVincular = append(porVincular, ref)
+		case venta != nil:
+			if _, ya := porVenta[*venta]; !ya {
+				porVenta[*venta] = &ref
+			}
 		}
 	}
-	return out, nil
+	return porVenta, porVincular, nil
 }
 
 // busquedaPtr normaliza q; vacío es "sin búsqueda" (nil).

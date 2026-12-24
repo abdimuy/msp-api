@@ -34,10 +34,21 @@ type ArticuloVendidoDTO struct {
 	Unidades   string  `json:"unidades" doc:"Decimal como texto"`
 }
 
-// FolioRefDTO identifica un folio.
+// FolioRefDTO identifica un folio abierto y trae la banda de garantía que la
+// app del cobrador pinta en el detalle de venta y de cliente. Todo lo decide
+// el servidor; el teléfono sólo pinta.
 type FolioRefDTO struct {
-	ID    string `json:"id" format:"uuid"`
-	Folio string `json:"folio"`
+	ID         string `json:"id" format:"uuid"`
+	Folio      string `json:"folio"`
+	Estado     string `json:"estado" enum:"por_recolectar,en_oficina,por_entregar,terminado" doc:"Grupo de la app: lo mismo que la lista de garantías del cobrador"`
+	Paso       int    `json:"paso" minimum:"0" maximum:"5" doc:"Paso simple de la app, 1 a 5 (Abierto, Recolectado, En la oficina, Listo para entregar, Entregado)"`
+	PasosTotal int    `json:"pasos_total" doc:"Siempre 5: el «de 5» de «paso 3 de 5»"`
+	Etiqueta   string `json:"etiqueta" doc:"Nombre del paso, igual que en la lista de garantías de la app"`
+	Desde      string `json:"desde" format:"date-time" doc:"Cuándo entró el folio a su estado actual (RFC3339 UTC)"`
+	DiasEnFase int    `json:"dias_en_fase" doc:"Días completos en su estado actual"`
+	Detenido   bool   `json:"detenido" doc:"Lleva en su estado el umbral de días o más"`
+	Tono       string `json:"tono" enum:"en_curso,te_toca,lista,atencion" doc:"Color de la banda: atencion si está detenido; si no, lista (por entregar), te_toca (por recolectar) o en_curso"`
+	TeToca     string `json:"te_toca" doc:"Lo que le toca al cobrador; vacío cuando no le toca nada"`
 }
 
 // VentaParaGarantiaDTO es una venta para elegir al abrir un folio. Lleva sólo
@@ -59,5 +70,8 @@ type VentasDeClienteResponse struct {
 	Body struct {
 		Cliente ClienteVentasDTO       `json:"cliente"`
 		Ventas  []VentaParaGarantiaDTO `json:"ventas"`
+		// GarantiasPorVincular son los folios de cliente abiertos que todavía
+		// no tienen venta: no salen en ninguna venta de la lista.
+		GarantiasPorVincular []FolioRefDTO `json:"garantias_por_vincular" doc:"Folios abiertos del cliente sin venta todavía (por vincular), con la misma forma que garantia_abierta"`
 	}
 }

@@ -606,3 +606,46 @@ ORDER BY g.CREATED_AT, g.ID`
 	}
 	return out, nil
 }
+
+// GarantiasAbiertasDeCliente returns the client's open folios, with or without
+// a sale, each with its articles, oldest first.
+func (r *BandejaRepo) GarantiasAbiertasDeCliente(ctx context.Context, clienteID int) ([]*domain.Garantia, error) {
+	finales := estadosTerminales()
+	query := listarGarantiasBaseSQL + `
+WHERE g.CLIENTE_ID = ? AND g.ESTADO NOT IN (` + marcadores(len(finales)) + `)
+ORDER BY g.CREATED_AT, g.ID`
+	args := append([]any{clienteID}, finales...)
+
+	var out []*domain.Garantia
+	err := firebird.RunInReadTx(ctx, r.pool.DB, func(ctx context.Context) error {
+		q := firebird.GetQuerier(ctx, r.pool.DB)
+		if r.decorateQuerier != nil {
+			q = r.decorateQuerier(q)
+		}
+		filas, err := consultarGarantias(ctx, q, query, args...)
+		if err != nil || len(filas) == 0 {
+			return err
+		}
+		ids := make([]string, 0, len(filas))
+		for _, fila := range filas {
+			ids = append(ids, fila.id)
+		}
+		articulos, err := listarArticulosPorGarantias(ctx, q, ids)
+		if err != nil {
+			return err
+		}
+		out = make([]*domain.Garantia, 0, len(filas))
+		for _, fila := range filas {
+			g, err := hydrateGarantia(fila, articulos[fila.id])
+			if err != nil {
+				return err
+			}
+			out = append(out, g)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

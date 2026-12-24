@@ -44,6 +44,8 @@ func (f *fakeHTTPIdentity) TienePermiso(
 type fakeHTTPBandejaRepo struct {
 	abiertos          []outbound.FolioDeVenta
 	abiertosClienteID int
+	abiertas          []*domain.Garantia
+	abiertasErr       error
 	total             int
 	contarFiltros     outbound.ListarGarantiasFiltros
 	resumen           []outbound.FolioResumido
@@ -480,4 +482,10 @@ func (f *fakeHTTPBandejaRepo) FoliosAbiertosDeCliente(_ context.Context, cliente
 	f.abiertosClienteID = clienteID
 
 	return f.abiertos, nil
+}
+
+func (f *fakeHTTPBandejaRepo) GarantiasAbiertasDeCliente(_ context.Context, clienteID int) ([]*domain.Garantia, error) {
+	f.abiertosClienteID = clienteID
+
+	return f.abiertas, f.abiertasErr
 }
