@@ -19,11 +19,15 @@ import (
 func TestAbrirGarantia_PorFolio_VentaConFolioAbierto(t *testing.T) {
 	t.Parallel()
 	abierto, _ := domain.NewFolio(2781)
-	abiertos := &fakeAbiertos{abiertos: []outbound.FolioDeVenta{{Folio: abierto, VentaID: 9001}}}
+	// Each subtest gets its own fake: setupServiceAbiertos writes its tx, and
+	// the subtests run in parallel.
+	abiertos := func() *fakeAbiertos {
+		return &fakeAbiertos{abiertos: []outbound.FolioDeVenta{{Folio: abierto, VentaID: 9001}}}
+	}
 
 	t.Run("por folio abre por vincular con el texto", func(t *testing.T) {
 		t.Parallel()
-		svc, grepo, _, _, _, _, clk, _ := setupServiceAbiertos(nuevasVentasFake(), abiertos)
+		svc, grepo, _, _, _, _, clk, _ := setupServiceAbiertos(nuevasVentasFake(), abiertos())
 		cmd := cmdClienteSinVenta(clk)
 		cmd.VentaFolio = " S00118233 "
 		g, err := svc.AbrirGarantia(context.Background(), cmd)
@@ -40,7 +44,7 @@ func TestAbrirGarantia_PorFolio_VentaConFolioAbierto(t *testing.T) {
 	})
 	t.Run("por venta_id sigue siendo 409", func(t *testing.T) {
 		t.Parallel()
-		svc, grepo, _, _, _, _, clk, _ := setupServiceAbiertos(nuevasVentasFake(), abiertos)
+		svc, grepo, _, _, _, _, clk, _ := setupServiceAbiertos(nuevasVentasFake(), abiertos())
 		cmd := cmdClienteSinVenta(clk)
 		venta := 9001
 		cmd.VentaID = &venta

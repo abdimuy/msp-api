@@ -63,7 +63,6 @@ func TestBandejaRepo_ResumirYEventos(t *testing.T) {
 
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		base := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-		desde := base.Add(-time.Second)
 		enProceso := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base, true)
 
 		numero, err := folios.Siguiente(ctx)
@@ -78,11 +77,14 @@ func TestBandejaRepo_ResumirYEventos(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, garantiaRepo.Crear(ctx, vacio))
 
-		resumen, err := bandejaRepo.Resumir(ctx, outbound.ListarGarantiasFiltros{Desde: &desde})
-		require.NoError(t, err)
+		// Each folio is read by its own folio number, so the result depends
+		// only on what this test seeded, not on what else is in the database.
 		porID := map[uuid.UUID]outbound.FolioResumido{}
-		for _, r := range resumen {
-			porID[r.ID] = r
+		for _, g := range []*domain.Garantia{enProceso, vacio} {
+			resumen, err := bandejaRepo.Resumir(ctx, porFolio(g))
+			require.NoError(t, err)
+			require.Len(t, resumen, 1, g.Folio().String())
+			porID[resumen[0].ID] = resumen[0]
 		}
 		require.Len(t, porID, 2)
 		require.Equal(t, domain.EstadoFolioEnProceso, porID[enProceso.ID()].Estado)
@@ -114,7 +116,6 @@ func TestBandejaRepo_ResumirSinTerminadosYContar(t *testing.T) {
 
 	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
 		base := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
-		desde := base.Add(-time.Second)
 		activo := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base, true)
 		cancelado := crearGarantiaParaBandeja(t, ctx, garantiaRepo, folios, base.Add(time.Hour), false)
 
@@ -125,14 +126,22 @@ func TestBandejaRepo_ResumirSinTerminadosYContar(t *testing.T) {
 		}, base.Add(2*time.Hour)))
 		require.NoError(t, garantiaRepo.Guardar(ctx, g))
 
-		resumen, err := bandejaRepo.Resumir(ctx, outbound.ListarGarantiasFiltros{Desde: &desde})
+		// Filtered by the folios this test seeded: the result does not depend
+		// on what else is in the database.
+		resumen, err := bandejaRepo.Resumir(ctx, porFolio(activo))
 		require.NoError(t, err)
-		require.Len(t, resumen, 1)
+		require.Len(t, resumen, 1, "control: el activo sí sale")
 		require.Equal(t, activo.ID(), resumen[0].ID)
 
-		total, err := bandejaRepo.Contar(ctx, outbound.ListarGarantiasFiltros{Desde: &desde})
+		resumen, err = bandejaRepo.Resumir(ctx, porFolio(cancelado))
 		require.NoError(t, err)
-		require.Equal(t, 2, total)
+		require.Empty(t, resumen, "el cancelado no sale")
+
+		for _, g := range []*domain.Garantia{activo, cancelado} {
+			total, err := bandejaRepo.Contar(ctx, porFolio(g))
+			require.NoError(t, err)
+			require.Equal(t, 1, total, "Contar cuenta %s en cualquier estado", g.Folio())
+		}
 	})
 }
 
@@ -219,4 +228,11 @@ func TestBandejaRepo_GarantiasAbiertasDeCliente(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, ninguno)
 	})
+}
+
+// porFolio filters the bandeja by the folio number of g. FOLIO is fixed width,
+// so the substring search matches only that folio.
+func porFolio(g *domain.Garantia) outbound.ListarGarantiasFiltros {
+	q := g.Folio().String()
+	return outbound.ListarGarantiasFiltros{Q: &q}
 }
