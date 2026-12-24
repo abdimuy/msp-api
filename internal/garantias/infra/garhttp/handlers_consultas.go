@@ -79,11 +79,19 @@ func (h *Handlers) ObtenerGarantia(
 		return nil, mapAppError(ctx, err)
 	}
 
+	articulos := map[uuid.UUID]*domain.Articulo{}
+	for a := range detalle.Garantia.Articulos() {
+		articulos[a.ID()] = a
+	}
 	eventos := make([]EventoDTO, 0, len(detalle.Eventos))
 	for _, evento := range detalle.Eventos {
+		var articulo *domain.Articulo
+		if ref := evento.ArticuloRef(); ref != nil {
+			articulo = articulos[*ref]
+		}
 		eventos = append(
 			eventos,
-			eventoDTO(evento, detalle.ImagenesPorEvento[evento.ID()]),
+			eventoDTO(evento, articulo, detalle.ImagenesPorEvento[evento.ID()]),
 		)
 	}
 

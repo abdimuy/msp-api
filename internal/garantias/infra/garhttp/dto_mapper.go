@@ -104,11 +104,15 @@ func articuloDTO(g *domain.Garantia, a *domain.Articulo) ArticuloDTO {
 	return dto
 }
 
-func eventoDTO(e *domain.Evento, imagenes []*domain.Imagen) EventoDTO {
+// eventoDTO maps an event; articulo is the article it refers to, nil if none
+// or unknown, and only feeds the detalle line.
+func eventoDTO(e *domain.Evento, articulo *domain.Articulo, imagenes []*domain.Imagen) EventoDTO {
 	dto := EventoDTO{
 		ID:                e.ID().String(),
 		GarantiaID:        e.GarantiaID().String(),
 		Tipo:              e.Tipo().String(),
+		Etiqueta:          e.EtiquetaLinea(),
+		Detalle:           e.DetalleLinea(articulo),
 		Description:       e.Description(),
 		Usuario:           e.Usuario(),
 		GPSLat:            e.GPSLat(),

@@ -857,6 +857,57 @@ justificación. Con el folio cerrado muestra lo que se guardó al cerrar. Trae
 `listo_entrega` no trae `auditoria_entrega`; cerrado, trae `no_aplica` sin
 `entregado_en` ni `distancia_m` (§8).
 
+### `etiqueta` y `detalle` en cada evento
+
+Cada elemento de `eventos` (`GET /garantias/{id}`) trae dos campos calculados
+por el servidor para la línea de tiempo de la app; `tipo` y `description`
+siguen igual:
+
+```json
+{
+  "tipo": "diagnostico_registrado",
+  "etiqueta": "Diagnóstico registrado",
+  "detalle": "En revisión → En taller · Decide: Técnica · Artículo: Respaldo dañado",
+  "description": "Se envía al taller"
+}
+```
+
+- `etiqueta` (nunca vacía): nombre corto por tipo. La app nunca dice "folio",
+  así que difiere de la etiqueta del catálogo (`tipos_evento`, la que muestra
+  el escritorio) en los eventos de folio. `etapa_avanzada` se nombra por la
+  etapa a la que llegó, con la etiqueta del catálogo de etapas
+  ("Recolectado", "En revisión").
+
+  | `tipo` | `etiqueta` |
+  |--------|------------|
+  | `folio_abierto` | Garantía registrada |
+  | `folio_en_proceso` | Garantía en proceso |
+  | `folio_listo_entrega` | Lista para entregar |
+  | `articulo_agregado` | Artículo agregado |
+  | `articulo_movido` | Artículo movido |
+  | `etapa_avanzada` | la etapa de destino (sin ella: Etapa avanzada) |
+  | `diagnostico_registrado` | Diagnóstico registrado |
+  | `dictamen_registrado` | Dictamen registrado |
+  | `cambio_autorizado` | Cambio autorizado |
+  | `desenlace_registrado` | Desenlace registrado |
+  | `devolucion_fallida` | No se pudo devolver |
+  | `folio_entregado` | Entregada |
+  | `folio_cerrado` | Garantía cerrada |
+  | `folio_cancelado` | Garantía cancelada |
+  | `evidencia_adjuntada` | Evidencia adjuntada |
+  | `correccion` | Corrección |
+  | `nota` | Nota |
+  | `entrega_fallida` | No se pudo entregar |
+  | `venta_vinculada` | Venta vinculada |
+
+- `detalle` (puede venir `""`): una línea con lo que el evento ya trae, unido
+  con " · " y con las mismas palabras que el Historial del escritorio: el
+  cambio de etapa (`Recolectado → En revisión`), el de ubicación
+  (`Almacén de revisión → Taller`), `Decide: <rol>`, `Motivo: <motivo de no
+  entrega>` y `Artículo: <descripción>` cuando el evento es de un artículo. No
+  repite `description` (si la descripción del evento es el nombre del
+  artículo, el artículo no se agrega).
+
 **Pantallas:** Escritorio · Detalle del folio (línea de 5 pasos con
 `seguimiento.fase`, botón Siguiente paso, Ruta del artículo por artículo,
 pestaña Auditoría). App · Detalle del folio (paso simple, botón Entregar sólo

@@ -198,6 +198,8 @@ type EventoDTO struct {
 	GarantiaID        string      `json:"garantia_id" format:"uuid"`
 	ArticuloRef       *string     `json:"articulo_ref,omitempty" format:"uuid"`
 	Tipo              string      `json:"tipo"`
+	Etiqueta          string      `json:"etiqueta" doc:"Nombre corto del evento para la línea de tiempo de la app; nunca vacío"`
+	Detalle           string      `json:"detalle" doc:"Segunda línea armada por el servidor (etapas, ubicación, quién decide, motivo, artículo); vacía si no hay nada útil. No repite description"`
 	Description       string      `json:"description"`
 	EtapaDesde        *string     `json:"etapa_desde,omitempty"`
 	EtapaHasta        *string     `json:"etapa_hasta,omitempty"`

@@ -351,6 +351,8 @@ func TestObtenerGarantia_CaminoFeliz_JSONCompleto(t *testing.T) {
 				"garantia_id": "11111111-1111-1111-1111-111111111111",
 				"articulo_ref": "22222222-2222-2222-2222-222222222222",
 				"tipo": "diagnostico_registrado",
+				"etiqueta": "Diagnóstico registrado",
+				"detalle": "En revisión → En taller · Decide: Técnica · Artículo: Respaldo dañado",
 				"description": "Se envía al taller",
 				"etapa_desde": "en_revision",
 				"etapa_hasta": "en_taller",
