@@ -11,6 +11,7 @@ package ventfb_test
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cobranzaventfb "github.com/abdimuy/msp-api/internal/cobranza/infra/ventfb"
+	"github.com/abdimuy/msp-api/internal/cobranza/ports/outbound"
 	"github.com/abdimuy/msp-api/internal/platform/fbtestutil"
 	"github.com/abdimuy/msp-api/internal/platform/firebird"
 )
@@ -217,10 +219,12 @@ func TestPagosChangelogRepo_MaxSeqID_RespectsWatermark(t *testing.T) {
 	assert.GreaterOrEqual(t, maxSeqLow, int64(0), "MaxSeqID nunca es negativo")
 }
 
-// Fechas fijas para las pruebas de DeleteOlderThan. Ver E-COB-063.
+// Fechas fijas para las pruebas de la purga. Ver E-COB-063 y E-COB-068 (desde
+// E-COB-068 la purga de estas pruebas corre además en la transacción de
+// prueba y arranca en la cota de sus propias filas).
 //
-// DeleteOlderThan hace commit y borra TODA fila con COMMIT_AT < cutoff, no
-// sólo las de la prueba. Con cutoff=time.Now() las dos pruebas que lo llaman
+// DeleteOlderThan (hoy DeleteBatchOlderThan) hacía commit y borraba TODA fila
+// con COMMIT_AT < cutoff, no sólo las de la prueba. Con cutoff=time.Now() las dos pruebas que lo llaman
 // purgaban el changelog completo de la BD de desarrollo compartida (medido el
 // 2026-12-09: 108 filas → 0, 107 ajenas y una de control). Con fechas del año
 // 2000 el DELETE sólo alcanza filas anteriores a 2000-01-02, que ningún
@@ -252,6 +256,63 @@ func requirePurgaSoloAlcanzaFilasDeLaPrueba(t *testing.T, pool *firebird.Pool, c
 	}
 }
 
+// purgarHastaTerminar repite DeleteBatchOlderThan, con la cota inferior que
+// avanza desde floor, hasta que no quedan candidatos; devuelve el total
+// borrado. Es lo que hace el purgador del reconciliador en una pasada sin
+// presupuesto (E-COB-065). Con batchSize chico las pruebas de E-COB-063
+// recorren varios lotes.
+func purgarHastaTerminar(ctx context.Context, repo interface {
+	DeleteBatchOlderThan(context.Context, time.Time, int64, int) (outbound.ChangelogPruneBatch, error)
+}, cutoff time.Time, batchSize int, floor int64,
+) (int, error) {
+	total := 0
+	for range 10_000 {
+		b, err := repo.DeleteBatchOlderThan(ctx, cutoff, floor, batchSize)
+		if err != nil {
+			return total, err
+		}
+		if !b.Found {
+			return total, nil
+		}
+		total += b.Deleted
+		floor = b.UpperSeq
+	}
+	return total, errors.New("purgarHastaTerminar: demasiados lotes")
+}
+
+// errPurgaFueraDeTxDePrueba aborta un lote que no corre en la transacción de
+// prueba.
+var errPurgaFueraDeTxDePrueba = errors.New("purga fuera de la transacción de prueba: abortada para no confirmar nada")
+
+// pagosRepoSoloEnTxDePrueba returns a PagosChangelogRepo whose purge statements
+// refuse to run unless ctx carries the test transaction (E-COB-068, H4 of the
+// second gate). Inside fbtestutil.WithTestTransaction nothing the purge does
+// is ever committed, so not even a mutant of the DELETE (say, one without
+// COMMIT_AT < ?) can remove rows of the shared dev database: that mutant,
+// run with a commit, once took MSP_PAGOS_CHANGELOG from 1,403 rows to 24.
+func pagosRepoSoloEnTxDePrueba(t *testing.T, pool *firebird.Pool) *cobranzaventfb.PagosChangelogRepo {
+	t.Helper()
+	repo := cobranzaventfb.NewPagosChangelogRepo(pool)
+	repo.SetPruneHookForTest(func(ctx context.Context, stage string, _ firebird.Querier, _ []any) error {
+		if !firebird.HasTx(ctx) {
+			t.Errorf("la etapa %q de la purga corrió fuera de la transacción de prueba", stage)
+			return errPurgaFueraDeTxDePrueba
+		}
+		return nil
+	})
+	return repo
+}
+
+// cotaDeLaPrueba is the purge floor just below the test's own rows, so the
+// first batch never even reads rows inserted before them.
+func cotaDeLaPrueba(seqs []int64) int64 {
+	floor := seqs[0]
+	for _, s := range seqs[1:] {
+		floor = min(floor, s)
+	}
+	return floor - 1
+}
+
 // TestPagosChangelogRepo_DeleteOlderThan_E_COB_063 elimina exactamente las
 // filas con COMMIT_AT < cutoff, respeta las posteriores y la que cae justo en
 // el cutoff (la comparación es estricta).
@@ -266,8 +327,7 @@ func TestPagosChangelogRepo_DeleteOlderThan_E_COB_063(t *testing.T) {
 	requireMigration000022(t)
 
 	pool := fbtestutil.NewTestFirebirdPool(t)
-	repo := cobranzaventfb.NewPagosChangelogRepo(pool)
-	ctx := context.Background()
+	repo := pagosRepoSoloEnTxDePrueba(t, pool)
 
 	pastSeqs := make([]int64, 5)
 	for i := range 5 {
@@ -284,36 +344,36 @@ func TestPagosChangelogRepo_DeleteOlderThan_E_COB_063(t *testing.T) {
 
 	requirePurgaSoloAlcanzaFilasDeLaPrueba(t, pool, purgaCutoff, pastSeqs)
 
-	deleted, err := repo.DeleteOlderThan(ctx, purgaCutoff, 1000)
-	require.NoError(t, err)
+	// Purga y verificación dentro de la transacción de prueba, que se revierte:
+	// las filas de la prueba las borra su t.Cleanup (E-COB-068).
+	fbtestutil.WithTestTransaction(t, pool, func(ctx context.Context) {
+		deleted, err := purgarHastaTerminar(ctx, repo, purgaCutoff, 2, cotaDeLaPrueba(pastSeqs))
+		require.NoError(t, err)
 
-	assert.Equal(t, len(pastSeqs), deleted,
-		"DeleteOlderThan debe eliminar exactamente las filas anteriores al cutoff que insertamos")
+		assert.Equal(t, len(pastSeqs), deleted,
+			"la purga debe eliminar exactamente las filas anteriores al cutoff que insertamos")
 
-	countSeq := func(seq int64) int {
-		var count int
-		require.NoError(
-			t,
-			pool.QueryRowContext(
-				ctx,
+		countSeq := func(seq int64) int {
+			var count int
+			require.NoError(t, firebird.GetQuerier(ctx, pool.DB).QueryRowContext(ctx,
 				`SELECT COUNT(*) FROM MSP_PAGOS_CHANGELOG WHERE SEQ_ID = ?`, seq,
-			).Scan(&count),
-		)
-		return count
-	}
+			).Scan(&count))
+			return count
+		}
 
-	for _, seq := range futureSeqs {
-		assert.Equal(t, 1, countSeq(seq),
-			"fila posterior al cutoff SEQ_ID=%d no debe haber sido eliminada", seq)
-	}
+		for _, seq := range futureSeqs {
+			assert.Equal(t, 1, countSeq(seq),
+				"fila posterior al cutoff SEQ_ID=%d no debe haber sido eliminada", seq)
+		}
 
-	assert.Equal(t, 1, countSeq(bordeSeq),
-		"fila con COMMIT_AT == cutoff SEQ_ID=%d no debe eliminarse (la comparación es estricta)", bordeSeq)
+		assert.Equal(t, 1, countSeq(bordeSeq),
+			"fila con COMMIT_AT == cutoff SEQ_ID=%d no debe eliminarse (la comparación es estricta)", bordeSeq)
 
-	for _, seq := range pastSeqs {
-		assert.Equal(t, 0, countSeq(seq),
-			"fila anterior al cutoff SEQ_ID=%d debe haber sido eliminada", seq)
-	}
+		for _, seq := range pastSeqs {
+			assert.Equal(t, 0, countSeq(seq),
+				"fila anterior al cutoff SEQ_ID=%d debe haber sido eliminada", seq)
+		}
+	})
 }
 
 // ─── SaldosChangelogRepo tests ────────────────────────────────────────────────

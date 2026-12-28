@@ -221,14 +221,15 @@ func provideCobranzaSaldosReconcileRepo(p *firebird.Pool) cobranzaoutbound.Saldo
 // needs different cadence.
 func provideCobranzaReconcilerConfig() cobranzaapp.ReconcilerConfig {
 	return cobranzaapp.ReconcilerConfig{
-		Interval:                 7 * 24 * time.Hour,
-		PageSize:                 1000,
-		DriftLog:                 true,
-		FixDrift:                 true,
-		TombstoneRetentionDays:   30,
-		ChangelogRetentionDays:   7,
-		ChangelogPruneInterval:   1 * time.Hour,
-		ChangelogPruneMaxPerCall: 50_000,
+		Interval:                7 * 24 * time.Hour,
+		PageSize:                1000,
+		DriftLog:                true,
+		FixDrift:                true,
+		TombstoneRetentionDays:  30,
+		ChangelogRetentionDays:  7,
+		ChangelogPruneInterval:  1 * time.Hour,
+		ChangelogPruneBatchSize: 5_000,            // E-COB-065
+		ChangelogPruneBudget:    90 * time.Second, // por tabla y por pasada
 	}
 }
 

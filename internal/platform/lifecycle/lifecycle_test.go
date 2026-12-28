@@ -74,3 +74,30 @@ func TestAppend_StopErrorPropagates(t *testing.T) {
 	require.NoError(t, app.Start(context.Background()))
 	require.Error(t, app.Stop(context.Background()))
 }
+
+func TestAppend_ErrorsNameTheComponent(t *testing.T) {
+	t.Parallel()
+	startErr := errors.New("boom-start")
+	stopErr := errors.New("boom-stop")
+
+	app := fx.New(
+		fx.Invoke(func(lc fx.Lifecycle) {
+			lifecycle.Append(lc, "fails-to-start", &fakeHooks{startErr: startErr})
+		}),
+		fx.NopLogger,
+	)
+	err := app.Start(context.Background())
+	require.ErrorIs(t, err, startErr)
+	assert.Contains(t, err.Error(), "lifecycle fails-to-start start: boom-start")
+
+	app = fx.New(
+		fx.Invoke(func(lc fx.Lifecycle) {
+			lifecycle.Append(lc, "fails-to-stop", &fakeHooks{stopErr: stopErr})
+		}),
+		fx.NopLogger,
+	)
+	require.NoError(t, app.Start(context.Background()))
+	err = app.Stop(context.Background())
+	require.ErrorIs(t, err, stopErr)
+	assert.Contains(t, err.Error(), "lifecycle fails-to-stop stop: boom-stop")
+}

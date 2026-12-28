@@ -171,7 +171,6 @@ type sinceCall struct {
 type mockChangelogRepo struct {
 	mu         sync.Mutex
 	sinceFn    func(ctx context.Context, sinceSeq, watermark int64, limit int) ([]outbound.ChangelogEntry, error)
-	delFn      func(ctx context.Context, cutoff time.Time, maxDelete int) (int, error)
 	maxFn      func(ctx context.Context, watermark int64) (int64, error)
 	sinceCalls []sinceCall
 	maxCalls   []int64 // watermark args passed to MaxSeqID
@@ -188,14 +187,8 @@ func (m *mockChangelogRepo) Since(ctx context.Context, sinceSeq, watermark int64
 	return fn(ctx, sinceSeq, watermark, limit)
 }
 
-func (m *mockChangelogRepo) DeleteOlderThan(ctx context.Context, cutoff time.Time, n int) (int, error) {
-	m.mu.Lock()
-	fn := m.delFn
-	m.mu.Unlock()
-	if fn == nil {
-		return 0, nil
-	}
-	return fn(ctx, cutoff, n)
+func (m *mockChangelogRepo) DeleteBatchOlderThan(context.Context, time.Time, int64, int) (outbound.ChangelogPruneBatch, error) {
+	return outbound.ChangelogPruneBatch{}, nil
 }
 
 func (m *mockChangelogRepo) MaxSeqID(ctx context.Context, watermark int64) (int64, error) {
@@ -260,6 +253,15 @@ func newListenerWithRepos(
 	}, opts...)
 	l := ventfb.NewFbEventListener(src, bus, nil, pagos, saldos, nil, allOpts...)
 	return l, pagos, saldos
+}
+
+// requireInitialized waits until the listener's background initialization
+// (E-COB-067) has set the cursor. Tests that drive ProbeWatermarkOnce or
+// HandleEventForTest by hand after Start call it first.
+func requireInitialized(t *testing.T, l *ventfb.FbEventListener) {
+	t.Helper()
+	require.Eventually(t, l.Initialized, 2*time.Second, time.Millisecond,
+		"el cursor del listener no se inicializó")
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -1119,11 +1121,16 @@ func TestListener_Start_InitializesLastSeenFromMaxSeqID(t *testing.T) {
 	require.NoError(t, l.Stop(stopCtx))
 }
 
-// TestListener_Start_MaxSeqIDFailure_ReturnsError verifies that Start returns
-// an error when MaxSeqID fails, so fx treats it as a startup failure.
+// TestListener_Start_MaxSeqIDFailure_E_COB_067_NoFallaYReintenta replaces
+// TestListener_Start_MaxSeqIDFailure_ReturnsError. Before E-COB-067 a failing
+// MaxSeqID made Start return an error, and fx turned that (or a MaxSeqID
+// slower than its 15 s StartTimeout) into the whole API refusing to boot
+// (E-COB-066). Now Start returns nil at once, the listener stays
+// uninitialized and does not subscribe, and the initialization is retried
+// after the backoff.
 //
 //nolint:paralleltest
-func TestListener_Start_MaxSeqIDFailure_ReturnsError(t *testing.T) {
+func TestListener_Start_MaxSeqIDFailure_E_COB_067_NoFallaYReintenta(t *testing.T) {
 	defer goleak.VerifyNone(t, probeLeakIgnores()...)
 
 	bus := eventbus.New()
@@ -1140,14 +1147,35 @@ func TestListener_Start_MaxSeqIDFailure_ReturnsError(t *testing.T) {
 	probe := ventfb.WatermarkProbe(func(_ context.Context) (int64, error) {
 		return ventfb.SentinelNoActiveTx, nil
 	})
+	fc := newFakeClock()
 
 	l := ventfb.NewFbEventListener(src, bus, nil, pagos, saldos, nil,
 		ventfb.WithWatermarkProbe(probe),
-		ventfb.WithWatermarkProbeInterval(noProbeInterval))
+		ventfb.WithWatermarkProbeInterval(noProbeInterval),
+		ventfb.WithClock(fc),
+		ventfb.WithBackoffSchedule([]time.Duration{time.Second}))
 
-	err := l.Start(context.Background())
-	require.Error(t, err, "Start must return error when MaxSeqID fails")
-	assert.Contains(t, err.Error(), "max_seq_id", "error should mention what failed")
+	require.NoError(t, l.Start(context.Background()), "Start no debe fallar aunque MaxSeqID falle")
+	assert.False(t, l.Initialized())
+
+	// First attempt failed → waiting on the backoff.
+	require.Eventually(t, func() bool { return len(fc.durations()) == 1 },
+		2*time.Second, 5*time.Millisecond, "el primer intento fallido debe esperar el backoff")
+	fc.tick()
+	// Second attempt also fails → second backoff.
+	require.Eventually(t, func() bool { return len(fc.durations()) == 2 },
+		2*time.Second, 5*time.Millisecond, "debe reintentar tras el backoff")
+	pagos.mu.Lock()
+	maxCalls := len(pagos.maxCalls)
+	pagos.mu.Unlock()
+	assert.Equal(t, 2, maxCalls, "MaxSeqID se llamó una vez por intento")
+	assert.False(t, l.Initialized())
+	assert.Equal(t, 0, src.subscribeCallCount(), "sin cursor no se suscribe")
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, l.Stop(stopCtx))
+	fc.stop()
 }
 
 // TestListener_ReconnectSyntheticPublish_IsEmpty verifies that the synthetic
@@ -1582,10 +1610,11 @@ func probeLeakIgnores() []goleak.Option {
 // 24h so the ticker never fires during the test; tests call probeWatermarkOnce
 // directly via the exported ProbeWatermarkOnce method.
 //
-// The probe is used by Start once for the init watermark, so the probe function
-// must succeed on that first call. Tests use an atomic counter to distinguish
-// the Start probe call (count=0) from explicit ProbeWatermarkOnce calls
-// (count>=1).
+// The probe is used once by the background initialization for the init
+// watermark, so the probe function must succeed on that first call. Tests use
+// an atomic counter to distinguish the init probe call (count=0) from
+// explicit ProbeWatermarkOnce calls (count>=1), and wait for the
+// initialization (requireInitialized) before calling ProbeWatermarkOnce.
 func newListenerForProbe(
 	bus *eventbus.Bus,
 	probeFn func(ctx context.Context) (int64, error),
@@ -1635,6 +1664,7 @@ func TestProbeLoop_FiresHandleEventOnWatermarkAdvance(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, l.Start(ctx))
+	requireInitialized(t, l)
 
 	// First explicit tick: watermark 100 > 0 — fires Since for both topics.
 	l.ProbeWatermarkOnce(ctx)
@@ -1675,6 +1705,7 @@ func TestProbeLoop_SkipsWhenWatermarkUnchanged(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, l.Start(ctx))
+	requireInitialized(t, l)
 
 	// First explicit tick: 100 > 0 — Since IS called for both topics.
 	l.ProbeWatermarkOnce(ctx)
@@ -1720,6 +1751,7 @@ func TestProbeLoop_SkipsWhenWatermarkRetreats(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, l.Start(ctx))
+	requireInitialized(t, l)
 
 	// First tick: advance 0 -> 100 — Since IS called.
 	l.ProbeWatermarkOnce(ctx)
@@ -1766,6 +1798,7 @@ func TestProbeLoop_ProbeFailureIsNonFatal(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, l.Start(ctx))
+	requireInitialized(t, l)
 
 	// First probe tick: error — Since must NOT be called.
 	l.ProbeWatermarkOnce(ctx)
@@ -1823,6 +1856,7 @@ func TestStart_SpawnsBothLoops(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, l.Start(ctx))
+	requireInitialized(t, l)
 
 	// Assert main loop subscribed.
 	require.Eventually(t, func() bool {

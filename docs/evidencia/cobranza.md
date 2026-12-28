@@ -40,7 +40,7 @@ Los números son correlativos y **nunca se reutilizan ni se renumeran**. Lo
 refutado **no se borra**: cambia de estado a REFUTADA y se queda, con la fecha y
 con la condición que lo volvería cierto.
 
-**Siguiente identificador libre: `E-COB-019`.**
+**Siguiente identificador libre: `E-COB-070`.** (060–062 los reservan ramas sin fusionar; 063 es de `fix/pruebas-changelog-sin-purga-ajena`.)
 
 ---
 
@@ -913,3 +913,277 @@ no se midió ni se tocó** (C8 queda para el dueño).
 - **Sin medir:** que ningún otro paquete escriba filas con `COMMIT_AT` del año
   2000 en paralelo (la guardia lo detectaría salvo en la ventana entre contar y
   borrar); `SaldosChangelogRepo.DeleteOlderThan` no tiene prueba de integración.
+
+### E-COB-064 · La purga del changelog nunca terminó en producción y, mientras corría, frenaba la entrega
+
+- **Nivel:** MEDIDO (producción y dev) · **Estado:** CERRADA por E-COB-065
+- **Qué:** `PagosChangelogRepo.DeleteOlderThan` y `SaldosChangelogRepo.DeleteOlderThan`
+  (`internal/cobranza/infra/ventfb/changelog_repo.go:91-98` y `:176-183` en `7e80a873`),
+  llamados cada hora por `Reconciler.pruneChangelogs` (`internal/cobranza/app/reconcile.go:311-345`)
+  con `ChangelogPruneMaxPerCall: 50_000` (`cmd/api/cobranza_wiring.go:229-231`), emitían
+  `DELETE … WHERE SEQ_ID IN (SELECT FIRST ? SEQ_ID … WHERE COMMIT_AT < ? ORDER BY SEQ_ID)`.
+- **Medido en producción (2026-12-14 ~14:40-15:05 CST, `MUEBLERA_SNP.FDB`, FB 5.0, sólo lectura,
+  archivo `medicion-prod-20261214.md` del dueño):**
+  - `api.log` desde el arranque del 2026-12-10 11:31: `changelog_prune_failed` = **197**,
+    `changelog_pruned` = **0**. Cada falla con `duracion_ms≈600000` y
+    `firebird_timeout … Attachment level timeout expired` (pagos a :41, saldos a :51 de cada hora).
+  - `PLAN (MSP_PAGOS_CHANGELOG ORDER PK_…)` dentro, `PLAN (MSP_PAGOS_CHANGELOG NATURAL)` afuera:
+    la subconsulta se reevalúa por cada fila del recorrido natural.
+  - Pagos: ~22.3 M filas (SEQ_ID 126,762 → 22,395,238), 38,141 de los últimos 7 días. Saldos:
+    1,791,515 filas, 45,448 de los últimos 7 días. Es decir, casi todo es purgable y nunca se purgó.
+  - El watermark exacto del código (`MIN(MON$TRANSACTION_ID) … MON$STATE=1 AND MON$READ_ONLY=0`)
+    era **la transacción del DELETE en curso** (att 67722, iniciada 14:41:37): mientras dura la
+    purga, el listener y el sync por cursor (`TX_ID < watermark`) no ven nada escrito después.
+    Dos purgas de 10 min por hora ≈ 20 min de cada hora con la entrega frenada.
+  - OST fijo desde el 2026-12-10 (`MON$OLDEST_SNAPSHOT 54194306`, transacciones de otros programas):
+    las versiones borradas no se recolectan mientras siga así.
+- **Medido en dev (2026-12-14 15:01-15:20 CST, `mueblera-firebird`, FB 4.0.2), tabla sintética
+  `MSP_TMP_PURGA_E065*` con el mismo esquema e índices que `MSP_PAGOS_CHANGELOG`, 95 % de filas
+  viejas, `FIRST 5000`, `SET STATS ON`; las tablas se borraron al final:**
+
+  | Filas en la tabla | DELETE viejo (1 llamada) | Fetches |
+  |---|---|---|
+  | 10,000 | 81.6 s | 77,468,993 |
+  | 20,000 | 155.6 s | 175,768,249 |
+  | 40,000 | 383.2 s | 398,451,757 |
+  | 100,000 | **> 300 s** (cortado por `STATEMENT TIMEOUT 300`) | 331,591,998 al cortar |
+
+  Mismo plan que en producción (`ORDER PK` dentro, `NATURAL` afuera). El costo crece con
+  filas × tamaño del lote; con 22 M filas no hay timeout que alcance.
+- **Contradice:** el comentario de `DeleteOlderThan` ("usa un sub-SELECT con FIRST para limitar
+  el scan") — el FIRST limita la subconsulta, no el recorrido de afuera.
+- **Guardada por:** `TestPagosChangelogRepo_E_COB_064_LaPurgaNoEsCuadratica` (20,000 filas en la
+  transacción de prueba, cada lote < 10 s). Rojo al volver al DELETE viejo: MEDIDO (mutante M1 en
+  E-COB-065).
+- **Sin medir:** que la inversión de `UPDATED_AT` durante esas ventanas haya hecho perder algún
+  pago (INFERIDO en la compuerta 1; lo volvería MEDIDO cruzar los pagos con `TX_ID` cercano a las
+  ventanas :41/:51 contra lo que recibió cada teléfono).
+
+### E-COB-065 · La purga va por lotes acotados por la PK, con cota inferior que avanza y presupuesto por pasada
+
+- **Nivel:** MEDIDO (dev; producción sólo el tope y el plan) · **Estado:** IMPLEMENTADO, sin desplegar
+- **Corregida por E-COB-068** (compuerta 2, mismo día): el rango ya no se elige en la transacción
+  de escritura sino en una de sólo lectura con techo de 5 min, y el DELETE es `[min, tope]`, no
+  `(cota, tope]`. Lo de abajo describe la primera versión y se conserva como se escribió.
+- **Qué cambia:** el puerto pasa de `DeleteOlderThan(cutoff, max)` a
+  `DeleteBatchOlderThan(cutoff, afterSeq, batchSize) → {Found, UpperSeq, Deleted}`
+  (`internal/cobranza/ports/outbound/changelog.go`). Cada lote, en su propia transacción corta
+  (`deleteChangelogBatch`, `changelog_repo.go:98`):
+  1. `tope = MAX(SEQ_ID)` de los primeros `batchSize` con `SEQ_ID > afterSeq AND COMMIT_AT < cutoff`
+     (`:62`); `NULL` → `Found=false`, terminó.
+  2. `DELETE … WHERE SEQ_ID > afterSeq AND SEQ_ID <= tope AND COMMIT_AT < cutoff` (`:80`).
+  Techo de servidor de 30 s por sentencia (`:55`) para que un lote anómalo nunca sostenga la
+  transacción —y el watermark— hasta los 600 s.
+  El reconciliador (`runPruneBatches`, `reconcile.go:399`) repite lotes de **5,000** por tabla
+  hasta `Found=false` o hasta agotar **90 s** por tabla y pasada; pasa el tope de cada lote como
+  cota inferior del siguiente y la **conserva en memoria entre pasadas** (`pruneFloor`, `:146`),
+  así que la siguiente pasada sigue donde quedó. El conjunto borrado es el mismo
+  (`COMMIT_AT < ahora − 7 días`).
+  Log por tabla: `cobranza.changelog_pruned` (INFO) o `cobranza.changelog_prune_failed` (WARN)
+  con `deleted`, `batches`, `pending`, `duration_ms`, `floor_seq_from/to`, `cutoff` y, si falló,
+  `error`. Lo que borraron los lotes confirmados antes de una falla queda borrado y se reporta.
+- **Medido en producción (2026-12-14, sólo lectura):** el tope
+  `SELECT MAX(SEQ_ID) FROM (SELECT FIRST 5000 … WHERE COMMIT_AT < c ORDER BY SEQ_ID)` = 0.005 s,
+  242 lecturas; `PLANONLY` del `DELETE … WHERE SEQ_ID <= tope AND COMMIT_AT < c` =
+  `PLAN (MSP_PAGOS_CHANGELOG INDEX (PK_MSP_PAGOS_CHANGELOG))`.
+- **Medido en dev (2026-12-14, tabla sintética de 100,000 filas, 95,000 viejas):** 19 lotes de
+  5,000: tope ≈ 0.008-0.013 s (10,063 fetches), DELETE ≈ 0.014-0.022 s (15,018 fetches), COMMIT
+  ≈ 0.03 s; las 95,000 filas en **1.66 s** de reloj (isql incluido), contra > 300 s sin terminar
+  del DELETE viejo sobre la misma tabla. Con 10 k y 20 k filas, un lote nuevo: 0.008 s + 0.014 s.
+  **Control positivo:** la misma tabla con el DELETE viejo reproduce el plan y el timeout de
+  producción (E-COB-064).
+- **Medido en dev, cota inferior con el OST fijo (2026-12-14 15:12 CST):** con una transacción
+  SNAPSHOT abierta en otra conexión (el OST de dev ya estaba fijo en 23056507, anterior a las
+  borradas), tras purgar 95,000 filas por lotes: el siguiente tope **con** cota (`SEQ_ID > 195000`)
+  costó 0.009 s / 10,065 fetches; **sin** cota (`SEQ_ID > 0`) 0.202 s / 402,067 fetches, porque
+  recorre las 95,000 versiones borradas que no se pueden recolectar. Crece lineal con la basura:
+  con los ~22 M de producción, un lote sin cota recorrería del orden de 10⁸ fetches (INFERIDO).
+- **Medido en dev, integración (Go, `WithTestTransaction`, todo revertido):** 20,000 filas en
+  4 lotes de 5,000, 0.10-0.21 s cada uno (`TestPagosChangelogRepo_E_COB_064_LaPurgaNoEsCuadratica`).
+  Antes y después de toda la corrida: `MSP_PAGOS_CHANGELOG` 1,296 filas, `MSP_SALDOS_CHANGELOG`
+  1,338, cero con `COMMIT_AT` del año 2000.
+- **Guardada por:** `TestPagosChangelogRepo_E_COB_065_LotesPorRango`,
+  `TestSaldosChangelogRepo_E_COB_065_LotesPorRango` (7 viejas en lotes 3+3+1, borde y nuevas
+  sobreviven; primera prueba de integración de la purga de saldos),
+  `TestPagosChangelogRepo_E_COB_065_CotaInferior`, `TestSaldosChangelogRepo_E_COB_065_CotaInferior`,
+  `TestPruneChangelogs_E_COB_065_*` (7 unitarias: fin con NULL, presupuesto y continuación,
+  primer lote siempre, error a mitad, tablas independientes, tope que no avanza, ctx cancelado),
+  `TestReconcilerConfig_ApplyDefaults_ChangelogPruneLote_E_COB_065`, y las dos de E-COB-063, que
+  ahora purgan con lotes de 2. La guardia de E-COB-063 se extendió a
+  `requirePurgaSoloAlcanzaFilasDeLaPruebaEnTx` (dentro de la transacción de prueba y para ambas tablas).
+- **Mutaciones (MEDIDO 2026-12-14, cada una revertida y verificada con `cmp`):**
+  - M1, volver al `DELETE … IN (SELECT FIRST …)`: `LaPurgaNoEsCuadratica` ROJA a los 31 s con
+    `firebird_timeout` en el primer lote.
+  - M2b, quitar `SEQ_ID > ?` del DELETE: `CotaInferior` (pagos y saldos) ROJAS, `Deleted:3` ≠ 1.
+  - M2c, quitar `SEQ_ID > ?` del tope: `CotaInferior` ROJAS, `Deleted:0` ≠ 1.
+  - M2d, el bucle pasa siempre 0 como cota: 4 de las `TestPruneChangelogs_E_COB_065_*` ROJAS.
+- **Sin medir:**
+  - **Duración real de un lote en producción con el OST fijo** y 22 M de filas: sólo se midieron
+    el tope (0.005 s) y el plan del DELETE. El DELETE de 5,000 filas en producción (índices PK y
+    TX_ID, otras conexiones, caché de 2,048 páginas) no se ejecutó.
+  - Cuántas pasadas tarda en ponerse al día: a la tasa de dev serían minutos; con la de producción
+    desconocida, del orden de 22 M / (5,000 × lotes por 90 s) pasadas horarias.
+  - La primera pasada tras **cada reinicio** arranca en 0 y, con el OST fijo, recorre una vez la
+    basura acumulada; ese lote podría acercarse a los 30 s y fallar (se reintenta cada hora, sin
+    sostener nada más de 30 s). INFERIDO.
+  - Filas con `SEQ_ID` ≤ cota y `COMMIT_AT` ≥ cutoff al momento del lote (una sentencia que tomó
+    su `SEQ_ID` antes que otra con `CURRENT_TIMESTAMP` anterior) quedan sin purgar hasta el próximo
+    reinicio. Son de hace 7 días: el listener ya no las lee (lee `SEQ_ID > cursor`); sólo ocupan
+    espacio. INFERIDO de cómo se asignan `SEQ_ID` (GEN_ID) y `COMMIT_AT` (CURRENT_TIMESTAMP) en
+    las migraciones 000023/000024.
+  - Que cada lote fije el watermark ~1 s en vez de 600 s es INFERIDO de la duración medida en dev.
+
+### E-COB-066 · El arranque del API dependía de que MaxSeqID respondiera en menos de 15 s
+
+- **Nivel:** MEDIDO (producción) y LEÍDO · **Estado:** CERRADA por E-COB-067
+- **Qué:** `FbEventListener.Start` (`fb_event_listener.go:194` en `7e80a873`) corría el probe del
+  watermark y los dos `MaxSeqID` dentro del `OnStart` de fx, con un `initCtx` de 10 s que el driver
+  ignora (cancelación desacoplada) y el `StartTimeout` de 15 s de fx compartido con todos los
+  hooks. Si `MaxSeqID` fallaba, `Start` devolvía error y fx no arrancaba; si tardaba > 15 s, fx
+  mataba el proceso.
+- **Medido en producción:** `MaxSeqID` de pagos tardó **4,472 ms** con caché tibia
+  (`api.log`, 2026-12-10 11:31:45); `SELECT MAX(SEQ_ID)` sin filtro **3.35 s**, 346,889 lecturas
+  (2026-12-14). Un arranque en frío con `MaxSeqID` lento tumbó el API (incidente, informe de la
+  compuerta 1; no se re-midió aquí): según el commit `2e43cd4c`, su `api.log` terminaba en
+  `lifecycle: starting component=fb-event-listener` porque fx usaba `NopLogger`.
+- **Trampas LEÍDAS en `7e80a873`:** `handleEvent` con mapa nil truena al escribir (`:421`); con
+  mapa vacío lee 0 y re-publica todo el changelog (`:380-383`); el sondeo supone el cursor
+  inicializado (`:485-490`); `TestListener_Start_MaxSeqIDFailure_ReturnsError`
+  (`fb_event_listener_test.go:1150`) exigía el error en `Start`.
+- **Guardada por (el cableado de `2e43cd4c`):** `TestAppOptions_E_COB_066_FxLoggerEsElDelAPI`,
+  `TestProvideFxEventLogger_E_COB_066_EscribeLaFallaEnElLog`, `TestServeCmd_E_COB_066_ArrancaConRunApp`
+  (`cmd/api/fx_logger_wiring_test.go`). Rojo MEDIDO 2026-12-14: con `fx.NopLogger` en
+  `appOptions` (M6) cae la primera; con `app.Run()` en `serveCmd` (M7) cae la tercera.
+
+### E-COB-067 · El listener inicializa su cursor en segundo plano y no entrega nada antes
+
+- **Nivel:** MEDIDO (unitario) · **Estado:** IMPLEMENTADO, sin desplegar
+- **Qué:** `Start` (`fb_event_listener.go:203`) ya no consulta Firebird: lanza una goroutine que
+  inicializa el cursor con reintento (`initCursorWithRetry`, `:257`; mismo backoff 1-2-4-8-16-30 s
+  de la reconexión, techo de servidor de 60 s por sentencia, `:179`) y **sólo tras un init exitoso**
+  arranca, desde esa misma goroutine, el sondeo del watermark y el bucle de eventos. Guarda de
+  "inicializado" (`lastSeenSeq != nil`) al inicio de `handleEvent` (`:428`) y de
+  `probeWatermarkOnce` (`:581`); la escritura del cursor también verifica el mapa. Cada `Start`
+  reinicia el cursor a nil. `Stop` cancela el reintento y espera por el `wg`. Log:
+  `fb_event_listener.init_failed` (WARN) por intento, `fb_event_listener.init_still_failing`
+  (ERROR) cada 10 fallas seguidas (~2.5 min y luego ~5 min con el backoff por defecto),
+  `fb_event_listener.initialized_cursor` (INFO) con `attempts` y `elapsed`.
+- **Guardada por:** `TestListener_E_COB_067_StartRegresaYaConMaxSeqIDLento`,
+  `…_StopDuranteElReintentoNoCuelga`, `…_StopDuranteMaxSeqIDNoCuelga`,
+  `…_TrasReintentosEntregaNormal`, `…_SiTardaMuchoLogDeError`, `…_UnNuevoStartReiniciaElCursor`
+  (`fb_event_listener_init_test.go`) y `TestListener_Start_MaxSeqIDFailure_E_COB_067_NoFallaYReintenta`,
+  que reemplaza a la de `:1150`.
+- **Mutaciones (MEDIDO 2026-12-14, revertidas y verificadas con `cmp`):** M3, sin guarda en
+  `handleEvent`: `StartRegresaYaConMaxSeqIDLento` ROJA ("se publicó [77] antes de inicializar el
+  cursor"); M4, el bucle arranca antes del init: ROJA ("el bucle de eventos arranca después del
+  init") más otras 6; M5, sin guarda en el sondeo: ROJA ("antes del init el sondeo no corre").
+- **Comportamiento que cambia y hay que saber:** mientras el cursor no existe el listener **no
+  entrega** por SSE (antes el API ni siquiera arrancaba). Lo escrito entre el arranque y el init
+  queda por debajo del cursor y no se empuja por SSE —igual que lo escrito mientras el proceso
+  estaba caído—; el sync por cursor del teléfono lo trae. No se agregó un aviso sintético `[]` al
+  terminar el init. INFERIDO de `handleEvent`/`MaxSeqID`; lo volvería MEDIDO un arranque en dev con
+  `MaxSeqID` lento observando el SSE.
+- **Sin medir:** el arranque real en producción con caché fría; si el techo de 60 s por intento
+  basta para el `MaxSeqID` frío (el incidente sólo dice > 15 s).
+
+### E-COB-068 · Tras un reinicio la cota vuelve a 0: el rango se elige en sólo lectura y el DELETE empieza en el primer candidato vivo
+
+- **Nivel:** MEDIDO (dev) · **Estado:** IMPLEMENTADO, sin desplegar
+- **Hallazgo de la compuerta 2 (H1):** con la cota en 0 tras un reinicio y el OST fijo, el primer
+  tope recorre todos los registros borrados no recolectados; en la versión de E-COB-065 eso corría
+  en la transacción de ESCRITURA con techo de 30 s: si no cabía, el lote fallaba cada hora para
+  siempre, y cada intento fijaba el watermark 30 s.
+- **Medido en dev (2026-12-14 ~16:00 CST, FB 4.0.2, tabla sintética `MSP_TMP_PURGA_E068`, borrada
+  al final):** 1,060,000 filas (1,050,000 viejas); se purgó el primer millón en 200 lotes
+  confirmados con el OST fijo (`MON$OLDEST_SNAPSHOT` 23059403, anterior a todas las borradas). Luego,
+  con la cota en 0:
+
+  | Sentencia | Tiempo | Fetches |
+  |---|---|---|
+  | rango `MIN/MAX` desde cota 0 (sólo lectura) | 0.81-0.91 s | 2,027,578 |
+  | rango con cota 1,000,000 | 0.007-0.010 s | 10,021 |
+  | `DELETE (0, tope]` (diseño E-COB-065) | 0.578 s | 1,025,437 |
+  | `DELETE [min, tope]` (diseño nuevo) | 0.013 s | 15,020 |
+
+  El recorrido de la basura cuesta ~2 fetches por registro borrado y lo pagaban **las dos**
+  sentencias, no sólo el tope. Extrapolado (INFERIDO) a los ~24 M que quedarían borrados en
+  producción tras ponerse al día: ~20 s de rango en dev; en producción, con 2,048 páginas de caché
+  y lecturas de disco, puede ser bastante más.
+- **Arreglo** (`changelog_repo.go`):
+  - `batchRange` (`:179`) elige `MIN, MAX` de los primeros n con `SEQ_ID > cota` en una
+    transacción de **sólo lectura** (`MON$READ_ONLY = 1`, que `MinActiveTransactionID` excluye:
+    no fija el watermark) con techo de **5 min** (`:65`).
+  - El DELETE (`:93`) es `SEQ_ID >= min AND SEQ_ID <= tope AND COMMIT_AT < cutoff`, en su propia
+    transacción de escritura con techo de **30 s** (`:57`): ya no cruza la basura entre la cota y
+    el primer candidato.
+- **Trampa del driver encontrada al hacerlo (MEDIDO, dev):** firebirdsql v0.9.19 corre el
+  autocommit de una conexión en la ÚLTIMA transacción que abrió esa conexión
+  (`connection.go:45-47`). Tras un `BeginTx(ReadOnly)` + `Commit`, un `pool.ExecContext` posterior
+  que tomó esa conexión falló con `attempted update during read-only transaction` (lo vieron las
+  pruebas de E-COB-063 al insertar). Por eso `withReadOnlyTx` (`:220`) fija una conexión, corre la
+  transacción de sólo lectura y después abre y confirma una vacía de lectura-escritura para
+  dejarla como el resto del pool; si eso falla, la conexión se descarta (`driver.ErrBadConn`).
+  **Control positivo:** la misma prueba muestra que, sin restaurar, el autocommit siguiente tiene
+  `MON$READ_ONLY = 1`. Nada más en el código abría transacciones de sólo lectura (grep de
+  `ReadOnly` en `internal/`, 2026-12-14).
+- **Si aun así falla:** si el rango desde 0 pasa de 5 min, la pasada termina con WARN y la cota no
+  avanza; se reintenta cada hora con otra consulta de sólo lectura de hasta 5 min que **no** fija el
+  watermark ni sostiene escrituras, y la tabla sigue creciendo como hoy hasta que el OST se mueva
+  (un sweep recolecta la basura) o hasta persistir la cota (alternativa sin migración no hecha:
+  requeriría escribir en una tabla `MSP_CFG_*` existente; decide el dueño).
+- **H4 (compuerta 2):** el mutante del DELETE sin `COMMIT_AT < ?`, corrido por la compuerta con las
+  pruebas de E-COB-063 que hacían commit, se llevó `MSP_PAGOS_CHANGELOG` de dev de 1,403 a 24 filas.
+  Ahora esas pruebas purgan **dentro de `WithTestTransaction`**, arrancan con la cota justo debajo
+  de sus propias filas, y su repo trae un hook que aborta cualquier etapa de la purga fuera de la
+  transacción de prueba. **Verificado sin tocar tablas compartidas:** con la purga mutada a
+  `context.Background()` ambas pruebas quedan ROJAS con "la etapa "range" de la purga corrió fuera
+  de la transacción de prueba" y no se emite ningún DELETE (conteos antes y después: pagos 24,
+  saldos 1,638).
+- **H3 (compuerta 2), pruebas nuevas y su rojo (MEDIDO 2026-12-14, revertidas y verificadas con `cmp`):**
+  - `TestChangelogPurga_E_COB_068_TechosPorEtapa`: rango con 5 min y DELETE con 30 s. ROJA sin el
+    techo del DELETE (MH3a) y sin el del rango (MH3b).
+  - `TestListener_E_COB_068_ElInitLlevaTechoDeServidorDe60s` (`fb_event_listener.go:309`): ROJA
+    sin el techo (MH3c).
+  - `TestListener_E_COB_068_UnStartAMitadDeUnEventoNoTruena`: un `Stop`+`Start` mientras un evento
+    consulta el changelog deja el cursor en nil; la escritura (`advanceCursor`, `:522`, ahora con
+    `defer` para que un pánico no deje el candado tomado) no truena ni resucita el cursor viejo.
+    ROJA sin el chequeo (MH3d, "should not panic").
+  - `TestChangelogPurga_E_COB_068_ElRangoSeEligeEnTxDeSoloLectura`: ROJA con `ReadOnly: false` (MH1a).
+  - `TestChangelogPurga_E_COB_068_LaConexionVuelveDeLecturaEscritura`: ROJA sin la restauración (MH1b).
+  - Siguen ROJAS con el diseño nuevo: M1 (DELETE viejo, `firebird_timeout` a los 30.6 s), M2b
+    (DELETE sin cota inferior) y M2c (rango sin cota) en `CotaInferior`.
+- **Re-revisión (2026-12-14), MEDIDO en dev, mutantes revertidos y verificados con `cmp`:**
+  - H-A: el mutante `(COMMIT_AT < ? OR 1=1)` en el DELETE sobrevivía porque ninguna prueba ponía
+    una fila nueva entre dos viejas. `Test{Pagos,Saldos}ChangelogRepo_E_COB_068_NuevaEntreViejasSobrevive`
+    (vieja, nueva, vieja con `SEQ_ID` consecutivos, dentro de `WithTestTransaction` y con el hook que
+    aborta cualquier etapa fuera de ella) quedan ROJAS con ese mutante (`Deleted:3` ≠ 2). Conteos de
+    dev antes y después de correrlo: pagos 131, saldos 1,725.
+  - H-B: un pánico dentro de `withReadOnlyTx` saltaba la restauración y la conexión volvía al pool
+    de sólo lectura. Ahora un `recover` la descarta (`driver.ErrBadConn`) y re-lanza el pánico.
+    `TestChangelogPurga_E_COB_068_PanicoEnLaConsultaDescartaLaConexion` queda ROJA sin el `recover`
+    (la conexión sigue abierta con `MON$READ_ONLY = 1`).
+- **Sin medir:** el rango desde 0 en producción con el OST fijo y ~24 M borrados; el costo real del
+  `BeginTx`/`Commit` extra por lote (dos transacciones vacías más por lote en vez de una).
+
+### E-COB-069 · El autocommit de una conexión hereda el aislamiento de su última transacción explícita
+
+- **Nivel:** MEDIDO (dev, 2026-12-14, re-revisión independiente de E-COB-068) · **Estado:** ABIERTA
+- **Qué:** firebirdsql v0.9.19 corre los `QueryContext`/`ExecContext` sin transacción de una
+  conexión en la ÚLTIMA transacción que esa conexión abrió (`connection.go:45-47`; `Commit` sólo
+  marca `needBegin`). Es la misma trampa que E-COB-068 cerró para la purga (sólo lectura), pero
+  también pasa con el aislamiento: tras un `RunInSnapshotTx` (REPEATABLE READ), una lectura
+  posterior sin transacción en esa conexión corre en snapshot y **ve datos rancios** (medido por la
+  re-revisión).
+- **Consumidores de `RunInSnapshotTx`** (enumerados por la re-revisión):
+  `internal/cobranza/infra/ventfb/digest_query.go:39,76,137,173`,
+  `internal/rutas/infra/rutasfb/cobranza_lote.go:170`,
+  `internal/garantias/infra/garfb/garantia_repo.go:205`,
+  `internal/analytics/infra/analyticsfb/repo.go:337`,
+  y `internal/platform/firebird/transaction.go:55` (`RunInTxNoWait`: no es snapshot, pero deja la
+  conexión con NOWAIT por el mismo mecanismo; lo listó la re-revisión).
+- **Qué lo cerraría:** restaurar la transacción por defecto (READ COMMITTED lectura-escritura) en
+  `cancelProofConn.ResetSession` (`internal/platform/firebird/driverwrap.go`), que corre cada vez
+  que database/sql presta la conexión. No se tocó aquí: va aparte, con sus propias compuertas.
+- **Sin medir:** qué lecturas sin transacción de producción llegan a caer en una conexión que
+  acaba de usar un snapshot, y con qué frecuencia.
+
